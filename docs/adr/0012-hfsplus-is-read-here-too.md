@@ -52,3 +52,21 @@ table says so. None of them can be tested without a volume that has them.
 
 A second reader to keep. Journal replay is not done: a volume that was not
 unmounted cleanly is read as it lies, which is what a forensic reader does.
+
+## Since: what Mac OS X added
+
+The reader now also reads the attributes tree, gives back what Mac OS X
+compressed (decmpfs: zlib here, LZVN and LZFSE through the `lzfse`
+program, which is handed the blocks in a process of its own), follows
+hard links through the private data folder, writes symbolic links down
+without making them, and keeps extended attributes in the AppleDouble
+form macOS itself writes on disks that cannot hold them.
+
+It is held to a second volume, `macosx.hfsplus.gz`, written by the same
+fixture maker with an attributes tree, the seven ways of compressing, a
+hard-link chain and a symbolic link. Apple's `fsck` passes it. The Sleuth
+Kit reads the zlib and LZVN files and the links the same way, and is the
+witness for those; it reads neither LZFSE nor a file that has an
+attribute in blocks of its own, so for those the manifest holds what was
+put in and says so. A volume a Macintosh wrote is still to come
+(`tools/make-mac-fixtures.sh`).

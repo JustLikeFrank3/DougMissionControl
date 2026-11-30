@@ -115,22 +115,29 @@ Built:
   imaged; jobs standing aside for a conversation; how far each part is
   proven. ADRs 0009 and 0010.
 
-Not built, and why:
+Built since, each with its own decision record or section:
 
-- **FileVault, APFS.** The tools are installed (`fvdeinfo`, `fsapfsinfo`),
-  but nothing here can make an encrypted Core Storage volume or an APFS
-  volume to hold a reader to, and a reader held to nothing is not one this
-  plan ships. They wait for a real volume: an image of a Mac OS X drive in
-  the archive is the fixture. The handling of the password is decided
-  (ADR 0011).
-- **On HFS+: what Mac OS X compressed, links, extended attributes.** The
-  same: no volume here has them.
+- **On HFS+: what Mac OS X compressed, links, extended attributes.** Held
+  to a second reference volume, of the Mac OS X kind, that Apple's `fsck`
+  passes and The Sleuth Kit reads (ADR 0012).
+- **APFS, and FileVault.** Through libfsapfs and libfvde in a helper
+  process, with nothing mounted and no decrypted copy written; what
+  unlocks a volume is given on the owner's screens and kept nowhere
+  (ADRs 0011, 0021). Shown against stand-ins for the libraries, and the
+  real libfsapfs on an empty container: no real volume with files, and no
+  real FileVault volume, has been read.
 - **Pictures, sound and video converted; the words in a scanned page.**
-  ImageMagick, FFmpeg and Tesseract, in the fence, the way documents are.
-  Not started.
-- **Downloading a recovered file or its PDF on the owner's screens.** They
-  are on Douglas's disk under `recovered/` and `converted/`, and an export
-  carries them; a route for one file through the relays is not built.
+  ImageMagick, FFmpeg and Tesseract, in the fence.
+- **Downloads.** One file, its PDF, its preview, an image, a game's save,
+  or a search's worth as one zip, through both relays as they are read.
+- **Backup checked by something else.** `SHA256SUMS` over every file, and
+  `check_backup`, which reads it back and tries the restore (ADR 0010).
+- **Source code and duplicates** as things to search for.
+
+Not built: LUKS and BitLocker (identified, not opened), MFS (identified,
+not read), conversion of HyperCard stacks and mail archives, image
+metadata in the index. `tools/make-mac-fixtures.sh`, run on a Macintosh,
+makes the real HFS+, APFS and FileVault volumes that the tests then read.
 
 ### 3. Amiga
 
@@ -158,19 +165,30 @@ in it, and no Macintosh at all**: whether System 7 starts in the Quadra 800
 with the Performa's image is the next thing to find out, and may well be
 no (the Performa is not a Quadra).
 
-Not built:
+Built since (ADR 0020):
 
-- **An Amiga.** FS-UAE draws on a screen; it needs a display server beside
-  it (Xvfb) and a way to see and reach that. FS-UAE and Xvfb install.
-- **Sound, and a game controller.** The screen is asked for as a picture
-  every couple of seconds, which is enough to read and click and not enough
-  to play; sound has no path at all. A real stream (QEMU's VNC over a
-  WebSocket) is the way, and is a piece of work of its own.
-- **Exporting a document through the program that made it.** Douglas has
-  the three things it takes (look, type, point), and nothing has been
-  exported that way yet: it needs a booted system with the program on it.
-- **Snapshots by name.** The overlay is the machine's state and is kept;
-  started fresh, it begins from the image again.
+- **A stage** for emulators that draw in a window: a screen in memory
+  (Xvfb), a sound card that plays to nobody (PulseAudio), a keyboard,
+  mouse and controller worked by xdotool. FS-UAE runs an Amiga on one,
+  RetroArch a console, Basilisk II a 68k Macintosh once its ROM is in
+  `firmware/`, SheepShaver where it is installed.
+- **The screen live, and the sound**, as plain pictures and samples
+  through the agent and the deck; **the page's keyboard, a mouse, a
+  controller (Gamepad API) and an on-screen pad** as the machine's. WebRTC,
+  VNC and HLS were weighed and not chosen; the delays are measured.
+- **Snapshots by name** for machines QEMU runs; restart; what a machine
+  has used of the processor and of memory.
+- **A document opened in the program that made it**: an image's recovered
+  files lent to a machine as a second drive, and what a program there
+  saves taken into the archive, marked as made in an emulator.
+
+Run for real: FS-UAE comes up to its built-in Kickstart's Workbench
+screen; a real QEMU is kept as it stands and put back. **No old system
+has been booted in any of them**: that needs the systems' own ROMs and
+disks.
+
+Not built: per-machine CPU, display and peripheral settings; Mini vMac,
+DOSBox-X and MAME (weighed in the reconciliation, not integrated).
 
 ### 5. Games
 
@@ -180,11 +198,17 @@ No-Intro catalogue where one is brought in; saves kept as versions; a
 cartridge read from a reader that shows it as a small drive (Retrode, GB
 Operator), the game twice and compared, with its save. ADR 0018.
 
-Not built: playing a game (RetroArch, which like FS-UAE wants a screen and
-a stream), artwork, play history from an emulator, and writing a save back
-to a cartridge, which will sit behind a yes. No reader has been connected:
-that it shows the cartridge as a FAT volume with the game as a file is what
-its makers say, and is what the stand-in does.
+Built since: a game played in RetroArch from the library, with a copy of
+its newest save, seen and heard live and played with a controller; what
+it saves kept as a new version when it stops; a save handed over as a
+download. Run for real on a NES cartridge the test assembles by hand.
+
+Not built: artwork and release data (no local source for them), emulator
+save states, and writing a save back to a cartridge, which needs the
+reader and will sit behind a yes. No reader has been connected: that it
+shows the cartridge as a FAT volume with the game as a file is what its
+makers say, and is what the stand-in does. The GB Operator speaks a
+protocol of its own and is not supported.
 
 ### 6. Distributed acquisition
 
@@ -193,20 +217,28 @@ to (Linux or macOS): it reads the drive there, takes its checksum, and
 sends it through the deck in pieces, resumably. ADR 0019. A mounted NAS
 serves as the backup place.
 
-Not built: watching the reading from Mission Control while it happens on
-the other machine (the agent says how far it is where it runs), and the
-agent as an installed service. Not yet run on a MacBook or a Pi.
+Built since: the station says how far it is as it reads and sends, and
+which drives it has connected; that is shown with the jobs and the drives
+in Mission Control and said to Douglas.
+
+Not built: the agent as an installed service, and `diskutil` in place of
+`lsblk` for a MacBook. Not yet run on a second machine.
 
 ### 7. Maturity
 
 Built: notices, scheduled integrity checks, budgets, the account of what
 works kept short enough to reach Douglas whole.
 
-Not built: the pre-turn router for the `retro` tool. The others (weather,
-repo, sight) were each measured against the real model before they were
-trusted, and this one cannot be measured here. Until it is, Douglas has to
-choose the tool himself, and the first thing to ask him after deployment
-is whether he does.
+Built since: the pre-turn router for the `retro` tool (`RETRO_ROUTE`),
+and `tools/retro-eval.py`, which measures it and Douglas's own choice of
+tool against his real model, checks every lookup through his own socket,
+and tries search by sense with the embedding service the machine has.
+The router is off until that has been run on Douglas and says to switch
+it on. CI installs the real emulators, converters and libraries in a
+second job in which a skipped real-tool test is a failure.
+
+`docs/RETRO-LAB-RECONCILIATION.md` holds every requirement of the
+specification against what is here.
 
 ## Budgets
 
@@ -214,13 +246,15 @@ Retro Lab stands behind Douglas's answers, and is held there four ways:
 
 | | |
 |---|---|
-| the unit | idle I/O class, `Nice=10`, `CPUWeight=20`, `MemoryHigh=1G`, `MemoryMax=2G` |
+| the unit | idle I/O class, `Nice=10`, `CPUWeight=20`, `MemoryHigh=3G`, `MemoryMax=4G` |
 | the work | a megabyte at a time; what was copied is written out and dropped from the page cache every 64 MB, so a 500 GB drive does not fill unified memory |
 | a conversation | a job stands aside while someone is talking to Douglas (`RETRO_YIELD`): a copy waits between pieces, ddrescue is stopped and continued; for at most three minutes at a stretch |
 | the count | `RETRO_WORKERS` jobs at once (1), `RETRO_MBPS` if a ceiling is wanted, `RETRO_RESERVE_GB` and `RETRO_QUOTA_GB` for the disk |
 
-Conversion and indexing (milestone 2) and each emulator (milestone 4) get
-budgets of their own under the same ceiling when they are built.
+A converter is given one file of at most `RETRO_CONVERT_MB` for at most
+`RETRO_CONVERT_S`; `RETRO_EMULATORS` machines run at once (1), each with
+at most `RETRO_EMU_MB`; a library that reads a volume has a helper of its
+own with a cap on its memory.
 
 ## The first test on hardware
 
@@ -271,33 +305,37 @@ wrong, or was not made. Those last are the first for the emulator.
 
 ## State
 
-Each part is one of: tested on images the tests make themselves
-(synthetic); tested on volumes another program made (reference, or checked
-where the volume had to be written here and two other programs judge it);
-tested against a stand-in for hardware or a program (simulated); run for
-real here; or verified on real hardware. The service reports the same, and
-the last only on the owner's word (`attest`).
+Each part has been shown one of four ways: by its own tests on files they
+make; against a stand-in for hardware; with the real programs, or on
+volumes other programs made and judged; or on real hardware. The service
+reports the same (`proof`), and the last only on the owner's word
+(`attest`). `docs/RETRO-LAB-RECONCILIATION.md` has every requirement.
 
-| Part | State |
+| Part | Shown by |
 |---|---|
-| Archive, checksums, deduplication, quota, jobs, import, upload, integrity checks | synthetic |
-| Partition and filesystem identification | synthetic |
-| Device discovery; protected drives; imaging with ddrescue | simulated |
-| HFS recovery | reference (hfsutils) |
-| HFS+ recovery | checked (Apple's fsck, The Sleuth Kit) |
-| Amiga OFS/FFS recovery | reference (amitools) |
-| FAT, NTFS, ext, ISO 9660 recovery | reference (mkfs.fat, mke2fs, mkntfs, genisoimage) |
-| Search by words | reference |
-| Search by sense | simulated (a stand-in for the embedding model) |
-| Document conversion | run for real with LibreOffice on Word 97 and RTF; no Macintosh word processor's file yet |
-| Backup, restore, export | synthetic |
-| Game library, saves | synthetic (made-up cartridges with real headers) |
-| Cartridge reader | simulated |
-| Emulation: PC | run for real with QEMU on a test boot disk; no old system booted |
-| Emulation: Macintosh | the emulator starts; nothing booted in it |
-| Acquisition from another machine | simulated (real service, stand-in deck); not run on a MacBook or a Pi |
-| Douglas's tool, relays, notices, web view, app page | tested; the app not run on a phone |
-| FileVault, APFS, flux floppies, Amiga emulation, sound and controller, playing games, write-back, the router | not built |
+| Archive, checksums, deduplication, quota, jobs, import, upload, integrity checks, downloads | its own tests |
+| Partition and filesystem identification | its own tests |
+| Device discovery; protected drives; imaging with ddrescue; a cartridge reader; a station elsewhere | a stand-in for the hardware |
+| HFS recovery | real tools (hfsutils) |
+| HFS+ recovery, with what Mac OS X compressed, links, attributes | real tools (Apple's fsck, The Sleuth Kit, lzfse) |
+| Amiga OFS/FFS recovery | real tools (amitools) |
+| FAT, NTFS, ext, ISO 9660 recovery | real tools (mkfs.fat, mke2fs, mkntfs, genisoimage) |
+| APFS | the real libfsapfs on an empty container; with files, a stand-in for the library |
+| FileVault | stand-ins for the libraries only |
+| Search by words | real tools |
+| Search by sense | a stand-in for the embedding model |
+| Document conversion | real LibreOffice on Word 97 and RTF; no Macintosh word processor's file yet |
+| Pictures, sound, film, OCR | the real programs, on files those programs made |
+| Backup, restore, export | its own tests, and `sha256sum` |
+| Game library, saves | its own tests (made-up cartridges with real headers) |
+| Playing a game | real RetroArch on a cartridge the test makes |
+| Emulation: PC | real QEMU on a test boot disk, with snapshots; no old system booted |
+| Emulation: Amiga | real FS-UAE as far as its built-in Kickstart; no Commodore system booted |
+| Emulation: Macintosh | QEMU starts, nothing booted; Basilisk II and SheepShaver against a stand-in |
+| Live screen, sound, keyboard, mouse, controller | real, in headless Chromium, by hand; nothing on a phone |
+| Douglas's tool, relays, notices, web view, app page | their own tests; the app not run on a phone |
+| The router; Douglas's own choice of tool | stand-ins for the model: `tools/retro-eval.py` measures the real one |
+| Flux floppies, cartridge write-back | not built: they need the hardware |
 | Anything at all on real hardware | not yet |
 
 After the first deployment Douglas is asked to evaluate Retro Lab himself,

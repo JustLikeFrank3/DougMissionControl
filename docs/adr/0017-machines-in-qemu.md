@@ -36,3 +36,10 @@ look has not shown.
 
 The screen is a picture every couple of seconds: enough to read and click,
 not to play. No sound.
+
+## Since
+
+ADR 0020 is "the stream they need": FS-UAE, RetroArch, Basilisk II and
+SheepShaver each run on a stage, with the screen live and sound. QEMU
+machines are as described here, and gained snapshots by name (`savevm`,
+`loadvm`), restart, and files lent to them as a second drive.
