@@ -121,6 +121,7 @@ import sys
 import threading
 import time
 import uuid
+import zlib
 
 
 def E(name: str, default: str = "") -> str:
@@ -736,6 +737,16 @@ class HFS:
                        "rsrc": self.all_extents(self.extents(d[86:98]), 0xFF, ident)}
 
 
+def limits() -> None:
+    """What a helper program that is handed a stranger's bytes may use: a
+    little memory, a little time, the lowest priority, and no new files of size."""
+    import resource
+    os.nice(10)
+    resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    resource.setrlimit(resource.RLIMIT_CPU, (120, 120))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 30, 1 << 30))
+
+
 class HFSPlus:
     """HFS+ and HFSX as Apple's Technical Note TN1150 lays them out, read
     and never written, with the same face as HFS above: walk() and read().
@@ -743,8 +754,12 @@ class HFSPlus:
     (douglas/fixtures). A volume inside an HFS wrapper, as Mac OS 8.1 to 9
     made them, is found inside it.
 
-    Not read yet, and said so for each file it touches: a file Mac OS X
-    compressed (decmpfs), a hard link, a symbolic link, extended attributes."""
+    What Mac OS X added is read too, and held to a second volume of the
+    same kind. A file it compressed (decmpfs) is given back as it was before:
+    zlib here, LZVN and LZFSE through the lzfse program. A hard link is
+    followed to the file it names. A symbolic link is written down with where
+    it points, and never followed or made. Extended attributes are kept with
+    the file. A hard link to a folder (Time Machine's) is written down only."""
 
     def __init__(self, img: Img, off: int, size: int) -> None:
         m = img.at(off + 1024, 512)
@@ -768,6 +783,27 @@ class HFSPlus:
                     (u32(rec, 8, True), self.extents(rec[12:76])))
         self.catalog_len, first = self.fork(m[272:352])
         self.catalog = self.all_extents(first, 0, 4)
+        # Extended attributes: by the file they belong to. One too long for its record is in blocks of its own.
+        self.attrs: dict[int, dict[str, object]] = {}
+        attr_len, first = self.fork(m[352:432])
+        held = 0
+        for rec in self.leaves(self.all_extents(first, 0, 8), attr_len) if attr_len else ():
+            klen = u16(rec, 0, True)
+            if klen < 12 or len(rec) < klen + 10 or held > MOST_ENTRIES:
+                continue
+            ident, start = u32(rec, 4, True), u32(rec, 8, True)
+            name = rec[14:14 + 2 * min(u16(rec, 12, True), 127)].decode("utf-16-be", "replace")
+            d = rec[2 + klen:]
+            kind = u32(d, 0, True)
+            mine = self.attrs.setdefault(ident, {})
+            if kind == 0x10 and len(d) >= 16:
+                mine[name] = d[16:16 + u32(d, 12, True)]
+            elif kind == 0x20 and len(d) >= 88:
+                size, exts = self.fork(d[8:88])
+                mine[name] = ("fork", size, exts)
+            elif kind == 0x30 and len(d) >= 72 and isinstance(mine.get(name), tuple):       # more of the blocks of one above
+                mine[name] = ("fork", mine[name][1], mine[name][2] + self.extents(d[8:72]))
+            held += 1
 
     @staticmethod
     def extents(b: bytes) -> list[tuple[int, int]]:
@@ -782,7 +818,116 @@ class HFSPlus:
             out += exts
         return out
 
-    def read(self, exts: list, length: int):
+    def span(self, exts: list, at: int, n: int) -> bytes:
+        """Some bytes from the middle of a fork."""
+        out, where = b"", 0
+        for start, blocks in exts:
+            size = blocks * self.bs
+            if at < where + size and n > 0:
+                skip = max(0, at - where)
+                want = min(size - skip, n)
+                if self.off + start * self.bs + skip + want > self.end:
+                    raise Damaged("its blocks are past the end of the volume")
+                out += self.img.at(self.off + start * self.bs + skip, want)
+                at, n = at + want, n - want
+            where += size
+        if n > 0:
+            raise Damaged("the volume does not say where all of it is")
+        return out
+
+    def attr(self, value: object, most: int = 16 << 20) -> bytes:
+        """An extended attribute's bytes, wherever they are kept."""
+        if isinstance(value, tuple):
+            return self.span(value[2], 0, min(value[1], most))
+        return bytes(value)
+
+    @staticmethod
+    def lz(blocks: list[tuple[bytes, int]], lzvn: bool) -> bytes:
+        """LZVN or LZFSE blocks given back as they were, by the lzfse program:
+        a stranger's bytes are not unpacked in this one. LZVN blocks are put
+        in the wrapper that program reads them in."""
+        tool = which("lzfse")
+        if not tool:
+            raise Damaged("it is compressed with " + ("LZVN" if lzvn else "LZFSE") + ", which the lzfse program reads, and that is "
+                          "not installed (sudo apt install lzfse)")
+        if lzvn:
+            stream = b"".join(b"bvxn" + struct.pack("<II", raw, len(b)) + b for b, raw in blocks) + b"bvx$"
+        else:                                             # each block is a whole stream: joined, they are one
+            stream = b"".join(b[:-4] if b.endswith(b"bvx$") else b for b, _raw in blocks) + b"bvx$"
+        try:
+            got = subprocess.run([tool, "-decode"], input=stream, capture_output=True, timeout=120, preexec_fn=limits)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Damaged("the lzfse program did not finish unpacking it") from None
+        if got.returncode or len(got.stdout) != sum(raw for _b, raw in blocks):
+            raise Damaged("what Mac OS X compressed it to does not unpack to the size it should")
+        return got.stdout
+
+    def unpacked(self, c: dict, length: int):
+        """A file Mac OS X compressed, as it was before: its data is in an
+        attribute, or in its resource fork as blocks of 64 KB."""
+        kind, inline, exts, rsrc_len = c["kind"], c["inline"], c["rsrc"], c["rsrc_len"]
+        try:
+            if kind in (1, 3, 7, 11):                     # in the attribute
+                if kind == 1 or (kind == 3 and inline[:1] == b"\xff") or (kind == 7 and inline[:1] == b"\x06") \
+                        or (kind == 11 and inline[:1] == b"\xff") or not length:
+                    out = inline if kind == 1 else inline[1:]
+                elif kind == 3:
+                    out = zlib.decompress(inline)
+                else:
+                    out = self.lz([(inline, length)], kind == 7)
+                if len(out) != length:
+                    raise Damaged("what Mac OS X compressed it to does not unpack to the size it should")
+                yield out
+                return
+            if kind == 4:                                 # zlib, in the resource fork, behind a table of blocks
+                head = self.span(exts, 0, 16)
+                base = u32(head, 0, True) + 4
+                count_ = u32(self.span(exts, base, 4), 0)
+                if not 0 < count_ <= (length + 65535) // 65536 + 1:
+                    raise Damaged("its table of compressed blocks does not make sense")
+                table = self.span(exts, base + 4, 8 * count_)
+                where = [(base + u32(table, 8 * i), u32(table, 8 * i + 4)) for i in range(count_)]
+            else:                                         # LZVN or LZFSE, in the resource fork: where each block begins
+                first = u32(self.span(exts, 0, 4), 0)
+                count_ = first // 4 - 1
+                if first % 4 or not 0 < count_ <= (length + 65535) // 65536 + 1:
+                    raise Damaged("its table of compressed blocks does not make sense")
+                offs = self.span(exts, 0, first)
+                where = [(u32(offs, 4 * i), u32(offs, 4 * i + 4) - u32(offs, 4 * i)) for i in range(count_)]
+            left, batch = length, []
+            for at, size in where:
+                if size <= 0 or size > 1 << 20 or at + size > rsrc_len:
+                    raise Damaged("its table of compressed blocks does not make sense")
+                raw, block = min(65536, left), self.span(exts, at, size)
+                if kind == 4:
+                    out = block[1:] if block[0] & 0x0F == 0x0F else zlib.decompress(block)
+                    if len(out) != raw:
+                        raise Damaged("what Mac OS X compressed it to does not unpack to the size it should")
+                    yield out
+                elif (kind == 8 and block[:1] == b"\x06") or (kind == 12 and block[:3] != b"bvx"):   # a block kept as it was
+                    if batch:
+                        yield self.lz(batch, kind == 8)
+                        batch = []
+                    if len(block) - 1 != raw:
+                        raise Damaged("what Mac OS X compressed it to does not unpack to the size it should")
+                    yield block[1:]
+                else:
+                    batch.append((block, raw))
+                    if len(batch) >= 64:                  # four megabytes at a time
+                        yield self.lz(batch, kind == 8)
+                        batch = []
+                left -= raw
+            if batch:
+                yield self.lz(batch, kind == 8)
+            if left:
+                raise Damaged("what Mac OS X compressed it to is shorter than the file was")
+        except zlib.error:
+            raise Damaged("what Mac OS X compressed it to does not unpack") from None
+
+    def read(self, exts, length: int):
+        if isinstance(exts, dict):                        # a file Mac OS X compressed
+            yield from self.unpacked(exts, length)
+            return
         left = length
         for start, n in exts:
             at, span = self.off + start * self.bs, n * self.bs
@@ -826,8 +971,11 @@ class HFSPlus:
                     yield b[a:z]
             n = u32(b, 0, True)
 
+    PACKED = {1: "kept as it is", 3: "zlib", 4: "zlib", 7: "LZVN", 8: "LZVN", 11: "LZFSE", 12: "LZFSE"}
+
     def walk(self):
         import unicodedata
+        files, private = [], set()
         for rec in self.leaves(self.catalog, self.catalog_len):
             klen = u16(rec, 0, True)
             if klen < 6 or len(rec) < klen + 4:
@@ -839,23 +987,55 @@ class HFSPlus:
             if kind == 1 and len(d) >= 88:
                 if parent == 1:
                     self.name = tidy(name, 64) or "Untitled"
-                if "\x00" in name:                  # the volume's own private folders
+                if "\x00" in name or name == ".HFS+ Private Directory Data\r":     # where the files behind hard links are kept
+                    private.add(u32(d, 8, True))
                     continue
                 yield {"dir": True, "id": u32(d, 8, True), "parent": parent, "name": name,
                        "created": u32(d, 12, True), "modified": u32(d, 16, True), "finder": d[48:80]}
-            elif kind == 2 and len(d) >= 248:
-                ident, mode, owner_flags = u32(d, 8, True), u16(d, 42, True), d[41]
+            elif kind == 2 and len(d) >= 248 and len(files) <= MOST_ENTRIES:
+                ident = u32(d, 8, True)
                 data_len, data = self.fork(d[88:168])
                 rsrc_len, rsrc = self.fork(d[168:248])
-                ftype, creator = d[48:52], d[52:56]
-                skip = ("it is a hard link to another file, which is not followed yet" if ftype == b"hlnk" and creator == b"hfs+"
-                        else "it is a symbolic link, which is written down and not followed" if mode & 0xF000 == 0xA000
-                        else "Mac OS X compressed it (decmpfs), which is not read yet" if owner_flags & 0x20 else "")
-                yield {"dir": False, "id": ident, "parent": parent, "name": name,
-                       "type": ftype.decode("mac_roman", "replace"), "creator": creator.decode("mac_roman", "replace"),
-                       "flags": u16(d, 56, True), "data_len": data_len, "rsrc_len": rsrc_len, "skip": skip,
-                       "created": u32(d, 12, True), "modified": u32(d, 16, True), "finder": d[48:80],
-                       "data": self.all_extents(data, 0x00, ident), "rsrc": self.all_extents(rsrc, 0xFF, ident)}
+                files.append({"dir": False, "id": ident, "parent": parent, "name": name, "mode": u16(d, 42, True), "oflags": d[41],
+                              "special": u32(d, 44, True), "type": d[48:52].decode("mac_roman", "replace"),
+                              "creator": d[52:56].decode("mac_roman", "replace"), "flags": u16(d, 56, True), "data_len": data_len,
+                              "rsrc_len": rsrc_len, "skip": "", "created": u32(d, 12, True), "modified": u32(d, 16, True),
+                              "finder": d[48:80], "data": self.all_extents(data, 0x00, ident),
+                              "rsrc": self.all_extents(rsrc, 0xFF, ident)})
+        behind = {e["name"]: e for e in files if e["parent"] in private}
+        for e in files:
+            if e["parent"] in private:
+                continue                                  # reached by the names that point at it, and by nothing else
+            if e["type"] == "hlnk" and e["creator"] == "hfs+":
+                it = behind.get(f"iNode{e['special']}")
+                if not it:
+                    e["skip"] = "it is a hard link, and the file it is a name for is not on the volume"
+                else:                                     # one of several names for one file: this name, that file
+                    e = dict(it, id=e["id"], attrs_of=it["id"], parent=e["parent"], name=e["name"], link="hard",
+                             names=max(2, it["special"]))
+            elif e["type"] == "fdrp" and e["creator"] == "MACS":
+                e["skip"] = "it is a hard link to a folder, as Time Machine makes them, which is written down and not followed"
+            if not e["skip"] and e["mode"] & 0xF000 == 0xA000:
+                try:
+                    to = b"".join(self.read(e["data"], min(e["data_len"], 4096))).decode("utf-8", "replace")
+                except Damaged:
+                    to = ""
+                e["symlink"] = tidy(to, 1000)
+                e["skip"] = ("it is a symbolic link to " + (e["symlink"] or "somewhere that could not be read")
+                             + ": written down, and never followed or made")
+            mine = dict(self.attrs.get(e.get("attrs_of", e["id"])) or {})
+            packed = mine.pop("com.apple.decmpfs", None)
+            if not e["skip"] and e["oflags"] & 0x20 and packed is not None:
+                head = self.attr(packed, 1 << 20)
+                kind = int.from_bytes(head[4:8], "little")
+                if head[:4] != b"fpmc" or len(head) < 16 or kind not in self.PACKED:
+                    e["skip"] = f"Mac OS X compressed it in a way that is not read (decmpfs type {kind})"
+                else:
+                    e.update(data={"kind": kind, "inline": head[16:], "rsrc": e["rsrc"], "rsrc_len": e["rsrc_len"]},
+                             data_len=int.from_bytes(head[8:16], "little"), rsrc=[], rsrc_len=0, packed=self.PACKED[kind])
+            if mine:
+                e["xattrs"] = mine
+            yield e
 
 
 class AmigaFS:
@@ -1224,11 +1404,29 @@ def mac_time(secs: int) -> float | None:
     return float(secs - MAC_EPOCH) if secs > MAC_EPOCH // 2 else None
 
 
-def apple_double(e: dict, rsrc_len: int) -> bytes:
+def apple_double(e: dict, rsrc_len: int, xattrs: dict | None = None) -> bytes:
     """The head of an AppleDouble file for one Macintosh file: its Finder
     information (type, creator, flags, where its icon sat), its dates, and
     where the resource fork follows. Copied to a Macintosh beside the data
-    fork, as ._name, the two are one file again."""
+    fork, as ._name, the two are one file again.
+
+    A file with extended attributes gets the form Mac OS X itself writes on
+    a disk that cannot hold them (two entries, the attributes after the
+    Finder information), which is the one form it reads them back from. That
+    form has no place for the dates: they are in the catalogue."""
+    if xattrs:
+        finder = e["finder"].ljust(32, b"\x00")[:32]
+        entries, at = b"", 120
+        names = [(n.encode("utf-8")[:126] + b"\x00", v) for n, v in sorted(xattrs.items())]
+        at += sum((11 + len(n) + 3) & ~3 for n, _v in names)
+        data_start = at
+        for n, v in names:
+            entries += (struct.pack(">IIHB", at, len(v), 0, len(n)) + n).ljust((11 + len(n) + 3) & ~3, b"\x00")
+            at += len(v)
+        return (struct.pack(">II16xH", 0x00051607, 0x00020000, 2)
+                + struct.pack(">III", 9, 50, at - 50) + struct.pack(">III", 2, at, rsrc_len) + finder + bytes(2)
+                + b"ATTR" + struct.pack(">IIII12xHH", e["id"] & 0xFFFFFFFF, at, data_start, at - data_start, 0, len(names))
+                + entries + b"".join(v for _n, v in names))
     dates = struct.pack(">iiii", *[int((mac_time(e[k]) or 0) - 946684800) if mac_time(e[k]) else -(1 << 31)
                                    for k in ("created", "modified")], -(1 << 31), -(1 << 31))
     finder = e["finder"].ljust(32, b"\x00")[:32]
@@ -1236,6 +1434,18 @@ def apple_double(e: dict, rsrc_len: int) -> bytes:
     return (struct.pack(">II16xH", 0x00051607, 0x00020000, 3)
             + struct.pack(">III", 9, at, 32) + struct.pack(">III", 8, at + 32, 16)
             + struct.pack(">III", 2, at + 48, rsrc_len) + finder + dates)
+
+
+def double_attrs(b: bytes) -> dict:
+    """The extended attributes in an AppleDouble file: what apple_double put there."""
+    if len(b) < 120 or u32(b, 0, True) != 0x00051607 or b[84:88] != b"ATTR":
+        return {}
+    out, at = {}, 120
+    for _ in range(min(u16(b, 118, True), 1024)):
+        off, size, n = u32(b, at, True), u32(b, at + 4, True), b[at + 10]
+        out[b[at + 11:at + 11 + n].rstrip(b"\x00").decode("utf-8", "replace")] = b[off:off + size]
+        at += (11 + n + 3) & ~3
+    return out
 
 
 def safe_name(name: str) -> str:
@@ -1665,8 +1875,6 @@ def have_ddrescue() -> bool:
 # What later milestones will be built on: (what it is for, the programs any one
 # of which will do, the package that brings it, the milestone).
 PLANNED = (
-    ("hfsplus_more", "reading what Mac OS X compressed, following links, and keeping extended attributes, on HFS+",
-     (), "", 2),
     ("filevault", "opening a FileVault volume with a password or recovery key that is supplied",
      ("fvdemount", "fsapfsmount"), "libfvde-utils and libfsapfs-utils", 2),
     ("files_apfs", "reading APFS volumes", ("fsapfsinfo",), "libfsapfs-utils", 2),
@@ -1693,9 +1901,23 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
+         "hfsplus_more": "osx", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
          "emulate_classic": "untried", "emulate_os9": "untried", "fleet": "simulated", "download": "synthetic",
          "convert_media": "realtool", "ocr": "realtool"}
+# The four things a part can have been shown by, least to most: its own tests
+# on files they make; a stand-in for hardware; the real programs, or volumes
+# other programs made; the real hardware, which only the owner can say.
+LEVELS = (("software", "shown by its own tests, on files the tests make"),
+          ("simulated", "shown against a stand-in for the hardware, never the hardware"),
+          ("realtool", "shown with the real programs, or on volumes other programs made"),
+          ("physical", "verified on real hardware, as the owner has said"))
+LEVEL = {"synthetic": "software", "simulated": "simulated", "physical": "physical"}       # every other proof is a real program's
+
+
+def level_of(proof: str | None) -> str:
+    return LEVEL.get(proof or "", "realtool") if proof else ""
+
+
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
@@ -1703,6 +1925,8 @@ PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
                         "word processor (ClarisWorks, MacWrite, Word 5) has been through it yet",
               "booted": "run in the real QEMU on a boot disk the test makes; no old system has been started in it yet",
               "untried": "the emulator starts; no Macintosh system has been booted in it",
+              "osx": "tested on a volume made here that Apple's fsck passes; The Sleuth Kit agrees on zlib, LZVN and links; "
+                     "no volume a Macintosh wrote yet",
               "started": "run in the real FS-UAE as far as its built-in Kickstart's Workbench screen; no Commodore "
                          "system has been booted in it",
               "played": "played in the real RetroArch on a game the test makes; no cartridge from the shelf yet",
@@ -1754,7 +1978,7 @@ SHORT = {"archive": "keeping images in the archive, each with its checksum", "im
          "emulate_classic": "a 68k Macintosh in Basilisk II", "emulate_os9": "Mac OS 9 in SheepShaver",
          "search": "searching recovered files by their words", "search_sense": "finding recovered files by what they are about",
          "convert": "converting old documents to PDF and searchable text",
-         "backup": "backing the archive up, and exporting an image", "hfsplus_more": "compressed files, links and "
+         "backup": "backing the archive up, and exporting an image", "hfsplus_more": "what Mac OS X compressed, links and "
          "extended attributes on HFS+", "filevault": "opening a FileVault volume with a password", "files_apfs": "reading APFS",
          "convert_media": "converting pictures, sound and video", "ocr": "reading the words in a scanned page",
          "floppy": "reading floppies at the flux level",
@@ -1938,7 +2162,7 @@ class Lab:
            "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (),
            "import": ("name", "kind", "label", "machine"), "acquire": ("name", "kind", "label", "machine"),
            "inspect": ("id",), "jobs": ("state",), "job": ("id",), "cancel": ("id",), "verify": ("id",),
-           "history": ("limit",), "compatibility": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
+           "history": ("limit",), "compatibility": (), "proof": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
            "backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
@@ -1964,7 +2188,7 @@ class Lab:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(files)")}
-        for col in ("converted", "convert_why", "media", "preview"):    # a catalogue from before things were converted
+        for col in ("converted", "convert_why", "media", "preview", "more"):    # a catalogue from before these were kept
             if col not in have:
                 self.db.execute(f"ALTER TABLE files ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.lock = threading.RLock()
@@ -2433,7 +2657,8 @@ class Lab:
             self.db.execute("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE image = ?)", (r["id"],))
             self.db.execute("DELETE FROM files WHERE image = ?", (r["id"],))
         img = Img(self.path(r["path"]))
-        told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "words": 0, "bytes": 0, "trouble": ""}
+        told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "links": 0, "packed": 0, "attrs": 0, "words": 0, "bytes": 0,
+                "trouble": ""}
         try:
             for n, off, size, fs in vols:
                 reader = READERS[fs["fs"]]
@@ -2480,14 +2705,21 @@ class Lab:
                     os.makedirs(folder, exist_ok=True)
                     h, head, state, why = hashlib.sha256(), b"", "recovered", ""
                     if e.get("skip"):                           # known of, written down, and not read: said why
+                        link = "symlink" in e                   # a symbolic link is whole as written down: there is no more of it
                         self.x("INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, rsrc_len, "
-                               "created, modified, sha256, state, words, why) VALUES (?,?,?,?,?,'',?,?,?,?,?,?,'','unread','none',?)",
+                               "created, modified, sha256, state, words, why) VALUES (?,?,?,?,?,'',?,?,?,?,?,?,'',?,'none',?)",
                                r["id"], n, vol.name, tidy(sep.join([vol.name] + mac + [e["name"]]), 1000), tidy(e["name"], 100),
                                tidy(e["type"], 8), tidy(e["creator"], 8), e["data_len"], e["rsrc_len"],
-                               mac_time(e["created"]), mac_time(e["modified"]), e["skip"])
+                               mac_time(e["created"]), mac_time(e["modified"]), "link" if link else "unread", e["skip"])
                         told["files"] += 1
-                        told["unread"] += 1
+                        told["links" if link else "unread"] += 1
                         continue
+                    kept = {}
+                    for an, av in (e.get("xattrs") or {}).items():
+                        try:
+                            kept[an] = vol.attr(av)
+                        except Damaged:
+                            pass
                     try:
                         with open(dest, "wb") as f:
                             for block in vol.read(e["data"], e["data_len"]):
@@ -2497,10 +2729,10 @@ class Lab:
                                     head += block[:TEXT_MOST - len(head)]
                     except Damaged as x:
                         state, why = "damaged", str(x)
-                    if e["rsrc_len"] or any(e["finder"]):
+                    if e["rsrc_len"] or any(e["finder"]) or kept:
                         try:
                             with open(os.path.join(folder, "._" + name), "wb") as f:
-                                f.write(apple_double(e, e["rsrc_len"]))
+                                f.write(apple_double(e, e["rsrc_len"], kept))
                                 for block in vol.read(e["rsrc"], e["rsrc_len"]):
                                     f.write(block)
                         except Damaged as x:
@@ -2522,13 +2754,18 @@ class Lab:
                     with self.lock:
                         fid = self.db.execute(
                             "INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, rsrc_len, "
-                            "created, modified, sha256, state, words, why) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "created, modified, sha256, state, words, why, more) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (r["id"], n, vol.name, tidy(path, 1000), tidy(e["name"], 100), os.path.relpath(dest, self.root),
                              tidy(e["type"], 8), tidy(e["creator"], 8), e["data_len"], e["rsrc_len"],
-                             mac_time(e["created"]), when, h.hexdigest(), state, how, why)).lastrowid
+                             mac_time(e["created"]), when, h.hexdigest(), state, how, why,
+                             json.dumps({k: v for k, v in (("xattrs", {an: len(av) for an, av in kept.items()}),
+                                                           ("packed", e.get("packed")), ("link", e.get("link")),
+                                                           ("names", e.get("names"))) if v}) if kept or e.get("packed") or e.get("link") else "")).lastrowid
                         self.db.execute("INSERT INTO files_fts (rowid, name, path, body) VALUES (?,?,?,?)",
                                         (fid, e["name"], path.replace(sep, " "), body))
                     told["files"] += 1
+                    told["packed"] += bool(e.get("packed"))
+                    told["attrs"] += bool(kept)
                     told["damaged"] += state == "damaged"
                     told["words"] += how != "none"
                     told["bytes"] += e["data_len"] + e["rsrc_len"]
@@ -2546,8 +2783,14 @@ class Lab:
             + (" Not all of the volume could be listed, so there may be folders that are missing from this: "
                f"the reader said \"{told['trouble']}\". That is damage to the volume or a short image, not a "
                "limit of Retro Lab." if told["trouble"] else "")
-            + (f" {count(told['unread'], 'file')} {'is' if told['unread'] == 1 else 'are'} written down and not read "
-               "yet (compressed by Mac OS X, or a link): a part still to come." if told["unread"] else "")))
+            + (f" {count(told['packed'], 'file')} that Mac OS X had compressed "
+               f"{'was' if told['packed'] == 1 else 'were'} given back as written." if told["packed"] else "")
+            + (f" {count(told['attrs'], 'file')} had extended attributes, which are kept beside "
+               f"{'it' if told['attrs'] == 1 else 'them'}." if told["attrs"] else "")
+            + (f" {count(told['links'], 'symbolic link')} {'is' if told['links'] == 1 else 'are'} written down with where "
+               f"{'it points' if told['links'] == 1 else 'they point'}, and not followed." if told["links"] else "")
+            + (f" {count(told['unread'], 'file')} {'is' if told['unread'] == 1 else 'are'} written down and not read: "
+               "each says why." if told["unread"] else "")))
 
     def op_recover(self, id=0):                      # noqa: A002
         r = self.image(id)
@@ -2566,7 +2809,8 @@ class Lab:
                 "creator": f["creator"], "size": f["data_len"], "resource": f["rsrc_len"], "created": f["created"],
                 "modified": f["modified"], "sha256": f["sha256"], "state": f["state"], "words": f["words"],
                 "where": f["rel"], "converted": f["converted"], "convert_why": f["convert_why"],
-                "media": f["media"], "preview": bool(f["preview"])}
+                "media": f["media"], "preview": bool(f["preview"]), "why": f["why"] if f["state"] in ("unread", "link") else "",
+                **json.loads(f["more"] or "{}")}
 
     def op_files(self, id=0, q=""):                  # noqa: A002
         r = self.image(id)
@@ -2610,7 +2854,18 @@ class Lab:
             f"Recovered to {self.path(f['rel'])} on this machine, unchanged. SHA-256 {f['sha256']}."
             + (f" It is damaged: {f['why']}." if f["state"] == "damaged" else "")]
         if f["state"] == "unread":
-            lines[-1] = f"It was not recovered: {f['why']}. That is a part of Retro Lab still to come; the image has it."
+            lines[-1] = f"It was not recovered: {f['why']}. The image has it."
+        if f["state"] == "link":
+            lines[-1] = f"It is not a file with anything in it: {f['why']}."
+        more = json.loads(f["more"] or "{}")
+        if more.get("packed"):
+            lines.append(f"Mac OS X had compressed it ({more['packed']}); it is recovered as it was before that.")
+        if more.get("link"):
+            lines.append(f"It is one of {more.get('names', 2)} names for the same file on that volume (a hard link): each name "
+                         "was recovered as a file of its own.")
+        if more.get("xattrs"):
+            lines.append("It carried extended attributes, kept beside it in the form a Macintosh reads back: "
+                         + ", ".join(f"{k} ({amount(v)})" for k, v in list(more["xattrs"].items())[:12]) + ".")
         if f["converted"]:
             lines.append(f"It was converted to a PDF that opens today: {self.path(f['converted'])}. The original is beside "
                          "it in the archive, unchanged.")
@@ -3844,6 +4099,26 @@ class Lab:
     def proof(self, key: str, default: str = "synthetic") -> str:
         return "physical" if self.q("SELECT 1 FROM attested WHERE what = ?", key) else PROOF.get(key, default)
 
+    def op_proof(self):
+        """How far each working part has been shown to work, and by what:
+        never more than was shown."""
+        caps = [c for c in self.op_capabilities()[1]["capabilities"] if c["state"] == "ready"]
+        lines = ["How far each working part of Retro Lab has been shown to work, least to most. A part is named by "
+                 "what it was shown by, and nothing is called verified that the owner has not said was."]
+        for key, said in LEVELS:
+            mine = [c for c in caps if c["level"] == key]
+            if not mine:
+                lines.append(f"{said.capitalize()}: nothing" + (" yet." if key == "physical" else "."))
+                continue
+            by: dict = {}
+            for c in mine:
+                by.setdefault(c["proof"], []).append(c["id"])
+            lines.append(f"{said.capitalize()}: " + "; ".join(
+                (f"{PROOF_SAID[k]}: " if k not in ("synthetic", "simulated", "physical") else "") + ", ".join(v) for k, v in by.items()) + ".")
+        lines.append("Parts that are not working here, or not built, are in the capabilities.")
+        return "\n".join(lines), {"levels": [{"level": k, "what": said, "parts": [c["id"] for c in caps if c["level"] == k]}
+                                              for k, said in LEVELS]}
+
     def op_compatibility(self):
         rows = []
         tsk = "ready" if which("fls") and which("icat") else "no_software"
@@ -4157,8 +4432,8 @@ class Lab:
         caps = []
 
         def cap(key, what, state, why="", **more):
-            caps.append(dict(more, id=key, what=what, state=state, why=why,
-                             proof=self.proof(key) if state == "ready" else None))
+            proof = self.proof(key) if state == "ready" else None
+            caps.append(dict(more, id=key, what=what, state=state, why=why, proof=proof, level=level_of(proof)))
 
         cap("archive", "keeping images in the archive, each with its SHA-256, and checking them against it", "ready")
         cap("import", "bringing in an image from the incoming directory or by upload", "ready")
@@ -4187,6 +4462,9 @@ class Lab:
             "information, type, creator and dates", "ready")
         cap("recover_hfsplus", "recovering the files on a Macintosh HFS+ volume (Mac OS 8.1 to Mac OS X), with or "
             "without an HFS wrapper, the same way", "ready")
+        cap("hfsplus_more", "on HFS+ from Mac OS X: files it compressed given back as written (zlib here; LZVN and LZFSE "
+            + ("through the lzfse program" if which("lzfse") else "once lzfse is installed: sudo apt install lzfse")
+            + "), hard links followed, symbolic links written down, extended attributes kept", "ready")
         cap("recover_amiga", "recovering the files on Amiga floppies and hard-drive partitions (OFS and FFS), each with its "
             "protection bits, comment and date", "ready")
         if which("fls") and which("icat"):
@@ -4282,13 +4560,10 @@ class Lab:
         # long account of each part is in the fields beside it, for the screens.
         lines = ["What Retro Lab can do on this machine, as probed just now."]
         lines += ["Working: " + "; ".join(SHORT.get(c["id"], c["what"]) for c in ready) + "."]
-        by = {}
-        for c in ready:
-            by.setdefault(c["proof"], []).append(c["id"])
-        lines += ["How far each working part has been proven: " + "; ".join(
-            f"{PROOF_SAID[k]}: {', '.join(v)}" for k, v in by.items()) + "."
-            + ("" if "physical" in by else " Nothing has been verified on real hardware yet: say so if asked how "
-               "sure this is.")]
+        real = [SHORT.get(c["id"], c["what"]) for c in ready if c["proof"] == "physical"]
+        lines += [("Verified on real hardware, as the owner has said: " + "; ".join(real) + ". The rest has not been." if real else
+                   "Nothing has been verified on real hardware yet: say so if asked how sure this is.")
+                  + " How each part was tested is another question: ask for proof."]
         lines += [f"While it works it stands behind you: jobs run at idle priority, {WORKERS} at a time, "
                   + ("and wait while someone is talking to you" if YIELD else "and do not wait for a conversation")
                   + (f", moving at most {MBPS:g} MB a second" if MBPS else "") + "."]

@@ -915,7 +915,7 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
 # the watch in this program asks, and nothing that comes in over the network.
 RETRO_LOOKS = {"capabilities": (), "storage": (), "devices": (), "device": ("name",), "machines": (),
                "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (), "jobs": ("state",),
-               "job": ("id",), "history": ("limit",), "upload_status": ("id",), "compatibility": (),
+               "job": ("id",), "history": ("limit",), "upload_status": ("id",), "compatibility": (), "proof": (),
                "files": ("id", "q"), "file": ("id",),
                "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
                "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "readers": (), "emulators": (),

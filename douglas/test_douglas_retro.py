@@ -981,6 +981,7 @@ has("what a file says cannot pass for a note of the pipeline's when it is found"
 
 print("== an HFS+ volume that Apple's checker passes, read as The Sleuth Kit reads it")
 import unicodedata      # noqa: E402
+from shutil import which as _sh_which      # noqa: E402
 with gzip.open(os.path.join(fixtures, "macintosh-hd.hfsplus.gz")) as f:
     PLUS = f.read()
 with open(os.path.join(fixtures, "macintosh-hd.json")) as f:
@@ -1026,10 +1027,89 @@ marked[at - 7] |= 0x20                               # the owner's flags of that
 put(inc, "macintosh-hd-compressed.img", marked)
 comp_id = wait(ask(op="import", name="macintosh-hd-compressed.img")["job"])["image"]
 j = wait(ask(op="recover", id=comp_id)["job"])
-row = lab.q("SELECT * FROM files WHERE image = ? AND state = 'unread'", comp_id)
-has("a file Mac OS X compressed is written down and not read, and said to be a part to come",
-    (j["result"]["said"], [r["name"] for r in row], ask(op="file", id=row[0]["id"])["text"] if row else ""),
-    "1 file is written down and not read yet", "1984 essay", "It was not recovered: Mac OS X compressed it (decmpfs), which is not read yet")
+check("a file marked as compressed that has nothing saying how is read as it lies: all 81 are recovered",
+      (lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", comp_id)[0]["n"], "not read" in j["result"]["said"]), (81, False))
+
+print("== an HFS+ volume of the Mac OS X kind: what it compressed, its links, its extended attributes")
+with gzip.open(os.path.join(fixtures, "macosx.hfsplus.gz")) as f:
+    OSX = f.read()
+with open(os.path.join(fixtures, "macosx.json")) as f:
+    OSX_SAID = {unicodedata.normalize("NFC", k): v for k, v in json.load(f)["files"].items()}
+put(inc, "macosx.img", OSX)
+osx_id = wait(ask(op="import", name="macosx.img", machine="iMac G5")["job"])["image"]
+real_which_x = retro.which
+retro.which = lambda *names: "" if "lzfse" in names else real_which_x(*names)
+j = wait(ask(op="recover", id=osx_id)["job"])
+bad = {r["name"]: r["why"] for r in lab.q("SELECT * FROM files WHERE image = ? AND state = 'damaged'", osx_id)}
+check("without the lzfse program: what zlib compressed is read here, and what LZVN and LZFSE compressed is marked, each saying "
+      "which program is missing", (sorted(bad), {w[:60] for w in bad.values()}),
+      (["LZFSE in the attribute.txt", "LZFSE in the resource fork.txt", "LZVN in the attribute.txt", "LZVN in the resource fork.txt"],
+       {"it is compressed with LZVN, which the lzfse program reads, a", "it is compressed with LZFSE, which the lzfse program reads, "}))
+retro.which = real_which_x
+has_lz = bool(_sh_which("lzfse"))
+j = wait(ask(op="recover", id=osx_id)["job"])
+has("recovered: what was compressed, what had attributes, the link that is only written down", (j["state"], j["result"]["said"]),
+    "done", "94 files in 10 folders recovered", "8 files that Mac OS X had compressed were given back as written",
+    "4 files had extended attributes, which are kept beside them", "1 symbolic link is written down with where it points, and not followed",
+    never=("not read", "Private Data"))
+rowsx = {r["path"].split(":", 1)[1].replace("/", "\x00").replace(":", "/").replace("\x00", ":"): r
+         for r in lab.q("SELECT * FROM files WHERE image = ?", osx_id)}
+filesx = {p: w for p, w in OSX_SAID.items() if "symlink" not in w}
+lz_kinds = () if has_lz else (7, 8, 11, 12)
+check("every file as The Sleuth Kit reads it, or as it was put in where The Sleuth Kit does not read that kind: a compressed "
+      "file is the size and the bytes it was before, with no resource fork that is not its own",
+      {p: (r["type"].strip(), r["creator"], r["data_len"], r["rsrc_len"], r["sha256"]) for p, r in rowsx.items()
+       if p in filesx and filesx[p].get("packed") not in lz_kinds},
+      {p: (w["type"], w["creator"], w["data"], w["rsrc"], w["data_sha256"]) for p, w in filesx.items() if w.get("packed") not in lz_kinds})
+if has_lz:
+    check("LZVN and LZFSE among them, through the lzfse program",
+          sorted(json.loads(r["more"])["packed"] + ":" + r["state"] for p, r in rowsx.items() if "LZ" in p),
+          ["LZFSE:recovered", "LZFSE:recovered", "LZVN:recovered", "LZVN:recovered"])
+else:
+    skipped("lzfse is not installed here: what Mac OS X compressed with LZVN and LZFSE was not unpacked")
+check("a file in three blocks, the middle one kept as it was, is whole on the disk",
+      hashlib.sha256(open(lab.path(rowsx["Mac OS X/Compressed/zlib in the resource fork.txt"]["rel"]), "rb").read()).hexdigest(),
+      OSX_SAID["Mac OS X/Compressed/zlib in the resource fork.txt"]["data_sha256"])
+a, b = rowsx["Mac OS X/Links/Budget (a hard link)"], rowsx["Documents/Budget (the other name)"]
+check("a file with two names is recovered under each, the same bytes, and says that it is one of two",
+      (a["sha256"] == b["sha256"] == OSX_SAID["Documents/Budget (the other name)"]["data_sha256"], a["type"], json.loads(a["more"])["link"],
+       json.loads(b["more"])["names"], open(lab.path(a["rel"]), "rb").read(25)), (True, "TEXT", "hard", 2, b"One file with two names: "))
+check("the file behind the names is not itself among the files, and no folder of the volume's own is made",
+      ([p for p in rowsx if "iNode" in p or "Private" in p], [n for n in os.listdir(os.path.dirname(os.path.dirname(lab.path(b["rel"])))) if "Private" in n]),
+      ([], []))
+ln = rowsx["Mac OS X/Links/A way to the essay"]
+check("a symbolic link is written down with where it points; nothing is made on the disk for it",
+      (ln["state"], ln["why"], ln["rel"], os.path.lexists(os.path.join(os.path.dirname(lab.path(a["rel"])), "A way to the essay"))),
+      ("link", "it is a symbolic link to ../../Documents/School/1984 essay: written down, and never followed or made", "", False))
+note = rowsx["Mac OS X/Attributes/Downloaded notes.txt"]
+side = open(os.path.join(os.path.dirname(lab.path(note["rel"])), "._Downloaded notes.txt"), "rb").read()
+long_side = open(os.path.join(os.path.dirname(lab.path(note["rel"])), "._Long attribute.txt"), "rb").read()
+check("extended attributes are kept beside the file, byte for byte: those in their record, and one in blocks of its own",
+      ({n: hashlib.sha256(v).hexdigest() for n, v in retro.double_attrs(side).items()},
+       {n: hashlib.sha256(v).hexdigest() for n, v in retro.double_attrs(long_side).items()}),
+      (OSX_SAID["Mac OS X/Attributes/Downloaded notes.txt"]["xattrs_sha256"], OSX_SAID["Mac OS X/Attributes/Long attribute.txt"]["xattrs_sha256"]))
+check("in the form Mac OS X writes: two entries, the Finder information first with the attributes after it, then the resource fork",
+      (struct.unpack(">H", side[24:26])[0], struct.unpack(">III", side[26:38])[:2], struct.unpack(">I", side[38:42])[0], side[50:58], side[84:88],
+       struct.unpack(">III", side[26:38])[2] + 50 == struct.unpack(">III", side[38:50])[1] == len(side)),
+      (2, (9, 50), 2, b"TEXTttxt", b"ATTR", True))
+check("the attribute that says how a file was compressed is not kept as one: it has been used",
+      [p for p, r in rowsx.items() if "decmpfs" in (r["more"] or "")], [])
+has("a file says what was done with it", ask(op="file", id=rowsx["Mac OS X/Compressed/zlib in the attribute.txt"]["id"])["text"]
+    + ask(op="file", id=a["id"])["text"] + ask(op="file", id=note["id"])["text"] + ask(op="file", id=ln["id"])["text"],
+    "Mac OS X had compressed it (zlib); it is recovered as it was before that", "one of 2 names for the same file on that volume (a hard link)",
+    "It carried extended attributes, kept beside it in the form a Macintosh reads back: com.apple.metadata:kMDItemWhereFroms",
+    "com.apple.quarantine (21 bytes)", "It is not a file with anything in it: it is a symbolic link to ../../Documents/School/1984 essay")
+check("and is found by the words that were compressed", sorted(h["name"] for h in ask(op="search", q="Zip disks labelled", image=osx_id)["hits"])[:2],
+      ["LZFSE in the attribute.txt", "LZVN in the attribute.txt"] if has_lz else ["zlib in the attribute.txt"])
+for seed in range(3):
+    torn = bytearray(OSX)
+    for k in range(4096 * 2, 4096 * 60, 53 + seed):
+        torn[k] ^= 0xA5
+    put(inc, f"macosx-torn{seed}.img", torn)
+    tid = wait(ask(op="import", name=f"macosx-torn{seed}.img")["job"])["image"]
+    r = ask(op="recover", id=tid)
+    state = wait(r["job"])["state"] if r["ok"] else "refused"
+    check(f"with its attributes and its tables of blocks torn ({seed}) nothing trips", state in ("done", "failed", "refused"), True)
 for seed in range(3):
     torn = bytearray(inner)
     for k in range(4096 * 2, 4096 * 30, 61 + seed):
@@ -1836,10 +1916,17 @@ check("each working part says how far it is proven, and nothing is called verifi
       (proofs["recover_hfs"], proofs["recover_hfsplus"], proofs["convert"], proofs["archive"], proofs["acquire"],
        "physical" in proofs.values()), ("reference", "checked", "partly", "synthetic", "simulated", False))
 check("and the whole account fits in what one lookup carries to Douglas", len(c["text"]) < 3700, True)
-has("in words", c["text"], "tested on volumes made by other programs (hfsutils, mkfs and the like): recover_hfs",
-    "tested against a stand-in, not the real hardware: devices, acquire", "Nothing has been verified on real hardware yet",
-    "no file from a Macintosh word processor (ClarisWorks, MacWrite, Word 5) has been through it yet: convert",
+has("in words", c["text"], "Nothing has been verified on real hardware yet", "ask for proof",
     "wait while someone is talking to you", "backing the archive up, and exporting an image (no place is set for it")
+pr = ask(op="proof")
+has("how each part was shown to work is its own question: by its own tests, against a stand-in, with real programs, on real hardware",
+    pr["text"], "Shown by its own tests, on files the tests make: archive, import, identify",
+    "Shown against a stand-in for the hardware, never the hardware: devices, acquire",
+    "Shown with the real programs, or on volumes other programs made: tested on volumes made by other programs (hfsutils, mkfs and the like): recover_hfs",
+    "no file from a Macintosh word processor (ClarisWorks, MacWrite, Word 5) has been through it yet: convert",
+    "Verified on real hardware, as the owner has said: nothing yet.")
+check("and each part is in one of the four and no more", sorted(len(lv["parts"]) > 0 for lv in pr["levels"]) and
+      sum(len(lv["parts"]) for lv in pr["levels"]) == len([x for x in c["capabilities"] if x["state"] == "ready"]), True)
 m = ask(op="compatibility")
 row = {x["fs"]: x for x in m["matrix"]}
 check("the filesystems, each with what is done with it: identified, recovered, metadata, encrypted",
@@ -1860,6 +1947,9 @@ ask(True, op="attest", what="fs:HFS")
 check("attested, it is said to be physically verified from then on",
       ({x["id"]: x["proof"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
        {x["fs"]: x["proof"] for x in ask(op="compatibility")["matrix"]}["HFS"]), ("physical", "physical"))
+has("and in words, in both answers", ask(op="capabilities")["text"] + ask(op="proof")["text"],
+    "Verified on real hardware, as the owner has said: imaging a drive. The rest has not been.",
+    "Verified on real hardware, as the owner has said: acquire.")
 
 print("== drives that are never imaged")
 retro.PROTECT = ["wd-backup-1", "sdq"]

@@ -5549,7 +5549,7 @@ def work_line(got: dict) -> str:
 # and not "this machine cannot run an emulator".
 
 RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
-            "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility",
+            "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility", "proof",
             "recover", "files", "file", "search", "convert", "backup", "export", "bundle",
             "games", "game", "saves", "save", "favorite", "known", "readers", "cartridge",
             "emulators", "emulator", "start", "play", "stop", "screenshot", "keys", "pointer",
@@ -5589,7 +5589,9 @@ RETRO_TOOL = (
     "archive as an image: the drive is only read), inspect (look again at what an image "
     "holds), jobs (what is running, waiting and over), job (how one is doing: how far, how "
     "fast, what could not be read), cancel (stop one), verify (check the archive against its "
-    "checksums), history (what was done), compatibility (which filesystems can be identified, "
+    "checksums), history (what was done), proof (how far each working part has been shown to "
+    "work: by its own tests, against a stand-in, with real programs, or on real hardware), "
+    "compatibility (which filesystems can be identified, "
     "which have their files recovered, and which encrypted volumes can be opened), recover "
     "(recover every file from an image's Macintosh volume, with resource forks, and index "
     "their words), files (the files recovered from one image), file (one recovered file: what "

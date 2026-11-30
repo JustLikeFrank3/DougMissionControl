@@ -19,6 +19,7 @@ const PROOF: Record<string, string> = { synthetic: 'tested on images the tests m
                                         booted: 'run with the real QEMU on a test boot disk; no old system started in it yet',
                                         untried: 'the emulator starts; no Macintosh system has been booted in it',
   started: 'run in the real FS-UAE as far as its built-in Kickstart’s Workbench screen',
+  osx: 'tested on a volume made here that Apple’s fsck passes; no volume a Macintosh wrote yet',
   played: 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet',
   realtool: 'run with the real programs on files those programs made',
                                         simulated: 'tested against a stand-in, not real hardware',
