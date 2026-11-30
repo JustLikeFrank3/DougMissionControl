@@ -8,14 +8,19 @@ import type { Tone } from './workstation';
 export const RETRO_ROUTE = '/api/douglas/retro';
 export const RETRO_TABS: [string, string][] = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'],
                                                ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
-export const VERB: Record<string, string> = { import: 'bringing in', acquire: 'imaging', verify: 'checking' };
+export const VERB: Record<string, string> = { import: 'bringing in', acquire: 'imaging', verify: 'checking',
+                                              recover: 'recovering the files of', backup: 'backing up', export: 'exporting' };
+const PROOF: Record<string, string> = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
+                                        simulated: 'tested against a stand-in, not real hardware',
+                                        physical: 'verified on real hardware' };
+const CELL: Record<string, string> = { ready: 'yes', not_built: 'not built', na: 'n/a' };
 export const STATE: Record<string, string> = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE',
                                                failed: 'FAILED', cancelled: 'STOPPED' };
 export const STATE_TONE: Record<string, Tone | 'warn'> = { partial: 'warn', failed: 'bad' };
 const CAP_HEAD: Record<string, string> = { ready: 'WORKING', no_software: 'A PROGRAM IS MISSING',
                                            no_hardware: 'NOTHING CONNECTED', no_permission: 'NOT ALLOWED',
-                                           not_built: 'NOT BUILT YET' };
-const CAP_ORDER = ['ready', 'no_software', 'no_hardware', 'no_permission', 'not_built'];
+                                           no_setting: 'A SETTING IS MISSING', not_built: 'NOT BUILT YET' };
+const CAP_ORDER = ['ready', 'no_software', 'no_hardware', 'no_permission', 'no_setting', 'not_built'];
 
 /** A number of bytes as a person says it. "—" for one that is not known. */
 export function fmtBytes(n: unknown): string {
@@ -109,6 +114,27 @@ export function capGroups(caps: any[] | null | undefined): [string, any[]][] {
     if (rows.length) out.push([CAP_HEAD[state], rows]);
   }
   return out;
+}
+
+/** A file that was found, in one line under its name: what it is, when, and
+    where it came from. */
+export function hitLine(h: any): string {
+  const parts = [h.type || 'no type', fmtBytes(h.size)];
+  if (h.modified) parts.push('last changed ' + new Date(h.modified * 1000).toISOString().slice(0, 10));
+  parts.push(h.path);
+  parts.push('on ' + h.label + (h.machine ? ' (' + h.machine + ')' : ''));
+  if (h.state === 'damaged') parts.push('DAMAGED');
+  if (h.words === 'salvaged') parts.push('words salvaged, not converted');
+  return parts.join(' · ');
+}
+
+/** How far a working part has been proven. Never more than was shown. */
+export function proofWord(p: unknown): string { return (typeof p === 'string' && PROOF[p]) || ''; }
+
+/** One filesystem of the compatibility table, in a line. */
+export function matrixLine(r: any): string {
+  return 'identified ' + CELL[r.identify] + ' · files ' + CELL[r.extract] + ' · metadata ' + CELL[r.metadata] +
+    ' · encrypted ' + CELL[r.encrypted] + (r.encrypted === 'not_built' ? ' (' + r.encrypted_how + ')' : '');
 }
 
 /** For the card's pill: what wants looking at, or how much is kept. "—" for

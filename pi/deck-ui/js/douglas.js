@@ -334,7 +334,8 @@ export function wireDouglas() {
   // No file to choose on a panel with no files: images come to it from
   // the drives, the incoming directory and the phone.
   retro = retroView($('dgl-rl'), { get: getJSON, post: post, count: $('dgl-rl-count'),
-                                   countClass: 'ntc-n', upload: false });
+                                   countClass: 'ntc-n', upload: false,
+                                   type: function (title, text, save) { openKeyboard(title, save, text); } });
   notices = noticesView($('dgl-ntc'), { get: getJSON, post: post, count: $('dgl-ntc-count'),
                                         countClass: 'ntc-n', over: 8 });
   convo = convoLog($('dgl-log'), {

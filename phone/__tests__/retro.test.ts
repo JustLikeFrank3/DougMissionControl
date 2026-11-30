@@ -2,7 +2,8 @@
    words as pi/deck-ui/js/retro.js, which tests/test_deck_ui.mjs holds to. */
 
 import { fmtAgo } from '../src/lib/format';
-import { capGroups, deviceLine, fmtBytes, imageLine, jobActions, jobLine, jobPct, summary } from '../src/lib/retro';
+import { capGroups, deviceLine, fmtBytes, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine, proofWord,
+         summary } from '../src/lib/retro';
 
 describe('Retro Lab', () => {
   test('bytes as a person says them, and a dash for a number that is not known', () => {
@@ -49,6 +50,20 @@ describe('Retro Lab', () => {
     expect(capGroups(caps).map(([h, rows]) => [h, rows.map((c) => c.id)]))
       .toEqual([['WORKING', ['archive']], ['NOTHING CONNECTED', ['acquire']], ['NOT BUILT YET', ['games']]]);
     expect(capGroups(null)).toEqual([]);
+  });
+
+  test('a file that was found, a row of the table, and how far a part is proven', () => {
+    expect(hitLine({ type: 'TEXT', size: 289, modified: 811090000, path: 'Performa HD:School:English:Fahrenheit 451 essay',
+                     label: 'Performa hard drive', machine: 'Performa 6400', state: 'recovered', words: 'plain' }))
+      .toBe('TEXT · 289 B · last changed 1995-09-14 · Performa HD:School:English:Fahrenheit 451 essay · on Performa hard drive (Performa 6400)');
+    expect(hitLine({ type: '', size: 1, path: 'x', label: 'y', state: 'damaged', words: 'salvaged' }))
+      .toBe('no type · 1 B · x · on y · DAMAGED · words salvaged, not converted');
+    expect(matrixLine({ identify: 'ready', extract: 'not_built', metadata: 'not_built', encrypted: 'not_built',
+                        encrypted_how: 'FileVault 2 (Core Storage), with libfvde' }))
+      .toBe('identified yes · files not built · metadata not built · encrypted not built (FileVault 2 (Core Storage), with libfvde)');
+    expect([proofWord('simulated'), proofWord('physical'), proofWord(undefined)])
+      .toEqual(['tested against a stand-in, not real hardware', 'verified on real hardware', '']);
+    expect(capGroups([{ id: 'backup', state: 'no_setting' }]).map(([h]) => h)).toEqual(['A SETTING IS MISSING']);
   });
 
   test('the pill: not read is not empty, and not installed is neither', () => {

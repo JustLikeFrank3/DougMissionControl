@@ -753,6 +753,27 @@ test('the card says how it stands in a few words; not read is not empty, and not
   assert.deepEqual(rl.summary({ ok: false, text: 'did not answer' }, null), { text: '—', cls: '' });
 });
 
+test('a file that was found says what it is, when, and where it came from; a table row what is done with a filesystem', () => {
+  assert.equal(rl.hitLine({ type: 'TEXT', size: 289, modified: 811090000, path: 'Performa HD:School:English:Fahrenheit 451 essay',
+                            label: 'Performa hard drive', machine: 'Performa 6400', state: 'recovered', words: 'plain' }, 0),
+    'TEXT · 289 B · last changed 1995-09-14 · Performa HD:School:English:Fahrenheit 451 essay · on Performa hard drive (Performa 6400)');
+  assert.match(rl.hitLine({ type: '', size: 1, path: 'x', label: 'y', state: 'damaged', words: 'salvaged' }, 0),
+    /^no type · 1 B · x · on y · DAMAGED · words salvaged, not converted$/);
+  assert.equal(rl.matrixLine({ identify: 'ready', extract: 'ready', metadata: 'ready', encrypted: 'na' }),
+    'identified yes · files yes · metadata yes · encrypted n/a');
+  assert.equal(rl.matrixLine({ identify: 'ready', extract: 'not_built', metadata: 'not_built', encrypted: 'not_built',
+                               encrypted_how: 'FileVault 2 (Core Storage), with libfvde' }),
+    'identified yes · files not built · metadata not built · encrypted not built (FileVault 2 (Core Storage), with libfvde)');
+});
+
+test('how far a part is proven is said as it is: a stand-in is never called hardware', () => {
+  assert.equal(rl.proofWord('simulated'), 'tested against a stand-in, not real hardware');
+  assert.equal(rl.proofWord('reference'), 'tested on a volume hfsutils made');
+  assert.equal(rl.proofWord('physical'), 'verified on real hardware');
+  assert.equal(rl.proofWord(undefined), '');
+  assert.deepEqual(rl.capGroups([{ id: 'backup', state: 'no_setting' }]).map(g => g[0]), ['A SETTING IS MISSING']);
+});
+
 test('Retro Lab is among the tools the owner can switch', () => {
   assert.ok(own.TOOLS.some(t => t[0] === 'retro'));
 });

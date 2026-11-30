@@ -773,22 +773,24 @@ R = {"storage": {"low": True, "left": 3 << 30}, "unsound": [{"id": 4, "label": "
      "failed": [{"id": "aa11bb22", "kind": "acquire", "what": "QUANTUM FIREBALL", "error": "ddrescue could not read the drive"}],
      "partial": [{"id": "cc33dd44", "kind": "acquire", "what": "Seagate ST3491A", "bad": 4096, "areas": 2}],
      "finished": [{"id": "ee55ff66", "kind": "acquire", "what": "IBM DORS", "image": 7},
-                  {"id": "0a0b0c0d", "kind": "import", "what": "Workbench.adf", "image": 8}]}
+                  {"id": "0a0b0c0d", "kind": "import", "what": "Workbench.adf", "image": 8},
+                  {"id": "1a2b3c4d", "kind": "recover", "what": "image 7 (IBM DORS)", "image": 7}]}
 got = {f["key"]: f for f in agent.findings(None, None, [], NOWW, dict(memo(), retro=R))}
 check("what Retro Lab says holds, each as a notice of its own and how bad",
       {k: (f["severity"], f["subject"]) for k, f in got.items() if k.startswith("retro")},
       {"retro:unsound:4": ("critical", "Retro Lab"), "retro:failed:aa11bb22": ("warning", "Retro Lab"),
        "retro:partial:cc33dd44": ("warning", "Retro Lab"), "retro:done:ee55ff66": ("information", "Retro Lab"),
-       "retro:done:0a0b0c0d": ("information", "Retro Lab"), "retro:room": ("warning", "Retro Lab")})
+       "retro:done:0a0b0c0d": ("information", "Retro Lab"), "retro:done:1a2b3c4d": ("information", "Retro Lab"), "retro:room": ("warning", "Retro Lab")})
 check("in sentences that say what to do about it",
       [got["retro:unsound:4"]["text"], got["retro:partial:cc33dd44"]["text"], got["retro:done:ee55ff66"]["text"],
-       got["retro:done:0a0b0c0d"]["text"], got["retro:room"]["text"]],
+       got["retro:done:0a0b0c0d"]["text"], got["retro:done:1a2b3c4d"]["text"], got["retro:room"]["text"]],
       ["An image in Retro Lab's archive no longer matches its checksum: image 4, Performa hard drive. The file has "
        "changed on the disk since it was archived.",
        "A drive could not be read whole (Seagate ST3491A): 4 KB in 2 places is missing. It waits for you in Mission "
        "Control: try again, or keep it as it is.",
        "Retro Lab has finished imaging IBM DORS: it is image 7 in the archive.",
        "Retro Lab has finished bringing in Workbench.adf: it is image 8 in the archive.",
+       "Retro Lab has finished recovering the files of image 7 (IBM DORS): they can be searched now.",
        "Retro Lab's archive is nearly full: room for 3.0 GB more when this was raised."])
 check("with Retro Lab away, or not installed, the watch finds nothing of it and nothing falls over",
       [[f for f in agent.findings(None, None, [], NOWW, dict(memo(), **m)) if f["key"].startswith("retro")]

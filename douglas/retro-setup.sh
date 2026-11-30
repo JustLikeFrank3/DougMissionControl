@@ -96,6 +96,16 @@ RETRO_RESERVE_GB=20
 #RETRO_MBPS=0
 # Jobs at once.
 #RETRO_WORKERS=1
+# Where `backup` keeps a copy of the archive that restores by itself: another
+# disk, or a NAS that is mounted. Run retro-setup.sh again after setting it.
+# Brought back with:  sudo -u douglas-retro RETRO_DIR=/srv/retro-lab \
+#     python3 -I /opt/douglas/douglas-retro.py restore /mnt/backup/retro-lab
+#RETRO_BACKUP_DIR=/mnt/backup/retro-lab
+# Drives never to be imaged, besides the system's, the archive's and the
+# backup's own: names, serials or models, with commas between.
+#RETRO_PROTECT=
+# 0: a job does not stand aside while someone is talking to Douglas.
+#RETRO_YIELD=1
 # What ddrescue is run with, besides the drive, the image and the map.
 #RETRO_DDRESCUE_ARGS=--idirect --retry-passes=1 --mapfile-interval=5
 CONF
@@ -119,6 +129,18 @@ if [ "$dir" != /srv/retro-lab ]; then
     install -d -m 755 /etc/systemd/system/douglas-retro.service.d
     printf '# Written by retro-setup.sh: the archive is not where the unit expects it.\n[Service]\nReadWritePaths=%s\n' \
         "$dir" > /etc/systemd/system/douglas-retro.service.d/archive.conf
+fi
+# Where the archive is backed up to, if that is set: the one other place the
+# unit may write. The drive it is on is never offered for imaging.
+backup="$(envval "$env" RETRO_BACKUP_DIR)"
+if [ -n "$backup" ]; then
+    install -d -o douglas-retro -g douglas-retro -m 750 "$backup" 2>/dev/null \
+        || echo "$backup could not be made: mount the backup disk first, then run this again"
+    install -d -m 755 /etc/systemd/system/douglas-retro.service.d
+    printf '# Written by retro-setup.sh: where the archive is backed up to.\n[Service]\nReadWritePaths=-%s\n' \
+        "$backup" > /etc/systemd/system/douglas-retro.service.d/backup.conf
+else
+    rm -f /etc/systemd/system/douglas-retro.service.d/backup.conf
 fi
 # Each of the two callers is given its group, and only its group.
 for pair in douglas-voice:douglas-retro-assistant douglas-agent:douglas-retro-owner; do

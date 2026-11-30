@@ -904,12 +904,15 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
 # the watch in this program asks, and nothing that comes in over the network.
 RETRO_LOOKS = {"capabilities": (), "storage": (), "devices": (), "device": ("name",), "machines": (),
                "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (), "jobs": ("state",),
-               "job": ("id",), "history": ("limit",), "upload_status": ("id",)}
+               "job": ("id",), "history": ("limit",), "upload_status": ("id",), "compatibility": (),
+               "files": ("id", "q"), "file": ("id",),
+               "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit")}
 RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("name", "kind", "label", "machine"),
                  "inspect": ("id",), "cancel": ("id",), "verify": ("id",), "retry": ("id",), "keep": ("id",),
                  "remove": ("id", "sure"), "rename": ("id", "label", "machine", "note", "kind"),
                  "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
-                 "upload_end": ("id", "kind", "label", "machine")}
+                 "upload_end": ("id", "kind", "label", "machine"), "recover": ("id",), "backup": (),
+                 "export": ("id",), "attest": ("what", "note")}
 RETRO_WATCH = {"watch": ()}
 
 
@@ -962,8 +965,11 @@ def retro_findings(r: dict, find) -> None:
              "in Mission Control: try again, or keep it as it is.", 0, 0)
     for j in r.get("finished") or []:
         find(f"retro:done:{j.get('id')}", "retro", "Retro Lab", "information",
-             f"Retro Lab has finished {'imaging' if j.get('kind') == 'acquire' else 'bringing in'} "
-             f"{str(j.get('what'))[:120]}" + (f": it is image {j['image']} in the archive." if j.get("image") else "."),
+             "Retro Lab has finished " + {"acquire": "imaging", "import": "bringing in", "backup": "backing up",
+                                          "recover": "recovering the files of", "export": "exporting"}.get(
+                 j.get("kind"), "with") + f" {str(j.get('what'))[:120]}"
+             + (f": it is image {j['image']} in the archive." if j.get("image") and j.get("kind") in ("acquire", "import")
+                else ": they can be searched now." if j.get("kind") == "recover" else "."),
              0, 0)
     room = r.get("storage") if isinstance(r.get("storage"), dict) else {}
     if room.get("low"):

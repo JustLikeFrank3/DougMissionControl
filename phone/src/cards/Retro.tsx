@@ -13,13 +13,13 @@
    page, or by copying it into the incoming directory on Douglas. */
 
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { capGroups, deviceLine, fmtBytes, imageLine, jobActions, jobLine, jobPct, RETRO_ROUTE, RETRO_TABS, STATE,
-         STATE_TONE, summary, VERB } from '../lib/retro';
-import { Btn, C, Card, Chip, Empty, Head, Hold, Note, T, Tone } from '../ui';
+import { capGroups, deviceLine, fmtBytes, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine, proofWord,
+         RETRO_ROUTE, RETRO_TABS, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
+import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
 function Line({ tone, dim, tag, title, text, meta, first, children, onPress }:
   { tone?: Tone; dim?: boolean; tag?: string; title: string; text?: string; meta?: string; first?: boolean;
@@ -60,6 +60,17 @@ export function RetroCard() {
   const [jobs, reJobs] = usePoll(RETRO_ROUTE + '?op=jobs', tab === 'jobs' ? 3000 : 15000);
   const [caps] = usePoll(RETRO_ROUTE + '?op=capabilities', 60000, tab === 'overview');
   const [history] = usePoll(RETRO_ROUTE + '?op=history&limit=8', 30000, tab === 'overview');
+  const [matrix] = usePoll(RETRO_ROUTE + '?op=compatibility', 120000, tab === 'overview');
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<any>(null);
+  const [file, setFile] = useState(0);
+  const [fileDetail, setFileDetail] = useState<any>(null);
+  const search = () => {
+    const words = q.trim();
+    setFile(0);
+    if (!words) { setHits(null); return; }
+    deck.get(RETRO_ROUTE + '?op=search&limit=20&q=' + encodeURIComponent(words)).then((r) => setHits(r || { ok: false }));
+  };
   const [devices, reDevices] = usePoll(RETRO_ROUTE + '?op=devices', 8000, tab === 'hardware');
   const [images, reImages] = usePoll(RETRO_ROUTE + '?op=images', 20000, tab === 'archive');
   const [incoming, reIncoming] = usePoll(RETRO_ROUTE + '?op=incoming', 20000, tab === 'archive');
@@ -92,7 +103,10 @@ export function RetroCard() {
               text={storage.text}
               meta={'room for ' + fmtBytes(s.left) + ' more' + (used != null ? ' · its disk is ' + used + '% full' : '')}>
           {used != null ? <Bar pct={used} warn={!!s.low} /> : null}
-          <View style={st.acts}><Btn label="CHECK THE ARCHIVE" onPress={() => change({ op: 'verify' })} style={st.act} /></View>
+          <View style={st.acts}>
+            <Btn label="CHECK THE ARCHIVE" onPress={() => change({ op: 'verify' })} style={st.act} />
+            <Btn label="BACK IT UP" onPress={() => change({ op: 'backup' })} style={st.act} />
+          </View>
         </Line>
         {caps && caps.ok ? capGroups(caps.capabilities).map(([head, rows]) => (
           <View key={head}>
@@ -100,11 +114,20 @@ export function RetroCard() {
             {rows.map((c: any, i: number) => (
               <Line key={c.id} first={i === 0} tone={c.state === 'ready' || c.state === 'not_built' ? '' : 'warn'}
                     dim={c.state === 'not_built'} title={c.what}
-                    meta={c.state === 'ready' ? undefined : c.why + (c.installed && c.installed.length
+                    meta={c.state === 'ready' ? proofWord(c.proof) || undefined : c.why + (c.installed && c.installed.length
                       ? ' · already installed: ' + c.installed.join(', ') : '')} />
             ))}
           </View>
         )) : null}
+        {matrix && matrix.ok ? (
+          <View>
+            <H>FILESYSTEMS</H>
+            {matrix.matrix.map((m: any, i: number) => (
+              <Line key={m.fs} first={i === 0} dim={m.extract !== 'ready'} title={m.fs}
+                    meta={matrixLine(m) + ' · ' + proofWord(m.proof)} />
+            ))}
+          </View>
+        ) : null}
         {history && history.ok && (history.events || []).length ? (
           <View>
             <H>LATELY</H>
@@ -154,6 +177,23 @@ export function RetroCard() {
     const imgs: any[] = images && images.ok ? images.images || [] : [];
     return (
       <View>
+        <H>FIND A RECOVERED FILE</H>
+        <TextInput value={q} onChangeText={setQ} onSubmitEditing={search} returnKeyType="search" autoCorrect={false}
+                   placeholder="Words in it, or in its name…" placeholderTextColor={C.mut} maxLength={120}
+                   accessibilityLabel="search the recovered files" style={st.find} />
+        {hits && (!hits.ok || !(hits.hits || []).length) ? <Empty text={hits.text || 'node1 did not answer'} /> : null}
+        {hits && hits.ok ? (hits.hits || []).map((h: any, n: number) => (
+          <Line key={h.id} first={n === 0} tag={'FILE ' + h.id} tone={h.state === 'damaged' ? 'warn' : ''} title={h.name}
+                text={h.snippet || undefined} meta={hitLine(h)}
+                onPress={() => {
+                  const next = file === h.id ? 0 : h.id;
+                  setFile(next);
+                  setFileDetail(null);
+                  if (next) deck.get(RETRO_ROUTE + '?op=file&id=' + h.id).then((d) => setFileDetail(d || { ok: false }));
+                }}>
+            {file === h.id ? <T size={11} tone="mut">{!fileDetail ? '…' : fileDetail.text || 'node1 did not answer'}</T> : null}
+          </Line>
+        )) : null}
         {waiting.length ? (
           <View>
             <H>WAITING IN INCOMING</H>
@@ -192,6 +232,9 @@ export function RetroCard() {
                   <Btn label="CHECK IT" style={st.act} onPress={() => change({ op: 'verify', id: i.id })} />
                   <Btn label="LOOK AGAIN" style={st.act}
                        onPress={() => change({ op: 'inspect', id: i.id }, (a) => { if (a && a.ok) setDetail(a); })} />
+                  <Btn label="RECOVER ITS FILES" tone="acc" style={st.act}
+                       onPress={() => change({ op: 'recover', id: i.id }, toJobs)} />
+                  <Btn label="EXPORT" style={st.act} onPress={() => change({ op: 'export', id: i.id }, toJobs)} />
                   <Hold tone="bad" aria={'hold to remove ' + i.label + ' from the archive for good'}
                         style={[st.act, { borderColor: C.rd }]}
                         onFire={() => change({ op: 'remove', id: i.id, sure: true }, () => setOpen(0))}>
@@ -269,4 +312,5 @@ const st = StyleSheet.create({
   bar: { height: 4, backgroundColor: C.ln, borderRadius: 2, overflow: 'hidden', marginTop: 3 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   act: { flexGrow: 1, flexBasis: 130, minHeight: 44 },
+  find: { borderWidth: 1, borderColor: C.ln, color: C.fg, fontFamily: MONO, fontSize: 14, padding: 12, marginTop: 6 },
 });

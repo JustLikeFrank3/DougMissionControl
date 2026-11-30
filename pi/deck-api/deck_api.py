@@ -2046,11 +2046,11 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
 # these names travel, each as one plain value. A piece of an upload is the
 # one large thing that passes.
 RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
-               "jobs", "job", "history", "upload_status")
+               "jobs", "job", "history", "upload_status", "compatibility", "files", "file", "search")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
-                 "upload_begin", "upload_piece", "upload_end")
+                 "upload_begin", "upload_piece", "upload_end", "recover", "backup", "export", "attest")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
-                "sha256", "offset", "data")
+                "sha256", "offset", "data", "image", "before", "after", "order", "what")
 RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
 
 

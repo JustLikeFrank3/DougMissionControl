@@ -27,13 +27,17 @@ import { fmtAgo } from './format.js';
 var ROUTE = '/api/douglas/retro';
 var TABS = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
 var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
-var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking' };
+var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
+             backup: 'backing up', export: 'exporting' };
+var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
+              simulated: 'tested against a stand-in, not real hardware', physical: 'verified on real hardware' };
+var CELL = { ready: 'yes', not_built: 'not built', na: 'n/a' };
 var STATE = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE', failed: 'FAILED',
               cancelled: 'STOPPED' };
 var STATE_CLS = { running: '', queued: '', done: 'over', partial: 'warn', failed: 'bad', cancelled: 'over' };
 var CAP_HEAD = { ready: 'WORKING', no_software: 'A PROGRAM IS MISSING', no_hardware: 'NOTHING CONNECTED',
-                 no_permission: 'NOT ALLOWED', not_built: 'NOT BUILT YET' };
-var CAP_ORDER = ['ready', 'no_software', 'no_hardware', 'no_permission', 'not_built'];
+                 no_permission: 'NOT ALLOWED', no_setting: 'A SETTING IS MISSING', not_built: 'NOT BUILT YET' };
+var CAP_ORDER = ['ready', 'no_software', 'no_hardware', 'no_permission', 'no_setting', 'not_built'];
 
 function el(tag, cls, text) {
   var e = document.createElement(tag);
@@ -136,6 +140,28 @@ export function capGroups(caps) {
   return out;
 }
 
+/** A file that was found, in one line under its name: what it is, when, and
+    where it came from. */
+export function hitLine(h, now) {
+  var parts = [h.type || 'no type', fmtBytes(h.size)];
+  if (h.modified) parts.push('last changed ' + new Date(h.modified * 1000).toISOString().slice(0, 10));
+  parts.push(h.path);
+  parts.push('on ' + h.label + (h.machine ? ' (' + h.machine + ')' : ''));
+  if (h.state === 'damaged') parts.push('DAMAGED');
+  if (h.words === 'salvaged') parts.push('words salvaged, not converted');
+  return parts.join(' · ');
+}
+
+/** How far a working part has been proven. Never more than was shown. */
+export function proofWord(p) { return PROOF[p] || ''; }
+
+/** One filesystem of the compatibility table, in a line: identified,
+    recovered, metadata kept, encrypted volumes opened. */
+export function matrixLine(r) {
+  return 'identified ' + CELL[r.identify] + ' · files ' + CELL[r.extract] + ' · metadata ' + CELL[r.metadata] +
+    ' · encrypted ' + CELL[r.encrypted] + (r.encrypted === 'not_built' ? ' (' + r.encrypted_how + ')' : '');
+}
+
 /** For the card's pill: what is running, or how much is kept. "—" for
     "could not be read", which is not "empty". */
 export function summary(storage, jobs) {
@@ -173,7 +199,8 @@ function pieceOf(file, at) {
  */
 export function retroView(host, opts) {
   var st = { tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
-             jobs: null, history: null, open: 0, detail: null, sending: null };
+             jobs: null, history: null, open: 0, detail: null, sending: null, matrix: null, q: '', hits: null,
+             file: 0, fileDetail: null };
   var tabs = el('div', 'mem-states'), body = el('div', 'ntc-list rl-body'), note = el('div', 'mem-note');
   host.classList.add('rlv');
   host.innerHTML = '';
@@ -256,15 +283,23 @@ export function retroView(host, opts) {
     body.appendChild(r);
     var acts = el('div', 'mem-acts');
     acts.appendChild(act('CHECK THE ARCHIVE', '', 'tap', function () { change({ op: 'verify' }); }));
+    acts.appendChild(act('BACK IT UP', '', 'tap', function () { change({ op: 'backup' }); }));
     body.appendChild(acts);
     if (st.caps && st.caps.ok) {
       capGroups(st.caps.capabilities).forEach(function (g) {
         heading(g[0]);
         g[1].forEach(function (c) {
           body.appendChild(row(c.state === 'ready' ? '' : c.state === 'not_built' ? 'over' : 'warn', c.what, null, null,
-            c.state === 'ready' ? '' : c.why + (c.installed && c.installed.length
+            c.state === 'ready' ? proofWord(c.proof) : c.why + (c.installed && c.installed.length
               ? ' · already installed: ' + c.installed.join(', ') : '')));
         });
+      });
+    }
+    if (st.matrix && st.matrix.ok) {
+      heading('FILESYSTEMS');
+      st.matrix.matrix.forEach(function (m) {
+        body.appendChild(row(m.extract === 'ready' ? '' : 'over', m.fs, null, null,
+          matrixLine(m) + ' · ' + proofWord(m.proof)));
       });
     }
     if (st.history && st.history.ok && (st.history.events || []).length) {
@@ -343,8 +378,61 @@ export function retroView(host, opts) {
     paint();
   }
 
+  function search(q) {
+    st.q = q;
+    st.file = 0;
+    if (!q) { st.hits = null; paint(); return; }
+    opts.get(ROUTE + '?op=search&limit=20&q=' + encodeURIComponent(q)).then(function (r) {
+      st.hits = r || { ok: false };
+      paint();
+    });
+  }
+
+  function paintSearch(now) {
+    heading('FIND A RECOVERED FILE');
+    if (opts.type) {                       // no keyboard of its own: this screen's way of typing
+      body.appendChild(chip(st.q ? 'SEARCHED: ' + st.q : 'SEARCH', !!st.q, function () {
+        opts.type('SEARCH THE RECOVERED FILES', st.q, function (text) { search((text || '').trim()); return null; });
+      }));
+    } else {
+      var form = el('form', 'mem-find'), box = el('input');
+      box.type = 'search';
+      box.placeholder = 'Words in it, or in its name…';
+      box.autocomplete = 'off';
+      box.maxLength = 120;
+      box.value = st.q;
+      box.setAttribute('enterkeyhint', 'search');
+      form.appendChild(box);
+      form.addEventListener('submit', function (e) { e.preventDefault(); box.blur(); search(box.value.trim()); });
+      body.appendChild(form);
+    }
+    if (!st.hits) return;
+    if (!st.hits.ok || !(st.hits.hits || []).length) {
+      body.appendChild(el('div', 'mem-empty', st.hits.text || 'node1 did not answer'));
+      return;
+    }
+    st.hits.hits.forEach(function (h) {
+      var r = row(h.state === 'damaged' ? 'warn' : '', h.name, 'FILE ' + h.id, h.snippet || null, hitLine(h, now));
+      r.classList.add('tap');
+      r.addEventListener('click', function () {
+        st.file = st.file === h.id ? 0 : h.id;
+        st.fileDetail = null;
+        if (st.file) {
+          opts.get(ROUTE + '?op=file&id=' + h.id).then(function (d) { st.fileDetail = d || { ok: false }; paint(); });
+        }
+        paint();
+      });
+      if (st.file === h.id) {
+        var d = st.fileDetail;
+        r.appendChild(el('div', 'ntc-m rl-pre', !d ? '…' : d.text || 'node1 did not answer'));
+      }
+      body.appendChild(r);
+    });
+  }
+
   function paintArchive() {
     var now = Date.now() / 1000;
+    paintSearch(now);
     if (opts.upload !== false && typeof File !== 'undefined') {
       heading('BRING ONE IN FROM THIS DEVICE');
       var pick = el('label', 'mem-chip rl-pick', st.sending ? 'SENDING…' : 'CHOOSE AN IMAGE FILE');
@@ -396,6 +484,12 @@ export function retroView(host, opts) {
         acts.appendChild(act('CHECK IT', '', 'tap', function () { change({ op: 'verify', id: i.id }); }));
         acts.appendChild(act('LOOK AGAIN', '', 'tap', function () {
           change({ op: 'inspect', id: i.id }, function (a) { if (a && a.ok) st.detail = a; });
+        }));
+        acts.appendChild(act('RECOVER ITS FILES', 'go', 'tap', function () {
+          change({ op: 'recover', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+        }));
+        acts.appendChild(act('EXPORT', '', 'tap', function () {
+          change({ op: 'export', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
         }));
         acts.appendChild(act('HOLD TO REMOVE', 'bad', 'hold', function () {
           change({ op: 'remove', id: i.id, sure: true }, function () { st.open = 0; });
@@ -469,10 +563,16 @@ export function retroView(host, opts) {
 
   function refresh(quiet) {
     var asks = [get('storage', 'storage'), get('jobs', 'jobs')];
-    if (st.tab === 'overview') { asks.push(get('capabilities', 'caps')); asks.push(get('history&limit=8', 'history')); }
+    if (st.tab === 'overview') {
+      asks.push(get('capabilities', 'caps'));
+      asks.push(get('history&limit=8', 'history'));
+      asks.push(get('compatibility', 'matrix'));
+    }
     if (st.tab === 'hardware') asks.push(get('devices', 'devices'));
     if (st.tab === 'archive') { asks.push(get('images', 'images')); asks.push(get('incoming', 'incoming')); }
     return Promise.all(asks).then(function () {
+      // Something is being typed: what was read is kept, and painted at the next look.
+      if (document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
       // What a change came to stays long enough to be read.
       if (!quiet && st.storage && st.storage.ok && !st.sending && Date.now() - (st.saidAt || 0) > 20000) say('');
       paint();
