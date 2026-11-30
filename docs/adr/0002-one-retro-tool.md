@@ -19,8 +19,10 @@ built. Every suggested operation has a `do`:
 | `retro_inspect_image`, `retro_list_partitions` | `inspect` |
 | `retro_list_jobs`, `retro_get_job_status`, `retro_cancel_job` | `jobs`, `job`, `cancel` |
 | `retro_verify_archive_integrity` | `verify` |
-| `retro_list_files`, `retro_recover_files`, `retro_get_file_details` | `files`, `recover`, `file` (milestone 2) |
-| `retro_convert_document`, `retro_search_archive` | `convert`, `search` (milestone 2) |
+| `retro_list_files`, `retro_recover_files`, `retro_get_file_details` | `files`, `recover`, `file` |
+| `retro_search_archive` | `search` |
+| `retro_convert_document` | `convert` (milestone 2) |
+| (added since) | `compatibility`, `backup`, `export`; `unlock` (milestone 2); `keys`, `pointer` (milestone 4) |
 | `retro_list_cartridge_readers`, `retro_request_cartridge_acquisition` | `readers`, `cartridge` (milestone 5) |
 | `retro_list_games`, `retro_get_game_details`, `retro_list_game_saves`, `retro_backup_game_save` | `games`, `game`, `saves`, `save` (milestone 5) |
 | `retro_list_emulators`, `retro_get_emulator_status`, `retro_start_emulator`, `retro_stop_emulator`, `retro_emulator_screenshot` | `emulators`, `emulator`, `start`, `stop`, `screenshot` (milestone 4) |

@@ -12,3 +12,7 @@ that is changed gets a new record that names the one it replaces.
 | [0005](0005-capabilities-are-probed.md) | What Retro Lab can do is probed, never written down |
 | [0006](0006-what-needs-a-yes.md) | What needs a yes, and what does not |
 | [0007](0007-notices-through-the-watch.md) | Notifications go through the watch that is already there |
+| [0008](0008-hfs-is-read-here.md) | HFS is read by Retro Lab itself, and held to hfsutils |
+| [0009](0009-what-is-proven.md) | Every working part says how far it has been proven |
+| [0010](0010-backups-and-exports.md) | A backup restores by itself; an export stands by itself |
+| [0011](0011-passwords-for-encrypted-volumes.md) | A password is given on the owner's screens, used once, kept nowhere |

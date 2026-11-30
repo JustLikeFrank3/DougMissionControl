@@ -98,20 +98,41 @@ real thing.
 
 ### 2. Macintosh and legacy drive recovery
 
-- Listing and extracting files, read-only, from HFS and HFS+ (hfsutils,
-  libhfsp or The Sleuth Kit: whichever reads the test images correctly is
-  chosen and the choice recorded), FAT, NTFS and ext (The Sleuth Kit or the
-  kernel's read-only loop mounts), APFS where libfsapfs manages.
-- Resource forks, Finder information, type and creator codes and dates
-  kept as AppleDouble beside each data fork.
-- `recovered/` with provenance for every file; damaged files reported.
-- Conversion (LibreOffice, libmwaw, Pandoc, ImageMagick, FFmpeg,
-  Tesseract) in fenced, resource-limited workers: the fence of
-  `douglas-work` is reused. Originals are kept whatever conversion does.
-- The searchable archive: full text (FTS5) and sense (`douglas-embed`),
-  with filters for machine, date and type. Search results are the owner's
-  own files: from here on, reading them marks the conversation private,
-  as reading the owner's records does.
+Built:
+
+- Classic HFS read by `douglas-retro` itself, read-only: every file with
+  its data fork, and its resource fork, Finder information, type, creator
+  and dates beside it as AppleDouble (`._name`). Held to a volume hfsutils
+  made (`douglas/fixtures`), fork for fork. See ADR 0008.
+- `recovered/<image>/<partition>-<volume>/...`, a row for every file with
+  where it was, and damaged files marked with why.
+- Words indexed (FTS5): a text file as the Macintosh wrote it, and for a
+  word processor's file the runs of words found among its bytes, said to
+  be salvaged and not converted. Search by words, name, path, computer,
+  kind and year; what it finds makes the conversation private.
+- Backup to a place the archive restores from by itself, and export of an
+  image with its files, a manifest and `SHA256SUMS`. See ADR 0010.
+- The compatibility table, the drives that are never imaged, jobs standing
+  aside for a conversation, and how far each part is proven (ADR 0009).
+
+Still to build, in this order:
+
+1. HFS+ and HFSX (Mac OS 8.1 onward, all of Mac OS X): The Sleuth Kit, with
+   a reference volume to hold it to, as HFS has.
+2. Conversion of old documents (LibreOffice, libmwaw, Pandoc, ImageMagick,
+   FFmpeg, Tesseract) in the workshop's fence, into `converted/`, each
+   beside its original and never instead of it. A file converted replaces
+   its salvaged words in the index with its real text.
+3. Search by sense (`douglas-embed`), beside search by words.
+4. FAT, NTFS and ext (The Sleuth Kit); APFS (libfsapfs).
+5. FileVault, with what the owner supplies: FileVault 2 on Core Storage
+   (libfvde, with the password or the recovery key), APFS volumes
+   (libfsapfs, with the password), and the sparse bundles of the first
+   FileVault. Where a tool cannot open a volume, the table says so. A
+   password is the owner's to give on the owner's screens, is handed to the
+   one job that needs it, and is never written down: ADR 0011.
+6. Downloading a recovered file, and a gallery of recovered pictures, on
+   the owner's screens.
 
 ### 3. Amiga
 
@@ -124,10 +145,23 @@ real thing.
 ### 4. Emulation
 
 - Machine profiles; FS-UAE for the Amiga, Basilisk II, SheepShaver and QEMU
-  for the Macintosh, chosen by what actually boots the recovered images.
-- Writable overlays over read-only masters; snapshots.
-- A remote display; screenshots handed to the eyes model, so Douglas can
-  say what is on the screen. Networking off by default.
+  for the Macintosh, chosen by what actually boots the recovered images,
+  and what does not boot said so.
+- Writable overlays over read-only masters; snapshots. Networking off.
+- A remote display on the owner's screens, with keyboard, mouse and
+  game-controller input, full screen, and sound where the emulator and the
+  link can carry it.
+- A budget for each machine (processor, memory) inside Retro Lab's own, so
+  that a running Macintosh does not slow Douglas's answers.
+- For Douglas, through the same `retro` tool: `screenshot` (what is on the
+  screen, put into words by his eyes), and two narrow ways to act on a
+  machine that is running: `keys` (type this, press that) and `pointer`
+  (click here). They reach the emulator and nothing else, only a machine
+  Retro Lab started, and every use is in the history.
+- Inspecting old programs and exporting what no converter reads: Douglas
+  opens the document in the program that made it, inside the emulator, and
+  saves it out in a form that can be read (`emulator_export`), looking at
+  the screen between steps. The original stays as it was.
 
 ### 5. Games
 
@@ -141,19 +175,64 @@ real thing.
 
 - An acquisition agent for the workstation, the MacBooks and a Pi, on the
   upload protocol of milestone 1 (resumable, checksummed end to end).
-- NAS storage backends.
+- NAS storage backends (a NAS that is mounted already serves as the backup
+  place).
 
 ### 7. Maturity
 
-- Advanced search, the pre-turn router for the `retro` tool (measured on
-  the real model, as the others were), resource tuning, full documentation.
+- The pre-turn router for the `retro` tool (measured on the real model, as
+  the others were), resource tuning, full documentation.
+
+## Budgets
+
+Retro Lab stands behind Douglas's answers, and is held there four ways:
+
+| | |
+|---|---|
+| the unit | idle I/O class, `Nice=10`, `CPUWeight=20`, `MemoryHigh=1G`, `MemoryMax=2G` |
+| the work | a megabyte at a time; what was copied is written out and dropped from the page cache every 64 MB, so a 500 GB drive does not fill unified memory |
+| a conversation | a job stands aside while someone is talking to Douglas (`RETRO_YIELD`): a copy waits between pieces, ddrescue is stopped and continued; for at most three minutes at a stretch |
+| the count | `RETRO_WORKERS` jobs at once (1), `RETRO_MBPS` if a ceiling is wanted, `RETRO_RESERVE_GB` and `RETRO_QUOTA_GB` for the disk |
+
+Conversion and indexing (milestone 2) and each emulator (milestone 4) get
+budgets of their own under the same ceiling when they are built.
+
+## The first test on hardware
+
+When the IDE adapter arrives. The aim is not to identify the disk: it is
+to end with the old documents recovered, kept, and found by asking Douglas.
+
+1. Connect the Performa's drive through the adapter. Do not mount it.
+2. "Douglas, what drives are connected?" The drive is there, with its
+   model and serial, and can be imaged. (If not: `capabilities` says
+   whether it is the program, the hardware or a permission.)
+3. "Image it. It is from the Performa." Watch the job on the phone. A
+   drive of that age may have unreadable areas: the job then ends as NOT
+   WHOLE, and TRY AGAIN reads only what is missing. Let the drive cool
+   between tries. Keep it as it is only when trying again reads no more.
+4. Put the drive away. Everything from here is done on the image.
+5. "What is on it?" Apple Partition Map and an HFS volume are expected. If
+   it is HFS+ (a later system was installed), recovery waits for the next
+   part of this milestone, and the table says so.
+6. "Recover its files." Then "find my paper on ..." with two or three
+   words of it.
+7. In Mission Control, under RETRO LAB: back the archive up, and export the
+   image.
+8. Tell Retro Lab what was seen, so that it stops saying "simulated":
+   `attest` for `devices`, `acquire` and `fs:HFS` (on the owner's door).
+
+What to write down for the next change: the drive's partition map as
+`image` prints it, any file that came out damaged, and any document whose
+words were not found (those are the first for conversion).
 
 ## How it is tested
 
 - `douglas/test_douglas_retro.py`: the service against synthetic disk
   images it builds itself (every partition scheme and filesystem it claims
-  to recognise, and malformed ones), a stand-in `lsblk`, and a stand-in
-  ddrescue that reads, fails and resumes on command.
+  to recognise, and malformed ones), a stand-in `lsblk`, a stand-in
+  ddrescue that reads, fails and resumes on command, and a Macintosh
+  volume made by hfsutils, whose own reading of it is what the recovery is
+  held to.
 - The tool, the agent's relay, the Pi's relay and the views in the test
   files that already cover their neighbours.
 - Each capability is one of: implemented, simulated (works against a
@@ -162,18 +241,29 @@ real thing.
 
 ## State
 
+Each part is one of: implemented and tested on images the tests make
+themselves (synthetic); tested on a volume another implementation made
+(reference); tested against a stand-in for hardware or a program
+(simulated); or verified on real hardware. The service reports the same
+four, and the last only on the owner's word (`attest`).
+
 | Part | State |
 |---|---|
-| Archive storage, checksums, deduplication, quota | implemented |
-| Persistent jobs, restart recovery, cancel, retry | implemented |
-| Import from incoming, resumable upload | implemented |
-| Integrity verification, scheduled | implemented |
-| Partition and filesystem identification | implemented, on synthetic images |
-| Device discovery | simulated (stand-in `lsblk`); not yet run on Douglas |
-| Imaging with ddrescue | simulated (stand-in ddrescue); not yet run on a drive |
-| Douglas's tool, relays, notices | implemented |
-| Web view, app page | implemented |
-| Everything in milestones 2 to 7 | not built; reported as such by `capabilities` |
+| Archive storage, checksums, deduplication, quota | synthetic |
+| Persistent jobs, restart recovery, cancel, retry | synthetic |
+| Import from incoming, resumable upload | synthetic |
+| Integrity verification, scheduled | synthetic |
+| Partition and filesystem identification | synthetic |
+| Device discovery; the system's, the archive's and the backup's drives kept out | simulated (stand-in `lsblk`) |
+| Imaging with ddrescue | simulated (stand-in ddrescue) |
+| HFS recovery with resource forks and Finder information | reference (hfsutils) |
+| Text indexing and search | reference |
+| Backup, restore, export | synthetic |
+| Standing aside for a conversation | synthetic |
+| Douglas's tool, relays, notices, web view, app page | implemented |
+| HFS+, conversion, search by sense, other filesystems, FileVault | not built |
+| Milestones 3 to 7 | not built; reported as such by `capabilities` |
+| Anything at all on real hardware | not yet |
 
 After the first deployment Douglas is asked to evaluate Retro Lab himself,
 with the tools he then has, and what he finds missing goes into
