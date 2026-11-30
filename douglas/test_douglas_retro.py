@@ -898,8 +898,10 @@ put(inc, "performa-torn.hfs", torn)
 torn_id = wait(ask(op="import", name="performa-torn.hfs")["job"])["image"]
 check("a volume with a byte in every hundred wrong trips nothing: the job ends, one way or the other",
       wait(ask(op="recover", id=torn_id)["job"])["state"] in ("done", "failed"), True)
-has("an image with no Macintosh volume: said, as a part not built and not as a limit", ask(op="recover", id=2)["text"],
-    "Files can be recovered from Macintosh HFS and HFS+, FAT, NTFS, ext and ISO 9660 volumes so far",
+put(inc, "apfs.img", apfs)
+has("an image whose filesystem is not read yet: said, as a part not built and not as a limit",
+    ask(op="recover", id=wait(ask(op="import", name="apfs.img")["job"])["image"])["text"],
+    "Files can be recovered from Macintosh HFS and HFS+, Amiga OFS and FFS, FAT, NTFS, ext and ISO 9660 volumes so far",
     "not built, not a limit of this machine")
 evil = bytearray(VOLUME)
 at = evil.find(b"Buy floppies.")
@@ -976,6 +978,67 @@ j = wait(ask(op="recover", id=sid)["job"])
 check("cut short, what is there is recovered and the rest is marked damaged",
       (j["state"], lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'damaged'", sid)[0]["n"] > 0,
        lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", sid)[0]["n"] > 0), ("done", True, True))
+
+print("== Amiga disks that amitools made, read")
+with open(os.path.join(fixtures, "amiga.json")) as f:
+    AMIGA = json.load(f)["disks"]
+ami = {}
+for disk, shelf in (("workbench.adf", "floppies"), ("games.adf", "floppies"), ("work.hdf", "computers")):
+    put(inc, disk, gzip.open(os.path.join(fixtures, disk + ".gz")).read())
+    ami[disk] = wait(ask(op="import", name=disk, machine="Amiga 500")["job"])["image"]
+    j = wait(ask(op="recover", id=ami[disk])["job"])
+    got = {r["path"].split("/", 1)[1]: r for r in lab.q("SELECT * FROM files WHERE image = ?", ami[disk])}
+    check(f"{disk}: every file amitools put on it, byte for byte, in its drawer, with the date amitools lists",
+          (j["state"], ask(op="image", id=ami[disk])["image"]["kind"],
+           {p: (r["data_len"], r["sha256"], hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest(),
+                time.strftime("%d.%m.%Y %H:%M:%S", time.gmtime(r["modified"]))) for p, r in got.items()}),
+          ("done", shelf, {p: (w["size"], w["sha256"], w["sha256"], w["when"]) for p, w in AMIGA[disk].items()}))
+wb = {r["path"].split("/", 1)[1]: r for r in lab.q("SELECT * FROM files WHERE image = ?", ami["workbench.adf"])}
+check("beside a file, what an Amiga file carries besides its bytes: its protection bits, date and comment, as FS-UAE reads them",
+      (open(lab.path(wb["Docs/diary.txt"]["rel"]) + ".uaem").read(), open(lab.path(wb["S/Startup-Sequence"]["rel"]) + ".uaem").read()[:8]),
+      (AMIGA["workbench.adf"]["Docs/diary.txt"]["bits"] + " 1991-07-14 21:30:00.00 do not delete\n",
+       AMIGA["workbench.adf"]["S/Startup-Sequence"]["bits"]))
+check("a picture and a tune are known for what they are by how they begin; an accented name is one name",
+      (wb["Pictures/Castle.iff"]["type"], wb["Music/mod.firsttune"]["type"], wb["Docs/Letters/Café menu"]["name"],
+       [h["name"] for h in ask(op="search", kind="music", image=ami["workbench.adf"])["hits"]],
+       [h["name"] for h in ask(op="search", kind="pictures", image=ami["workbench.adf"])["hits"]]),
+      ("ILBM", "MOD", "Café menu", ["mod.firsttune"], ["Castle.iff"]))
+check("found by its words, on the old filesystem and the fast one, and by an accented word",
+      ([h["name"] for h in ask(op="search", q="Shadow of the Beast Deluxe Paint", image=ami["workbench.adf"])["hits"]],
+       [h["name"] for h in ask(op="search", q="LoadWB", image=ami["work.hdf"])["hits"]],
+       [h["name"] for h in ask(op="search", q="crêpe espresso", image=ami["games.adf"])["hits"]]),
+      (["diary.txt"], ["Startup-Sequence"], ["Café menu"]))
+whole = bytearray(rdb_disk())
+hdf = gzip.open(os.path.join(fixtures, "work.hdf.gz")).read()
+whole += bytes(len(hdf))
+struct.pack_into(">I", whole, 512 + 128 + 4 * 10, 2 + len(hdf) // (16 * 512) - 1)         # DH0 now as long as the partition put in it
+whole[2 * 16 * 512:2 * 16 * 512 + len(hdf)] = hdf
+struct.pack_into(">I", whole, 2 * 512 + 16, 0xFFFFFFFF)
+struct.pack_into(">I", whole, 512 + 16, 0xFFFFFFFF)                                      # and the only one
+put(inc, "a1200-drive.img", whole)
+rid = wait(ask(op="import", name="a1200-drive.img", machine="Amiga 1200")["job"])["image"]
+has("a whole Amiga hard drive: the partition is found in its Rigid Disk Block and read from there",
+    (ask(op="image", id=rid)["text"], wait(ask(op="recover", id=rid)["job"])["result"]["said"]),
+    "Amiga Rigid Disk Block, 1 partition", 'Amiga FFS volume "Work"', "6 files in 5 folders recovered")
+ofs = gzip.open(os.path.join(fixtures, "workbench.adf.gz")).read()
+for seed in range(3):
+    torn = bytearray(ofs)
+    for k in range(1024, len(torn), 97 + seed):
+        torn[k] ^= 0xA5
+    put(inc, f"torn{seed}.adf", torn)
+    r = ask(op="recover", id=wait(ask(op="import", name=f"torn{seed}.adf")["job"])["image"])
+    check(f"a floppy with a byte in a hundred wrong ({seed}) trips nothing",
+          (wait(r["job"])["state"] if r["ok"] else "refused") in ("done", "failed", "refused"), True)
+loop = bytearray(ofs)
+ring = retro.AmigaFS(retro.Img(put(root, "probe.bin", ofs)), 0, len(ofs))
+big = [e for e in ring.walk() if e["name"] == "Castle.iff"][0]
+struct.pack_into(">I", loop, big["data"] * 512 + 504, big["data"])                        # what should lead on leads back to itself
+put(inc, "ring.adf", loop)
+lid = wait(ask(op="import", name="ring.adf")["job"])["image"]
+wait(ask(op="recover", id=lid)["job"])
+check("a file whose list of blocks goes round in a circle ends, and is marked damaged with why",
+      [(r["state"], r["why"]) for r in lab.q("SELECT * FROM files WHERE image = ? AND name = 'Castle.iff'", lid)],
+      [("damaged", "its list of blocks goes round in a circle")])
 
 print("== DOS, Windows, Linux and CD volumes, made by the programs everybody makes them with, read through The Sleuth Kit")
 with open(os.path.join(fixtures, "pc.json")) as f:

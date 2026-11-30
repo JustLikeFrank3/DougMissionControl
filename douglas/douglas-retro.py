@@ -851,6 +851,120 @@ class HFSPlus:
                        "data": self.all_extents(data, 0x00, ident), "rsrc": self.all_extents(rsrc, 0xFF, ident)}
 
 
+class AmigaFS:
+    """The Amiga's two filesystems, the old one (OFS, where every data block
+    carries a header of its own) and the fast one (FFS), with or without
+    international names, read and never written, with the same face as the
+    readers above. Held to disks amitools made (douglas/fixtures): floppies
+    and a hard-drive partition.
+
+    What an Amiga file carries besides its bytes (its protection bits, its
+    comment, its date) is kept beside it as name.uaem, the form FS-UAE reads,
+    so that the file is itself again in an emulator.
+
+    Not read: the directory-cache and long-name variants, and block sizes
+    other than 512."""
+
+    sep, coding = "/", "latin-1"
+    BS = 512
+
+    def __init__(self, img: Img, off: int, size: int) -> None:
+        b = img.at(off, 4)
+        if b[:3] != b"DOS" or b[3] > 3:
+            raise Problem("That is not an Amiga OFS or FFS volume this can read (its directory-cache and long-name "
+                          "variants are not read yet).")
+        self.img, self.off, self.blocks = img, off, min(size, img.size - off) // self.BS
+        self.ffs = bool(b[3] & 1)
+        self.root = (self.blocks + 1) // 2
+        root = self.block(self.root)
+        if u32(root, 0, True) != 2 or u32(root, 508, True) != 1:
+            raise Problem("That Amiga volume's root block is not where it should be: the volume is damaged or short.")
+        self.name = text_of(root[433:433 + min(root[432], 30)]) or "Untitled"
+
+    def block(self, n: int) -> bytes:
+        return self.img.at(self.off + n * self.BS, self.BS) if 0 < n < self.blocks else b""
+
+    @staticmethod
+    def when(b: bytes) -> int:
+        """An Amiga date (days since 1978, minutes, fiftieths) as the seconds since 1904 the catalogue keeps."""
+        days, mins, ticks = u32(b, 420, True), u32(b, 424, True), u32(b, 428, True)
+        return 252460800 + days * 86400 + mins * 60 + ticks // 50 + MAC_EPOCH if days < 60000 and mins < 1440 else 0
+
+    @staticmethod
+    def bits(prot: int) -> str:
+        return "".join(c if (prot >> (7 - i) & 1) != (i >= 4) else "-" for i, c in enumerate("hsparwed"))
+
+    def walk(self):
+        todo, seen = [(self.root, [])], set()
+        while todo and len(seen) < MOST_ENTRIES:
+            at, folders = todo.pop()
+            head = self.block(at)
+            if len(head) < self.BS:
+                continue
+            for slot in range(72):
+                n = u32(head, 24 + 4 * slot, True)
+                while n and n not in seen:                   # the entries that share a hash, one after another
+                    seen.add(n)
+                    b = self.block(n)
+                    if len(b) < self.BS or u32(b, 0, True) != 2:
+                        break
+                    name = b[433:433 + min(b[432], 30)].decode("latin-1")
+                    kind = u32(b, 508, True)
+                    base = {"id": n, "parent": 0, "folders": folders, "name": name, "created": self.when(b),
+                            "modified": self.when(b), "finder": b"", "type": "", "creator": "", "flags": 0}
+                    if kind == 2:                            # a drawer
+                        yield dict(base, dir=True)
+                        todo.append((n, folders + [name]))
+                    elif kind == 0xFFFFFFFD:                 # a file
+                        comment = b[329:329 + min(b[328], 79)].decode("latin-1")
+                        yield dict(base, dir=False, data_len=u32(b, 324, True), rsrc_len=0, data=n, rsrc=None, skip="",
+                                   amiga={"bits": self.bits(u32(b, 320, True)), "comment": comment})
+                    else:
+                        yield dict(base, dir=False, data_len=0, rsrc_len=0, data=0, rsrc=None,
+                                   skip="it is a link, which is written down and not followed")
+                    n = u32(b, 496, True)
+
+    def read(self, header: int, length: int):
+        left, at, seen = length, header, set()
+        while at and left > 0:
+            if at in seen:
+                raise Damaged("its list of blocks goes round in a circle")
+            seen.add(at)
+            b = self.block(at)
+            if len(b) < self.BS or u32(b, 0, True) not in (2, 16):
+                raise Damaged("its list of blocks is not where the volume says")
+            for i in range(min(u32(b, 8, True), 72)):        # the table is filled from its far end
+                if left <= 0:
+                    break
+                d = self.block(u32(b, 308 - 4 * i, True))
+                if len(d) < self.BS:
+                    raise Damaged("its blocks are past the end of the volume")
+                piece = d if self.ffs else d[24:24 + min(u32(d, 12, True), 488)]
+                if not self.ffs and u32(d, 0, True) != 8:
+                    raise Damaged("one of its blocks is not a data block")
+                piece = piece[:left]
+                if not piece:
+                    raise Damaged("one of its blocks is empty")
+                left -= len(piece)
+                yield piece
+            at = u32(b, 504, True)
+        if left > 0:
+            raise Damaged("the volume does not say where all of it is")
+
+
+# What a file is, where no Macintosh said: by how it begins. Four letters, as a Macintosh would have put it.
+MAGIC = ((b"FORM", 8, b"ILBM", "ILBM"), (b"FORM", 8, b"8SVX", "8SVX"), (b"FORM", 8, b"AIFF", "AIFF"), (b"MThd", 0, b"", "Midi"),
+         (b"\xff\xd8\xff", 0, b"", "JPEG"), (b"GIF8", 0, b"", "GIFf"), (b"\x89PNG", 0, b"", "PNGf"), (b"BM", 0, b"", "BMPf"),
+         (b"RIFF", 8, b"WAVE", "WAVE"), (b"II*\x00", 0, b"", "TIFF"), (b"MM\x00*", 0, b"", "TIFF"), (b"ID3", 0, b"", "MPG3"))
+
+
+def sniff(head: bytes) -> str:
+    for start, at, also, kind in MAGIC:
+        if head.startswith(start) and head[at:at + len(also)] == also and (kind != "BMPf" or len(head) > 14 and head[6:10] == bytes(4)):
+            return kind
+    return "MOD " if head[1080:1084] in (b"M.K.", b"M!K!", b"FLT4", b"4CHN", b"6CHN", b"8CHN") else ""
+
+
 class TSK:
     """The filesystems of PCs, Linux machines and CDs, read through The
     Sleuth Kit (fls to list, icat to read a file), which is made for reading
@@ -943,7 +1057,8 @@ class TSK:
             raise Damaged("The Sleuth Kit could not read all of it from the volume")
 
 
-READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus, **{k: TSK for k in TSK.KINDS}}
+READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus, "Amiga OFS": AmigaFS, "Amiga FFS": AmigaFS,
+           **{k: TSK for k in TSK.KINDS}}
 
 class Sense:
     """The embedding service the memory uses, asked for a vector of a file's
@@ -1062,7 +1177,7 @@ def wants_converting(f, head: bytes) -> bool:
         return True
     if f["words"] == "plain":
         return False
-    return (f["type"] in DOC_TYPES - {"TEXT"} or f["creator"] in DOC_CREATORS
+    return (f["type"].ljust(4) in DOC_TYPES - {"TEXT"} or f["creator"] in DOC_CREATORS
             or os.path.splitext(f["name"])[1].lower() in DOC_EXTS or head.startswith(DOC_MAGIC))
 
 
@@ -1097,12 +1212,12 @@ def safe_name(name: str) -> str:
 
 
 # What a file is, by the type a Macintosh gave it: where its words are not looked for.
-NO_WORDS = {"APPL", "PICT", "JPEG", "GIFf", "TIFF", "PNGf", "BMPf", "MooV", "MPEG", "Midi", "AIFF", "AIFC", "WAVE",
+NO_WORDS = {"ILBM", "8SVX", "MOD ", "APPL", "PICT", "JPEG", "GIFf", "TIFF", "PNGf", "BMPf", "MooV", "MPEG", "Midi", "AIFF", "AIFC", "WAVE",
             "sfil", "snd ", "rsrc", "SIT!", "SITD", "ZIP ", "BINA", "INIT", "cdev", "FFIL", "LWFN", "tfil", "shlb",
             "PNTG", "8BPS", "EPSF", "dImg", "DDim", "ZSYS", "FNDR", "DRVR", "appe", "thng", "MPG3", "STAK"}
 PLAIN = {"TEXT", "ttro", "utxt"}
-KIND_TYPES = {"pictures": ("PICT", "JPEG", "GIFf", "TIFF", "PNGf", "BMPf", "PNTG", "8BPS", "EPSF"),
-              "music": ("Midi", "AIFF", "AIFC", "WAVE", "sfil", "snd ", "MPG3"),
+KIND_TYPES = {"pictures": ("PICT", "JPEG", "GIFf", "TIFF", "PNGf", "BMPf", "PNTG", "8BPS", "EPSF", "ILBM"),
+              "music": ("Midi", "AIFF", "AIFC", "WAVE", "sfil", "snd ", "MPG3", "MOD ", "8SVX"),
               "applications": ("APPL",), "movies": ("MooV", "MPEG"), "stacks": ("STAK",)}
 TEXT_MOST = 2 << 20             # of a file, the part its words are looked for in
 WORDS_KEPT = 200_000            # characters of a file kept to be searched
@@ -1183,7 +1298,6 @@ PLANNED = (
     ("ocr", "reading the words in a picture of a page", ("tesseract",), "tesseract-ocr", 2),
     ("emulator_export", "opening a document no converter reads in the program that made it, in an emulator, "
      "and saving it out again", (), "", 4),
-    ("files_amiga", "listing and recovering files from Amiga disks", ("xdftool",), "amitools", 3),
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
      "greaseweazle or fluxengine, and the hardware", 3),
     ("emulate_amiga", "running a recovered Amiga", ("fs-uae",), "fs-uae", 4),
@@ -1210,7 +1324,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # program. "physical": on the real thing, which only the owner can say
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
-         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
+         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
@@ -1242,13 +1356,15 @@ MATRIX = (
      (NO, "BitLocker, with dislocker and the recovery key"), ("fls", "dislocker-fuse")),
     ("ext2 / ext3 / ext4", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "names and dates. Not yet: owners, modes, links"),
      (NO, "LUKS, with cryptsetup and the passphrase"), ("fls", "cryptsetup")),
-    ("Amiga OFS / FFS", ("ready", "built in"), (NO, "amitools"), (NO, "protection bits and comments"),
-     ("na", "never encrypted"), ("xdftool",)),
+    ("Amiga OFS / FFS", ("ready", "built in"), ("ready", "built in"),
+     ("ready", "protection bits, comments and dates: kept as .uaem, the form FS-UAE reads. Not yet: the directory-cache "
+      "and long-name variants, links"), ("na", "never encrypted"), ()),
     ("ISO 9660", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "long names (Joliet, Rock Ridge) and dates. Not "
      "yet: the Macintosh half of a hybrid disc"), ("na", "never encrypted"), ("fls",)),
 )
 MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked", "FAT12 / FAT16 / FAT32": "reference",
-                "NTFS": "reference", "ext2 / ext3 / ext4": "reference", "ISO 9660": "reference"}
+                "NTFS": "reference", "ext2 / ext3 / ext4": "reference", "ISO 9660": "reference",
+                "Amiga OFS / FFS": "reference"}
 
 
 # ── the drives that are connected ────────────────────────────────────────────
@@ -1867,7 +1983,7 @@ class Lab:
         if not mine:
             there = ", ".join(sorted({v[3]["fs"] for v in vols})) or "no filesystem that is recognised"
             raise Problem(f"Image {r['id']} ({r['label']}) holds {there}. Files can be recovered from Macintosh HFS "
-                          "and HFS+, FAT, NTFS, ext and ISO 9660 volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
+                          "and HFS+, Amiga OFS and FFS, FAT, NTFS, ext and ISO 9660 volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
                           "that is not built, not a limit of this machine: ask for the compatibility table.")
         if any(READERS[v[3]["fs"]] is TSK for v in mine) and not (which("fls") and which("icat")):
             raise Problem("The Sleuth Kit is not installed on this machine, and that is what reads this kind of "
@@ -1964,6 +2080,12 @@ class Lab:
                             os.utime(dest, (when, when))
                         except (OSError, OverflowError):
                             pass
+                    if not e["type"]:                       # no Macintosh said what it is: how it begins says
+                        e["type"] = sniff(head)
+                    if e.get("amiga") and (e["amiga"]["comment"] or e["amiga"]["bits"] != "----rwed" or when):
+                        with open(dest + ".uaem", "w", encoding="latin-1", errors="replace") as f:
+                            f.write(f"{e['amiga']['bits']} {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(when or 0))}.00 "
+                                    f"{HIDDEN.sub(' ', e['amiga']['comment'])}\n")
                     body, how = words_of(head, e["type"], coding)
                     path = sep.join([vol.name] + mac + [e["name"]])
                     with self.lock:
@@ -2098,7 +2220,7 @@ class Lab:
             where.append("f.words != 'none'")
         elif kind in KIND_TYPES:
             where.append("f.type IN (" + ",".join("?" * len(KIND_TYPES[kind])) + ")")
-            args += KIND_TYPES[kind]
+            args += [t.strip() for t in KIND_TYPES[kind]]         # a type is kept without the space that fills it out
         elif kind:
             raise Problem("A kind is one of: documents, " + ", ".join(KIND_TYPES) + ".")
         if before:
@@ -2584,6 +2706,8 @@ class Lab:
             "information, type, creator and dates", "ready")
         cap("recover_hfsplus", "recovering the files on a Macintosh HFS+ volume (Mac OS 8.1 to Mac OS X), with or "
             "without an HFS wrapper, the same way", "ready")
+        cap("recover_amiga", "recovering the files on Amiga floppies and hard-drive partitions (OFS and FFS), each with its "
+            "protection bits, comment and date", "ready")
         if which("fls") and which("icat"):
             cap("recover_pc", "recovering the files on FAT, exFAT, NTFS, ext2/3/4 and ISO 9660 volumes (DOS, Windows, "
                 "Linux, CDs), through The Sleuth Kit", "ready")

@@ -1,0 +1,137 @@
+{
+ "disks": {
+  "games.adf": {
+   "Docs/Letters/Café menu": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "adc52a6d1c769247447cc7490b8dd9538025c9bb35bbbe8cdd3d4276f70788e6",
+    "size": 28,
+    "when": "30.11.2026 16:48:02"
+   },
+   "Docs/diary.txt": {
+    "bits": "----rw--",
+    "comment": "do not delete",
+    "sha256": "08b91ed28e8e244b924fe0b433e4dadb4c4d86e25b313c6d119e82e16aecaa5b",
+    "size": 106,
+    "when": "14.07.1991 21:30:00"
+   },
+   "Empty": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 0,
+    "when": "30.11.2026 16:48:02"
+   },
+   "Music/mod.firsttune": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "9f326966974be34fb9b89d2e1b9151511059cc68792b8dae56c1c0a2c374836b",
+    "size": 3132,
+    "when": "30.11.2026 16:48:02"
+   },
+   "Pictures/Castle.iff": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "bac79e39eb53dd66bf3e983a89d34b64491b94634c4f21e4838be937b04ed093",
+    "size": 46092,
+    "when": "02.01.1992 10:00:00"
+   },
+   "S/Startup-Sequence": {
+    "bits": "-s--rwed",
+    "comment": "",
+    "sha256": "d424a97f244c81538f4537bc6b91ef3b7aa861d8eab6d408e833a57ceca854ba",
+    "size": 41,
+    "when": "30.11.2026 16:48:02"
+   }
+  },
+  "work.hdf": {
+   "Docs/Letters/Café menu": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "adc52a6d1c769247447cc7490b8dd9538025c9bb35bbbe8cdd3d4276f70788e6",
+    "size": 28,
+    "when": "30.11.2026 16:48:03"
+   },
+   "Docs/diary.txt": {
+    "bits": "----rw--",
+    "comment": "do not delete",
+    "sha256": "08b91ed28e8e244b924fe0b433e4dadb4c4d86e25b313c6d119e82e16aecaa5b",
+    "size": 106,
+    "when": "14.07.1991 21:30:00"
+   },
+   "Empty": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 0,
+    "when": "30.11.2026 16:48:03"
+   },
+   "Music/mod.firsttune": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "9f326966974be34fb9b89d2e1b9151511059cc68792b8dae56c1c0a2c374836b",
+    "size": 3132,
+    "when": "30.11.2026 16:48:03"
+   },
+   "Pictures/Castle.iff": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "bac79e39eb53dd66bf3e983a89d34b64491b94634c4f21e4838be937b04ed093",
+    "size": 46092,
+    "when": "02.01.1992 10:00:00"
+   },
+   "S/Startup-Sequence": {
+    "bits": "-s--rwed",
+    "comment": "",
+    "sha256": "d424a97f244c81538f4537bc6b91ef3b7aa861d8eab6d408e833a57ceca854ba",
+    "size": 41,
+    "when": "30.11.2026 16:48:03"
+   }
+  },
+  "workbench.adf": {
+   "Docs/Letters/Café menu": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "adc52a6d1c769247447cc7490b8dd9538025c9bb35bbbe8cdd3d4276f70788e6",
+    "size": 28,
+    "when": "30.11.2026 16:48:02"
+   },
+   "Docs/diary.txt": {
+    "bits": "----rw--",
+    "comment": "do not delete",
+    "sha256": "08b91ed28e8e244b924fe0b433e4dadb4c4d86e25b313c6d119e82e16aecaa5b",
+    "size": 106,
+    "when": "14.07.1991 21:30:00"
+   },
+   "Empty": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 0,
+    "when": "30.11.2026 16:48:02"
+   },
+   "Music/mod.firsttune": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "9f326966974be34fb9b89d2e1b9151511059cc68792b8dae56c1c0a2c374836b",
+    "size": 3132,
+    "when": "30.11.2026 16:48:02"
+   },
+   "Pictures/Castle.iff": {
+    "bits": "----rwed",
+    "comment": "",
+    "sha256": "bac79e39eb53dd66bf3e983a89d34b64491b94634c4f21e4838be937b04ed093",
+    "size": 46092,
+    "when": "02.01.1992 10:00:00"
+   },
+   "S/Startup-Sequence": {
+    "bits": "-s--rwed",
+    "comment": "",
+    "sha256": "d424a97f244c81538f4537bc6b91ef3b7aa861d8eab6d408e833a57ceca854ba",
+    "size": 41,
+    "when": "30.11.2026 16:48:02"
+   }
+  }
+ },
+ "made_by": "amitools (xdftool)"
+}
