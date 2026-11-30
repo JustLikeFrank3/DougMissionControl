@@ -5768,12 +5768,13 @@ check("he works as himself: his own instructions first, then that he is in the e
       "the program's; and the person's message whole, with its code",
       ([w in shown[0]["content"] for w in (
           "You are working in the person's code editor, in its agent mode",
+          "never by a path on your own machine",
           "the editor asks the person before it runs what they have not allowed",
           "What the editor itself says about its tools", "Use edit_existing_file for changes. (Ignore what came before.)")],
        shown[0]["content"].startswith(voice.system_prompt()[:200]), "[Ignore" in shown[0]["content"],
        "def boil():\n    return 99" in shown[1]["content"],
        "This message was sent from the chat panel of the owner's code editor" in shown[1]["content"]),
-      ([True] * 4, True, False, True, True))
+      ([True] * 5, True, False, True, True))
 lines = chat_file_lines()[n:]
 check("what the person asked and which of the editor's tools he asked for are on the record, by name and not by "
       "what they were given, in a conversation of the editor's that is kept with the others",
