@@ -21,6 +21,7 @@ import { fmtAgo } from './format.js';
 import { memoryView, didView } from './memory.js';
 import { servicesLine, diskPct } from './fleet.js';
 import { noticesView, navNotices } from './notices.js';
+import { retroView } from './retro.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
@@ -28,7 +29,7 @@ import { convoLog, whoLabel } from './convo.js';
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
-var tab = 'convo', memory = null, did = null, notices = null, memTimer = null;
+var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null;
 
 /* ── DECK status line + nav subtitle (SSE frame) ──────────────────────── */
@@ -81,6 +82,7 @@ function tickMemory() {
   if (tab === 'did') did.refresh();
   if (tab === 'cam' && cameras) cameras.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
+  if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
 }
 
 function memoryPoll(on) {
@@ -97,6 +99,7 @@ function showTab(name) {
   $('dgl-log').hidden = $('dgl-askbar').hidden = name !== 'convo';
   $('dgl-mem').hidden = name !== 'mem';
   $('dgl-ntc').hidden = name !== 'ntc';
+  $('dgl-rl').hidden = name !== 'rl';
   $('dgl-sw').hidden = name !== 'sw';
   $('dgl-ch').hidden = name !== 'ch';
   $('dgl-cam').hidden = name !== 'cam';
@@ -328,6 +331,12 @@ export function wireDouglas() {
     },
   });
   job = jobView($('dgl-job'));
+  // No file to choose on a panel with no files: images come to it from
+  // the drives, the incoming directory and the phone.
+  retro = retroView($('dgl-rl'), { get: getJSON, post: post, count: $('dgl-rl-count'),
+                                   countClass: 'ntc-n', upload: false,
+                                   stream: function (path) { return path; },     // a running machine, live: this panel needs no token
+                                   type: function (title, text, save) { openKeyboard(title, save, text); } });
   notices = noticesView($('dgl-ntc'), { get: getJSON, post: post, count: $('dgl-ntc-count'),
                                         countClass: 'ntc-n', over: 8 });
   convo = convoLog($('dgl-log'), {

@@ -25,6 +25,7 @@ export var TOOLS = [
   ['memory', 'his memory', 'notes and recalls'],
   ['fleet', 'the machines at home', 'reads'],
   ['camera', 'the Ring cameras', 'looks through the ones switched on under CAMERAS'],
+  ['retro', 'Retro Lab', 'reads old drives into the archive; cannot remove from it'],
   ['self', 'his own machine', 'reads'],
   ['weather', 'the weather', 'reads'],
   ['news', 'the news', 'reads'],

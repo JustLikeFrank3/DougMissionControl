@@ -16,6 +16,7 @@ import { fmtAgo, fmtClock, fmtDur, fmtTime } from '../js/format.js';
 import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
+import { retroView } from '../js/retro.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
@@ -1165,6 +1166,18 @@ $('cam-head').addEventListener('click', function () {
   if (camOpen) cameras.refresh(); else cameras.close();
 });
 function tickCam() { if (camOpen) cameras.refresh(); }
+// Retro Lab. Closed, the card asks only how it stands; open, it reads the
+// tab that is up, and often enough to watch a drive being read.
+var retro = retroView($('rl'), { get: getJSON, post: post, count: $('rl-count'), href: api });
+var rlOpen = false;
+$('rl-head').addEventListener('click', function () {
+  rlOpen = $('rl-body').hidden;
+  $('rl-body').hidden = !rlOpen;
+  $('rl-head').setAttribute('aria-expanded', rlOpen ? 'true' : 'false');
+  if (!rlOpen) retro.close();               // closed: a machine is not watched, and the page's keys are the page's again
+  every('rl', rlOpen ? 5000 : 60000, tickRetro);
+});
+function tickRetro() { if (rlOpen) retro.refresh(); else retro.glance(); }
 $('sw-head').addEventListener('click', function () {
   var open = $('sw-body').hidden;
   $('sw-body').hidden = !open;
@@ -1207,6 +1220,7 @@ function pollAll(on) {
   every('mem', 30000, tickMem);
   every('fleet', 15000, tickFleet);
   every('ntc', 15000, tickNotices);
+  every('rl', rlOpen ? 5000 : 60000, tickRetro);
   every('cam', 15000, tickCam);
 }
 

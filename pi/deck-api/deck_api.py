@@ -32,6 +32,16 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/memory     ?op=list|get|events|stats: what he remembers,
                                  and the record of what he did
     POST /api/douglas/memory     {"op":"correct|add|delete|restore|purge", ...}
+    GET  /api/douglas/retro      ?op=capabilities|storage|devices|images|jobs|...:
+                                 Retro Lab on Douglas, for the owner to read
+    POST /api/douglas/retro      {"op":"acquire|import|cancel|retry|keep|remove|upload_piece|...", ...}
+                                 the owner has a drive imaged, an image brought in
+                                 or uploaded in pieces, a job stopped, a master removed
+    GET  /api/douglas/retro/screen ?id=<machine>   its screen, live, picture after picture
+    GET  /api/douglas/retro/sound  ?id=<machine>   what it plays, live, as plain samples
+    GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle|save&id=<n>:
+                                 a recovered file, its PDF, an image or a zip of
+                                 several, for the owner to keep
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
                                  the owner puts a memory right or takes it away
@@ -2039,6 +2049,41 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     return 200, got
 
 
+# Retro Lab is kept on Douglas too, and his agent has the owner's door to
+# it. The same shape as the memory's route: looking and changing are
+# separate lists, so that a GET changes nothing whatever it asks, and only
+# these names travel, each as one plain value. A piece of an upload is the
+# one large thing that passes.
+RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
+               "jobs", "job", "history", "upload_status", "compatibility", "proof", "stations", "files", "file", "search",
+               "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
+RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
+                 "upload_begin", "upload_piece", "upload_end", "recover", "backup", "check_backup", "export", "attest", "convert",
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock", "restart", "snapshot", "revert", "station")
+RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
+                "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
+                "text", "x", "y", "click", "ids", "key", "down", "password", "recovery", "share", "done", "total", "bad", "drives")
+RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
+
+
+def douglas_retro(op: object, fields: dict, change: bool) -> tuple[int, dict]:
+    """One question about Retro Lab, from the owner's screen: to read it
+    (change=False) or to have something done (change=True)."""
+    if not isinstance(op, str) or op not in (RETRO_CHANGES if change else RETRO_LOOKS):
+        return 400, {"ok": False, "text": "That is not something to ask of Retro Lab this way."}
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
+    ask = {k: fields[k] for k in RETRO_FIELDS if isinstance(fields.get(k), (str, int, float))
+           and (not isinstance(fields[k], str) or len(fields[k]) <= (RETRO_PIECE_MAX if k == "data" else 500))}
+    ask["op"] = op
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro?token={DOUGLAS_AGENT_TOKEN}"
+    got = (_ws_json(url, ask, timeout=25, most=700_000) if change       # a picture of a machine's screen is the one large answer
+           else _ws_json(url + "&" + urlencode(ask), timeout=25, most=9_000_000 if op == "screenshot" else 700_000))
+    if not isinstance(got, dict):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}
+    return 200, got
+
+
 def douglas_transcript(before: object, limit: object, chat: object = "") -> tuple[int, dict]:
     """Older lines of his conversation, for a screen scrolled up past what
     /api/douglas carries. Only numbers are passed on to the agent."""
@@ -2862,6 +2907,92 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_memory(fields.get("op"), fields, change=False)
             return self._json(code, out)
 
+        # Retro Lab: the archive, the drives, the jobs, for the owner to read.
+        if path == "/api/douglas/retro":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            fields = {k: v[0] for k, v in query.items()}
+            code, out = douglas_retro(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
+        # A running machine's screen or sound, passed on as it comes, for as
+        # long as it runs and this screen is there to take it.
+        if path in ("/api/douglas/retro/screen", "/api/douglas/retro/sound"):
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            ident = (query.get("id") or [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{1,12}", ident):
+                return self._json(400, {"ok": False, "text": "That is not a machine."})
+            if not DOUGLAS_AGENT_TOKEN:
+                return self._json(502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"})
+            what = path.rsplit("/", 1)[1]
+            try:
+                with urllib.request.urlopen(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro/{what}?token={DOUGLAS_AGENT_TOKEN}"
+                                            f"&id={ident}" + "".join(f"&{k}=1" for k in ("wav", "one") if (query.get(k) or [""])[0] == "1"),
+                                            timeout=30) as r:
+                    self.send_response(200)
+                    for h in ("Content-Type", "Content-Length", "X-Sound-Rate"):
+                        if r.headers.get(h):
+                            self.send_header(h, r.headers[h])
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    self.connection.settimeout(20)           # a screen that has stopped taking it is let go of
+                    if (query.get("one") or [""])[0] != "1":     # a line for watching, not for each picture of it
+                        self._note(f"retro {what} of a machine watched")
+                    while True:
+                        block = r.read1(65536)                 # whatever has come, at once: a picture waits for nothing
+                        if not block:
+                            break
+                        self.wfile.write(block)
+                        self.wfile.flush()
+                return None
+            except urllib.error.HTTPError as e:
+                try:
+                    return self._json(e.code, json.loads(e.read(65536)))
+                except ValueError:
+                    return self._json(502, {"ok": False, "text": "douglas-agent did not hand it over"})
+            except (urllib.error.URLError, OSError):
+                self.close_connection = True
+                return None
+
+        # A recovered file, its PDF, an image or a zip of several, passed on
+        # as it comes: never held here whole. The owner's token only.
+        if path == "/api/douglas/retro/file":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            what, ident = (query.get("what") or [""])[0], (query.get("id") or [""])[0]
+            if what not in ("file", "pdf", "preview", "media", "master", "bundle", "save") or not re.fullmatch(r"[0-9a-f]{1,12}", ident):
+                return self._json(400, {"ok": False, "text": "That is not something Retro Lab hands over."})
+            if not DOUGLAS_AGENT_TOKEN:
+                return self._json(502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"})
+            try:
+                with urllib.request.urlopen(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro/file?token={DOUGLAS_AGENT_TOKEN}"
+                                            f"&what={what}&id={ident}", timeout=30) as r:
+                    self.send_response(200)
+                    for h in ("Content-Type", "Content-Length", "Content-Disposition"):
+                        if r.headers.get(h):
+                            self.send_header(h, r.headers[h])
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    while True:
+                        block = r.read(65536)
+                        if not block:
+                            break
+                        self.wfile.write(block)
+                # Which kind of thing and which number: never its name.
+                self._note(f"retro {what} {ident} handed over")
+                return None
+            except urllib.error.HTTPError as e:
+                try:
+                    return self._json(e.code, json.loads(e.read(65536)))
+                except ValueError:
+                    return self._json(502, {"ok": False, "text": "douglas-agent did not hand it over"})
+            except (urllib.error.URLError, OSError):
+                self.close_connection = True
+                return None
+
         # Older lines of his conversation, for a screen scrolled up. The
         # owner's token, never the read token: his words are not fleet state.
         if path == "/api/douglas/transcript":
@@ -3024,6 +3155,22 @@ class Handler(BaseHTTPRequestHandler):
                        + (f" of {'notice' if known and op.startswith('notice') else 'memory'} {which}"
                           if isinstance(which, int) else "")
                        + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/retro":
+            op = body.get("op")
+            code, out = douglas_retro(op, body, change=True)
+            # Which thing, to which image or job, and whether it took. Never
+            # a name: a drive's, a file's and a computer's are the owner's.
+            # The pieces of an upload, and the keys typed on a running machine,
+            # are not a line each: and what was typed is never in one.
+            if op not in ("upload_piece", "keys", "pointer", "press", "station") or not out.get("ok"):
+                which = body.get("id")
+                known = isinstance(op, str) and op in RETRO_CHANGES
+                self._note("retro " + (op if known else "not a change")
+                           + (f" {which}" if known and (isinstance(which, int) or isinstance(which, str)
+                                                         and re.fullmatch(r"[0-9a-f]{1,8}", which)) else "")
+                           + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
         if path == "/api/douglas/approval":

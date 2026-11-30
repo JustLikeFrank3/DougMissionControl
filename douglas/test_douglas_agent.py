@@ -730,6 +730,174 @@ doors["owner"].server_close()
 check("the memory gone quiet is said, and is no error of the agent's",
       call("/memory?token=t&op=stats"), (200, {"ok": False, "text": "Douglas's memory did not answer."}))
 
+print("-- Retro Lab, for the owner, and what the watch makes of it --")
+os.environ.update(RETRO_DIR=os.path.join(tmp, "retro"), RETRO_RESERVE_GB="0",
+                  RETRO_LSBLK=os.path.join(tmp, "no-lsblk"), RETRO_DDRESCUE=os.path.join(tmp, "no-ddrescue"))
+spec = importlib.util.spec_from_file_location("retrosvc", os.path.join(here, "douglas-retro.py"))
+retrosvc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(retrosvc)
+retrosvc.log = lambda msg: None
+rlab = retrosvc.Lab()
+threading.Thread(target=rlab.work, daemon=True).start()
+rdoor = retrosvc.Server(os.path.join(tmp, "retro-owner.sock"), retrosvc.Door)
+rdoor.role, rdoor.lab, rdoor.may = "owner", rlab, {os.getuid()}
+threading.Thread(target=rdoor.serve_forever, daemon=True).start()
+check("not installed is said, and is not an error",
+      agent.retro("storage", {}, agent.RETRO_LOOKS), (200, {"ok": False, "absent": True, "text": "Retro Lab is not installed on Douglas."}))
+agent.RETRO_OWNER_SOCKET = os.path.join(tmp, "retro-owner.sock")
+code, got = agent.retro("storage", {"junk": "x"}, agent.RETRO_LOOKS)
+check("the archive, through the owner's door", (code, got["ok"], got["storage"]["images"]), (200, True, 0))
+check("a change is not a look, the watch's question is not the network's, and a question is a word",
+      [agent.retro(op, {"id": 1, "sure": True}, allowed)[0] for op, allowed in (
+          ("remove", agent.RETRO_LOOKS), ("watch", agent.RETRO_LOOKS), ("watch", agent.RETRO_CHANGES),
+          (["images"], agent.RETRO_LOOKS))], [400] * 4)
+check("every look is one the service answers, and every change one it knows",
+      ([op for op in agent.RETRO_LOOKS if op not in dict(rlab.OPS, **rlab.OWNERS)],
+       [op for op in agent.RETRO_CHANGES if op not in dict(rlab.OPS, **rlab.OWNERS)]), ([], []))
+import base64      # noqa: E402
+adf = b"DOS\x00" + bytes(901116)
+up = agent.retro("upload_begin", {"name": "Deluxe Paint.adf", "size": len(adf)}, agent.RETRO_CHANGES)[1]["upload"]
+at = 0
+while at < len(adf):
+    at = agent.retro("upload_piece", {"id": up, "offset": at, "data": base64.b64encode(adf[at:at + 400000]).decode()},
+                     agent.RETRO_CHANGES)[1]["received"]
+job = agent.retro("upload_end", {"id": up, "machine": "Amiga 500"}, agent.RETRO_CHANGES)[1]["job"]
+for _ in range(200):
+    if agent.retro("job", {"id": job}, agent.RETRO_LOOKS)[1]["job"]["state"] in retrosvc.OVER:
+        break
+    time.sleep(0.05)
+check("an image uploaded in pieces through it is in the archive",
+      [(i["label"], i["kind"], i["machine"]) for i in agent.retro("images", {}, agent.RETRO_LOOKS)[1]["images"]],
+      [("Deluxe Paint.adf", "floppies", "Amiga 500")])
+import hashlib as _hl      # noqa: E402
+rimg = agent.retro("images", {}, agent.RETRO_LOOKS)[1]["images"][0]
+asrv = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
+threading.Thread(target=asrv.serve_forever, daemon=True).start()
+was_token, agent.TOKEN = agent.TOKEN, "agent-token"
+
+
+def afile(query):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{asrv.server_address[1]}/retro/file?{query}", timeout=10) as r:
+            return r.status, r.read(), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), {}
+
+
+code, body, heads = afile(f"token=agent-token&what=master&id={rimg['id']}")
+check("a file is handed over as it is, in one answer made of the door's pieces, with its length and a name to keep it by",
+      (code, _hl.sha256(body).hexdigest(), heads.get("Content-Length"), heads.get("Content-Disposition")),
+      (200, rimg["sha256"], str(len(adf)), 'attachment; filename="Deluxe Paint.adf.img"'))
+check("without the token, what is not a thing Retro Lab hands over, what is not a number, and what is not there",
+      [afile(q)[0] for q in (f"what=master&id={rimg['id']}", "token=agent-token&what=catalogue&id=1", "token=agent-token&what=file&id=../x",
+                             "token=agent-token&what=file&id=999")], [403, 400, 400, 404])
+check("a piece is asked for by that route and by nothing that comes in as a question",
+      [agent.retro("piece", {"what": "master", "id": rimg["id"]}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 400])
+
+
+# A machine that is running, as far as its screen and sound go: a stand-in for the stage an emulator is on.
+class OnStage:
+    env = {"PULSE_SERVER": "unix:nowhere"}
+    def __init__(self): self.n, self.pressed = 0, []
+    def frame(self, after, wait):
+        self.n += 1
+        return self.n, b"\xff\xd8 picture %d \xff\xd9" % self.n
+    def heard(self, offset):
+        return offset + 4, b"\x01\x00\x02\x00"
+    def xdo(self, *a): self.pressed.append(a)
+    def close(self): pass
+
+
+class Running:
+    returncode = None
+    def poll(self): return None
+
+
+stage = OnStage()
+rlab.machines["0badc0de"] = {"proc": Running(), "stage": stage, "home": tmp, "kind": "console", "image": rimg["id"], "label": "a game",
+                             "started": time.time(), "mb": 64, "w": 640, "h": 480, "game": None}
+
+
+def alive(what, query, take):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{asrv.server_address[1]}/retro/{what}?{query}", timeout=10) as r:
+            got = r.read(take)
+            rlab.machines.pop("0badc0de", None) if "stop" in query else None
+            return r.status, got, r.headers.get("Content-Type"), r.headers.get("X-Sound-Rate"), (r.read() if "stop" in query else b"")[-2:]
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), "", "", b""
+
+
+code, got, kind, _, _ = alive("screen", "token=agent-token&id=0badc0de", 170)
+check("a running machine's screen comes as one picture after another, each a part of one long answer",
+      (code, kind, got[:75], got.count(b"--retroframe")),
+      (200, "multipart/x-mixed-replace; boundary=retroframe",
+       b"--retroframe\r\nContent-Type: image/jpeg\r\nContent-Length: 15\r\n\r\n\xff\xd8 picture 1 ", 3))
+code, got, kind, rate, _ = alive("sound", "token=agent-token&id=0badc0de", 12)
+check("what it plays comes as plain samples, and at what rate is said", (code, kind, rate, got), (200, "application/octet-stream", "22050", b"\x01\x00\x02\x00" * 3))
+code, got, kind, _, _ = alive("sound", "token=agent-token&id=0badc0de&wav=1", 48)
+check("or as a WAV with no end, for a player that wants a file", (kind, got[:4], got[8:16], got[24:28], got[44:]),
+      ("audio/wav", b"RIFF", b"WAVEfmt ", (22050).to_bytes(4, "little"), b"\x01\x00\x02\x00"))
+code, got, kind, _, _ = alive("screen", "token=agent-token&id=0badc0de&one=1", 4000)
+check("or one picture and no more, for a screen that asks again instead", (code, kind, got[:2], got[-2:], len(got)), (200, "image/jpeg", b"\xff\xd8", b"\xff\xd9", 15))
+check("a button put down and let go reaches the machine in that order, through the list of changes and not the list of looks",
+      ([agent.retro("press", {"id": "0badc0de", "key": "pad:a", "down": d}, agent.RETRO_CHANGES)[1]["ok"] for d in (True, False)],
+       stage.pressed, agent.retro("press", {"id": "0badc0de", "key": "pad:a"}, agent.RETRO_LOOKS)[0]),
+      ([True, True], [("keydown", "x"), ("keyup", "x")], 400))
+check("without the token, what is not a machine, and a machine that is not running",
+      [alive("screen", q, 10)[0] for q in ("id=0badc0de", "token=agent-token&id=../x", "token=agent-token&id=ffffffff")], [403, 400, 404])
+check("a picture is asked for by that route and by nothing that comes in as a question",
+      [agent.retro("frame", {"id": "0badc0de"}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 400])
+check("what unlocks a volume is a change and never a question, which would put it in an address",
+      [agent.retro("unlock", {"id": 999, "password": "x"}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 200])
+code, got, _, _, end = alive("screen", "token=agent-token&id=0badc0de&stop", 40)
+check("and when the machine is stopped the answer ends, with its last picture whole", (code, end), (200, b"\r\n"))
+agent.TOKEN = was_token
+asrv.shutdown()
+R = {"storage": {"low": True, "left": 3 << 30}, "unsound": [{"id": 4, "label": "Performa hard drive"}],
+     "failed": [{"id": "aa11bb22", "kind": "acquire", "what": "QUANTUM FIREBALL", "error": "ddrescue could not read the drive"}],
+     "partial": [{"id": "cc33dd44", "kind": "acquire", "what": "Seagate ST3491A", "bad": 4096, "areas": 2}],
+     "finished": [{"id": "ee55ff66", "kind": "acquire", "what": "IBM DORS", "image": 7},
+                  {"id": "0a0b0c0d", "kind": "import", "what": "Workbench.adf", "image": 8},
+                  {"id": "1a2b3c4d", "kind": "recover", "what": "image 7 (IBM DORS)", "image": 7}]}
+got = {f["key"]: f for f in agent.findings(None, None, [], NOWW, dict(memo(), retro=R))}
+check("what Retro Lab says holds, each as a notice of its own and how bad",
+      {k: (f["severity"], f["subject"]) for k, f in got.items() if k.startswith("retro")},
+      {"retro:unsound:4": ("critical", "Retro Lab"), "retro:failed:aa11bb22": ("warning", "Retro Lab"),
+       "retro:partial:cc33dd44": ("warning", "Retro Lab"), "retro:done:ee55ff66": ("information", "Retro Lab"),
+       "retro:done:0a0b0c0d": ("information", "Retro Lab"), "retro:done:1a2b3c4d": ("information", "Retro Lab"), "retro:room": ("warning", "Retro Lab")})
+check("in sentences that say what to do about it",
+      [got["retro:unsound:4"]["text"], got["retro:partial:cc33dd44"]["text"], got["retro:done:ee55ff66"]["text"],
+       got["retro:done:0a0b0c0d"]["text"], got["retro:done:1a2b3c4d"]["text"], got["retro:room"]["text"]],
+      ["An image in Retro Lab's archive no longer matches its checksum: image 4, Performa hard drive. The file has "
+       "changed on the disk since it was archived.",
+       "A drive could not be read whole (Seagate ST3491A): 4 KB in 2 places is missing. It waits for you in Mission "
+       "Control: try again, or keep it as it is.",
+       "Retro Lab has finished imaging IBM DORS: it is image 7 in the archive.",
+       "Retro Lab has finished bringing in Workbench.adf: it is image 8 in the archive.",
+       "Retro Lab has finished recovering the files of image 7 (IBM DORS): they can be searched now.",
+       "Retro Lab's archive is nearly full: room for 3.0 GB more when this was raised."])
+check("with Retro Lab away, or not installed, the watch finds nothing of it and nothing falls over",
+      [[f for f in agent.findings(None, None, [], NOWW, dict(memo(), **m)) if f["key"].startswith("retro")]
+       for m in ({}, {"retro": None})], [[], []])
+agent.vitals, agent.fleet_seen = lambda: None, lambda: None
+was_fleet, agent.FLEET_URL = agent.FLEET_URL, ""
+RAISED = []
+real_memory = agent.memory
+agent.memory = lambda op, fields, allowed: (200, (RAISED.append((op, fields.get("key"), fields.get("text"))) or
+                                                 {"ok": True, "what": "raised"}) if op == "notice_raise" else {"ok": True})
+w3, m3 = agent.Watch(), memo()
+with contextlib.redirect_stdout(io.StringIO()) as said3:
+    looked = [agent.look(w3, m3, NOWW + 9000 + t) for t in (0, 20)]
+check("looked at for real: the upload that just finished is raised as information, once, on the path every notice takes",
+      (looked, [(op, text) for op, _key, text in RAISED], "Deluxe" in said3.getvalue()),
+      ([(1, 0), (0, 0)], [("notice_raise", "Retro Lab has finished bringing in Deluxe Paint.adf: it is image 1 in the "
+                                           "archive.")], False))
+agent.memory = real_memory
+agent.FLEET_URL = was_fleet
+agent.vitals, agent.fleet_seen = real_vitals, real_fleet
+rdoor.shutdown()
+
 print("-- older lines of the conversation, for a screen scrolled up --")
 with open(transcript_file, "w") as f:
     for i in range(250):

@@ -1,0 +1,948 @@
+{
+ "checked_by": "fsck.hfsplus (hfsprogs): ** The volume Macintosh HD appears to be OK.",
+ "files": {
+  "Applications/SimpleText": {
+   "created": "1997-06-24 12:26:40",
+   "creator": "ttxt",
+   "data": 0,
+   "data_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "modified": "1997-06-24 12:26:40",
+   "rsrc": 10244,
+   "rsrc_sha256": "a2e5db42251fcd0d6d839e2892b2888df2c8734e78770eaf3e4f877fa34a216b",
+   "type": "APPL"
+  },
+  "Big Fragmented File": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "????",
+   "data": 180000,
+   "data_sha256": "2d73d48f31222f08f4bf44cb707ca98ef9ef30b6a3dbf90c6044a9373031df3f",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "BINA"
+  },
+  "Documents/Budget (the other name)": {
+   "created": "1999-01-24 05:25:00",
+   "creator": "ttxt",
+   "data": 2640,
+   "data_sha256": "9caca18e10590e227037b3108c532552a102b7ec947ab755d86fab0a9f453d7a",
+   "link": "hard",
+   "modified": "1999-01-24 05:26:40",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT",
+   "xattrs": {
+    "com.apple.metadata:kMDItemComment": "shared between two folders"
+   }
+  },
+  "Documents/Budget 9:99": {
+   "created": "1999-01-24 05:21:40",
+   "creator": "R*ch",
+   "data": 21,
+   "data_sha256": "75693570ee9a655a189a5ada0d3d97d9de1836814f5ad0dda1a28e5198326c16",
+   "modified": "1999-01-24 05:23:20",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Documents/Cafe\u0301 re\u0301sume\u0301.txt": {
+   "created": "1999-05-08 09:20:00",
+   "creator": "ttxt",
+   "data": 37,
+   "data_sha256": "d6a804e1ff7b83c63464942763b54eee8d285a35c621208e4757f3b86f9ea455",
+   "modified": "1999-05-08 09:28:20",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Documents/College essay": {
+   "created": "1999-03-23 02:13:20",
+   "creator": "MSWD",
+   "data": 1326,
+   "data_sha256": "4b69e3b21f727dfc7ec8bf88b8c973014202c6a9c4a9f606f243b403da0040f4",
+   "modified": "1999-03-24 06:00:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "W8BN"
+  },
+  "Documents/Lighthouse story": {
+   "created": "1999-09-12 16:53:20",
+   "creator": "MSWD",
+   "data": 9216,
+   "data_sha256": "80a32f0aaa83bdecc5f728e7a7e32e91b4e33967df8d35b7b931426e63dd63a3",
+   "modified": "1999-09-12 17:08:20",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "W8BN"
+  },
+  "Documents/Lighthouse story.rtf": {
+   "created": "1999-09-12 17:10:00",
+   "creator": "MSWD",
+   "data": 2809,
+   "data_sha256": "2a2f24e26ee8994a6ec74f0991ef6b8a3862a93301ecec87a53a6eaf07c0d4c2",
+   "modified": "1999-09-12 17:10:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "RTF"
+  },
+  "Documents/Not a document": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "MSWD",
+   "data": 2304,
+   "data_sha256": "a8b2beedb2cb53792d92eb492452bf399e8ba7fa5659c1c916b0ec7410e06cc5",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "W8BN"
+  },
+  "Documents/School/1984 essay": {
+   "created": "1999-01-24 05:36:40",
+   "creator": "ttxt",
+   "data": 244,
+   "data_sha256": "4146a0bb84b3ab46d3950fbd2e92f3ff00d7af2e5f21c7c504d51034912a23c6",
+   "modified": "1999-01-25 05:20:00",
+   "rsrc": 1464,
+   "rsrc_sha256": "2930e8c14d4233c55b718577aaa98e7f4334c092a99428edef25f1aecb7098d3",
+   "type": "TEXT"
+  },
+  "Empty": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 0,
+   "data_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 00": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "c0ceb63cbb006276a0fff77dcb1c5da1f24340e86b06179415d04cf7725123eb",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 01": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "c9707b4018d27ea7d71df929534cef986b853b56f8c0225fe03d12fd00494dba",
+   "modified": "1999-01-24 05:20:01",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 02": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "d094bf8dbe301375c70bf52b7c198e9efaa9ced1b7f341821924da61632f0294",
+   "modified": "1999-01-24 05:20:02",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 03": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "8746b8500f0ba33e6dc135454c65a31861376615432d29c2ea00d03cf3879bfb",
+   "modified": "1999-01-24 05:20:03",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 04": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "f1f0664561c91e01964db85b8f76b5738c79a3067d123444f6be540eeb8a9b98",
+   "modified": "1999-01-24 05:20:04",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 05": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "ebcf8fee03d3041df6239bbe24e5a5ec01cc29b74dc0b14fd9bd025dc0c0344d",
+   "modified": "1999-01-24 05:20:05",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 06": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "48f672acf80ce5013ec096f3427ca4523b97b023ac863d793be512b714f4d0ca",
+   "modified": "1999-01-24 05:20:06",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 07": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "edc85a9b195a657a6ae84d78364f82a3bf3cc95c91ac6661e9215876b1914e0e",
+   "modified": "1999-01-24 05:20:07",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 08": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "7293bf4546561b92db8074701b2730c8cd590ab039b5b91eb603e256793b6bf0",
+   "modified": "1999-01-24 05:20:08",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 09": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "85129658b8eef182e10c13052e776e160951746f0b09ee1edba10ee760bde412",
+   "modified": "1999-01-24 05:20:09",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 10": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "3917c9f188c61be26920aeef2a6049945aa91bec0e9073c959d3fb2589d9ff8f",
+   "modified": "1999-01-24 05:20:10",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 11": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "126c358eb81fe5a4197b2734053cde82282140235fa4009e71b3044fbb49a5d9",
+   "modified": "1999-01-24 05:20:11",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 12": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "2a7d043f63fb7c3054c1b8f4687e1587df699693e9debe34c9138752a1ecf0dd",
+   "modified": "1999-01-24 05:20:12",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 13": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "f4c53c74aea1474885e59da5b9f1ee02e4108cf1697a1ed038d25683e6ef5cd3",
+   "modified": "1999-01-24 05:20:13",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 14": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "163aa7bfa6cfc98ba8d66c889cb8520501050377d7c3bb0531c19901b487f2cf",
+   "modified": "1999-01-24 05:20:14",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 15": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "50bc8669e375e004697bb763cabacc8ed7e5ecbe61247a22fa3a52d634254120",
+   "modified": "1999-01-24 05:20:15",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 16": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "d444a705c50cc9989373d465f7e97af5cd5a9a7a9699026311aa66e75860e119",
+   "modified": "1999-01-24 05:20:16",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 17": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "51584dd737c05d9a8c6f4204878459cb944d4bea23a7f6ddc992e877b5e39340",
+   "modified": "1999-01-24 05:20:17",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 18": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "11c45bde3b999ee5a66b492194d365c46b877a3ea2cd767e31ab267e2622bb00",
+   "modified": "1999-01-24 05:20:18",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 19": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "07fa92afa4ee27eb3066733c360b5fd01485407bb1f8e3ca383d3ca72740b1d4",
+   "modified": "1999-01-24 05:20:19",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 20": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "87fabb5151edd2bb48d8e80e2c3cd82d2c73d20182fd58c0bfc53e71f1f98191",
+   "modified": "1999-01-24 05:20:20",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 21": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "ace4b42a8981eb5440f8177dc54d2dc94ba1efeaa10933e6d0006b50f9c60a81",
+   "modified": "1999-01-24 05:20:21",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 22": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "261b1ad395044c7254319e41ccf609c3405a9a2e245d056df236dbb2c9d17610",
+   "modified": "1999-01-24 05:20:22",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 23": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "cdf0967e7a25f58520048f7b0c93d67295aeb794fc081e9f97479232c779881c",
+   "modified": "1999-01-24 05:20:23",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 24": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "a73bd524a14a0cca3e6e36afa72befb208cfaa75d9c9d6a1d689b8d3b48d8784",
+   "modified": "1999-01-24 05:20:24",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 25": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "6a2c9acb22a2051d9da374f8dfc9fa90ccbfb4c434614f73a38eeea6fe307591",
+   "modified": "1999-01-24 05:20:25",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 26": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "163a2d9fc8c67e46d326c0490e1079e4be194c81fc01fc8bcd2b4a44c79acdc3",
+   "modified": "1999-01-24 05:20:26",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 27": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "63da9a2bdf20a74e0217a8b41a24dc746946ead4aeca91a626903a935312b643",
+   "modified": "1999-01-24 05:20:27",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 28": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "e7ec3097426a20ad957331ff1c27a8403b87d00b48dd2d0e9d8953c2b5f7196d",
+   "modified": "1999-01-24 05:20:28",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 29": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "ad78c66e4f580f9f3616945c6df90eb9478d911bad6ad31fe290c0ea35ff3361",
+   "modified": "1999-01-24 05:20:29",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 30": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "044468a581c249366587c2ae01f37a3c943c0b40fd6963106d002ceedcd514a2",
+   "modified": "1999-01-24 05:20:30",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 31": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "a93b4af44269f87ea18c120a3ddf2b3b358f04aa31a2ea16016e3ad4d85c523c",
+   "modified": "1999-01-24 05:20:31",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 32": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "427f71dbe79f78189dd1c91655685d2c6b07e39cbf11e6e20d6e76f401652ad3",
+   "modified": "1999-01-24 05:20:32",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 33": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "7a69713a20f5d52db26b33d7cd7889429292b598ceba24e7b80ec57ecaf1ad07",
+   "modified": "1999-01-24 05:20:33",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 34": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "8e1bfa94a510d07f42a2630425ac348dd9ded77b9915ae94f042b40c7d73e0c6",
+   "modified": "1999-01-24 05:20:34",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 35": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "a55a6307f46b51b12f2b73d24a9c9bbc03a24e58889e6298da95cecb075d236c",
+   "modified": "1999-01-24 05:20:35",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 36": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "7e7b67009ddbbe01d674c4df5432765bf04b37082adfcf898cee2e50415e86a6",
+   "modified": "1999-01-24 05:20:36",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 37": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "7cdb8894837a4acfec7f790f2de99f1a2e46b0f71d72a4a8ba60777ece629810",
+   "modified": "1999-01-24 05:20:37",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 38": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "f44f4d717630e377b43af78bad1183db9b28fea8d93dfdafcc53d917ddc0f6fb",
+   "modified": "1999-01-24 05:20:38",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 39": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "d68d202476360f1622ade720c1d5f794113d60f7fb8ba389f957ccbc668e1031",
+   "modified": "1999-01-24 05:20:39",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 40": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "0df0a12579b557b8057603cfc59fe7f20b33dae8471c91c1fd7eb43981618fb6",
+   "modified": "1999-01-24 05:20:40",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 41": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "0efae434b0165379279e1d29f8dc0b3bab7740971e50fb3bbe6a831451e17c80",
+   "modified": "1999-01-24 05:20:41",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 42": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "b6a4cca0f8faefe5329469b7d1cb0f321f9d8fe14906c550b8d1397d499f8c73",
+   "modified": "1999-01-24 05:20:42",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 43": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "e76b33f993ab97ba6b46944bd08580f155d71d32fad741e7f875d52cf125ba35",
+   "modified": "1999-01-24 05:20:43",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 44": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "586725d3d3532182b60169cb4b6be115dc17cefea258729bd481b301075b685e",
+   "modified": "1999-01-24 05:20:44",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 45": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "981d70ee493a407e95668e28f80d20560559f4aa198f7b5c9d6cb31ceec7097b",
+   "modified": "1999-01-24 05:20:45",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 46": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "0943dacd2aa6376efe5d29554c7fe2a8381dc14958bbb045c0bdf3219c135625",
+   "modified": "1999-01-24 05:20:46",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 47": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "b6c23a8a0125fd1645cc2184c6db7d7042052ad92fad9f610b7374affd99f13e",
+   "modified": "1999-01-24 05:20:47",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 48": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "b020caa7da09e02e5600e87b8b65e66f1f0d1f60a2ab299b560f482f54ee61da",
+   "modified": "1999-01-24 05:20:48",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 49": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "d4ea37e2e3db74e7a816378bd0109da3609d8c72383672b06e6ff822ab13b377",
+   "modified": "1999-01-24 05:20:49",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 50": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "243358cb82c5997bfc7d1705197f81fba2484b4993f7076156873fd96f5f424b",
+   "modified": "1999-01-24 05:20:50",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 51": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "5a023076a33d942219f849b9c2f39890732385e8d6cd48ce5ad2774c66b7a891",
+   "modified": "1999-01-24 05:20:51",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 52": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "bd3e530914eff35f17af7647363ed5b1275b888d5227aa34be6962540cbcc047",
+   "modified": "1999-01-24 05:20:52",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 53": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "37cd6d404d473993f624a999e7a735cd3fc2dac785e4354dffc464f64adb7d36",
+   "modified": "1999-01-24 05:20:53",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 54": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "452b622551dbf88fed1b0a31675f980ceecaa982d4793c0ca23c10222ece281a",
+   "modified": "1999-01-24 05:20:54",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 55": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "ba1b99938f986f5686b8c064968e47645dc8db04a2e9dcb6c04dca0adf1e7db0",
+   "modified": "1999-01-24 05:20:55",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 56": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "dd3c8f0288b324d790f18fa568e31277690005753c4b01a2cdb609e873c00d4b",
+   "modified": "1999-01-24 05:20:56",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 57": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "472b28bdd733fb4f78b4c8f7fcb6791d53904e7eba5a42414b3f8e4e461e4d37",
+   "modified": "1999-01-24 05:20:57",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 58": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "462a03d1b4bda351440d1c3b9202b7c5dc10bea7e6be8e5abf81125834800445",
+   "modified": "1999-01-24 05:20:58",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 59": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "deb3f082f563cceb0262cedac403624061efe6b8eebc366c4de59d41193126e9",
+   "modified": "1999-01-24 05:20:59",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 60": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "3ea6379f1b9ea7294c51965b29b3b091f050f76da8e1d4e431ead89e665baefc",
+   "modified": "1999-01-24 05:21:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 61": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "a3723fcfb66371d86797a3cda211d3a6f5b954c70bb0b08bb933162e0f9537c2",
+   "modified": "1999-01-24 05:21:01",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 62": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "9ff140044c34b42ab7b3388c532d1cc25c6f52b754ef3ba74606423f1e4662dc",
+   "modified": "1999-01-24 05:21:02",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 63": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "5dc8d804735615bb501b64a2dfff6f91d248a3eed737edee0882c65f1c5cfa97",
+   "modified": "1999-01-24 05:21:03",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 64": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "e54cca7b68f354af384f882e45a5c9b2b5fd618bc55ca893c58e405b15d7744a",
+   "modified": "1999-01-24 05:21:04",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 65": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "2f99e82ad95e44cf19992943b2a0c3264e51e183cdc4eb07c769e1abafba7526",
+   "modified": "1999-01-24 05:21:05",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 66": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "716a1f3ff67ec7cd2311b3da7ad9aa4fc8c2883fc9208bfaa9d67ecd91599779",
+   "modified": "1999-01-24 05:21:06",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 67": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "8e3da2dbc103098ec9f16f11642198c642321d74717a2f574f28b0ee96b0c3df",
+   "modified": "1999-01-24 05:21:07",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 68": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "96e9cd6b1f4fbe95d748574a8912f0affcd6debead2d2ac4b138eb0befe570bd",
+   "modified": "1999-01-24 05:21:08",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Filler/filler 69": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 340,
+   "data_sha256": "9e623ba210d5756894e9394b5394bf6061c2f83ed9855a2e134419fa0ffbfe21",
+   "modified": "1999-01-24 05:21:09",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  },
+  "Mac OS X/Attributes/Downloaded notes.txt": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "ttxt",
+   "data": 37,
+   "data_sha256": "0c2dc1b0105678b475bb05f98ce10c520db9a36ade9182d0c604ba2599e54129",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT",
+   "xattrs_sha256": {
+    "com.apple.metadata:kMDItemWhereFroms": "f8ba5efac69e1f43e82a7eb1e07fd779a9f77627140659fa7d7804aa4146be24",
+    "com.apple.quarantine": "5f62cb340cf9f56bd5ec85d774d86f8a14a9ea733e8afd35a1c0002847908e31"
+   }
+  },
+  "Mac OS X/Attributes/Long attribute.txt": {
+   "creator": "ttxt",
+   "data": 37,
+   "data_sha256": "0c2dc1b0105678b475bb05f98ce10c520db9a36ade9182d0c604ba2599e54129",
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "what was put in (The Sleuth Kit reads no file with an attribute kept in blocks of its own)",
+   "xattrs_sha256": {
+    "org.example.long": "afef8651e66edba3f3de19668d194ee8a5349397e24b979d2c8c71a46cf119b4"
+   }
+  },
+  "Mac OS X/Compressed/LZFSE in the attribute.txt": {
+   "creator": "ttxt",
+   "data": 444,
+   "data_sha256": "3e98dfb9315390d1541cc19af9cff01707aeea90c73e01d34d99e14114aa56ae",
+   "packed": 11,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "what was put in (The Sleuth Kit does not read this kind)"
+  },
+  "Mac OS X/Compressed/LZFSE in the resource fork.txt": {
+   "creator": "ttxt",
+   "data": 153329,
+   "data_sha256": "2769433358646e663bc0b8f6eecd2293da6ee10668cba0ffa1372033e3bb2828",
+   "packed": 12,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "what was put in (The Sleuth Kit does not read this kind)"
+  },
+  "Mac OS X/Compressed/LZVN in the attribute.txt": {
+   "creator": "ttxt",
+   "data": 444,
+   "data_sha256": "3e98dfb9315390d1541cc19af9cff01707aeea90c73e01d34d99e14114aa56ae",
+   "packed": 7,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "The Sleuth Kit"
+  },
+  "Mac OS X/Compressed/LZVN in the resource fork.txt": {
+   "creator": "ttxt",
+   "data": 1776,
+   "data_sha256": "8d7e1fb4f60894409ca319dcb3d665106a4757344deab6c20fe72f0575c577fa",
+   "packed": 8,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "The Sleuth Kit"
+  },
+  "Mac OS X/Compressed/empty.txt": {
+   "creator": "ttxt",
+   "data": 0,
+   "data_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "packed": 3,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "The Sleuth Kit"
+  },
+  "Mac OS X/Compressed/kept as it is in the attribute.txt": {
+   "creator": "ttxt",
+   "data": 21,
+   "data_sha256": "903880d18ec876d0b714504137e83e576e3d1455bd56935275f15071987d982c",
+   "packed": 3,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "The Sleuth Kit"
+  },
+  "Mac OS X/Compressed/zlib in the attribute.txt": {
+   "creator": "ttxt",
+   "data": 444,
+   "data_sha256": "3e98dfb9315390d1541cc19af9cff01707aeea90c73e01d34d99e14114aa56ae",
+   "packed": 3,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "The Sleuth Kit"
+  },
+  "Mac OS X/Compressed/zlib in the resource fork.txt": {
+   "creator": "ttxt",
+   "data": 153329,
+   "data_sha256": "2769433358646e663bc0b8f6eecd2293da6ee10668cba0ffa1372033e3bb2828",
+   "packed": 4,
+   "rsrc": 0,
+   "type": "TEXT",
+   "witness": "The Sleuth Kit"
+  },
+  "Mac OS X/Links/A way to the essay": {
+   "symlink": "../../Documents/School/1984 essay",
+   "tsk_reads": "../../Documents/School/1984 essay"
+  },
+  "Mac OS X/Links/Budget (a hard link)": {
+   "created": "1999-01-24 05:25:00",
+   "creator": "ttxt",
+   "data": 2640,
+   "data_sha256": "9caca18e10590e227037b3108c532552a102b7ec947ab755d86fab0a9f453d7a",
+   "link": "hard",
+   "modified": "1999-01-24 05:26:40",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT",
+   "xattrs": {
+    "com.apple.metadata:kMDItemComment": "shared between two folders"
+   }
+  },
+  "Music/Tenth Grade Song.mid": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "TVOD",
+   "data": 918,
+   "data_sha256": "6f034f41234a15316f7c0a99e2a27fea9a743d541fb9a944afd79e8a5fb7b27f",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "Midi"
+  }
+ },
+ "inner_offset": 0,
+ "inner_size": 8388608,
+ "read_by": "The Sleuth Kit (fls, istat, icat)",
+ "volume": "Macintosh HD"
+}

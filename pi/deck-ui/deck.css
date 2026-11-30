@@ -1310,3 +1310,37 @@ html, body {
 .cam-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 13px; padding: 2px 0; }
+
+/* Retro Lab (js/retro.js): the rows are the notices' rows, without the room
+   they leave for a button at the side. */
+.rlv { gap: 12px; }
+.rlv .mem-states { flex: none; display: flex; gap: 8px; }
+.rlv .ntc { padding-right: 14px; }
+.rlv .ntc.tap { cursor: pointer; }
+.rl-h { flex: none; margin-top: 10px; font-size: 12px; letter-spacing: .18em; color: var(--mut); }
+.rl-pre { white-space: pre-line; }
+.rl-bar { height: 6px; background: var(--ln); margin-top: 4px; }
+.rl-bar i { display: block; height: 100%; background: var(--cy); }
+.rl-bar.warn i { background: var(--am); }
+.rl-pick { align-self: flex-start; display: inline-flex; align-items: center; cursor: pointer; }
+.rl-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+.rl-screen { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--ln); background: #000;
+  image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+.rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
+.rlv .rl-screen { max-height: 420px; width: auto; }
+.rl-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--cy); border-color: var(--cy); }
+.rl-thumb { float: right; max-width: 96px; max-height: 96px; margin: 0 0 4px 8px; border: 1px solid var(--ln); background: #000; }
+
+.rl-live { margin-top: 6px; }
+.rl-live .rl-screen { width: 100%; max-width: 720px; image-rendering: auto; user-select: none; -webkit-user-drag: none; }
+.rl-pad { display: grid; grid-template-columns: repeat(3, 44px) 1fr repeat(3, 52px); grid-template-rows: repeat(4, 44px);
+  gap: 4px; margin-top: 8px; max-width: 420px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.rl-btn { border: 1px solid var(--ln); background: transparent; color: inherit; font: inherit; font-size: 12px; border-radius: 6px;
+  touch-action: none; -webkit-touch-callout: none; }
+.rl-btn:active { background: var(--cy); color: #000; }
+.rl-btn-u { grid-area: 1 / 2; } .rl-btn-l { grid-area: 2 / 1; } .rl-btn-r { grid-area: 2 / 3; } .rl-btn-d { grid-area: 3 / 2; }
+.rl-btn-se { grid-area: 4 / 1 / 5 / 3; } .rl-btn-st { grid-area: 4 / 3 / 5 / 5; }
+.rl-btn-b { grid-area: 3 / 5; border-radius: 50%; } .rl-btn-a { grid-area: 2 / 6; border-radius: 50%; }
+.rl-btn-y { grid-area: 2 / 5; border-radius: 50%; } .rl-btn-x { grid-area: 1 / 6; border-radius: 50%; }
+.rl-btn-sl { grid-area: 4 / 5 / 5 / 6; } .rl-btn-sr { grid-area: 4 / 6 / 5 / 8; }

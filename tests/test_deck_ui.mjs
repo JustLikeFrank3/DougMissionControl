@@ -25,6 +25,7 @@ const mem = await import(pathToFileURL(path.join(UI, 'memory.js')));
 const fleet = await import(pathToFileURL(path.join(UI, 'fleet.js')));
 const ntc = await import(pathToFileURL(path.join(UI, 'notices.js')));
 const own = await import(pathToFileURL(path.join(UI, 'owner.js')));
+const rl = await import(pathToFileURL(path.join(UI, 'retro.js')));
 const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
 
 let passed = 0;
@@ -678,6 +679,153 @@ test('a line ChatGPT said is named CHATGPT, not YOU', () => {
   assert.equal(convo.whoLabel({ who: 'user', via: 'phone' }), 'YOU');
   assert.equal(convo.whoLabel({ who: 'douglas', via: 'chatgpt' }), 'DOUGLAS', 'his reply to it is still his');
   assert.equal(convo.whoLabel(null), 'DOUGLAS');
+});
+
+/* ── retro ──────────────────────────────────────────────────────────────── */
+
+test('bytes as a person says them, and a dash for a number that is not known', () => {
+  assert.equal(rl.fmtBytes(0), '0 B');
+  assert.equal(rl.fmtBytes(901120), '880 KB');
+  assert.equal(rl.fmtBytes(4 * 1048576), '4.0 MB');
+  assert.equal(rl.fmtBytes(1.5 * 1099511627776), '1.5 TB');
+  assert.equal(rl.fmtBytes(null), '—');
+  assert.equal(rl.fmtBytes(undefined), '—', 'not known is not nothing');
+});
+
+test('a job says how far it is, how fast, how long, and what could not be read', () => {
+  const j = { state: 'running', progress: { phase: 'reading the drive', done: 1073741824, total: 4294967296,
+                                            rate: 20971520, eta: 153, bad: 4096, areas: 2 } };
+  assert.equal(rl.jobPct(j), 25);
+  assert.equal(rl.jobLine(j, 0),
+    'reading the drive · 1.0 GB of 4.0 GB · 20.0 MB/s · 3 min to go · 4.0 KB unreadable in 2 places');
+  assert.equal(rl.jobPct({ state: 'running', progress: {} }), null, 'no figure is no bar, not an empty one');
+  assert.equal(rl.jobPct({ state: 'done', progress: {} }), 100);
+  assert.equal(rl.jobLine({ state: 'queued' }, 0), 'waiting its turn');
+  assert.equal(rl.jobLine({ state: 'failed', error: 'ddrescue could not read the drive', ended: 100 }, 160),
+    'ddrescue could not read the drive · ' + fmt.fmtAgo(100, 160) + ' ago');
+  assert.equal(rl.jobLine({ state: 'partial', result: { bad: 8192 } }, 0),
+    '8.0 KB could not be read: the drive is failing there');
+  assert.equal(rl.jobLine({ state: 'done', image: 7, result: { verified: false } }, 0),
+    'image 7 · the drive did not read the same twice');
+});
+
+test('what can be done with a job: what cannot be taken back is a hold, and a finished job has nothing', () => {
+  assert.deepEqual(rl.jobActions({ state: 'running' }), [['cancel', 'STOP', 'tap']]);
+  assert.deepEqual(rl.jobActions({ state: 'queued' }), [['cancel', 'STOP', 'tap']]);
+  assert.deepEqual(rl.jobActions({ state: 'partial' }).map(a => [a[0], a[2]]), [['retry', 'tap'], ['keep', 'hold']]);
+  assert.deepEqual(rl.jobActions({ state: 'failed' }).map(a => a[0]), ['retry']);
+  assert.deepEqual(rl.jobActions({ state: 'done' }), []);
+});
+
+test('an image and a drive, each in a line', () => {
+  assert.equal(rl.imageLine({ size: 4194304, kind: 'computers', machine: 'Performa 6400', complete: true,
+                              summary: 'Apple Partition Map: HFS "Performa HD"', sound: true, verified: 100 }, 160),
+    '4.0 MB · computers · Performa 6400 · Apple Partition Map: HFS "Performa HD" · checked ' + fmt.fmtAgo(100, 160) + ' ago');
+  assert.match(rl.imageLine({ size: 1, kind: 'floppies', complete: false, bad_bytes: 8192, sound: false }, 0),
+    /8\.0 KB unread · NO LONGER MATCHES ITS CHECKSUM$/);
+  assert.equal(rl.deviceLine({ size: 4194304, interface: 'usb', serial: 'QF1', type: 'disk', parts: [{}], can_image: true }),
+    '4.0 MB · USB · serial QF1 · 1 partition · can be imaged');
+  assert.match(rl.deviceLine({ size: 1, type: 'disk', can_image: false, why_not: 'it is mounted (/media/x)' }),
+    /cannot be imaged: it is mounted/);
+  assert.match(rl.deviceLine({ size: 1, type: 'disk', system: true, can_image: false, why_not: 'x' }), /the system’s own disk$/);
+});
+
+test('what Retro Lab can do is read in order: what works, what is missing now, what is not built', () => {
+  const caps = [{ id: 'games', state: 'not_built' }, { id: 'archive', state: 'ready' },
+                { id: 'acquire', state: 'no_software' }, { id: 'import', state: 'ready' }];
+  assert.deepEqual(rl.capGroups(caps).map(g => [g[0], g[1].map(c => c.id)]),
+    [['WORKING', ['archive', 'import']], ['A PROGRAM IS MISSING', ['acquire']], ['NOT BUILT YET', ['games']]]);
+  assert.deepEqual(rl.capGroups(null), []);
+});
+
+test('the card says how it stands in a few words; not read is not empty, and not installed is neither', () => {
+  const st = (s) => ({ ok: true, storage: s });
+  assert.deepEqual(rl.summary(st({ images: 3 }), { jobs: [] }), { text: '3 IMAGES', cls: 'ok' });
+  assert.deepEqual(rl.summary(st({ images: 1 }), null), { text: '1 IMAGE', cls: 'ok' });
+  assert.deepEqual(rl.summary(st({ images: 3 }), { jobs: [{ state: 'running' }, { state: 'queued' }, { state: 'done' }] }),
+    { text: '2 RUNNING', cls: 'busy' });
+  assert.deepEqual(rl.summary(st({ images: 3 }), { jobs: [{ state: 'running' }, { state: 'partial' }] }),
+    { text: '1 WAITING FOR YOU', cls: 'busy' }, 'what waits for the owner is said before what is merely running');
+  assert.deepEqual(rl.summary(st({ images: 3, unsound: 1 }), { jobs: [{ state: 'running' }] }), { text: '1 DAMAGED', cls: 'bad' });
+  assert.deepEqual(rl.summary(st({ images: 3, low: true }), { jobs: [] }), { text: 'NEARLY FULL', cls: 'busy' });
+  assert.deepEqual(rl.summary({ ok: false, absent: true }, null), { text: 'NOT INSTALLED', cls: '' });
+  assert.deepEqual(rl.summary(null, null), { text: '—', cls: '' });
+  assert.deepEqual(rl.summary({ ok: false, text: 'did not answer' }, null), { text: '—', cls: '' });
+});
+
+test('a file that was found says what it is, when, and where it came from; a table row what is done with a filesystem', () => {
+  assert.equal(rl.hitLine({ type: 'TEXT', size: 289, modified: 811090000, path: 'Performa HD:School:English:Fahrenheit 451 essay',
+                            label: 'Performa hard drive', machine: 'Performa 6400', state: 'recovered', words: 'plain' }, 0),
+    'TEXT · 289 B · last changed 1995-09-14 · Performa HD:School:English:Fahrenheit 451 essay · on Performa hard drive (Performa 6400)');
+  assert.match(rl.hitLine({ type: '', size: 1, path: 'x', label: 'y', state: 'damaged', words: 'salvaged' }, 0),
+    /^no type · 1 B · x · on y · DAMAGED · words salvaged, not converted$/);
+  assert.match(rl.hitLine({ type: 'W8BN', size: 1, path: 'x', label: 'y', words: 'converted', converted: 'converted/1/2-x.pdf' }, 0),
+    /on y · converted to PDF$/);
+  assert.match(rl.hitLine({ type: 'TIFF', size: 1, path: 'x', label: 'y', words: 'read', media: 'converted/1/2-media.png' }, 0),
+    /on y · words read off the picture · converted to PNG$/);
+  assert.equal(rl.matrixLine({ identify: 'ready', extract: 'ready', metadata: 'ready', encrypted: 'na' }),
+    'identified yes · files yes · metadata yes · encrypted n/a');
+  assert.equal(rl.matrixLine({ identify: 'ready', extract: 'not_built', metadata: 'not_built', encrypted: 'not_built',
+                               encrypted_how: 'FileVault 2 (Core Storage), with libfvde' }),
+    'identified yes · files not built · metadata not built · encrypted not built (FileVault 2 (Core Storage), with libfvde)');
+});
+
+test('how far a part is proven is said as it is: a stand-in is never called hardware', () => {
+  assert.equal(rl.proofWord('simulated'), 'tested against a stand-in, not real hardware');
+  assert.equal(rl.proofWord('reference'), 'tested on volumes other programs made');
+  assert.equal(rl.proofWord('physical'), 'verified on real hardware');
+  assert.equal(rl.proofWord(undefined), '');
+  assert.deepEqual(rl.capGroups([{ id: 'backup', state: 'no_setting' }]).map(g => g[0]), ['A SETTING IS MISSING']);
+});
+
+test('a game in a line, the games a console at a time, and where a touch on a machine\u2019s screen lands', () => {
+  assert.equal(rl.gameLine({ platform: 'Super Nintendo', region: 'USA', revision: '1', size: 262144, known: 'x', saves: 2 }, 0),
+    'Super Nintendo · USA · revision 1 · 256 KB · a known good copy · 2 saves');
+  assert.equal(rl.gameLine({ platform: 'NES', size: 40976, known: '' }, 0), 'NES · 40.0 KB · not in any catalogue brought in');
+  assert.deepEqual(rl.byConsole([{ platform: 'NES', id: 1 }, { platform: 'Game Boy', id: 2 }, { platform: 'NES', id: 3 }])
+    .map(g => [g[0], g[1].map(x => x.id)]), [['Game Boy', [2]], ['NES', [1, 3]]]);
+  assert.deepEqual(rl.byConsole(null), []);
+  assert.deepEqual(rl.screenPoint(180, 100, 360, 200, 720, 400), { x: 360, y: 200 }, 'shown at half size, a touch is twice as far in');
+  assert.deepEqual(rl.screenPoint(0, 0, 360, 200, 720, 400), { x: 0, y: 0 });
+  assert.deepEqual(rl.screenPoint(359.9, 199.9, 360, 200, 720, 400), { x: 719, y: 399 });
+  assert.equal(rl.screenPoint(360, 10, 360, 200, 720, 400), null, 'off the picture is nowhere on the screen');
+  assert.equal(rl.screenPoint(10, 10, 0, 0, 720, 400), null, 'a picture not laid out yet takes no touch');
+  assert.equal(rl.proofWord('booted'), 'run with the real QEMU on a test boot disk; no old system started in it yet');
+});
+
+test('a machine played from this screen: its keyboard, a controller and the sound, as the service takes them', () => {
+  const key = (key, code) => rl.keyName({ key, code });
+  assert.deepEqual([key('Enter', 'Enter'), key('ArrowUp', 'ArrowUp'), key(' ', 'Space'), key('F5', 'F5'), key('Escape', 'Escape')],
+    ['enter', 'up', 'space', 'f5', 'esc']);
+  assert.deepEqual([key('A', 'KeyA'), key('é', 'KeyE'), key('!', 'Digit1'), key('/', 'Slash')], ['a', 'e', '1', '/'],
+    'the key that was struck, whatever Shift or a layout makes of it');
+  assert.deepEqual([key('Control', 'ControlRight'), key('Control', 'ControlLeft'), key('Shift', 'ShiftRight')], ['rctrl', 'ctrl', 'rshift'],
+    'the right-hand ones are told apart: an Amiga\u2019s fire button is one');
+  assert.deepEqual([key('AudioVolumeUp', 'AudioVolumeUp'), key('é', ''), key('', '')], ['', '', ''], 'a key it has no name for is not sent');
+  const gp = { buttons: [{ pressed: true }, { pressed: false, value: 0 }, 0, 0, 0, 0, 0, 0, 0, { pressed: true }, 0, 0, 0, 0, { value: 1 }, 0],
+               axes: [0.9, -0.7] };
+  assert.deepEqual(rl.padButtons(gp), ['b', 'left', 'right', 'start', 'up'], 'buttons by the standard layout, and the stick as the cross');
+  assert.deepEqual(rl.padButtons(null), []);
+  assert.deepEqual(rl.padButtons({ buttons: [], axes: [0.2, 0.3] }), [], 'a stick at rest holds nothing down');
+  assert.deepEqual(rl.padChanges(['a', 'left'], ['a', 'right']), [['left', false], ['right', true]], 'what was let go first, then what went down');
+  assert.deepEqual(rl.padChanges([], []), []);
+  const one = rl.pcmFloats(new Uint8Array([0x00, 0x40, 0x00, 0xc0, 0xff]), null);
+  assert.deepEqual([Array.from(one.floats), Array.from(one.carry)], [[0.5, -0.5], [0xff]], 'low byte first, and half a sample kept for the next piece');
+  const two = rl.pcmFloats(new Uint8Array([0x7f]), one.carry);
+  assert.deepEqual([two.floats.length, Math.round(two.floats[0] * 1000), two.carry], [1, 1000, null]);
+  assert.deepEqual(['ABCD-EF12-GH34-IJ56-KL78-MN90', ' ABCD-EF12-GH34-IJ56-KL78-MN90 ', 'correct horse battery', 'abcd-ef12-gh34-ij56-kl78-mn90', '']
+    .map(rl.looksLikeRecoveryKey), [true, true, false, false, false], 'a recovery key is told from a password by its shape');
+  assert.equal(rl.machineUse({ used: { cpu_s: 12.5, mb: 96 }, lent: 4 }), ' · 12.5 s of the processor, 96 MB held · lent the files of image 4');
+  assert.equal(rl.machineUse({ used: {} }), '', 'what is not known is not said');
+  assert.equal(rl.stationLine({ what: 'ST3491A', phase: 'reading', done: 107 * 1048576, total: 428 * 1048576, bad: 4096 }, false),
+    'ST3491A · 107 MB of 428 MB · 4.0 KB could not be read');
+  assert.equal(rl.stationLine({ what: 'ST3491A', phase: 'done', done: 1, total: 1, bad: 0 }, false), 'ST3491A');
+  assert.equal(rl.stationLine({ drives: 'sdc (ST3491A, 428 MB)' }, true), 'sdc (ST3491A, 428 MB) · read there with tools/retro-acquire.py, and sent here');
+  assert.equal(rl.proofWord('played'), 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
+});
+
+test('Retro Lab is among the tools the owner can switch', () => {
+  assert.ok(own.TOOLS.some(t => t[0] === 'retro'));
 });
 
 if (failures.length) {
