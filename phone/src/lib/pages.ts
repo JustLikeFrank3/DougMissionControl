@@ -8,7 +8,7 @@
 import { douglasHead } from './ask';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'fleet' | 'phone';
+export type PageId = 'workstation' | 'douglas' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
 export type Tone = '' | 'ok' | 'busy' | 'bad';
 export type Page = { id: PageId; title: string; says: string };
 
@@ -20,6 +20,7 @@ export const PAGES: Page[] = [
   { id: 'chats', title: 'CONVERSATIONS', says: 'the one in front of him, and the ones kept' },
   { id: 'tools', title: 'WHAT HE MAY USE', says: 'a switch for each of his tools' },
   { id: 'cameras', title: 'CAMERAS', says: 'the Ring cameras, and who looked' },
+  { id: 'retro', title: 'RETRO LAB', says: 'old drives read into the archive, and the jobs' },
   { id: 'fleet', title: 'FLEET', says: 'every machine, and the events' },
   { id: 'phone', title: 'THIS PHONE', says: 'notifications, and its link to node1' },
 ];
