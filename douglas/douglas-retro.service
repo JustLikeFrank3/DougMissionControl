@@ -23,8 +23,8 @@ Nice=10
 CPUWeight=20
 IOSchedulingClass=idle
 IOWeight=10
-MemoryHigh=1G
-MemoryMax=2G
+MemoryHigh=3G
+MemoryMax=4G
 # No network at all: its doors are sockets systemd makes and hands it, and
 # who may open which is decided by their groups (see the .socket units).
 PrivateNetwork=yes

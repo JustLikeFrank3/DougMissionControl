@@ -443,7 +443,7 @@ if os.getuid():
     check("a drive the service may not read is a permission", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
           "no_permission")
 os.chmod(performa["path"], 0o644)
-for op, stone in (("unlock", "2"), ("pointer", "4"), ("start", "4"), ("play", "5")):
+for op, stone in (("unlock", "2"), ("play", "5"), ("write_back", "5")):
     r = ask(op=op)
     has(f"{op}: not built yet, and said to be that", (r.get("not_built"), r["text"]), "True", f"milestone {stone}",
         "not a limit of this machine or of you")
@@ -1240,6 +1240,129 @@ else:
     has("with none connected: said, as hardware that is not there", (ask(op="readers")["text"],
         {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["cartridge"]), "No cartridge reader is connected", "no_hardware")
 lsblk_says(SYSTEM, drive("sdm", hfs(), serial="M1", size=2 << 30))
+
+print("== a machine run again: the mechanics, with a stand-in for the emulator")
+BOOT = bytearray(1474560)
+BOOT[:24] = bytes([0xBE, 0x18, 0x7C, 0xAC, 0x08, 0xC0, 0x74, 0x06, 0xB4, 0x0E, 0xCD, 0x10, 0xEB, 0xF5,
+                   0x30, 0xE4, 0xCD, 0x16, 0xB4, 0x0E, 0xCD, 0x10, 0xEB, 0xF6])      # print a line, then echo what is typed
+BOOT[0x18:0x18 + 20] = b"RETRO LAB BOOT OK> \x00"
+BOOT[510:512] = b"\x55\xaa"
+put(inc, "boot-disk.img", BOOT)
+boot_id = wait(ask(op="import", name="boot-disk.img", machine="486 tower")["job"])["image"]
+boot_master = lab.path(lab.image(boot_id)["path"])
+boot_sha = hashlib.sha256(open(boot_master, "rb").read()).hexdigest()
+fakes = os.path.join(root, "fakebin")
+os.makedirs(fakes)
+for name in ("qemu-system-i386", "qemu-system-ppc", "qemu-img"):
+    with open(os.path.join(fakes, name), "w") as f:
+        f.write(f'''#!{sys.executable}
+import json, os, socket, sys
+a = sys.argv[1:]
+with open({os.path.join(root, "qemu.calls")!r}, "a") as f: f.write(json.dumps([os.path.basename(sys.argv[0])] + a) + "\\n")
+if os.path.basename(sys.argv[0]) == "qemu-img":
+    open(a[-1], "wb").write(b"QFI\\xfb overlay"); sys.exit(0)
+if os.path.exists({os.path.join(root, "qemu.fail")!r}): sys.stderr.write("qemu: could not open the disk\\n"); sys.exit(1)
+path = a[a.index("-qmp") + 1].split(":")[1].split(",")[0]
+srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(4)
+typed = []
+while True:
+    c, _ = srv.accept(); f = c.makefile("rwb")
+    f.write(b'{{"QMP": {{}}}}\\n'); f.flush()
+    for line in f:
+        q = json.loads(line); cmd, args = q["execute"], q.get("arguments", {{}})
+        if cmd == "screendump":
+            open(args["filename"], "wb").write(b"P6\\n4 2\\n255\\n" + bytes(range(24)))
+        if cmd == "send-key": typed.append("+".join(k["data"] for k in args["keys"]))
+        if cmd == "input-send-event": typed.append(json.dumps(args["events"]))
+        with open({os.path.join(root, "qemu.typed")!r}, "w") as t: json.dump(typed, t)
+        f.write(json.dumps({{"event": "SOMETHING"}}).encode() + b"\\n")
+        f.write(json.dumps({{"return": {{"status": "running"}} if cmd == "query-status" else "" if cmd == "human-monitor-command" else {{}}}}).encode() + b"\\n"); f.flush()
+        if cmd == "quit": sys.exit(0)
+    c.close()
+''')
+    os.chmod(os.path.join(fakes, name), 0o755)
+real_which = retro.which
+retro.which = lambda *names: next((os.path.join(fakes, n) for n in names if os.path.exists(os.path.join(fakes, n))), "") \
+    if set(names) & {"qemu-system-i386", "qemu-system-ppc", "qemu-system-m68k", "qemu-img"} else real_which(*names)
+e = ask(op="emulators")
+check("which machines there are, and of each whether it can be started and if not why: a program, a ROM, a part not built",
+      {k["kind"]: (not k["why_not"], k["why_not"][:34]) for k in e["kinds"]},
+      {"pc": (True, ""), "mac-ppc": (True, ""), "mac-68k": (False, "qemu-system-m68k is not installed "),
+       "amiga": (False, "an Amiga is run by FS-UAE, which n")})
+has("and that booting is not promised", e["text"], "Whether an old system really boots in one is not known until it is tried",
+    "0 machines running", "the image itself is never written to", "no network")
+check("which machine an image looks like a disk for is worked out from what is on it",
+      [lab.machine_for(lab.image(i)) for i in (boot_id, vol_id, plus_id, ami["work.hdf"])], ["pc", "mac-68k", "mac-ppc", "amiga"])
+has("a Macintosh of the Performa's time needs its ROM, and that is said as a file that is missing", ask(op="start", id=vol_id)["text"],
+    "looks like a disk for a Macintosh Quadra 800", "cannot be started")
+has("an Amiga is a part not built", ask(op="start", id=ami["work.hdf"])["text"], "FS-UAE", "not built yet. Not a limit of this machine")
+r = ask(op="start", id=boot_id)
+has("started, and what it is told: the image is not touched, it has no network, booting is not known yet", r["text"],
+    "is running: a DOS or Windows PC", "the image is not touched", "It has no network", "Whether the old system boots is not known yet")
+mid = r["machine"]["id"]
+with open(os.path.join(root, "qemu.calls")) as f:
+    qcalls = [json.loads(line) for line in f]
+img_call, run_call = [c for c in qcalls if c[0] == "qemu-img"][-1], [c for c in qcalls if c[0] == "qemu-system-i386"][-1]
+check("its disk is an overlay over the master, and the machine is given the overlay and never the master",
+      (img_call[1:8] + [img_call[8] == boot_master], boot_master in " ".join(run_call), "disk.qcow2" in " ".join(run_call)),
+      (["create", "-q", "-f", "qcow2", "-F", "raw", "-b", True], False, True))
+check("it has no network card, no window, one processor and no more memory than a machine may have",
+      [run_call[run_call.index(k) + 1] for k in ("-nic", "-display", "-smp", "-m")], ["none", "none", "1", "64"])
+has("only so many at once", ask(op="start", id=boot_id)["text"], "is running already", "the most that may at once")
+shot = ask(op="screenshot")
+png = base64.b64decode(shot["png"])
+check("its screen as a PNG of the size it is, kept beside its disk",
+      (png[:8], struct.unpack(">II", png[16:24]), shot["width"], [n for n in os.listdir(os.path.dirname(img_call[-1])) if n.endswith(".png")] != []),
+      (b"\x89PNG\r\n\x1a\n", (4, 2), 4, True))
+has("typed on: letters, capitals, marks, and keys by name", ask(op="keys", id=mid, text="Dir A:\n<f1><ctrl+alt+delete>")["text"], "9 keys typed")
+has("pointed at, in the picture's own pixels", ask(op="pointer", x=3, y=1, click="double")["text"], "is at 3, 1, with a double click")
+with open(os.path.join(root, "qemu.typed")) as f:
+    typed = json.load(f)
+check("what reached the machine", (typed[:9], json.loads(typed[9])[0]["data"], len(typed)),
+      (["shift+d", "i", "r", "spc", "shift+a", "shift+semicolon", "ret", "f1", "ctrl+alt+delete"], {"axis": "x", "value": 32767}, 14))
+has("what cannot be typed or pointed at is said, and nothing is sent", " | ".join(ask(op=o, **a)["text"] for o, a in (
+    ("keys", {"text": "naïve"}), ("keys", {"text": "<hyper>"}), ("keys", {}), ("pointer", {"x": 99, "y": 0}), ("pointer", {"x": 1, "y": 1, "click": "middle"}))),
+    "is not on the keyboard", "There is no key called", "What is to be typed?", "off the screen, which is 4 by 2", "A click is left, right or double")
+has("how it is", ask(op="emulator")["text"], "started from image", "It is running")
+has("stopped; what it wrote is kept", ask(op="stop", id=mid)["text"], "is stopped", "starts from there next time")
+has("with none running", " | ".join(ask(op=o)["text"] for o in ("screenshot", "stop", "keys")), "None is running: start one first")
+check("the master is as it was, and the session is written down", (hashlib.sha256(open(boot_master, "rb").read()).hexdigest() == boot_sha,
+      [(h["kind"], h["why"]) for h in ask(op="emulators")["history"]][:1]), (True, [("pc", "stopped")]))
+open(os.path.join(root, "qemu.fail"), "w").close()
+has("a machine that does not start says what the emulator said, and none is left running",
+    (ask(op="start", id=boot_id)["text"], len(lab.machines)), "The machine did not start: qemu: could not open the disk", "0")
+os.unlink(os.path.join(root, "qemu.fail"))
+retro.which = real_which
+
+print("== a machine run again: for real, with QEMU, where it is installed")
+if not (_sh.which("qemu-system-i386") and _sh.which("qemu-img")):
+    print("  SKIP  QEMU is not installed here: no machine was really started")
+else:
+    r = ask(op="start", id=boot_id, fresh=True)
+    has("a real PC is started from the disk", r["text"], "is running: a DOS or Windows PC")
+    seen = ""
+    for _ in range(60):
+        seen = ask(op="screenshot")["text"]
+        if "BOOT OK" in seen:
+            break
+        time.sleep(0.5)
+    has("it boots the disk, and its screen is read letter for letter", seen, "It is in text mode", "Booting from Floppy", "RETRO LAB BOOT OK>")
+    shot = ask(op="screenshot")
+    check("with a picture of it, the size a text screen is", (base64.b64decode(shot["png"])[:4], shot["width"], shot["height"]), (b"\x89PNG", 720, 400))
+    ask(op="keys", text="Hello, Frank!")
+    for _ in range(40):
+        seen = ask(op="screenshot")["text"]
+        if "Frank!" in seen:
+            break
+        time.sleep(0.25)
+    has("what is typed reaches the old program, capitals and marks and all", seen, "RETRO LAB BOOT OK> Hello, Frank!")
+    has("a pointer is taken", ask(op="pointer", x=100, y=100, click="left")["text"], "is at 100, 100")
+    ask(op="stop")
+    check("and whatever it did, the master is byte for byte what it was",
+          hashlib.sha256(open(boot_master, "rb").read()).hexdigest(), boot_sha)
+    proofs_now = {x["id"]: (x["state"], x["proof"]) for x in ask(op="capabilities")["capabilities"]}
+    check("the capability says how far this goes: a PC was booted, no Macintosh has been",
+          (proofs_now["emulate_pc"], proofs_now.get("emulate_mac", ("", ""))[1]), (("ready", "booted"), "untried"))
 
 print("== old documents converted: the mechanics, with a stand-in for the converter")
 fake_office = os.path.join(root, "soffice")

@@ -78,6 +78,18 @@ if ! command -v soffice >/dev/null && [ "${RETRO_NO_OFFICE:-0}" != 1 ]; then
         && echo "LibreOffice is installed now, for converting old documents" \
         || echo "LibreOffice could not be installed: old documents cannot be converted until it is"
 fi
+# The Sleuth Kit: what DOS, Windows, Linux and CD volumes, and a cartridge in
+# its reader, are read with. Small.
+command -v fls >/dev/null || apt-get install -y --no-install-recommends sleuthkit >/dev/null 2>&1 \
+    || echo "The Sleuth Kit could not be installed: PC and Linux volumes and cartridge readers cannot be read until it is"
+# QEMU, to run an old machine's image in. Some hundreds of megabytes, and only
+# when asked for: RETRO_WITH_EMULATORS=1.
+if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ] && ! command -v qemu-system-i386 >/dev/null; then
+    apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-ppc qemu-system-misc qemu-utils >/dev/null 2>&1 \
+        && echo "QEMU is installed now, for running old machines" || echo "QEMU could not be installed"
+fi
+command -v qemu-system-i386 >/dev/null \
+    || echo "QEMU is not installed: no old machine can be run (RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh)"
 [ -f /opt/douglas/douglas-work.py ] \
     || echo "The workshop is not installed (work-setup.sh): a converter runs with limits, and is not shut in by the kernel"
 

@@ -85,6 +85,8 @@ Settings (environment; /etc/douglas/retro.env):
     RETRO_EMBED_SOCKET  douglas-embed's socket, to find files by their sense
                         as well as their words; empty: words only
     RETRO_EMBED_MIN     how close a file found only by its sense must be 0.30
+    RETRO_EMULATORS     machines that may run at once                   1
+    RETRO_EMU_MB        the most memory one machine is given, in MB    512
     RETRO_SOFFICE       LibreOffice, to convert old documents with
                                                       (soffice, on PATH)
     RETRO_FENCE         the workshop's program, whose fence a converter is
@@ -161,6 +163,10 @@ EMBED_DIM = int(E("RETRO_EMBED_DIM", "768"))
 EMBED_QUERY = E("RETRO_EMBED_QUERY", "task: search result | query: {text}")
 EMBED_DOC = E("RETRO_EMBED_DOC", "title: {subject} | text: {text}")
 EMBED_MIN = float(E("RETRO_EMBED_MIN", "0.30"))       # how close a file found only by its sense has to be
+# Emulators: how many machines may run at once, and the most memory one is given.
+EMU_MOST = int(E("RETRO_EMULATORS", "1"))
+EMU_MB = int(E("RETRO_EMU_MB", "512"))
+QEMU_IMG = E("RETRO_QEMU_IMG", "qemu-img")
 CONVERT_MOST = int(float(E("RETRO_CONVERT_MB", "64")) * (1 << 20))   # the largest file a converter is handed
 CLIENTS = E("RETRO_CLIENTS", "douglas").split()
 OWNERS = E("RETRO_OWNERS", "douglas").split()
@@ -1325,6 +1331,88 @@ def dat_name_facts(name: str) -> tuple[str, str]:
     return region, rev.removeprefix("Rev ")
 
 
+# ── a machine, run again ─────────────────────────────────────────────────────
+#
+# QEMU, with no window: it is told what to do, and asked what is on its
+# screen, through its own control socket (QMP). A machine never has a master
+# for its disk: it has an overlay over one, which takes every write, so the
+# master is as it was whatever the old system does. It has no network card.
+# Which machine an image is for is a guess from what is on it, and whether an
+# old system boots in it is not known until it is tried: neither is promised.
+
+MACHINES = {
+    "pc": {"what": "a DOS or Windows PC (Pentium, VGA)", "bin": "qemu-system-i386", "mb": 64, "rom": "",
+           "args": ["-M", "pc", "-cpu", "pentium", "-vga", "std", "-usb", "-device", "usb-tablet", "-serial", "none",
+                    "-parallel", "none", "-rtc", "base=localtime"]},
+    "mac-ppc": {"what": "a Power Macintosh G4 (Mac OS 9 to Mac OS X 10.4)", "bin": "qemu-system-ppc", "mb": 512, "rom": "",
+                "args": ["-M", "mac99,via=pmu", "-device", "usb-tablet"]},
+    "mac-68k": {"what": "a Macintosh Quadra 800 (System 7.1 to Mac OS 8.1)", "bin": "qemu-system-m68k", "mb": 128,
+                "rom": "Quadra800.rom", "args": ["-M", "q800"]},
+}
+KEYS = {"enter": "ret", "return": "ret", "esc": "esc", "escape": "esc", "tab": "tab", "space": "spc", "backspace": "backspace",
+        "delete": "delete", "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end",
+        "pageup": "pgup", "pagedown": "pgdn", "ctrl": "ctrl", "alt": "alt", "shift": "shift", "cmd": "meta_l",
+        "command": "meta_l", "option": "alt", **{f"f{n}": f"f{n}" for n in range(1, 13)}}
+CHARS = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right",
+         ";": "semicolon", "'": "apostrophe", "`": "grave_accent", "\\": "backslash", ",": "comma", ".": "dot", "/": "slash"}
+SHIFTED = {"!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0", "_": "minus",
+           "+": "equal", "{": "bracket_left", "}": "bracket_right", ":": "semicolon", '"': "apostrophe", "~": "grave_accent",
+           "|": "backslash", "<": "comma", ">": "dot", "?": "slash"}
+
+
+def key_codes(ch: str) -> list[str] | None:
+    """The keys that type one character on a US keyboard."""
+    if ch.isascii() and ch.isalnum():
+        return (["shift"] if ch.isupper() else []) + [ch.lower()]
+    if ch in CHARS:
+        return [CHARS[ch]]
+    if ch in SHIFTED:
+        return ["shift", SHIFTED[ch]]
+    return None
+
+
+def png_of(ppm: bytes) -> tuple[bytes, int, int]:
+    """A PNG of the picture QEMU writes of its screen (a binary PPM)."""
+    import zlib
+    m = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", ppm[:40])
+    if not m:
+        raise ValueError("not a picture of a screen")
+    w, h, data = int(m.group(1)), int(m.group(2)), ppm[m.end():]
+    if not 0 < w <= 4096 or not 0 < h <= 4096 or len(data) < w * h * 3:
+        raise ValueError("not a picture of a screen")
+    raw = b"".join(b"\x00" + data[y * w * 3:(y + 1) * w * 3] for y in range(h))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")), w, h
+
+
+def qmp(sock_path: str, command: str, arguments: dict | None = None, timeout: float = 10) -> dict:
+    """One command to a running QEMU, and its answer."""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    try:
+        s.connect(sock_path)
+        f = s.makefile("rwb")
+        f.readline()                                        # its greeting
+        for cmd in ({"execute": "qmp_capabilities"}, dict({"execute": command}, **({"arguments": arguments} if arguments else {}))):
+            f.write(json.dumps(cmd).encode() + b"\n")
+            f.flush()
+            while True:
+                line = f.readline()
+                if not line:
+                    raise OSError("the machine hung up")
+                got = json.loads(line)
+                if "return" in got or "error" in got:       # what is neither is news of its own, not an answer
+                    break
+        if "error" in got:
+            raise OSError(tidy(got["error"].get("desc"), 160))
+        return got
+    finally:
+        s.close()
+
+
 # ── ddrescue's map ───────────────────────────────────────────────────────────
 
 def read_map(path: str) -> dict:
@@ -1378,19 +1466,14 @@ PLANNED = (
      "and saving it out again", (), "", 4),
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
      "greaseweazle or fluxengine, and the hardware", 3),
-    ("emulate_amiga", "running a recovered Amiga", ("fs-uae",), "fs-uae", 4),
-    ("emulate_mac", "running a recovered Macintosh", ("BasiliskII", "SheepShaver", "qemu-system-ppc"),
-     "basilisk2, sheepshaver or qemu-system-ppc", 4),
-    ("emulate_pc", "running a recovered DOS or Windows PC", ("dosbox-x", "qemu-system-i386"), "dosbox-x or qemu", 4),
+    ("emulate_sound", "the sound of a running machine, and a game controller for it, on the owner's screens", (), "", 4),
     ("play", "playing a game from the library in an emulator, with its save and a controller", ("retroarch", "mame"),
      "retroarch", 5),
     ("write_back", "writing a save back to a cartridge", (), "", 5),
     ("fleet", "imaging a drive that is connected to another machine", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
-LATER = {"play": "play", "write_back": "write_back", "emulators": "emulate_mac", "emulator": "emulate_mac", "start": "emulate_mac",
-         "stop": "emulate_mac", "screenshot": "emulate_mac", "keys": "emulate_mac", "pointer": "emulate_mac",
-         "unlock": "filevault"}
+LATER = {"play": "play", "write_back": "write_back", "unlock": "filevault"}
 RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partition tables; HFS, HFS+, HFSX, MFS, "
               "APFS, FAT12, FAT16, FAT32, exFAT, NTFS, ext2, ext3, ext4, XFS, Btrfs, Amiga OFS and FFS and their "
               "kin, ISO 9660; Disk Copy 4.2 and ADF images; NES, Nintendo 64, Game Boy, Game Boy Advance, "
@@ -1404,12 +1487,16 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
-         "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated"}
+         "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
+         "emulate_pc": "booted", "emulate_mac": "untried"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
               "partly": "tested with LibreOffice on Word and RTF files LibreOffice made; no file from a Macintosh "
                         "word processor (ClarisWorks, MacWrite, Word 5) has been through it yet",
+              "booted": "run here with the real QEMU on a boot disk the test makes, which it booted, typed on and read "
+                        "the screen of; no old system has been started in it yet",
+              "untried": "the emulator starts, and no Macintosh system has been booted in it: whether one does is not known",
               "simulated": "tested against a stand-in, not the real hardware",
               "physical": "verified on real hardware"}
 # The filesystems, and for each: is it identified, can its files be listed
@@ -1600,6 +1687,9 @@ CREATE TABLE IF NOT EXISTS dat (
     sha1 TEXT, md5 TEXT, crc32 TEXT, size INTEGER, name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS dat_sha1 ON dat (sha1);
 CREATE INDEX IF NOT EXISTS dat_crc ON dat (crc32, size);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, image INTEGER NOT NULL, kind TEXT NOT NULL, started REAL NOT NULL, ended REAL,
+    why TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS attested (
     what TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', ts REAL NOT NULL);
 """
@@ -1619,7 +1709,9 @@ class Lab:
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
            "backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
-           "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine")}
+           "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine"),
+           "emulators": (), "emulator": ("id",), "start": ("id", "kind", "fresh"), "stop": ("id",),
+           "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click")}
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
@@ -1646,6 +1738,8 @@ class Lab:
         self.live: dict[str, dict] = {}               # a running job's progress, as it is now
         self.voice = (0.0, False)                     # when the voice pipeline's state was last read, and what it was
         self.sense = Sense(EMBED_SOCKET) if EMBED_SOCKET else None
+        self.machines: dict[str, dict] = {}            # the machines that are running
+        self.x("UPDATE sessions SET ended = ?, why = 'the service was restarted' WHERE ended IS NULL", time.time())
         # What was running when the service stopped is picked up again.
         for r in self.q("SELECT i.id FROM images i LEFT JOIN games g ON g.image = i.id WHERE i.kind = 'cartridges' "
                         "AND i.removed IS NULL AND g.id IS NULL"):            # cartridge images from before there was a library
@@ -2714,6 +2808,272 @@ class Lab:
             + (f"{', '.join(tidy(u, 60) for u in unsure)} read differently the second time and was not kept: clean the "
                "cartridge's contacts and read it again. " if unsure else "") + "The cartridge was only read.")}
 
+    # ── machines run again ──
+    def machine_for(self, r: sqlite3.Row) -> str:
+        """Which machine an image is most likely for, by what is on it. A guess, and said to be one."""
+        fmt = json.loads(r["format"] or "{}")
+        kinds = {v[3]["fs"] for v in self.volumes(r)}
+        if fmt.get("scheme") == "Amiga Rigid Disk Block" or any(k.startswith("Amiga") for k in kinds):
+            return "amiga"
+        if kinds & {"HFS+", "HFSX", "APFS"}:
+            return "mac-ppc"
+        if kinds & {"HFS", "MFS"} or fmt.get("scheme") == "Apple Partition Map":
+            return "mac-68k"
+        return "pc"
+
+    def machine_ready(self, kind: str) -> str:
+        """Why a kind of machine cannot be started here, or nothing."""
+        if kind == "amiga":
+            return ("an Amiga is run by FS-UAE, which needs a screen of its own to draw on: that part of Retro Lab is not "
+                    "built yet. Not a limit of this machine")
+        m = MACHINES.get(kind)
+        if not m:
+            return "the kinds of machine are: " + ", ".join(MACHINES)
+        if not which(m["bin"]):
+            return f"{m['bin']} is not installed (sudo apt install qemu-system-x86 qemu-system-ppc qemu-system-misc)"
+        if not which(QEMU_IMG):
+            return "qemu-img is not installed (sudo apt install qemu-utils)"
+        if m["rom"] and not os.path.isfile(self.path("firmware", m["rom"])):
+            return (f"it needs that Macintosh's own ROM, which is not here: put it in {self.path('firmware')} as {m['rom']}. "
+                    "That is a file that is missing, not something that cannot be done")
+        return ""
+
+    def reap(self) -> None:
+        for sid, m in list(self.machines.items()):
+            if m["proc"].poll() is not None:
+                self.machines.pop(sid, None)
+                self.x("UPDATE sessions SET ended = ?, why = ? WHERE id = ?", time.time(),
+                       "it switched itself off" if m["proc"].returncode == 0 else f"it ended with status {m['proc'].returncode}", sid)
+
+    def machine(self, ident) -> tuple[str, dict]:
+        self.reap()
+        ident = str(ident or "")
+        if not ident and len(self.machines) == 1:
+            ident = next(iter(self.machines))
+        if ident not in self.machines:
+            raise Problem(("There is no running machine " + tidy(ident, 20) + ". " if ident else "Which machine? ")
+                          + ("Running: " + ", ".join(self.machines) + "." if self.machines else "None is running: start one first."))
+        return ident, self.machines[ident]
+
+    def machine_view(self, sid: str, m: dict) -> dict:
+        return {"id": sid, "image": m["image"], "label": m["label"], "kind": m["kind"], "what": MACHINES[m["kind"]]["what"],
+                "started": m["started"], "mb": m["mb"], "width": m.get("w"), "height": m.get("h")}
+
+    def op_emulators(self):
+        self.reap()
+        kinds = [{"kind": k, "what": m["what"], "why_not": self.machine_ready(k)} for k, m in MACHINES.items()]
+        kinds.append({"kind": "amiga", "what": "an Amiga", "why_not": self.machine_ready("amiga")})
+        running = [self.machine_view(sid, m) for sid, m in self.machines.items()]
+        past = [dict(r) for r in self.q("SELECT s.id, s.image, s.kind, s.started, s.ended, s.why, i.label FROM sessions s "
+                                        "JOIN images i ON i.id = s.image WHERE s.ended IS NOT NULL ORDER BY s.started DESC LIMIT 10")]
+        lines = ["The machines Retro Lab can run an image in, each with a copy-on-write disk over the image (the image "
+                 "itself is never written to) and no network:"]
+        lines += [f"{k['kind']}: {k['what']}. " + ("It can be started." if not k["why_not"] else f"It cannot be started: {k['why_not']}.")
+                  for k in kinds]
+        lines.append("Whether an old system really boots in one is not known until it is tried: say what the screen shows, "
+                     "not that it works.")
+        lines.append(f"{count(len(running), 'machine')} running" + (": " + "; ".join(
+            f"{v['id']} ({v['label']}, {v['kind']}, since {span(time.time() - v['started'])} ago)" for v in running) if running else "")
+            + f". At most {EMU_MOST} at once, each with at most {EMU_MB} MB.")
+        return "\n".join(lines), {"kinds": kinds, "running": running, "history": past}
+
+    def op_start(self, id=0, kind="", fresh=False):    # noqa: A002
+        self.reap()
+        r = self.image(id)
+        kind = str(kind or "").strip().lower() or self.machine_for(r)
+        why = self.machine_ready(kind)
+        if why:
+            raise Problem(f"Image {r['id']} ({r['label']}) looks like a disk for {MACHINES.get(kind, {}).get('what', 'an ' + kind.title())}, "
+                          f"and that cannot be started: {why}." if kind in MACHINES or kind == "amiga" else f"Not started: {why}.")
+        if len(self.machines) >= EMU_MOST:
+            raise Problem(f"{count(len(self.machines), 'machine')} "
+                          f"{'is' if len(self.machines) == 1 else 'are'} running already ({', '.join(self.machines)}), and "
+                          f"that is the most that may at once. Stop one first.")
+        if not r["complete"] and False:
+            pass
+        m = MACHINES[kind]
+        sid = secrets.token_hex(4)
+        home = self.path("snapshots", f"machine-{r['id']}-{kind}")
+        os.makedirs(home, exist_ok=True)
+        disk, sock = os.path.join(home, "disk.qcow2"), os.path.join(home, "control.sock")
+        if fresh is True or str(fresh).lower() in ("1", "true", "yes") or not os.path.exists(disk):
+            self.room_for(1 << 30, "a machine's disk")
+            try:
+                os.unlink(disk)
+            except FileNotFoundError:
+                pass
+            made = subprocess.run([which(QEMU_IMG), "create", "-q", "-f", "qcow2", "-F", "raw", "-b", self.path(r["path"]), disk],
+                                  capture_output=True, text=True, timeout=60)
+            if made.returncode:
+                raise Problem("The machine's disk could not be made: " + tidy(made.stderr, 200))
+        fmt = json.loads(r["format"] or "{}")
+        if (fmt.get("fs") or {}).get("fs") == "ISO 9660":           # a CD is put in the drive as it is, and cannot be written
+            drive = ["-drive", f"file={self.path(r['path'])},media=cdrom,readonly=on,format=raw"]
+        elif kind == "pc" and r["size"] <= 2949120:
+            drive = ["-drive", f"file={disk},format=qcow2,if=floppy", "-boot", "a"]
+        elif kind == "mac-68k":
+            drive = ["-bios", self.path("firmware", m["rom"]), "-drive", f"file={disk},format=qcow2,if=none,id=hd0",
+                     "-device", "scsi-hd,scsi-id=0,drive=hd0"]
+        else:
+            drive = ["-drive", f"file={disk},format=qcow2,media=disk"]
+        mb = min(m["mb"], EMU_MB)
+        try:
+            os.unlink(sock)
+        except FileNotFoundError:
+            pass
+        cmd = [which(m["bin"])] + m["args"] + drive + ["-display", "none", "-nic", "none", "-monitor", "none", "-smp", "1",
+                                                        "-m", str(mb), "-qmp", f"unix:{sock},server=on,wait=off",
+                                                        "-name", f"retro-{sid}"]
+        with open(self.path("logs", f"machine-{sid}.log"), "ab") as logf:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=logf, cwd=home,
+                                    preexec_fn=lambda: (os.setsid(), os.nice(10)))
+        for _ in range(100):                                 # until it answers, or has given up
+            if proc.poll() is not None:
+                raise Problem("The machine did not start: " + (tail(self.path("logs", f"machine-{sid}.log")) or "it said nothing") + ".")
+            try:
+                qmp(sock, "query-status", timeout=2)
+                break
+            except (OSError, ValueError):
+                time.sleep(0.1)
+        else:
+            proc.kill()
+            raise Problem("The machine did not answer after it was started, and was stopped.")
+        self.machines[sid] = {"proc": proc, "sock": sock, "home": home, "kind": kind, "image": r["id"], "label": r["label"],
+                              "started": time.time(), "mb": mb}
+        self.x("INSERT INTO sessions (id, image, kind, started) VALUES (?,?,?,?)", sid, r["id"], kind, time.time())
+        self.note("request", f"machine {sid} started ({kind}, image {r['id']})")
+        return (f"Machine {sid} is running: {m['what']}, with {mb} MB, started from image {r['id']} ({r['label']}). Everything "
+                "it writes goes to a disk of its own laid over the image; the image is not touched. It has no network. "
+                "Whether the old system boots is not known yet: look at its screen."), {"machine": self.machine_view(sid, self.machines[sid])}
+
+    def op_stop(self, id=""):                        # noqa: A002
+        sid, m = self.machine(id)
+        try:
+            qmp(m["sock"], "quit", timeout=3)
+        except (OSError, ValueError):
+            pass
+        try:
+            m["proc"].wait(5)
+        except subprocess.TimeoutExpired:
+            m["proc"].kill()
+            m["proc"].wait()
+        self.machines.pop(sid, None)
+        self.x("UPDATE sessions SET ended = ?, why = 'stopped' WHERE id = ?", time.time(), sid)
+        self.note("request", f"machine {sid} stopped")
+        return (f"Machine {sid} is stopped. What it wrote is kept on its own disk, and it starts from there next time; "
+                "started fresh, it starts from the image again."), {}
+
+    def op_emulator(self, id=""):                    # noqa: A002
+        sid, m = self.machine(id)
+        try:
+            state = qmp(m["sock"], "query-status")["return"].get("status", "unknown")
+        except (OSError, ValueError):
+            state = "not answering"
+        v = self.machine_view(sid, m)
+        return (f"Machine {sid}: {MACHINES[m['kind']]['what']}, started from image {m['image']} ({m['label']}) "
+                f"{span(time.time() - m['started'])} ago, with {m['mb']} MB. It is {state}."), {"machine": dict(v, state=state)}
+
+    def screen(self, m: dict) -> tuple[bytes, int, int]:
+        shot = os.path.join(m["home"], "screen.ppm")
+        qmp(m["sock"], "screendump", {"filename": shot})
+        for _ in range(40):                                  # it is written a moment after the answer
+            try:
+                with open(shot, "rb") as f:
+                    return png_of(f.read(64 << 20))
+            except (OSError, ValueError):
+                time.sleep(0.05)
+        raise Problem("The machine did not hand over a picture of its screen.")
+
+    def screen_text(self, m: dict) -> str:
+        """What a PC's screen says, where it is in text mode: read from the
+        machine's own screen memory, letter for letter, with no eyes needed."""
+        if m["kind"] != "pc":
+            return ""
+        try:
+            got = qmp(m["sock"], "human-monitor-command", {"command-line": "xp /4000bx 0xb8000"})["return"]
+        except (OSError, ValueError, KeyError):
+            return ""
+        cells = [int(x, 16) for line in str(got).splitlines() for x in line.split(":", 1)[-1].split() if x.startswith("0x")]
+        chars = bytes(cells[0:4000:2])
+        if len(chars) < 2000 or sum(32 <= c < 127 for c in chars) < 1990:
+            return ""                                        # not text on the screen: a picture
+        rows = [chars[i:i + 80].decode("cp437", "replace").rstrip() for i in range(0, 2000, 80)]
+        while rows and not rows[-1]:
+            rows.pop()
+        return tidy_lines("\n".join(rows))
+
+    def op_screenshot(self, id=""):                  # noqa: A002
+        sid, m = self.machine(id)
+        try:
+            png, w, h = self.screen(m)
+        except (OSError, ValueError) as e:
+            raise Problem(f"The machine's screen could not be read ({tidy(e, 80)}).") from None
+        m["w"], m["h"] = w, h
+        text = self.screen_text(m)
+        keep = self.path("snapshots", f"machine-{m['image']}-{m['kind']}", f"screen-{time.strftime('%Y%m%d-%H%M%S')}.png")
+        with open(keep, "wb") as f:
+            f.write(png)
+        return (f"The screen of machine {sid} just now, {w} by {h}."
+                + (" It is in text mode, and says, letter for letter:\n" + text if text else
+                   " It is a picture: what is on it has to be looked at."),
+                {"machine": sid, "png": base64.b64encode(png).decode(), "width": w, "height": h, "text": text})
+
+    def op_keys(self, id="", text=""):               # noqa: A002
+        sid, m = self.machine(id)
+        text = str(text)[:200]
+        if not text:
+            raise Problem("What is to be typed? Text as it is, or one key by its name in angle brackets: <enter>, <esc>, "
+                          "<up>, <f1>, <ctrl+alt+delete>.")
+        presses = []
+        for part in re.split(r"(<[a-z0-9+ ]{1,24}>)", text, flags=re.I):
+            if re.fullmatch(r"<[a-z0-9+ ]{1,24}>", part, flags=re.I):
+                names = [n.strip().lower() for n in part[1:-1].split("+")]
+                codes = [KEYS.get(n, n if len(n) == 1 and n.isalnum() else "") for n in names]
+                if not all(codes):
+                    raise Problem(f"There is no key called {tidy(part, 30)}. The named keys are: " + ", ".join(sorted(KEYS)) + ".")
+                presses.append(codes)
+            else:
+                for ch in part:
+                    codes = key_codes(ch)
+                    if codes is None:
+                        raise Problem(f"The character {ch!r} is not on the keyboard this types on. Nothing was typed.")
+                    presses.append(codes)
+        try:
+            for codes in presses:
+                qmp(m["sock"], "send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 40})
+                time.sleep(0.07)
+        except (OSError, ValueError) as e:
+            raise Problem(f"The machine did not take the keys ({tidy(e, 80)}).") from None
+        self.note("request", f"{len(presses)} keys typed on machine {sid}")
+        return (f"{count(len(presses), 'key')} typed on machine {sid}. Look at its screen to see what came of it."), {"machine": sid}
+
+    def op_pointer(self, id="", x=0, y=0, click=""):  # noqa: A002
+        sid, m = self.machine(id)
+        if not m.get("w"):
+            raise Problem("Look at the machine's screen first: where to point is given in the picture's own pixels.")
+        try:
+            x, y = int(float(x)), int(float(y))
+        except (TypeError, ValueError):
+            raise Problem("Where to point is two numbers: across and down, in the picture's pixels.") from None
+        if not (0 <= x < m["w"] and 0 <= y < m["h"]):
+            raise Problem(f"That is off the screen, which is {m['w']} by {m['h']}.")
+        click = str(click or "").lower()
+        if click not in ("", "left", "right", "double"):
+            raise Problem("A click is left, right or double; left out, the pointer is only moved.")
+        move = [{"type": "abs", "data": {"axis": "x", "value": x * 32767 // max(1, m["w"] - 1)}},
+                {"type": "abs", "data": {"axis": "y", "value": y * 32767 // max(1, m["h"] - 1)}}]
+        try:
+            qmp(m["sock"], "input-send-event", {"events": move})
+            for _ in range({"": 0, "double": 2}.get(click, 1)):
+                for down in (True, False):
+                    time.sleep(0.05)
+                    qmp(m["sock"], "input-send-event", {"events": [{"type": "btn", "data": {
+                        "down": down, "button": "right" if click == "right" else "left"}}]})
+        except (OSError, ValueError) as e:
+            raise Problem(f"The machine did not take that ({tidy(e, 80)}).") from None
+        return (f"The pointer of machine {sid} is at {x}, {y}" + (f", with a {click} click" if click else "")
+                + ". Look at its screen to see what came of it."), {"machine": sid}
+
     # ── documents converted ──
     def run_converter(self, cmd: list[str], work: str) -> str:
         """One run of a converter, shut in and timed. What went wrong, or nothing."""
@@ -3155,6 +3515,20 @@ class Lab:
         else:
             cap("cartridge", "reading a cartridge in a reader that shows it as a small drive (Retrode, GB Operator): the "
                 "game read twice and compared, its save kept as a new version", "ready")
+        why = self.machine_ready("pc")
+        cap("emulate_pc", "running a DOS or Windows PC's image in an emulator: started, stopped, its screen looked at (and "
+            "read letter for letter in text mode), typed on and pointed at; its disk an overlay over the image",
+            "no_software" if why else "ready", why)
+        whys = {k: self.machine_ready(k) for k in ("mac-ppc", "mac-68k")}
+        if not any(whys.values()) or not whys["mac-ppc"]:
+            cap("emulate_mac", "running a Macintosh's image in an emulator: a Power Macintosh G4"
+                + ("" if whys["mac-68k"] else " or a Quadra 800")
+                + (f". The Quadra 800, for System 7 and Mac OS 8, cannot be started yet: {whys['mac-68k']}" if whys["mac-68k"] else ""),
+                "ready")
+        else:
+            cap("emulate_mac", "running a Macintosh's image in an emulator", "no_software", whys["mac-ppc"])
+        cap("emulate_amiga", "running an Amiga's image", "not_built", "milestone 4 of the plan: FS-UAE needs a screen of its "
+            "own to draw on", milestone=4, installed=[x for x in ("fs-uae",) if which(x)], package="fs-uae")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
         if self.sense and self.sense.tag(1.0):
@@ -3601,6 +3975,11 @@ class Lab:
                     self.x("DELETE FROM uploads WHERE id = ?", u["id"])
             except Exception as e:                   # noqa: BLE001 - this thread outlives a bad round
                 log(f"keeping house tripped: {type(e).__name__}: {e}")
+
+
+def tidy_lines(text: str) -> str:
+    """Several lines that came off a machine's screen, as data: each line by itself."""
+    return "\n".join(tidy(line, 100) for line in text.split("\n")[:30])
 
 
 def summary(fmt: dict) -> str:
