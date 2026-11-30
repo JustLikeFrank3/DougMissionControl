@@ -2167,6 +2167,50 @@ class Stage:
                     pass
 
 
+def blank_fat(path: str, mb: int = 64) -> None:
+    """An empty hard disk of one FAT16 partition, as DOS, Windows and a
+    Macintosh with PC Exchange all read and write: somewhere for a program in
+    an old machine to save to. What it saves is read off it afterwards, with
+    The Sleuth Kit, like any other disk."""
+    heads, spt, spc, root_entries = 16, 63, 4, 512
+    cyls = (mb << 20) // 512 // (heads * spt)
+    total = cyls * heads * spt - spt                       # the partition: the disk without its first track
+    fat = -(-((total // spc + 2) * 2) // 512)
+    boot = bytearray(512)
+    boot[0:3] = b"\xeb\x3c\x90"
+    boot[3:11] = b"RETROLAB"
+    struct.pack_into("<HBHBHHBHHHII", boot, 11, 512, spc, 1, 2, root_entries, 0, 0xF8, fat, spt, heads, spt, total)
+    struct.pack_into("<BBBI11s8s", boot, 36, 0x80, 0, 0x29, secrets.randbits(32), b"SAVED HERE ", b"FAT16   ")
+    boot[510:512] = b"\x55\xaa"
+    mbr = bytearray(512)
+    end = total + spt - 1
+    c, h, s_ = end // (heads * spt), end // spt % heads, end % spt + 1
+    mbr[446:462] = struct.pack("<BBBBBBBBII", 0x80, 1, 1, 0, 0x06, h, s_ | (c >> 2 & 0xC0), c & 0xFF, spt, total)
+    mbr[510:512] = b"\x55\xaa"
+    with open(path, "wb") as f:
+        f.truncate(cyls * heads * spt * 512)
+        f.write(mbr)
+        f.seek(spt * 512)
+        f.write(boot)
+        for n in range(2):                                 # both copies of the table: the first two entries are the disk's own
+            f.seek((spt + 1 + n * fat) * 512)
+            f.write(b"\xf8\xff\xff\xff")
+    os.chmod(path, 0o640)
+
+
+def usage(pid: int) -> dict:
+    """How much of the processor and of memory a process has used: read from /proc."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            parts = f.read().rsplit(")", 1)[1].split()
+        with open(f"/proc/{pid}/statm") as f:
+            pages = int(f.read().split()[1])
+        tick = os.sysconf("SC_CLK_TCK")
+        return {"cpu_s": round((int(parts[11]) + int(parts[12])) / tick, 1), "mb": pages * os.sysconf("SC_PAGE_SIZE") >> 20}
+    except (OSError, ValueError, IndexError):
+        return {}
+
+
 KEYS = {"enter": "ret", "return": "ret", "esc": "esc", "escape": "esc", "tab": "tab", "space": "spc", "backspace": "backspace",
         "delete": "delete", "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end",
         "pageup": "pgup", "pagedown": "pgdn", "ctrl": "ctrl", "alt": "alt", "shift": "shift", "cmd": "meta_l",
@@ -2273,8 +2317,6 @@ def have_ddrescue() -> bool:
 # What later milestones will be built on: (what it is for, the programs any one
 # of which will do, the package that brings it, the milestone).
 PLANNED = (
-    ("emulator_export", "opening a document no converter reads in the program that made it, in an emulator, "
-     "and saving it out again", (), "", 4),
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
      "greaseweazle or fluxengine, and the hardware", 3),
     ("write_back", "writing a save back to a cartridge", (), "", 5),
@@ -2296,7 +2338,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "hfsplus_more": "osx", "files_apfs": "apfs", "filevault": "standin", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
+         "hfsplus_more": "osx", "emulator_export": "lent", "files_apfs": "apfs", "filevault": "standin", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
          "emulate_classic": "untried", "emulate_os9": "untried", "fleet": "simulated", "download": "synthetic",
          "convert_media": "realtool", "ocr": "realtool"}
 # The four things a part can have been shown by, least to most: its own tests
@@ -2322,6 +2364,8 @@ PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "untried": "the emulator starts; no Macintosh system has been booted in it",
               "apfs": "the real libfsapfs opens an empty container made by mkapfs here; with files, only a stand-in for the "
                       "library: no APFS volume with files in it has been read",
+              "lent": "the real QEMU starts with the files before it and the disk to save to, which The Sleuth Kit reads; "
+                      "no old system has opened or saved a file there",
               "standin": "tested against a stand-in for the library only: no FileVault volume has been opened",
               "osx": "tested on a volume made here that Apple's fsck passes; The Sleuth Kit agrees on zlib, LZVN and links; "
                      "no volume a Macintosh wrote yet",
@@ -2382,7 +2426,7 @@ SHORT = {"archive": "keeping images in the archive, each with its checksum", "im
          "extended attributes on HFS+", "filevault": "opening a FileVault volume with the owner's password", "files_apfs": "recovering APFS files",
          "convert_media": "converting pictures, sound and video", "ocr": "reading the words in a scanned page",
          "floppy": "reading floppies at the flux level",
-         "emulator_export": "exporting a document through the program that made it, in an emulator",
+         "emulator_export": "opening a file in an old machine, and keeping what a program there saves",
          "play": "playing a game in RetroArch, live", "write_back": "writing a save back to a cartridge",
          "download": "downloads of recovered files in Mission Control",
          "fleet": "taking in a drive imaged on another machine (tools/retro-acquire.py)",
@@ -2568,8 +2612,9 @@ class Lab:
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
            "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine"),
            "bundle": ("ids", "image", "q", "machine", "kind", "before", "after"),
-           "emulators": (), "emulator": ("id",), "start": ("id", "kind", "fresh"), "stop": ("id",),
-           "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click"), "play": ("id",)}
+           "emulators": (), "emulator": ("id",), "start": ("id", "kind", "fresh", "share"), "stop": ("id",),
+           "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click"), "play": ("id",),
+           "restart": ("id",), "snapshot": ("id", "name"), "revert": ("id", "name")}
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
@@ -3822,9 +3867,10 @@ class Lab:
         return {"id": sid, "image": m["image"], "label": m["label"], "kind": m["kind"], "what": MACHINES[m["kind"]]["what"],
                 "started": m["started"], "mb": m["mb"], "width": m.get("w"), "height": m.get("h"),
                 "live": bool(m.get("stage")), "sound": bool(m.get("stage") and "PULSE_SERVER" in m["stage"].env),
-                "game": m.get("game"), "pad": m["kind"] in ("console", "amiga")}
+                "game": m.get("game"), "pad": m["kind"] in ("console", "amiga"), "lent": m.get("lent"),
+                "used": usage(m["proc"].pid) if hasattr(m["proc"], "pid") else {}}
 
-    def on_stage(self, r: sqlite3.Row, kind: str, sid: str, home: str, game: sqlite3.Row | None = None) -> dict:
+    def on_stage(self, r: sqlite3.Row, kind: str, sid: str, home: str, game: sqlite3.Row | None = None, shared: str = "") -> dict:
         """An emulator that draws in a window, started on a stage of its own,
         with a working copy of the image for its disk: never the master."""
         m = MACHINES[kind]
@@ -3844,7 +3890,8 @@ class Lab:
             cmd = [which("fs-uae"), f"--base_dir={home}", "--fullscreen=1", f"--window_width={w}", f"--window_height={h}",
                    "--automatic_input_grab=0", "--floppy_drive_volume=0", "--video_sync=0", "--joystick_port_1=keyboard",
                    "--amiga_model=" + ("A500" if floppy else "A1200"),
-                   ("--floppy_drive_0=" if floppy else "--hard_drive_0=") + disk] + ([f"--kickstart_file={kick}"] if kick else [])
+                   ("--floppy_drive_0=" if floppy else "--hard_drive_0=") + disk] + ([f"--kickstart_file={kick}"] if kick else []) \
+                + ([f"--hard_drive_1={shared}", "--hard_drive_1_label=Lent"] if shared else [])
         elif kind == "console":
             cfg = os.path.join(home, "retroarch.cfg")
             with open(cfg, "w") as f:
@@ -3861,7 +3908,7 @@ class Lab:
             with open(prefs, "w") as f:
                 f.write(f"rom {self.path('firmware', m['rom'])}\ndisk {disk}\nramsize {min(m['mb'], EMU_MB) << 20}\n"
                         f"screen win/{w}/{h}\nnogui true\nether\nnosound false\nnocdrom true\nmodelid 14\ncpu 4\nfpu true\n"
-                        "frameskip 0\nkeyboardtype 5\n")
+                        "frameskip 0\nkeyboardtype 5\n" + (f"extfs {shared}\n" if shared else ""))
             cmd = [which(m["bin"]), "--config", prefs]
         stage.open()
         try:
@@ -3894,7 +3941,105 @@ class Lab:
             + f". At most {EMU_MOST} at once, each with at most {EMU_MB} MB.")
         return "\n".join(lines), {"kinds": kinds, "running": running, "history": past}
 
-    def op_start(self, id=0, kind="", fresh=False):    # noqa: A002
+    def lend(self, home: str, share, stage: bool) -> tuple[sqlite3.Row | None, str]:
+        """The recovered files of another image put before a machine, as a
+        copy it may do what it likes with: so that a document no converter
+        reads can be opened in the program that made it. The folder they are
+        in, and nothing where none was asked for."""
+        shared = os.path.join(home, "shared")
+        shutil.rmtree(shared, ignore_errors=True)
+        if not share:
+            return None, ""
+        other = self.image(share)
+        have = self.path("recovered", str(other["id"]))
+        size = sum(f["data_len"] for f in self.q("SELECT data_len FROM files WHERE image = ? AND state = 'recovered'", other["id"]))
+        if not os.path.isdir(have) or not size:
+            raise Problem(f"The files of image {other['id']} ({other['label']}) have not been recovered, so there is nothing "
+                          "of it to put before a machine. Recover them first.")
+        if size > 400 << 20:
+            raise Problem(f"The files of image {other['id']} come to {amount(size)}, which is more than can be put before a "
+                          "machine at once (400 MB).")
+        self.room_for(size * 2, "a machine's copy of the files it is lent")
+        # A machine QEMU runs is shown them as a FAT disk, which has no place for what a Macintosh or an Amiga
+        # keeps beside a file; one that reads a folder is given those too.
+        skip = shutil.ignore_patterns() if stage else shutil.ignore_patterns("._*", "*.uaem")
+        shutil.copytree(have, shared, ignore=skip)
+        return other, shared
+
+    def lent_before(self, shared: str) -> dict:
+        return {os.path.relpath(os.path.join(d, n), shared): os.path.getmtime(os.path.join(d, n))
+                for d, _s, names in os.walk(shared) for n in names}
+
+    def gather(self, sid: str, m: dict) -> str:
+        """What a program in a machine saved, once the machine has stopped:
+        taken into the archive as files made from the image that was lent,
+        each saying where it came from. Nothing already there is replaced."""
+        lent = m.get("lent")
+        if not lent:
+            return ""
+        found: list[tuple[str, str]] = []                   # (its name, where it is now)
+        work = os.path.join(m["home"], "gathered")
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        try:
+            if m.get("out") and which("fls") and which("icat"):    # the disk it could write to, read as any disk is
+                img = Img(m["out"])
+                try:
+                    fmt = inspect(m["out"], "saved")
+                    for p in fmt.get("partitions") or []:
+                        if not p.get("fs") or p["fs"]["fs"] not in TSK.KINDS:
+                            continue
+                        vol = TSK(img, p["start"], p["size"], p["fs"])
+                        for e in vol.walk():
+                            if e["dir"] or e.get("skip") or not e["data_len"] or len(found) >= 500:
+                                continue
+                            dest = os.path.join(work, f"{len(found):04d}-" + safe_name(e["name"]))
+                            with open(dest, "wb") as f:
+                                for block in vol.read(e["data"], e["data_len"]):
+                                    f.write(block)
+                            found.append((e["name"], dest))
+                except (Problem, Damaged, OSError):
+                    pass
+                finally:
+                    img.close()
+            was = m.get("lent_before") or {}
+            for rel, when in sorted(self.lent_before(m["shared"]).items()) if m.get("stage") and m.get("shared") else ():
+                if (rel not in was or when > was[rel] + 1) and not os.path.basename(rel).startswith("._") \
+                        and not rel.endswith(".uaem") and len(found) < 500:
+                    found.append((os.path.basename(rel), os.path.join(m["shared"], rel)))
+            if not found:
+                return " Nothing was saved in it to take into the archive."
+            base = self.path("converted", "from-machines", str(lent), f"{time.strftime('%Y%m%d-%H%M%S')}-{sid}")
+            os.makedirs(base, exist_ok=True)
+            img_row = self.q("SELECT * FROM images WHERE id = ?", lent)[0]
+            for name, src in found:
+                dest = os.path.join(base, safe_name(name))
+                if os.path.exists(dest):
+                    dest += f"~{secrets.token_hex(2)}"
+                shutil.copyfile(src, dest)
+                os.chmod(dest, 0o440)
+                with open(dest, "rb") as f:
+                    head = f.read(TEXT_MOST)
+                ftype = sniff(head) or EXT_TYPES.get(os.path.splitext(name)[1].lower(), "")
+                body, how = words_of(head, ftype or "TEXT", "cp1252")
+                path = f"saved in machine {sid} ({MACHINES[m['kind']]['what']}) from the files of {img_row['label']}/{name}"
+                with self.lock:
+                    fid = self.db.execute(
+                        "INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, rsrc_len, created, "
+                        "modified, sha256, state, words, why) VALUES (?,0,'saved in an emulator',?,?,?,?,'',?,0,?,?,?,'recovered',?,?)",
+                        (lent, tidy(path, 1000), tidy(name, 100), os.path.relpath(dest, self.root), tidy(ftype, 8),
+                         os.path.getsize(dest), time.time(), time.time(), sha256_of(dest), how,
+                         f"saved by a program running in machine {sid}, not recovered from the image: a new file, made from one "
+                         "that was")).lastrowid
+                    self.db.execute("INSERT INTO files_fts (rowid, name, path, body) VALUES (?,?,?,?)", (fid, name, path, body))
+            self.note("service", f"{len(found)} files saved in machine {sid} taken into the archive")
+            return (f" {count(len(found), 'file')} that a program in it saved {'was' if len(found) == 1 else 'were'} taken into "
+                    f"the archive, among the files of image {lent}, each marked as made in an emulator and not recovered: "
+                    + ", ".join(tidy(n, 40) for n, _s in found[:6]) + (" and more" if len(found) > 6 else "") + ".")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def op_start(self, id=0, kind="", fresh=False, share=0):    # noqa: A002
         self.reap()
         r = self.image(id)
         kind = str(kind or "").strip().lower() or self.machine_for(r)
@@ -3920,12 +4065,21 @@ class Lab:
                     os.unlink(os.path.join(home, "disk.img"))
                 except FileNotFoundError:
                     pass
-            self.machines[sid] = self.on_stage(r, kind, sid, home)
+            other, shared = self.lend(home, share, True)
+            self.machines[sid] = dict(self.on_stage(r, kind, sid, home, shared=shared), lent=other["id"] if other else None,
+                                      shared=shared, lent_before=self.lent_before(shared) if shared else {})
             self.x("INSERT INTO sessions (id, image, kind, started) VALUES (?,?,?,?)", sid, r["id"], kind, time.time())
             self.note("request", f"machine {sid} started ({kind}, image {r['id']})")
             return (f"Machine {sid} is running: {m['what']}, started from image {r['id']} ({r['label']}). It has a working "
-                    "copy of the image for its disk; the image is not touched. It has no network. Whether the old system "
-                    "boots is not known yet: look at its screen."), {"machine": self.machine_view(sid, self.machines[sid])}
+                    "copy of the image for its disk; the image is not touched. It has no network."
+                    + (f" The files recovered from image {other['id']} ({other['label']}) are before it as a second drive, as "
+                       "copies: what a program saves there is taken into the archive when the machine is stopped." if other else "")
+                    + " Whether the old system boots is not known yet: look at its screen."), {
+                        "machine": self.machine_view(sid, self.machines[sid])}
+        other, shared = self.lend(home, share, False)
+        if other and kind == "mac-68k":
+            raise Problem("The Quadra that QEMU runs takes its disks another way, and cannot be lent files yet: use the "
+                          "68k Macintosh that Basilisk II runs (kind mac-classic), or the Power Macintosh.")
         disk, sock = os.path.join(home, "disk.qcow2"), os.path.join(home, "control.sock")
         if fresh is True or str(fresh).lower() in ("1", "true", "yes") or not os.path.exists(disk):
             self.room_for(1 << 30, "a machine's disk")
@@ -3948,6 +4102,15 @@ class Lab:
         else:
             drive = ["-drive", f"file={disk},format=qcow2,media=disk"]
         mb = min(m["mb"], EMU_MB)
+        out = ""
+        if other:
+            # What it is lent: a folder QEMU shows it as a FAT disk. A hard disk has to take writes, so they are
+            # taken and thrown away (snapshot=on): the folder stays as it was. And an empty disk the machine can
+            # really write to, for what a program saves: read afterwards as any disk is.
+            out = os.path.join(home, "saved.img")
+            blank_fat(out)
+            drive += ["-drive", f"file=fat:{shared},format=raw,media=disk,snapshot=on",
+                      "-drive", f"file={out},format=raw,media=disk"]
         try:
             os.unlink(sock)
         except FileNotFoundError:
@@ -3970,12 +4133,74 @@ class Lab:
             proc.kill()
             raise Problem("The machine did not answer after it was started, and was stopped.")
         self.machines[sid] = {"proc": proc, "sock": sock, "home": home, "kind": kind, "image": r["id"], "label": r["label"],
-                              "started": time.time(), "mb": mb}
+                              "started": time.time(), "mb": mb, "lent": other["id"] if other else None, "out": out}
         self.x("INSERT INTO sessions (id, image, kind, started) VALUES (?,?,?,?)", sid, r["id"], kind, time.time())
         self.note("request", f"machine {sid} started ({kind}, image {r['id']})")
         return (f"Machine {sid} is running: {m['what']}, with {mb} MB, started from image {r['id']} ({r['label']}). Everything "
-                "it writes goes to a disk of its own laid over the image; the image is not touched. It has no network. "
-                "Whether the old system boots is not known yet: look at its screen."), {"machine": self.machine_view(sid, self.machines[sid])}
+                "it writes goes to a disk of its own laid over the image; the image is not touched. It has no network."
+                + (f" The files recovered from image {other['id']} ({other['label']}) are before it as a second disk it can "
+                   "read, and a third, empty one is there for a program to save to: what is saved there is taken into the "
+                   "archive when the machine is stopped." if other else "")
+                + " Whether the old system boots is not known yet: look at its screen."), {
+                    "machine": self.machine_view(sid, self.machines[sid])}
+
+    def op_restart(self, id=""):                     # noqa: A002
+        """Switched off and on again: the same image, the same kind, its own disk as it stands."""
+        sid, m = self.machine(id)
+        image, kind, lent = m["image"], m["kind"], m.get("lent")
+        if kind == "console":
+            game = m["game"]
+            self.op_stop(sid)
+            return self.op_play(game)
+        self.op_stop(sid)
+        return self.op_start(image, kind, False, lent or 0)
+
+    def op_snapshot(self, id="", name=""):           # noqa: A002
+        """A running machine as it is this moment, kept under a name, to go back to."""
+        sid, m = self.machine(id)
+        name = re.sub(r"[^A-Za-z0-9_-]+", "-", str(name or "").strip())[:40].strip("-") or time.strftime("at-%Y%m%d-%H%M%S")
+        if m.get("stage"):
+            raise Problem("A machine of this kind keeps what it writes on its own disk between runs, and is started fresh "
+                          "to go back to the image. A snapshot of one moment is taken of the machines QEMU runs.")
+        if m.get("lent"):
+            raise Problem("A machine that has been lent files cannot be kept as it stands: the disk they are on is not one "
+                          "that can be. Start it without them to take snapshots.")
+        try:
+            said = str(qmp(m["sock"], "human-monitor-command", {"command-line": f"savevm {name}"}, timeout=120).get("return") or "")
+        except (OSError, ValueError) as e:
+            raise Problem(f"The machine did not take that ({tidy(e, 80)}).") from None
+        if said.strip():
+            raise Problem("The machine could not be kept as it stands: " + tidy(said, 200))
+        self.note("request", f"machine {sid} kept as it stands")
+        return (f"Machine {sid} is kept as it stands this moment, under the name {name}. It goes on running; it can be put "
+                "back to this with revert."), {"machine": sid, "snapshot": name}
+
+    def snapshots(self, m: dict) -> list[str]:
+        if m.get("stage"):
+            return []
+        try:
+            said = str(qmp(m["sock"], "human-monitor-command", {"command-line": "info snapshots"}).get("return") or "")
+        except (OSError, ValueError):
+            return []
+        return [parts[1] for parts in (line.split() for line in said.splitlines()) if len(parts) >= 4 and parts[0].isdigit()
+                or (len(parts) >= 4 and parts[0] == "--")]
+
+    def op_revert(self, id="", name=""):             # noqa: A002
+        sid, m = self.machine(id)
+        have = self.snapshots(m)
+        if not have:
+            raise Problem("That machine has not been kept as it stood at any moment: there is nothing to go back to.")
+        name = str(name or "").strip() or have[-1]
+        if name not in have:
+            raise Problem("It was kept under: " + ", ".join(have) + ".")
+        try:
+            said = str(qmp(m["sock"], "human-monitor-command", {"command-line": f"loadvm {name}"}, timeout=120).get("return") or "")
+        except (OSError, ValueError) as e:
+            raise Problem(f"The machine did not take that ({tidy(e, 80)}).") from None
+        if said.strip():
+            raise Problem("The machine could not be put back: " + tidy(said, 200))
+        self.note("request", f"machine {sid} put back to how it stood")
+        return f"Machine {sid} is as it stood when it was kept under the name {name}. Look at its screen.", {"machine": sid}
 
     def op_play(self, id=0):                         # noqa: A002
         """A game from the library, played: its console in RetroArch, with
@@ -4041,6 +4266,7 @@ class Lab:
                 m["proc"].kill()
                 m["proc"].wait()
         self.machines.pop(sid, None)
+        kept += self.gather(sid, m)
         self.x("UPDATE sessions SET ended = ?, why = 'stopped' WHERE id = ?", time.time(), sid)
         self.note("request", f"machine {sid} stopped")
         if m["kind"] == "console":
@@ -4055,8 +4281,15 @@ class Lab:
         except (OSError, ValueError):
             state = "not answering"
         v = self.machine_view(sid, m)
+        snaps = self.snapshots(m)
+        used = v.get("used") or {}
         return (f"Machine {sid}: {MACHINES[m['kind']]['what']}, started from image {m['image']} ({m['label']}) "
-                f"{span(time.time() - m['started'])} ago, with {m['mb']} MB. It is {state}."), {"machine": dict(v, state=state)}
+                f"{span(time.time() - m['started'])} ago, with {m['mb']} MB. It is {state}."
+                + (f" So far it has used {used['cpu_s']:g} seconds of the processor and holds {used['mb']} MB of memory."
+                   if used else "")
+                + (f" It has been lent the files of image {m['lent']}." if m.get("lent") else "")
+                + (f" Kept as it stood, under: {', '.join(snaps)}." if snaps else "")), {
+                    "machine": dict(v, state=state, snapshots=snaps)}
 
     def screen(self, m: dict) -> tuple[bytes, int, int]:
         if m.get("stage"):
@@ -5064,6 +5297,11 @@ class Lab:
                 "ready")
         else:
             cap("emulate_mac", "running a Macintosh's image in an emulator", "no_software", whys["mac-ppc"])
+        cap("emulator_export", "opening a document no converter reads in the program that made it: an image's recovered files "
+            "are lent to a running machine as a second drive, and what a program in it saves is taken into the archive, "
+            "marked as made in an emulator", "ready" if any(not self.machine_ready(k) for k in MACHINES if k != "console")
+            else "no_software", "" if any(not self.machine_ready(k) for k in MACHINES if k != "console") else
+            "no emulator is installed: RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh")
         for key, kind, what in (("emulate_amiga", "amiga", "running an Amiga's image in FS-UAE, on a screen of its own, seen "
                                  "and heard live and played with a keyboard or a controller"),
                                 ("play", "console", "playing a game from the library in RetroArch, with its newest save, seen and "

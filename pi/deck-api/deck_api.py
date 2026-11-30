@@ -2055,10 +2055,10 @@ RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "imag
                "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
                  "upload_begin", "upload_piece", "upload_end", "recover", "backup", "check_backup", "export", "attest", "convert",
-                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock")
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock", "restart", "snapshot", "revert")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
                 "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
-                "text", "x", "y", "click", "ids", "key", "down", "password", "recovery")
+                "text", "x", "y", "click", "ids", "key", "down", "password", "recovery", "share")
 RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
 
 

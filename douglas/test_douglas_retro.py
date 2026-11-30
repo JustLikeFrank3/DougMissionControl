@@ -440,7 +440,7 @@ states = {x["id"]: x["state"] for x in c["capabilities"]}
 check("with only the system's disk: imaging wants hardware", states["acquire"], "no_hardware")
 has("and says so as a thing that is missing now, apart from what is not built", c["text"],
     "Working: keeping images in the archive", "because the hardware is not connected: imaging a drive",
-    "Not built yet (parts of Retro Lab that are still to come, not limits of this machine)", "milestone 4",
+    "Not built yet (parts of Retro Lab that are still to come, not limits of this machine)", "milestone 5",
     "Nothing here formats, repairs or writes to a drive")
 performa = drive("sdb", apm_disk(), children=[{"name": "sdb3", "size": 2 << 20, "fstype": "hfs", "label": "Performa HD"}])
 lsblk_says(SYSTEM, performa)
@@ -1748,7 +1748,7 @@ if os.path.basename(sys.argv[0]) == "qemu-img":
 if os.path.exists({os.path.join(root, "qemu.fail")!r}): sys.stderr.write("qemu: could not open the disk\\n"); sys.exit(1)
 path = a[a.index("-qmp") + 1].split(":")[1].split(",")[0]
 srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(4)
-typed = []
+typed, kept = [], []
 while True:
     c, _ = srv.accept(); f = c.makefile("rwb")
     f.write(b'{{"QMP": {{}}}}\\n'); f.flush()
@@ -1760,7 +1760,15 @@ while True:
         if cmd == "input-send-event": typed.append(json.dumps(args["events"]))
         with open({os.path.join(root, "qemu.typed")!r}, "w") as t: json.dump(typed, t)
         f.write(json.dumps({{"event": "SOMETHING"}}).encode() + b"\\n")
-        f.write(json.dumps({{"return": {{"status": "running"}} if cmd == "query-status" else "" if cmd == "human-monitor-command" else {{}}}}).encode() + b"\\n"); f.flush()
+        said = ""
+        if cmd == "human-monitor-command":
+            line = args["command-line"].split()
+            if line[0] == "savevm": kept.append(line[1])
+            if line[0] == "loadvm": typed.append("loadvm " + line[1])
+            if line[:2] == ["info", "snapshots"] and kept:
+                said = "List of snapshots present on all disks:\\nID        TAG               VM SIZE                DATE     VM CLOCK     ICOUNT\\n" \
+                    + "".join(f"--        {{k}}            12 MiB 2026-11-30 12:00:00 00:00:05.000\\n" for k in kept)
+        f.write(json.dumps({{"return": {{"status": "running"}} if cmd == "query-status" else said if cmd == "human-monitor-command" else {{}}}}).encode() + b"\\n"); f.flush()
         if cmd == "quit": sys.exit(0)
     c.close()
 ''')
@@ -1812,11 +1820,86 @@ check("what reached the machine", (typed[:9], json.loads(typed[9])[0]["data"], l
 has("what cannot be typed or pointed at is said, and nothing is sent", " | ".join(ask(op=o, **a)["text"] for o, a in (
     ("keys", {"text": "naïve"}), ("keys", {"text": "<hyper>"}), ("keys", {}), ("pointer", {"x": 99, "y": 0}), ("pointer", {"x": 1, "y": 1, "click": "middle"}))),
     "is not on the keyboard", "There is no key called", "What is to be typed?", "off the screen, which is 4 by 2", "A click is left, right or double")
-has("how it is", ask(op="emulator")["text"], "started from image", "It is running")
+e = ask(op="emulator")
+has("how it is, and what it has used of the processor and of memory", e["text"], "started from image", "It is running",
+    "seconds of the processor and holds")
+check("as figures too, for the screens", (sorted(e["machine"]["used"]), e["machine"]["snapshots"]), (["cpu_s", "mb"], []))
+has("kept as it stands, under a name; and under the time where none is given", ask(op="snapshot", name="before the installer!")["text"]
+    + ask(op="snapshot")["text"], "is kept as it stands this moment, under the name before-the-installer", "under the name at-20")
+has("and put back to it: the last one where none is named, and only to one there is", ask(op="revert", name="before-the-installer")["text"]
+    + ask(op="revert", name="yesterday")["text"] + ask(op="emulator")["text"],
+    "is as it stood when it was kept under the name before-the-installer", "It was kept under: before-the-installer, at-20",
+    "Kept as it stood, under: before-the-installer, at-20")
+r2 = ask(op="restart")
+has("switched off and on again: the same image and its own disk, as a new machine", r2["text"], "is running: a DOS or Windows PC")
+check("and it is the only one running", (list(lab.machines) == [r2["machine"]["id"]], r2["machine"]["id"] != mid), (True, True))
+mid = r2["machine"]["id"]
+has("a machine with no snapshot has nothing to go back to", ask(op="revert")["text"], "there is nothing to go back to")
 has("stopped; what it wrote is kept", ask(op="stop", id=mid)["text"], "is stopped", "starts from there next time")
 has("with none running", " | ".join(ask(op=o)["text"] for o in ("screenshot", "stop", "keys")), "None is running: start one first")
 check("the master is as it was, and the session is written down", (hashlib.sha256(open(boot_master, "rb").read()).hexdigest() == boot_sha,
       [(h["kind"], h["why"]) for h in ask(op="emulators")["history"]][:1]), (True, [("pc", "stopped")]))
+print("== a document opened in the program that made it: an image's files lent to a machine, and what it saves kept")
+has("an image whose files are not recovered has nothing to lend", ask(op="start", id=boot_id, share=boot_id)["text"],
+    "have not been recovered, so there is nothing of it to put before a machine")
+files_before = lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ?", vol_id)[0]["n"]
+r = ask(op="start", id=boot_id, share=vol_id)
+has("started with the Performa's recovered files before it, and a disk to save to", r["text"],
+    f"The files recovered from image {vol_id}", "are before it as a second disk it can read", "a third, empty one is there for a program to save to")
+lent_mid = r["machine"]["id"]
+with open(os.path.join(root, "qemu.calls")) as f:
+    run_call = [json.loads(line) for line in f][-1]
+lent_drives = [run_call[i + 1] for i, a in enumerate(run_call) if a == "-drive"]
+lent_home = lab.path("snapshots", f"machine-{boot_id}-pc")
+check("the machine is shown a copy of the files as a disk it cannot write to, and an empty disk it can; never the recovered files themselves",
+      (lent_drives[1], lent_drives[2], lab.path("recovered") in " ".join(run_call),
+       os.path.exists(os.path.join(lent_home, "shared", "0-Performa HD", "School", "English", "Fahrenheit 451 essay")),
+       [n for _d, _s, names in os.walk(os.path.join(lent_home, "shared")) for n in names if n.startswith("._")]),
+      (f"file=fat:{lent_home}/shared,format=raw,media=disk,snapshot=on", f"file={lent_home}/saved.img,format=raw,media=disk", False, True, []))
+has("it cannot be kept as it stands while it is lent files, and that is said", ask(op="snapshot")["text"], "cannot be kept as it stands")
+check("the disk to save to is one The Sleuth Kit finds a FAT16 volume on, empty", retro.inspect(os.path.join(lent_home, "saved.img"), "x")["partitions"][0]["fs"]["fs"], "FAT16")
+
+
+def old_program_saves(disk, name83, data):
+    """What a program in the old machine would do: a file written into the first free place of that FAT16 disk."""
+    with open(disk, "r+b") as f:
+        f.seek(63 * 512)
+        boot = f.read(512)
+        spc, fat, ents = boot[13], struct.unpack("<H", boot[22:24])[0], struct.unpack("<H", boot[17:19])[0]
+        root_at = (63 + 1 + 2 * fat) * 512
+        f.seek(root_at)
+        f.write(name83 + bytes([0x20]) + bytes(14) + struct.pack("<HI", 2, len(data)))
+        for n in range(2):
+            f.seek((63 + 1 + n * fat) * 512 + 4)
+            f.write(b"\xff\xff")
+        f.seek(root_at + ents * 32)
+        f.write(data)
+    return spc
+
+
+old_program_saves(os.path.join(lent_home, "saved.img"), b"ESSAY   RTF", b"{\\rtf1 Saved again by the program that wrote it: firemen who burn books.}")
+if not (_sh.which("fls") and _sh.which("icat")):
+    ask(op="stop")
+    skipped("The Sleuth Kit is not installed here: what the old program saved was not read off its disk")
+else:
+    said_stop = ask(op="stop", id=lent_mid)["text"]
+    has("stopped: what a program in it saved is taken into the archive, and said to be made in an emulator and not recovered", said_stop,
+        "1 file that a program in it saved was taken into the archive", f"among the files of image {vol_id}",
+        "each marked as made in an emulator and not recovered: ESSAY.RTF")
+    new = lab.q("SELECT * FROM files WHERE image = ? AND volume = 'saved in an emulator'", vol_id)
+    check("it is a file of the archive like any other: with where it came from, read-only, with its checksum, and its words found",
+          (len(new), new[0]["name"], new[0]["rel"].startswith(f"converted/from-machines/{vol_id}/"), stat.S_IMODE(os.stat(lab.path(new[0]["rel"])).st_mode),
+           new[0]["sha256"] == hashlib.sha256(open(lab.path(new[0]["rel"]), "rb").read()).hexdigest(), "not recovered from the image" in new[0]["why"],
+           [h["name"] for h in ask(op="search", q="saved again firemen", image=vol_id)["hits"]][:1],
+           lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ?", vol_id)[0]["n"] - files_before),
+          (1, "ESSAY.RTF", True, 0o440, True, True, ["ESSAY.RTF"], 1))
+    has("and it says of itself that it was made in an emulator", ask(op="file", id=new[0]["id"])["text"], "saved in machine", "ESSAY.RTF")
+    lab.x("DELETE FROM files_fts WHERE rowid = ?", new[0]["id"])
+    lab.x("DELETE FROM files WHERE id = ?", new[0]["id"])
+r = ask(op="start", id=boot_id, share=vol_id)
+has("a machine lent files in which nothing was saved says so when it is stopped", ask(op="stop")["text"], "Nothing was saved in it to take into the archive")
+has("the Quadra QEMU runs cannot be lent files, and which machine can is said", ask(op="start", id=vol_id, kind="mac-68k", share=vol_id)["text"]
+    if not retro.Lab.machine_ready(lab, "mac-68k") else "use the 68k Macintosh that Basilisk II runs", "use the 68k Macintosh that Basilisk II runs")
 open(os.path.join(root, "qemu.fail"), "w").close()
 has("a machine that does not start says what the emulator said, and none is left running",
     (ask(op="start", id=boot_id)["text"], len(lab.machines)), "The machine did not start: qemu: could not open the disk", "0")
@@ -1951,6 +2034,20 @@ check("started fresh, it is the image again; and the master was never written to
       (open(os.path.join(ahome, "disk.img"), "rb").read() == open(adf_master, "rb").read(),
        hashlib.sha256(open(adf_master, "rb").read()).hexdigest()), (True, adf_sha))
 ask(op="stop")
+r = ask(op="start", id=ami["workbench.adf"], share=ami["work.hdf"])
+has("an Amiga is lent another image's files as a drawer it can write in", r["text"], f"The files recovered from image {ami['work.hdf']}",
+    "are before it as a second drive, as copies")
+check("FS-UAE is given the folder as a second hard drive, with what an Amiga keeps beside a file still beside it",
+      ([a for a in stage_calls()[-1] if a.startswith("--hard_drive_1")], any(n.endswith(".uaem") for _d, _s, names in os.walk(os.path.join(ahome, "shared")) for n in names)),
+      ([f"--hard_drive_1={ahome}/shared", "--hard_drive_1_label=Lent"], True))
+has("a snapshot of one moment is of the machines QEMU runs: said", ask(op="snapshot")["text"], "A snapshot of one moment is taken of the machines QEMU runs")
+put(os.path.join(ahome, "shared"), "Letter saved as text", b"Dear Frank, saved from the old word processor as plain text.\n")
+has("what a program saved in the drawer is taken into the archive when it is stopped", ask(op="stop")["text"],
+    "1 file that a program in it saved was taken into the archive", "Letter saved as text")
+got_new = lab.q("SELECT * FROM files WHERE image = ? AND volume = 'saved in an emulator'", ami["work.hdf"])
+check("and only that: none of the files it was lent come back as new ones", [g["name"] for g in got_new], ["Letter saved as text"])
+lab.x("DELETE FROM files_fts WHERE rowid = ?", got_new[0]["id"])
+lab.x("DELETE FROM files WHERE id = ?", got_new[0]["id"])
 r = ask(op="start", id=ami["work.hdf"])
 check("an Amiga's hard drive is an A1200's", [a.split("=")[0] for a in stage_calls()[-1] if a.startswith(("--amiga_model=A1200", "--hard_drive_0"))],
       ["--amiga_model", "--hard_drive_0"])
@@ -2086,7 +2183,23 @@ else:
         time.sleep(0.25)
     has("what is typed reaches the old program, capitals and marks and all", seen, "RETRO LAB BOOT OK> Hello, Frank!")
     has("a pointer is taken", ask(op="pointer", x=100, y=100, click="left")["text"], "is at 100, 100")
+    has("the real machine is kept as it stands", ask(op="snapshot", name="greeted")["text"], "under the name greeted")
+    ask(op="keys", text=" And more.")
+    for _ in range(40):
+        seen = ask(op="screenshot")["text"]
+        if "And more." in seen:
+            break
+        time.sleep(0.25)
+    has("and what was typed after is gone when it is put back: the real QEMU went back a moment",
+        (seen, ask(op="revert", name="greeted")["text"], ask(op="screenshot")["text"], ask(op="emulator")["text"]),
+        "Hello, Frank! And more.", "is as it stood when it was kept under the name greeted", "Kept as it stood, under: greeted")
+    check("on its screen too", "And more." in ask(op="screenshot")["screen"], False)
+    used = ask(op="emulator")["machine"]["used"]
+    check("what it has really used of the processor and of memory is read", (used["cpu_s"] > 0, used["mb"] > 8), (True, True))
     ask(op="stop")
+    r = ask(op="start", id=boot_id, fresh=True, share=vol_id)
+    has("the real QEMU starts with the lent files before it and the disk to save to", r["text"], "is running", "are before it as a second disk")
+    has("and stopped with nothing saved, says so", ask(op="stop")["text"], "Nothing was saved in it to take into the archive")
     check("and whatever it did, the master is byte for byte what it was",
           hashlib.sha256(open(boot_master, "rb").read()).hexdigest(), boot_sha)
     proofs_now = {x["id"]: (x["state"], x["proof"]) for x in ask(op="capabilities")["capabilities"]}

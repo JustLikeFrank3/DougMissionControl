@@ -927,7 +927,8 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "upload_end": ("id", "kind", "label", "machine"), "recover": ("id",), "backup": (), "check_backup": (),
                  "export": ("id",), "attest": ("what", "note"), "convert": ("id",),
                  "save": ("id", "name"), "favorite": ("id", "on"), "known": ("name",), "cartridge": ("name", "machine"),
-                 "start": ("id", "kind", "fresh"), "stop": ("id",), "keys": ("id", "text"),
+                 "start": ("id", "kind", "fresh", "share"), "stop": ("id",), "keys": ("id", "text"),
+                 "restart": ("id",), "snapshot": ("id", "name"), "revert": ("id", "name"),
                  "pointer": ("id", "x", "y", "click"), "play": ("id",), "press": ("id", "key", "down"),
                  "unlock": ("id", "password", "recovery"),
                  "bundle": ("ids", "image", "q", "machine", "kind", "before", "after")}

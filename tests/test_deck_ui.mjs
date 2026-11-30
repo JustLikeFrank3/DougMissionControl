@@ -815,6 +815,8 @@ test('a machine played from this screen: its keyboard, a controller and the soun
   assert.deepEqual([two.floats.length, Math.round(two.floats[0] * 1000), two.carry], [1, 1000, null]);
   assert.deepEqual(['ABCD-EF12-GH34-IJ56-KL78-MN90', ' ABCD-EF12-GH34-IJ56-KL78-MN90 ', 'correct horse battery', 'abcd-ef12-gh34-ij56-kl78-mn90', '']
     .map(rl.looksLikeRecoveryKey), [true, true, false, false, false], 'a recovery key is told from a password by its shape');
+  assert.equal(rl.machineUse({ used: { cpu_s: 12.5, mb: 96 }, lent: 4 }), ' · 12.5 s of the processor, 96 MB held · lent the files of image 4');
+  assert.equal(rl.machineUse({ used: {} }), '', 'what is not known is not said');
   assert.equal(rl.proofWord('played'), 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
 });
 

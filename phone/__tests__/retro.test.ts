@@ -3,7 +3,7 @@
 
 import { fmtAgo } from '../src/lib/format';
 import { byConsole, capGroups, deviceLine, fmtBytes, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
-         frameUrl, looksLikeRecoveryKey, padButtons, proofWord, screenPoint, summary } from '../src/lib/retro';
+         frameUrl, looksLikeRecoveryKey, machineUse, padButtons, proofWord, screenPoint, summary } from '../src/lib/retro';
 
 describe('Retro Lab', () => {
   test('bytes as a person says them, and a dash for a number that is not known', () => {
@@ -86,6 +86,8 @@ describe('Retro Lab', () => {
     expect(Math.max(...at.map(([c, , w]) => c + w))).toBeLessThanOrEqual(7);
     expect(frameUrl('http://node1:8080', '0badc0de', 7)).toBe('http://node1:8080/api/douglas/retro/screen?one=1&id=0badc0de&n=7');
     expect(['ABCD-EF12-GH34-IJ56-KL78-MN90', 'correct horse battery', ''].map(looksLikeRecoveryKey)).toEqual([true, false, false]);
+    expect(machineUse({ used: { cpu_s: 12.5, mb: 96 }, lent: 4 })).toBe(' · 12.5 s of the processor, 96 MB held · lent the files of image 4');
+    expect(machineUse({ used: {} })).toBe('');
     expect(proofWord('played')).toBe('played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
   });
 

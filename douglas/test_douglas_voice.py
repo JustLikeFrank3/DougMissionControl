@@ -6455,8 +6455,8 @@ rspecs = {t["function"]["name"]: t["function"] for t in voice.TOOL_SPECS}["retro
 check("with it he is offered one tool for all of Retro Lab, with every operation of the plan in it, built or not",
       (rspecs["required"], sorted(rspecs["properties"]), set(retro.Lab.OPS) | set(retro.LATER) == set(rspecs["properties"]["do"]["enum"]),
        voice.tools_shown()["retro"]),
-      (["do"], ["after", "before", "click", "do", "id", "kind", "label", "machine", "name", "order", "state", "text", "words",
-                "x", "y"], True, "on"))
+      (["do"], ["after", "before", "click", "do", "id", "kind", "label", "machine", "name", "order", "share", "state", "text",
+                "words", "x", "y"], True, "on"))
 check("his instructions say what it is, that what it can do is asked and not remembered, and what a missing part is not",
       [w in voice.system_prompt() for w in (
           "You have Retro Lab on this machine, with the retro tool", "the drive is only ever read",

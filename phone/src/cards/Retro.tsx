@@ -20,7 +20,7 @@ import { Image, Linking, Pressable, StyleSheet, TextInput, View } from 'react-na
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, looksLikeRecoveryKey, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, looksLikeRecoveryKey, machineUse, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
          NAMED_KEYS, padButtons, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
 import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
@@ -138,6 +138,7 @@ export function RetroCard() {
   const [shot, reShot] = usePoll(RETRO_ROUTE + '?op=screenshot' + (running[0] ? '&id=' + running[0].id : ''), 2500,
                                  tab === 'machines' && running.length > 0 && !running[0].live);
   const [typed, setTyped] = useState('');
+  const [lend, setLend] = useState(0);              // an image whose recovered files the next machine started is lent
   const [secret, setSecret] = useState('');          // what unlocks a FileVault volume: here until it is sent, and nowhere after
   const [shown, setShown] = useState({ w: 0, h: 0 });
   const [q, setQ] = useState('');
@@ -342,8 +343,11 @@ export function RetroCard() {
                   <Btn label="CHECK IT" style={st.act} onPress={() => change({ op: 'verify', id: i.id })} />
                   <Btn label="LOOK AGAIN" style={st.act}
                        onPress={() => change({ op: 'inspect', id: i.id }, (a) => { if (a && a.ok) setDetail(a); })} />
-                  <Btn label="RUN IT" style={st.act}
-                       onPress={() => change({ op: 'start', id: i.id }, (a) => { if (a && a.ok) setTab('machines'); })} />
+                  <Btn label={lend && lend !== i.id ? 'RUN IT, WITH THE FILES OF IMAGE ' + lend : 'RUN IT'} style={st.act}
+                       onPress={() => change(lend && lend !== i.id ? { op: 'start', id: i.id, share: lend } : { op: 'start', id: i.id },
+                                             (a) => { if (a && a.ok) { setTab('machines'); setLend(0); } })} />
+                  <Btn label={lend === i.id ? 'NOT LENT AFTER ALL' : 'LEND ITS FILES TO THE NEXT MACHINE'} style={st.act}
+                       onPress={() => setLend(lend === i.id ? 0 : i.id)} />
                   <Btn label="RECOVER ITS FILES" tone="acc" style={st.act}
                        onPress={() => change({ op: 'recover', id: i.id }, toJobs)} />
                   <Btn label="CONVERT ITS DOCUMENTS" style={st.act}
@@ -435,7 +439,7 @@ export function RetroCard() {
           <View key={m.id}>
             <H>{'RUNNING · ' + String(m.id).toUpperCase()}</H>
             <Line first tag={String(m.kind).toUpperCase()} title={m.label}
-                  meta={m.what + ' · ' + m.mb + ' MB · no network · its disk is its own, the image is not touched'}>
+                  meta={m.what + ' · ' + m.mb + ' MB · no network · its disk is its own, the image is not touched' + machineUse(m)}>
               {m.live ? (
                 <Live m={m} onPoint={(x, y) => { deck.post(RETRO_ROUTE, { op: 'pointer', id: m.id, x, y, click: 'left' }); }} />
               ) : shot && shot.ok && shot.png ? (
@@ -460,6 +464,13 @@ export function RetroCard() {
               </View>
               <View style={st.acts}>
                 {m.live ? null : <Btn label="LOOK AGAIN" style={st.act} onPress={reShot} />}
+                {!m.live && !m.lent ? (
+                  <>
+                    <Btn label="KEEP IT AS IT STANDS" style={st.act} onPress={() => change({ op: 'snapshot', id: m.id })} />
+                    <Btn label="PUT IT BACK" style={st.act} onPress={() => change({ op: 'revert', id: m.id })} />
+                  </>
+                ) : null}
+                <Btn label="RESTART IT" style={st.act} onPress={() => change({ op: 'restart', id: m.id })} />
                 <Btn label="STOP IT" tone="warn" style={st.act} onPress={() => change({ op: 'stop', id: m.id })} />
               </View>
             </Line>

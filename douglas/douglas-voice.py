@@ -5552,7 +5552,7 @@ RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images"
             "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility", "proof",
             "recover", "files", "file", "search", "convert", "backup", "check_backup", "export", "bundle",
             "games", "game", "saves", "save", "favorite", "known", "readers", "cartridge",
-            "emulators", "emulator", "start", "play", "stop", "screenshot", "keys", "pointer",
+            "emulators", "emulator", "start", "play", "stop", "restart", "snapshot", "revert", "screenshot", "keys", "pointer",
             # Not built yet: asked for, the service says which milestone brings each.
             "write_back")
 # What comes back from these is the owner's own old files: once it is in a
@@ -5571,7 +5571,8 @@ RETRO_ARGS = {"device": (("name", "name"),), "images": (("kind", "kind"), ("mach
               "games": (("kind", "kind"), ("words", "q"), ("name", "platform")), "game": (("id", "id"),),
               "saves": (("id", "id"),), "save": (("id", "id"), ("name", "name")), "favorite": (("id", "id"), ("state", "on")),
               "known": (("name", "name"),), "cartridge": (("name", "name"), ("machine", "machine")),
-              "emulator": (("id", "id"),), "start": (("id", "id"), ("kind", "kind"), ("state", "fresh")),
+              "emulator": (("id", "id"),), "start": (("id", "id"), ("kind", "kind"), ("state", "fresh"), ("share", "share")),
+              "restart": (("id", "id"),), "snapshot": (("id", "id"), ("name", "name")), "revert": (("id", "id"), ("name", "name")),
               "play": (("id", "id"),),
               "stop": (("id", "id"),), "screenshot": (("id", "id"),), "keys": (("id", "id"), ("text", "text")),
               "pointer": (("id", "id"), ("x", "x"), ("y", "y"), ("click", "click")),
@@ -5610,7 +5611,11 @@ RETRO_TOOL = (
     "known cartridges), readers (cartridge readers that are connected), cartridge (read the "
     "cartridge in a reader: the game and its save). Old machines: emulators (which machines "
     "an image can be run in, and which are running), start (run an image in an emulator: id "
-    "is the image), play (start a game from the library on its console, with its newest "
+    "is the image; with share, the number of another image, that image's recovered files are "
+    "put before the machine as a second drive, so that a document can be opened in the "
+    "program that made it, and what the program saves is kept when the machine is stopped), "
+    "restart, snapshot (keep a running machine as it stands, under a name) and revert (put "
+    "it back), play (start a game from the library on its console, with its newest "
     "save: id is the game; it is played by a person, on the owner's screens), stop, "
     "emulator (how a running machine is), screenshot (what is on a "
     "running machine's screen: you are told what your eyes see of it, and for a PC in text "
@@ -5743,7 +5748,7 @@ def retro_wanted(said: str, ask=None, before: str = "") -> dict | None:
 
 def tool_retro(do: str = "", name: str = "", id="", kind: str = "", label: str = "",    # noqa: A002
                machine: str = "", words: str = "", state: str = "", before="", after="", order: str = "",
-               text: str = "", x="", y="", click: str = "") -> str:
+               text: str = "", x="", y="", click: str = "", share="") -> str:
     """Everything he does in Retro Lab: one tool, and `do` says what. The
     answer is the service's, in plain words. What is checked, it checks: the
     names here are only carried."""
@@ -5752,7 +5757,7 @@ def tool_retro(do: str = "", name: str = "", id="", kind: str = "", label: str =
         return "Nothing was done: do has to be one of " + ", ".join(RETRO_DO) + "."
     given = {"name": name, "id": id, "kind": kind, "label": label, "machine": machine, "words": words,
              "state": state, "before": before, "after": after, "order": order, "text": text, "x": x, "y": y,
-             "click": click}
+             "click": click, "share": share}
     args = {theirs: (str(given[mine])[:200] if mine == "text" else " ".join(str(given[mine]).split())[:200])
             for mine, theirs in RETRO_ARGS.get(do, ()) if given[mine] not in (None, "")}
     if do == "favorite":
@@ -5932,6 +5937,8 @@ def offer_tools() -> None:
                    "For game, play, saves, save and favorite: the game's number. For stop, emulator, screenshot, keys "
                    "and pointer: the running machine's id (left out when only one is running)."},
             "text": {"type": "string", "description": "For keys: what to type."},
+            "share": {"type": "integer", "description": "For start: the number of another image whose "
+                      "recovered files the machine is lent, as a second drive."},
             "x": {"type": "string", "description": "For pointer: pixels across, in the last screenshot."},
             "y": {"type": "string", "description": "For pointer: pixels down, in the last screenshot."},
             "click": {"type": "string", "enum": ["left", "right", "double"], "description": "For pointer."},

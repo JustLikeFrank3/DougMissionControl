@@ -263,6 +263,14 @@ export function pcmFloats(bytes, carry) {
   return { floats: out, carry: all.length & 1 ? all.slice(all.length - 1) : null };
 }
 
+/** What a running machine has used, and what it has been lent, in a few words. */
+export function machineUse(m) {
+  var u = (m && m.used) || {}, out = '';
+  if (u.cpu_s !== undefined && u.mb !== undefined) out += ' · ' + u.cpu_s + ' s of the processor, ' + u.mb + ' MB held';
+  if (m && m.lent) out += ' · lent the files of image ' + m.lent;
+  return out;
+}
+
 /** A FileVault recovery key is six groups of four letters and digits; anything else is a password. */
 export function looksLikeRecoveryKey(text) {
   return /^[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$/.test(String(text || '').trim());
@@ -311,7 +319,7 @@ function pieceOf(file, at) {
  */
 export function retroView(host, opts) {
   var stream = opts.href || opts.stream;      // how this screen reaches a picture that keeps coming, if it can
-  var st = { live: null, games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
+  var st = { lend: 0, live: null, games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
              tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
              jobs: null, history: null, open: 0, detail: null, sending: null, matrix: null, q: '', hits: null,
              file: 0, fileDetail: null };
@@ -642,8 +650,17 @@ export function retroView(host, opts) {
           keep.appendChild(link('THE IMAGE ITSELF', 'master', i.id));
           r.appendChild(keep);
         }
-        acts.appendChild(act('RUN IT', '', 'tap', function () {
-          change({ op: 'start', id: i.id }, function (a) { if (a && a.ok) st.tab = 'machines'; });
+        acts.appendChild(act(st.lend && st.lend !== i.id ? 'RUN IT, WITH THE FILES OF IMAGE ' + st.lend : 'RUN IT', '', 'tap', function () {
+          var ask = { op: 'start', id: i.id };
+          if (st.lend && st.lend !== i.id) ask.share = st.lend;
+          change(ask, function (a) { if (a && a.ok) { st.tab = 'machines'; st.lend = 0; } });
+        }));
+        // Its recovered files put before the next machine that is started, as a second drive: to open a document
+        // in the program that made it.
+        acts.appendChild(act(st.lend === i.id ? 'NOT LENT AFTER ALL' : 'LEND ITS FILES TO THE NEXT MACHINE', '', 'tap', function () {
+          st.lend = st.lend === i.id ? 0 : i.id;
+          say(st.lend ? 'Now RUN IT on the image of the machine that is to open them.' : '');
+          paint();
         }));
         acts.appendChild(act('RECOVER ITS FILES', 'go', 'tap', function () {
           change({ op: 'recover', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
@@ -886,7 +903,8 @@ export function retroView(host, opts) {
     running.forEach(function (m) {
       heading('RUNNING · ' + m.id.toUpperCase());
       var r = row('', m.label, m.kind.toUpperCase(), null, m.what + ' · ' + m.mb + ' MB · started ' +
-                  fmtAgo(m.started, Date.now() / 1000) + ' ago · no network · its disk is its own, the image is not touched');
+                  fmtAgo(m.started, Date.now() / 1000) + ' ago · no network · its disk is its own, the image is not touched' +
+                  machineUse(m));
       var s = st.shotFor === m.id ? st.shot : null;
       if (stream) {                              // a screen that can show a picture that keeps coming: live
         r.appendChild(liveFor(m).node);
@@ -940,6 +958,20 @@ export function retroView(host, opts) {
       r.appendChild(keys);
       var acts = el('div', 'mem-acts');
       if (!stream) acts.appendChild(act('LOOK AGAIN', '', 'tap', function () { look(m.id); }));
+      if (stream && document.fullscreenEnabled) {
+        acts.appendChild(act('FULL SCREEN', '', 'tap', function () {
+          var pic = st.live && st.live.node.querySelector('img');
+          if (pic && pic.requestFullscreen) pic.requestFullscreen();
+        }));
+      }
+      if (!m.live && !m.lent) {                   // a machine QEMU runs: kept as it stands, and put back
+        acts.appendChild(act('KEEP IT AS IT STANDS', '', 'tap', function () { change({ op: 'snapshot', id: m.id }); }));
+        acts.appendChild(act('PUT IT BACK', '', 'tap', function () { change({ op: 'revert', id: m.id }); }));
+      }
+      acts.appendChild(act('RESTART IT', '', 'tap', function () {
+        if (st.live) st.live.stop();
+        change({ op: 'restart', id: m.id });
+      }));
       acts.appendChild(act('STOP IT', 'warn', 'tap', function () { change({ op: 'stop', id: m.id }); }));
       r.appendChild(acts);
       body.appendChild(r);

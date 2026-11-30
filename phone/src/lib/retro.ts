@@ -142,6 +142,15 @@ export function hitLine(h: any): string {
   return parts.join(' · ');
 }
 
+/** What a running machine has used, and what it has been lent, in a few words. */
+export function machineUse(m: any): string {
+  const u = (m && m.used) || {};
+  let out = '';
+  if (u.cpu_s !== undefined && u.mb !== undefined) out += ' · ' + u.cpu_s + ' s of the processor, ' + u.mb + ' MB held';
+  if (m && m.lent) out += ' · lent the files of image ' + m.lent;
+  return out;
+}
+
 /** A FileVault recovery key is six groups of four letters and digits; anything else is a password. */
 export function looksLikeRecoveryKey(text: unknown): boolean {
   return /^[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$/.test(String(text || '').trim());
