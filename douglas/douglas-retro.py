@@ -307,6 +307,9 @@ def fs_at(img: Img, off: int, size: int) -> dict | None:
         return {"fs": "LUKS", "encrypted": True, "detail": "an encrypted Linux volume"}
     if b0[3:11] == b"-FVE-FS-":
         return {"fs": "BitLocker", "encrypted": True, "detail": "an encrypted Windows volume"}
+    if b0[88:90] == b"CS" and u16(b0, 8) == 1 and u16(b0, 10) == 0x10:
+        return {"fs": "Core Storage", "encrypted": True,
+                "detail": "an Apple Core Storage volume: FileVault 2 (Mac OS X 10.7 to 10.12), or half of a Fusion Drive"}
     if b0[32:36] == b"NXSB":
         bs = u32(b0, 36)
         return {"fs": "APFS", "encrypted": None,
@@ -1249,8 +1252,398 @@ class TSK:
             raise Damaged("The Sleuth Kit could not read all of it from the volume")
 
 
+# ── volumes a library reads: APFS, and FileVault ─────────────────────────────
+#
+# APFS is read by libfsapfs and a FileVault 2 volume opened by libfvde, each
+# through its Python binding. Neither is loaded into this program: a helper,
+# which is this file run again as `helper`, loads the one it is asked for and
+# answers questions on its standard input. So a stranger's disk is parsed by
+# a library in a process that holds nothing else, at low priority and with a
+# cap on its memory; and a password goes to it down a pipe, in no argument
+# and no environment. Nothing is mounted, and no decrypted copy is written:
+# a FileVault volume is read through the helper a block at a time, by the
+# HFS+ reader above.
+
+PYTHON = E("RETRO_PYTHON", sys.executable or "/usr/bin/python3")
+LIBS: dict = {}
+
+
+def libs() -> dict:
+    """Which of the two libraries the helper can load, asked once a minute."""
+    if time.time() - LIBS.get("at", 0) > 60:
+        try:
+            got = subprocess.run([PYTHON, "-I", os.path.abspath(__file__), "helper"], input=b'{"do": "probe"}\n',
+                                 capture_output=True, timeout=20)
+            LIBS.update(json.loads(got.stdout.splitlines()[0]), at=time.time())
+        except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+            LIBS.update(pyfsapfs=False, pyfvde=False, at=time.time())
+    return LIBS
+
+
+class Helper:
+    """One helper, asked one thing after another. What it sends back is in
+    pieces, each with its length before it; a piece of no length ends an
+    answer, and a length of all ones says that it failed, and why."""
+
+    def __init__(self, first: dict) -> None:
+        def lower() -> None:
+            import resource
+            os.nice(10)
+            resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        try:
+            self.proc = subprocess.Popen([PYTHON, "-I", os.path.abspath(__file__), "helper"], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=lower)
+        except OSError:
+            raise Problem("The helper that reads this kind of volume could not be started.") from None
+        self.lock = threading.Lock()
+        self.proc.stdin.write(json.dumps(first).encode() + b"\n")
+        self.proc.stdin.flush()
+        try:
+            self.said = json.loads(self.proc.stdout.readline(1 << 20) or b"{}")
+        except ValueError:
+            self.said = {}
+        if not self.said.get("ok"):
+            self.close()
+            raise Problem(tidy(self.said.get("text") or "The library that reads this kind of volume could not open it.", 300))
+
+    def ask(self, line: str):
+        """The pieces of one answer."""
+        with self.lock:
+            try:
+                self.proc.stdin.write(line.encode() + b"\n")
+                self.proc.stdin.flush()
+                while True:
+                    head = self.proc.stdout.read(4)
+                    if len(head) < 4:
+                        raise Damaged("the library reading the volume stopped")
+                    n = int.from_bytes(head, "big")
+                    if n == 0:
+                        return
+                    if n == 0xFFFFFFFF:
+                        raise Damaged(tidy(self.proc.stdout.readline(4096).decode("utf-8", "replace"), 200) or "it could not be read")
+                    block = self.proc.stdout.read(n)
+                    if len(block) < n:
+                        raise Damaged("the library reading the volume stopped")
+                    yield block
+            except OSError:
+                raise Damaged("the library reading the volume stopped") from None
+
+    def close(self) -> None:
+        for f in (self.proc.stdin, self.proc.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+        try:
+            self.proc.wait(3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
+class APFS:
+    """An APFS container, read through libfsapfs in the helper: every volume
+    in it, each file with its dates, its extended attributes, its resource
+    fork where it has one, and what APFS compressed given back as written
+    (the library does that). A volume FileVault has locked is opened with the
+    password or recovery key the owner supplied for this one job; without
+    one, it is said to be locked, and the others are read.
+
+    A symbolic link is written down with where it points, and not made."""
+
+    sep, coding = "/", "utf-8"
+
+    def __init__(self, img: Img, off: int, size: int, fs: dict | None = None, secret: dict | None = None) -> None:
+        if not libs().get("pyfsapfs"):
+            raise Problem("APFS is read with libfsapfs, and its Python binding is not installed on this machine (sudo apt "
+                          "install python3-fsapfs). A program that is missing, not something that cannot be done.")
+        self.h = Helper(dict(secret or {}, do="apfs", image=img.path, off=off, size=size))
+        vols = self.h.said.get("volumes") or []
+        self.locked = [v["name"] for v in vols if v.get("locked")]
+        self.open = [v for v in vols if not v.get("locked")]
+        self.name = tidy(self.open[0]["name"], 64) if len(vols) == 1 and self.open else "APFS"
+        self.many = len(vols) > 1
+        self.trouble = ""
+        # What is locked and stays locked is said by itself: it is no damage, and there is something to be done about it.
+        self.locked_said = " ".join(
+            f"The volume {tidy(n, 40)} is locked by FileVault and was not read: "
+            + ("what was given did not open it. Nothing of it was kept, and it can be given again."
+               if secret else "its password or recovery key is given on the owner's screens, in Mission Control.")
+            for n in self.locked)
+
+    def walk(self):
+        for v in self.open:
+            top = [tidy(v["name"], 64)] if self.many else []
+            if self.many:
+                yield {"dir": True, "id": ("v", v["n"]), "parent": 0, "folders": [], "name": top[0], "created": 0, "modified": 0, "finder": b""}
+            for block in self.h.ask(f"walk {v['n']}"):
+                for line in block.splitlines():
+                    e = json.loads(line)
+                    finder = base64.b64decode(e.get("finder") or "")
+                    base = {"id": (v["n"], e["id"]), "parent": 0, "folders": top + e["folders"], "name": e["name"],
+                            "created": e["created"] + MAC_EPOCH if e["created"] else 0,
+                            "modified": e["modified"] + MAC_EPOCH if e["modified"] else 0, "finder": finder}
+                    if e["dir"]:
+                        yield dict(base, dir=True)
+                        continue
+                    skip = ""
+                    if e.get("symlink") is not None:
+                        skip = ("it is a symbolic link to " + (tidy(e["symlink"], 1000) or "somewhere that could not be read")
+                                + ": written down, and never followed or made")
+                    elif e.get("special"):
+                        skip = "it is a device or a pipe, which is written down and not read"
+                    xattrs = {n: ("lib", v["n"], e["id"], n, size) for n, size in (e.get("xattrs") or {}).items()
+                              if n not in ("com.apple.ResourceFork", "com.apple.FinderInfo", "com.apple.decmpfs")}
+                    rsrc = (e.get("xattrs") or {}).get("com.apple.ResourceFork", 0)
+                    out = dict(base, dir=False, type=finder[0:4].decode("mac_roman", "replace").strip("\x00"),
+                               creator=finder[4:8].decode("mac_roman", "replace").strip("\x00"),
+                               flags=u16(finder, 8, True) if len(finder) >= 10 else 0, data_len=e["size"], rsrc_len=rsrc, skip=skip,
+                               data=("read", v["n"], e["id"]), rsrc=("xattr", v["n"], e["id"], "com.apple.ResourceFork"))
+                    if e.get("symlink") is not None:
+                        out["symlink"] = tidy(e["symlink"], 1000)
+                    if xattrs:
+                        out["xattrs"] = xattrs
+                    yield out
+
+    def read(self, what: tuple, length: int):
+        if not length:
+            return
+        got = 0
+        ask = f"read {what[1]} {what[2]}" if what[0] == "read" else \
+            f"xattr {what[1]} {what[2]} {base64.b64encode(what[3].encode()).decode()}"
+        for block in self.h.ask(ask):
+            got += len(block)
+            yield block
+        if got != length:
+            raise Damaged("the volume does not have all of it")
+
+    def attr(self, value: tuple, most: int = 16 << 20) -> bytes:
+        if value[4] > most:
+            raise Damaged("the attribute is too long to keep")
+        return b"".join(self.h.ask(f"xattr {value[1]} {value[2]} {base64.b64encode(value[3].encode()).decode()}"))
+
+    def close(self) -> None:
+        self.h.close()
+
+
+class Through:
+    """A FileVault volume as the image the HFS+ reader reads: every block
+    asked of the helper, which has it unlocked. Nothing decrypted is written
+    anywhere."""
+
+    def __init__(self, helper: Helper, size: int) -> None:
+        self.h, self.size, self.path = helper, size, ""
+
+    def at(self, off: int, n: int) -> bytes:
+        if off < 0 or off >= self.size or n <= 0:
+            return b""
+        try:
+            return b"".join(self.h.ask(f"at {off} {min(n, CHUNK)}"))
+        except Damaged:
+            return b""
+
+
+class CoreStorage(HFSPlus):
+    """FileVault 2 as Mac OS X 10.7 to 10.12 made it: an HFS+ volume inside
+    Core Storage, opened by libfvde in the helper with the password or
+    recovery key the owner supplied for this one job, and then read by the
+    HFS+ reader as any other."""
+
+    def __init__(self, img: Img, off: int, size: int, fs: dict | None = None, secret: dict | None = None) -> None:
+        if not libs().get("pyfvde"):
+            raise Problem("A FileVault volume is opened with libfvde, and its Python binding is not installed on this machine "
+                          "(sudo apt install python3-libfvde). A program that is missing, not something that cannot be done.")
+        if not secret:
+            raise Problem("That volume is locked by FileVault. Its password or its recovery key is given on the owner's "
+                          "screens, in Mission Control, for the one recovery it is used in: it is never said in a conversation.")
+        self.h = Helper(dict(secret, do="fvde", image=img.path, off=off, size=size))
+        try:
+            super().__init__(Through(self.h, int(self.h.said.get("size") or 0)), 0, int(self.h.said.get("size") or 0))
+        except Problem:
+            self.h.close()
+            raise Problem("That FileVault volume was opened, and what is inside is not an HFS+ volume this can read.") from None
+
+    def close(self) -> None:
+        self.h.close()
+
+
 READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus, "Amiga OFS": AmigaFS, "Amiga FFS": AmigaFS,
-           **{k: TSK for k in TSK.KINDS}}
+           **{k: TSK for k in TSK.KINDS}, "APFS": APFS, "Core Storage": CoreStorage}
+LIB_READERS = (APFS, CoreStorage)
+
+
+def helper() -> None:
+    """The other half of the readers above: run as a process of its own, it
+    loads the library it is asked for, opens the volume, and answers until
+    its input ends. It writes nothing but its answers."""
+    extra = os.environ.get("RETRO_HELPER_PATH")       # where a stand-in for a library is, in the tests
+    if extra:
+        sys.path.insert(0, extra)
+    out = sys.stdout.buffer
+    first = json.loads(sys.stdin.buffer.readline() or b"{}")
+
+    def say(d: dict) -> None:
+        out.write(json.dumps(d).encode() + b"\n")
+        out.flush()
+
+    def piece(b: bytes) -> None:
+        if b:
+            out.write(len(b).to_bytes(4, "big") + b)
+
+    def done() -> None:
+        out.write(bytes(4))
+        out.flush()
+
+    def failed(why: object) -> None:
+        out.write(b"\xff\xff\xff\xff" + tidy(why, 200).encode() + b"\n")
+        out.flush()
+
+    if first.get("do") == "probe":
+        found = {}
+        for name in ("pyfsapfs", "pyfvde"):
+            try:
+                __import__(name)
+                found[name] = True
+            except Exception:                         # noqa: BLE001 - a library that does not load is one that is not here
+                found[name] = False
+        return say(found)
+
+    class Window:
+        """The part of the image the volume is in, as a file of its own."""
+
+        def __init__(self, path: str, off: int, size: int) -> None:
+            self.f, self.off, self.size, self.pos = open(path, "rb", buffering=0), off, size, 0
+
+        def read(self, n: int = -1) -> bytes:
+            n = self.size - self.pos if n is None or n < 0 else min(n, self.size - self.pos)
+            if n <= 0:
+                return b""
+            self.f.seek(self.off + self.pos)
+            b = self.f.read(n)
+            self.pos += len(b)
+            return b
+
+        def seek(self, at: int, whence: int = 0) -> int:
+            self.pos = max(0, at + (0, self.pos, self.size)[whence])
+            return self.pos
+
+        def tell(self) -> int:
+            return self.pos
+
+        get_offset = tell
+
+        def get_size(self) -> int:
+            return self.size
+
+    win = Window(first["image"], int(first["off"]), int(first["size"]))
+    password, recovery = first.get("password") or "", first.get("recovery") or ""
+    try:
+        if first["do"] == "fvde":
+            import pyfvde
+            vol = pyfvde.volume()
+            if password:
+                vol.set_password(password)
+            if recovery:
+                vol.set_recovery_password(recovery)
+            if first.get("plist"):
+                vol.read_encrypted_root_plist(first["plist"])
+            vol.open_file_object(win)
+            if vol.is_locked():
+                return say({"ok": False, "text": "That password or recovery key did not open the volume. Nothing was kept: "
+                                                 "it can be given again."})
+            say({"ok": True, "size": vol.get_size()})
+        else:
+            import pyfsapfs
+            box = pyfsapfs.container()
+            box.open_file_object(win)
+            vols = []
+            for n in range(box.number_of_volumes):
+                v = box.get_volume(n)
+                if v.is_locked():
+                    if password:
+                        v.set_password(password)
+                    if recovery:
+                        v.set_recovery_password(recovery)
+                    if password or recovery:
+                        try:
+                            v.unlock()
+                        except Exception:             # noqa: BLE001 - a key that does not fit is no reason to stop
+                            pass
+                vols.append(v)
+            if vols and all(v.is_locked() for v in vols) and (password or recovery):
+                return say({"ok": False, "text": "That password or recovery key did not open the volume. Nothing was kept: "
+                                                 "it can be given again."})
+            say({"ok": True, "volumes": [{"n": n, "name": v.name or f"volume {n + 1}", "locked": bool(v.is_locked())}
+                                         for n, v in enumerate(vols)]})
+    except Exception as e:                            # noqa: BLE001 - whatever the library says, it is said and no more
+        return say({"ok": False, "text": f"The library could not open that volume ({type(e).__name__})."})
+
+    def when(entry, which: str) -> int:
+        try:
+            return int(getattr(entry, f"get_{which}_time_as_integer")() // 1_000_000_000)
+        except Exception:                             # noqa: BLE001
+            return 0
+
+    def stream(obj, size: int) -> None:
+        left = size
+        obj.seek(0)
+        while left > 0:
+            b = obj.read(min(left, 1 << 20))
+            if not b:
+                break
+            piece(b)
+            left -= len(b)
+
+    for line in sys.stdin.buffer:
+        words = line.decode("utf-8", "replace").split()
+        try:
+            if words[0] == "at":
+                vol.seek(int(words[1]))
+                piece(vol.read(min(int(words[2]), 16 << 20)))
+            elif words[0] == "walk":
+                v = vols[int(words[1])]
+                todo, seen, rows = [(v.root_directory, [])], 0, []
+                while todo and seen < 2_000_000:
+                    folder, path = todo.pop()
+                    for i in range(folder.number_of_sub_file_entries):
+                        try:
+                            e = folder.get_sub_file_entry(i)
+                            mode = e.file_mode or 0
+                            kind = mode & 0xF000
+                            xattrs, finder = {}, b""
+                            for a in e.extended_attributes:
+                                xattrs[a.name] = a.size
+                                if a.name == "com.apple.FinderInfo":
+                                    finder = a.read(32)
+                            row = {"id": e.identifier, "name": e.name, "folders": path, "dir": kind == 0x4000,
+                                   "size": 0 if kind != 0x8000 else e.size, "created": when(e, "creation"),
+                                   "modified": when(e, "modification"), "xattrs": xattrs,
+                                   "finder": base64.b64encode(finder).decode()}
+                            if kind == 0xA000:
+                                row["symlink"] = e.symbolic_link_target or ""
+                            elif kind not in (0x4000, 0x8000):
+                                row["special"] = True
+                            rows.append(row)
+                            seen += 1
+                            if kind == 0x4000 and len(path) < 200:
+                                todo.append((e, path + [e.name]))
+                        except Exception:             # noqa: BLE001 - one entry that cannot be read does not end the list
+                            continue
+                    if len(rows) >= 500:
+                        piece("\n".join(json.dumps(r) for r in rows).encode())
+                        rows = []
+                piece("\n".join(json.dumps(r) for r in rows).encode())
+            elif words[0] == "read":
+                e = vols[int(words[1])].get_file_entry_by_identifier(int(words[2]))
+                stream(e, e.size)
+            elif words[0] == "xattr":
+                e = vols[int(words[1])].get_file_entry_by_identifier(int(words[2]))
+                a = e.get_extended_attribute_by_name(base64.b64decode(words[3]).decode())
+                stream(a, a.size)
+            done()
+        except Exception as e:                        # noqa: BLE001 - said, and the next question is still answered
+            failed(type(e).__name__)
 
 class Sense:
     """The embedding service the memory uses, asked for a vector of a file's
@@ -1425,7 +1818,7 @@ def apple_double(e: dict, rsrc_len: int, xattrs: dict | None = None) -> bytes:
             at += len(v)
         return (struct.pack(">II16xH", 0x00051607, 0x00020000, 2)
                 + struct.pack(">III", 9, 50, at - 50) + struct.pack(">III", 2, at, rsrc_len) + finder + bytes(2)
-                + b"ATTR" + struct.pack(">IIII12xHH", e["id"] & 0xFFFFFFFF, at, data_start, at - data_start, 0, len(names))
+                + b"ATTR" + struct.pack(">IIII12xHH", (e["id"] if isinstance(e["id"], int) else e["id"][-1]) & 0xFFFFFFFF, at, data_start, at - data_start, 0, len(names))
                 + entries + b"".join(v for _n, v in names))
     dates = struct.pack(">iiii", *[int((mac_time(e[k]) or 0) - 946684800) if mac_time(e[k]) else -(1 << 31)
                                    for k in ("created", "modified")], -(1 << 31), -(1 << 31))
@@ -1875,9 +2268,6 @@ def have_ddrescue() -> bool:
 # What later milestones will be built on: (what it is for, the programs any one
 # of which will do, the package that brings it, the milestone).
 PLANNED = (
-    ("filevault", "opening a FileVault volume with a password or recovery key that is supplied",
-     ("fvdemount", "fsapfsmount"), "libfvde-utils and libfsapfs-utils", 2),
-    ("files_apfs", "reading APFS volumes", ("fsapfsinfo",), "libfsapfs-utils", 2),
     ("emulator_export", "opening a document no converter reads in the program that made it, in an emulator, "
      "and saving it out again", (), "", 4),
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
@@ -1886,7 +2276,7 @@ PLANNED = (
     ("fleet_live", "watching a drive being read on another machine from here, as it is read", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
-LATER = {"write_back": "write_back", "unlock": "filevault"}
+LATER = {"write_back": "write_back"}
 RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partition tables; HFS, HFS+, HFSX, MFS, "
               "APFS, FAT12, FAT16, FAT32, exFAT, NTFS, ext2, ext3, ext4, XFS, Btrfs, Amiga OFS and FFS and their "
               "kin, ISO 9660; Disk Copy 4.2 and ADF images; NES, Nintendo 64, Game Boy, Game Boy Advance, "
@@ -1901,7 +2291,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "hfsplus_more": "osx", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
+         "hfsplus_more": "osx", "files_apfs": "apfs", "filevault": "standin", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
          "emulate_classic": "untried", "emulate_os9": "untried", "fleet": "simulated", "download": "synthetic",
          "convert_media": "realtool", "ocr": "realtool"}
 # The four things a part can have been shown by, least to most: its own tests
@@ -1911,7 +2301,7 @@ LEVELS = (("software", "shown by its own tests, on files the tests make"),
           ("simulated", "shown against a stand-in for the hardware, never the hardware"),
           ("realtool", "shown with the real programs, or on volumes other programs made"),
           ("physical", "verified on real hardware, as the owner has said"))
-LEVEL = {"synthetic": "software", "simulated": "simulated", "physical": "physical"}       # every other proof is a real program's
+LEVEL = {"synthetic": "software", "apfs": "software", "standin": "software", "simulated": "simulated", "physical": "physical"}       # every other proof is a real program's
 
 
 def level_of(proof: str | None) -> str:
@@ -1925,6 +2315,9 @@ PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
                         "word processor (ClarisWorks, MacWrite, Word 5) has been through it yet",
               "booted": "run in the real QEMU on a boot disk the test makes; no old system has been started in it yet",
               "untried": "the emulator starts; no Macintosh system has been booted in it",
+              "apfs": "the real libfsapfs opens an empty container made by mkapfs here; with files, only a stand-in for the "
+                      "library: no APFS volume with files in it has been read",
+              "standin": "tested against a stand-in for the library only: no FileVault volume has been opened",
               "osx": "tested on a volume made here that Apple's fsck passes; The Sleuth Kit agrees on zlib, LZVN and links; "
                      "no volume a Macintosh wrote yet",
               "started": "run in the real FS-UAE as far as its built-in Kickstart's Workbench screen; no Commodore "
@@ -1943,11 +2336,13 @@ MATRIX = (
      ("ready", "resource forks, Finder information, type and creator, dates: kept as AppleDouble"),
      ("na", "HFS volumes were not encrypted"), ()),
     ("HFS+ / HFSX", ("ready", "built in"), ("ready", "built in"),
-     ("ready", "resource forks, Finder information, type and creator, dates: kept as AppleDouble. Not yet: extended "
-      "attributes, owners, files Mac OS X compressed, links"),
-     (NO, "FileVault 2 (Core Storage), with libfvde"), ("fvdemount",)),
-    ("APFS", ("ready", "built in"), (NO, "libfsapfs"), (NO, "extended attributes"),
-     (NO, "FileVault on APFS, with libfsapfs and the password"), ("fsapfsmount",)),
+     ("ready", "resource forks, Finder information, type and creator, dates, extended attributes: kept as AppleDouble. "
+      "What Mac OS X compressed is given back; hard links are followed. Not yet: owners and modes"),
+     ("lib:pyfvde", "FileVault 2 (Core Storage), opened by libfvde with the password or recovery key the owner gives"), ()),
+    ("APFS", ("ready", "built in"), ("lib:pyfsapfs", "through libfsapfs"),
+     ("lib:pyfsapfs", "dates, extended attributes, resource forks, Finder information; what APFS compressed is given back. "
+      "Not yet: snapshots, clones as such"),
+     ("lib:pyfsapfs", "FileVault on APFS, opened by libfsapfs with the password or recovery key the owner gives"), ()),
     ("MFS", ("ready", "built in"), (NO, "a reader of its own"), (NO, "resource forks"), ("na", "never encrypted"), ()),
     ("FAT12 / FAT16 / FAT32", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "long names and dates"),
      ("na", "never encrypted by itself"), ("fls",)),
@@ -1962,7 +2357,7 @@ MATRIX = (
     ("ISO 9660", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "long names (Joliet, Rock Ridge) and dates. Not "
      "yet: the Macintosh half of a hybrid disc"), ("na", "never encrypted"), ("fls",)),
 )
-MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked", "FAT12 / FAT16 / FAT32": "reference",
+MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked", "APFS": "apfs", "FAT12 / FAT16 / FAT32": "reference",
                 "NTFS": "reference", "ext2 / ext3 / ext4": "reference", "ISO 9660": "reference",
                 "Amiga OFS / FFS": "reference"}
 
@@ -1979,7 +2374,7 @@ SHORT = {"archive": "keeping images in the archive, each with its checksum", "im
          "search": "searching recovered files by their words", "search_sense": "finding recovered files by what they are about",
          "convert": "converting old documents to PDF and searchable text",
          "backup": "backing the archive up, and exporting an image", "hfsplus_more": "what Mac OS X compressed, links and "
-         "extended attributes on HFS+", "filevault": "opening a FileVault volume with a password", "files_apfs": "reading APFS",
+         "extended attributes on HFS+", "filevault": "opening a FileVault volume with the owner's password", "files_apfs": "recovering APFS files",
          "convert_media": "converting pictures, sound and video", "ocr": "reading the words in a scanned page",
          "floppy": "reading floppies at the flux level",
          "emulator_export": "exporting a document through the program that made it, in an emulator",
@@ -2173,7 +2568,7 @@ class Lab:
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
-              "piece": ("what", "id", "offset"), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
+              "piece": ("what", "id", "offset"), "unlock": ("id", "password", "recovery"), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
               "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
               "upload_status": ("id",), "upload_end": ("id", "kind", "label", "machine")}
     QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press")
@@ -2198,6 +2593,7 @@ class Lab:
         self.voice = (0.0, False)                     # when the voice pipeline's state was last read, and what it was
         self.sense = Sense(EMBED_SOCKET) if EMBED_SOCKET else None
         self.machines: dict[str, dict] = {}            # the machines that are running
+        self.secrets: dict[int, dict] = {}             # what unlocks an image, from the owner giving it to the job using it
         self.x("UPDATE sessions SET ended = ?, why = 'the service was restarted' WHERE ended IS NULL", time.time())
         # What was running when the service stopped is picked up again.
         for r in self.q("SELECT i.id FROM images i LEFT JOIN games g ON g.image = i.id WHERE i.kind = 'cartridges' "
@@ -2278,6 +2674,8 @@ class Lab:
              "verified": r["verified"], "sound": None if r["sound"] is None else bool(r["sound"])}
         fmt = json.loads(r["format"] or "{}")
         v["summary"] = summary(fmt)
+        # A volume that FileVault may have locked: the owner's screens offer a place for what unlocks it.
+        v["lockable"] = any(x[3]["fs"] in ("APFS", "Core Storage") for x in self.volumes(r))
         if full:
             v["format"] = fmt
         return v
@@ -2637,9 +3035,16 @@ class Lab:
         mine = [v for v in vols if v[3]["fs"] in READERS]
         if not mine:
             there = ", ".join(sorted({v[3]["fs"] for v in vols})) or "no filesystem that is recognised"
-            raise Problem(f"Image {r['id']} ({r['label']}) holds {there}. Files can be recovered from Macintosh HFS "
-                          "and HFS+, Amiga OFS and FFS, FAT, NTFS, ext and ISO 9660 volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
-                          "that is not built, not a limit of this machine: ask for the compatibility table.")
+            raise Problem(f"Image {r['id']} ({r['label']}) holds {there}. Files can be recovered from Macintosh HFS, "
+                          "HFS+ and APFS, FileVault volumes, Amiga OFS and FFS, FAT, NTFS, ext and ISO 9660 volumes so far; "
+                          "the others are identified and not read yet. That is a part of Retro Lab that is not built, not "
+                          "a limit of this machine: ask for the compatibility table.")
+        for v in mine:
+            need = {APFS: ("pyfsapfs", "APFS is read with libfsapfs", "python3-fsapfs"),
+                    CoreStorage: ("pyfvde", "A FileVault volume is opened with libfvde", "python3-libfvde")}.get(READERS[v[3]["fs"]])
+            if need and not libs().get(need[0]):
+                raise Problem(f"{need[1]}, and its Python binding is not installed on this machine (sudo apt install "
+                              f"{need[2]}). A program that is missing, not something that cannot be done.")
         if any(READERS[v[3]["fs"]] is TSK for v in mine) and not (which("fls") and which("icat")):
             raise Problem("The Sleuth Kit is not installed on this machine, and that is what reads this kind of "
                           "volume (sudo apt install sleuthkit). A program that is missing, not something that "
@@ -2658,11 +3063,15 @@ class Lab:
             self.db.execute("DELETE FROM files WHERE image = ?", (r["id"],))
         img = Img(self.path(r["path"]))
         told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "links": 0, "packed": 0, "attrs": 0, "words": 0, "bytes": 0,
-                "trouble": ""}
+                "trouble": "", "locked": ""}
+        # A password, if the owner gave one for this recovery: taken out of the one place it was, and gone when this is over.
+        secret, opened = self.secrets.pop(r["id"], None), []
         try:
             for n, off, size, fs in vols:
                 reader = READERS[fs["fs"]]
-                vol = reader(img, off, size, fs) if reader is TSK else reader(img, off, size)
+                vol = reader(img, off, size, fs, secret) if reader in LIB_READERS else \
+                    reader(img, off, size, fs) if reader is TSK else reader(img, off, size)
+                opened.append(vol)
                 sep, coding = getattr(vol, "sep", ":"), getattr(vol, "coding", "mac_roman")
                 entries = []
                 for e in vol.walk():
@@ -2670,6 +3079,7 @@ class Lab:
                     if len(entries) > MOST_ENTRIES:
                         break
                 told["trouble"] = told["trouble"] or getattr(vol, "trouble", "")
+                told["locked"] = (told["locked"] + " " + getattr(vol, "locked_said", "")).strip()
                 dirs = {e["id"]: e for e in entries if e["dir"]}
                 total = sum(e["data_len"] + e["rsrc_len"] for e in entries if not e["dir"])
                 root = os.path.join(base, f"{n}-{safe_name(vol.name)}")
@@ -2697,7 +3107,7 @@ class Lab:
                     name = safe_name(e["name"])
                     folder = os.path.join(root, *here)
                     if (folder, name.lower()) in used:           # two names this disk cannot tell apart
-                        name = f"{name}~{e['id']}"
+                        name = f"{name}~{e['id'] if isinstance(e['id'], int) else e['id'][-1]}"
                     used.add((folder, name.lower()))
                     dest = os.path.join(folder, name)
                     if not os.path.realpath(dest).startswith(os.path.realpath(base) + os.sep):
@@ -2772,6 +3182,10 @@ class Lab:
                     done += e["data_len"] + e["rsrc_len"]
                     self.progress(ident, done=done, total=total)
         finally:
+            secret = None
+            for vol in opened:
+                if hasattr(vol, "close"):
+                    vol.close()
             img.close()
         return dict(told, image=r["id"], said=(
             f"{count(told['files'], 'file')} in {count(told['folders'], 'folder')} recovered from image {r['id']} "
@@ -2790,11 +3204,38 @@ class Lab:
             + (f" {count(told['links'], 'symbolic link')} {'is' if told['links'] == 1 else 'are'} written down with where "
                f"{'it points' if told['links'] == 1 else 'they point'}, and not followed." if told["links"] else "")
             + (f" {count(told['unread'], 'file')} {'is' if told['unread'] == 1 else 'are'} written down and not read: "
-               "each says why." if told["unread"] else "")))
+               "each says why." if told["unread"] else "")
+            + (" " + told["locked"] if told["locked"] else "")))
+
+    def locked(self, r: sqlite3.Row) -> bool:
+        """Whether an image holds a volume that only a password opens."""
+        return any(v[3]["fs"] == "Core Storage" for v in self.volumes(r))
+
+    def op_unlock(self, id=0, password="", recovery=""):       # noqa: A002
+        """The files of an encrypted image recovered, with the password or
+        the recovery key the owner gives for it: held for that one job, in
+        this program's memory and nowhere else."""
+        r = self.image(id)
+        self.readable(r)
+        if not password and not recovery:
+            raise Problem("A password or a recovery key is needed to open it.")
+        if self.q("SELECT 1 FROM jobs WHERE kind = 'recover' AND state IN ('queued', 'running') AND image = ?", r["id"]):
+            raise Problem(f"The files of image {r['id']} are being recovered already.")
+        self.secrets[r["id"]] = {k: str(v)[:400] for k, v in (("password", password), ("recovery", recovery)) if v}
+        job = self.queue("recover", f"image {r['id']} ({r['label']})", {"id": r["id"]})
+        self.x("UPDATE jobs SET image = ? WHERE id = ?", r["id"], job)
+        self.note("request", f"recovery of the files of image {r['id']} asked for, with what unlocks it (job {job})")
+        return (f"The files of image {r['id']} ({r['label']}) are being recovered with what you gave to unlock it: job {job}. "
+                "It is used for this one job and kept nowhere: not in the catalogue, not in a log. If it does not open "
+                "the volume the job says so, and it can be given again."), {"job": job}
 
     def op_recover(self, id=0):                      # noqa: A002
         r = self.image(id)
         self.readable(r)
+        if self.locked(r):
+            raise Problem(f"Image {r['id']} ({r['label']}) holds a volume locked by FileVault. Its password or its "
+                          "recovery key is given on the owner's screens, in Mission Control, for the one recovery it is "
+                          "used in: it is never said in a conversation, and you cannot be told it.")
         if self.q("SELECT 1 FROM jobs WHERE kind = 'recover' AND state IN ('queued', 'running') AND image = ?", r["id"]):
             raise Problem(f"The files of image {r['id']} are being recovered already.")
         job = self.queue("recover", f"image {r['id']} ({r['label']})", {"id": r["id"]})
@@ -4126,6 +4567,9 @@ class Lab:
             extract = (tsk, extract[1] if tsk == "ready" else "The Sleuth Kit is not installed: sudo apt install sleuthkit") \
                 if extract[0] == "tsk" else extract
             meta = (tsk, meta[1]) if meta[0] == "tsk" else meta
+            extract, meta, crypt = [
+                (("ready", c[1]) if libs().get(c[0][4:]) else ("no_software", c[1] + ": its Python binding is not installed"))
+                if c[0].startswith("lib:") else c for c in (extract, meta, crypt)]
             rows.append({"fs": fs, "identify": ident[0], "extract": extract[0], "extract_how": extract[1],
                          "metadata": meta[0], "metadata_how": meta[1], "encrypted": crypt[0], "encrypted_how": crypt[1],
                          "installed": [t for t in tools if which(t)],
@@ -4465,6 +4909,17 @@ class Lab:
         cap("hfsplus_more", "on HFS+ from Mac OS X: files it compressed given back as written (zlib here; LZVN and LZFSE "
             + ("through the lzfse program" if which("lzfse") else "once lzfse is installed: sudo apt install lzfse")
             + "), hard links followed, symbolic links written down, extended attributes kept", "ready")
+        have = libs()
+        cap("files_apfs", "recovering the files on an APFS container (macOS 10.13 and later), every volume in it, with dates, "
+            "extended attributes and resource forks, through libfsapfs",
+            "ready" if have.get("pyfsapfs") else "no_software",
+            "" if have.get("pyfsapfs") else "the Python binding of libfsapfs is not installed: sudo apt install python3-fsapfs")
+        both = have.get("pyfsapfs") and have.get("pyfvde")
+        cap("filevault", "opening a volume FileVault has locked (Core Storage with libfvde, APFS with libfsapfs) with the "
+            "password or recovery key the owner gives for that one recovery, on their own screens",
+            "ready" if both else "no_software",
+            "" if both else "the Python bindings of libfvde and libfsapfs are not both installed: sudo apt install "
+            "python3-libfvde python3-fsapfs")
         cap("recover_amiga", "recovering the files on Amiga floppies and hard-drive partitions (OFS and FFS), each with its "
             "protection bits, comment and date", "ready")
         if which("fls") and which("icat"):
@@ -5125,6 +5580,8 @@ def main() -> None:
         print(inspect_said(inspect(sys.argv[2], sys.argv[2])))
     elif len(sys.argv) == 2 and sys.argv[1] == "serve":
         serve()
+    elif len(sys.argv) == 2 and sys.argv[1] == "helper":
+        helper()
     else:
         sys.exit(__doc__.split("\n\nTwo doors")[0])
 

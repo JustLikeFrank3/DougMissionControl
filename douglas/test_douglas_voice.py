@@ -6518,9 +6518,9 @@ check("one file, with where it was and its text",
 check("the oldest thing he wrote, and his music",
       ['"Fahrenheit 451 essay"' in voice.run_tool("retro", {"do": "search", "kind": "documents", "order": "oldest"}).split("\n")[1],
        "Ninth Grade Song.mid" in voice.run_tool("retro", {"do": "search", "words": "ninth grade", "kind": "music"})], [True, True])
-check("which filesystems he can read is the service's own table, FileVault said to be a part to come",
+check("which filesystems he can read is the service's own table, FileVault with what opens it",
       [w in voice.run_tool("retro", {"do": "compatibility"}) for w in ("HFS: identified, yes; files recovered, yes",
-                                                                      "FileVault 2 (Core Storage), with libfvde")], [True, True])
+                                                                      "FileVault 2 (Core Storage), opened by libfvde")], [True, True])
 rom = bytearray(32768)
 rom[0x104:0x10C] = b"\xce\xed\x66\x66\xcc\x0d\x00\x0b"
 rom[0x134:0x13F] = b"TEST TETRIS"

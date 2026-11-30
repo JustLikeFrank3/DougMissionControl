@@ -93,6 +93,14 @@ if [ "${RETRO_NO_MEDIA:-0}" != 1 ]; then
             || echo "$p could not be installed"
     done
 fi
+# What Mac OS X and macOS disks need beyond what is read here: lzfse, for
+# files compressed with LZVN and LZFSE; libfsapfs, for APFS; libfvde, for a
+# volume FileVault 2 locked. Small. Each is said to be missing by Retro Lab
+# itself where it is.
+for p in lzfse python3-fsapfs python3-libfvde; do
+    dpkg -s "$p" >/dev/null 2>&1 || apt-get install -y --no-install-recommends "$p" >/dev/null 2>&1 \
+        || echo "$p could not be installed"
+done
 # The Sleuth Kit: what DOS, Windows, Linux and CD volumes, and a cartridge in
 # its reader, are read with. Small.
 command -v fls >/dev/null || apt-get install -y --no-install-recommends sleuthkit >/dev/null 2>&1 \

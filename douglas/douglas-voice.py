@@ -5554,7 +5554,7 @@ RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images"
             "games", "game", "saves", "save", "favorite", "known", "readers", "cartridge",
             "emulators", "emulator", "start", "play", "stop", "screenshot", "keys", "pointer",
             # Not built yet: asked for, the service says which milestone brings each.
-            "unlock", "write_back")
+            "write_back")
 # What comes back from these is the owner's own old files: once it is in a
 # conversation, that conversation is private, as with their records.
 RETRO_PRIVATE = ("search", "file", "files", "screenshot")
@@ -5615,8 +5615,9 @@ RETRO_TOOL = (
     "running machine's screen: you are told what your eyes see of it, and for a PC in text "
     "mode the words letter for letter), keys (type on it: text as it is, a key by name as "
     "<enter>, <esc>, <f1>, <ctrl+alt+delete>), pointer (move its pointer to x, y in the "
-    "screenshot's pixels, with click left, right or double). The rest (unlock, "
-    "write_back) are asked the same way, and the answer says that part is not built yet.")
+    "screenshot's pixels, with click left, right or double). A volume locked by FileVault is unlocked by the owner, on their own screens: "
+    "you are never told a password and never ask for one. What is left (write_back) "
+    "is asked the same way, and the answer says that part is not built yet.")
 
 
 def retro_lab(op: str, **args) -> dict:

@@ -590,6 +590,18 @@ d.DECK_TOKEN = ""
 code, out, log = post("/api/douglas/retro", {"op": "press", "id": "0badc0de", "key": "pad:a", "down": True})
 check("a button put down is passed on as a change, and is not a line in the journal",
       (ASKED[-1][3], "press" in log), ({"op": "press", "id": "0badc0de", "key": "pad:a", "down": True}, False))
+code, out, log = post("/api/douglas/retro", {"op": "unlock", "id": 7, "password": "correct horse battery"})
+check("what unlocks a volume is passed on as it was given, and the journal has that it was asked and of which image: never the words",
+      (ASKED[-1][3], log.strip(), "horse" in log), ({"op": "unlock", "id": 7, "password": "correct horse battery"},
+                                                   "http: /api/douglas/retro from 127.0.0.1: retro unlock 7", False))
+n = len(ASKED)
+try:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/douglas/retro?op=unlock&id=7&password=x", timeout=5) as r:
+        asked_as_a_question = r.status
+except urllib.error.HTTPError as e:
+    asked_as_a_question = e.code
+check("and it is never a question, which would put it in an address: asked that way it is refused and goes nowhere",
+      (asked_as_a_question, len(ASKED) - n), (400, 0))
 d.DECK_TOKEN = "deck-token"
 d.DECK_TOKEN = ""
 d.DOUGLAS_AGENT_PORT = lab.server_address[1]

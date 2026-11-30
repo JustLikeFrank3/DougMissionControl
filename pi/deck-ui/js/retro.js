@@ -263,6 +263,11 @@ export function pcmFloats(bytes, carry) {
   return { floats: out, carry: all.length & 1 ? all.slice(all.length - 1) : null };
 }
 
+/** A FileVault recovery key is six groups of four letters and digits; anything else is a password. */
+export function looksLikeRecoveryKey(text) {
+  return /^[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$/.test(String(text || '').trim());
+}
+
 /** Where on a machine's screen a touch on its picture lands: the picture's
     own pixels, whatever size it is shown at. Null for a touch off it. */
 export function screenPoint(x, y, shownW, shownH, w, h) {
@@ -642,6 +647,29 @@ export function retroView(host, opts) {
         acts.appendChild(act('RECOVER ITS FILES', 'go', 'tap', function () {
           change({ op: 'recover', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
         }));
+        if (i.lockable) {                       // FileVault may have locked it: what unlocks it is given here, for one recovery
+          var unlock = function (secret) {
+            if (!secret) return;
+            var ask = { op: 'unlock', id: i.id };
+            ask[looksLikeRecoveryKey(secret) ? 'recovery' : 'password'] = secret;
+            change(ask, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+          };
+          if (opts.type) {
+            acts.appendChild(act('UNLOCK IT', '', 'tap', function () {
+              opts.type('ITS FILEVAULT PASSWORD OR RECOVERY KEY', '', function (text) { unlock(text); return null; });
+            }));
+          } else {
+            var lock = el('form', 'mem-find'), key = el('input');
+            key.type = 'password';
+            key.placeholder = 'If FileVault locked it: its password or recovery key';
+            key.autocomplete = 'off';
+            key.maxLength = 400;
+            lock.appendChild(key);
+            lock.addEventListener('submit', function (e) { e.preventDefault(); var v = key.value; key.value = ''; unlock(v); });
+            r.appendChild(lock);
+            r.appendChild(el('div', 'ntc-m', 'Used for the one recovery and kept nowhere. Douglas is never told it.'));
+          }
+        }
         acts.appendChild(act('CONVERT ITS DOCUMENTS', '', 'tap', function () {
           change({ op: 'convert', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
         }));

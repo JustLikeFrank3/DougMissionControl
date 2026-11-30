@@ -20,7 +20,7 @@ import { Image, Linking, Pressable, StyleSheet, TextInput, View } from 'react-na
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, looksLikeRecoveryKey, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
          NAMED_KEYS, padButtons, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
 import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
@@ -138,6 +138,7 @@ export function RetroCard() {
   const [shot, reShot] = usePoll(RETRO_ROUTE + '?op=screenshot' + (running[0] ? '&id=' + running[0].id : ''), 2500,
                                  tab === 'machines' && running.length > 0 && !running[0].live);
   const [typed, setTyped] = useState('');
+  const [secret, setSecret] = useState('');          // what unlocks a FileVault volume: here until it is sent, and nowhere after
   const [shown, setShown] = useState({ w: 0, h: 0 });
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<any>(null);
@@ -353,6 +354,22 @@ export function RetroCard() {
                     <T size={12} ls={0.12} tone="bad">HOLD TO REMOVE</T>
                   </Hold>
                 </View>
+                {i.lockable ? (
+                  // FileVault may have locked it: what unlocks it is typed here, sent once, and kept nowhere.
+                  <>
+                    <TextInput value={secret} onChangeText={setSecret} secureTextEntry autoCorrect={false} autoCapitalize="none"
+                               maxLength={400} placeholder="If FileVault locked it: its password or recovery key"
+                               placeholderTextColor={C.mut} returnKeyType="send" style={st.find}
+                               accessibilityLabel={'what unlocks ' + i.label}
+                               onSubmitEditing={() => {
+                                 if (!secret) return;
+                                 const key = looksLikeRecoveryKey(secret) ? 'recovery' : 'password';
+                                 change({ op: 'unlock', id: i.id, [key]: secret }, toJobs);
+                                 setSecret('');
+                               }} />
+                    <T size={11} tone="mut">Used for the one recovery and kept nowhere. Douglas is never told it.</T>
+                  </>
+                ) : null}
               </>
             ) : null}
           </Line>

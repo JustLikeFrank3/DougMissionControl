@@ -929,6 +929,7 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "save": ("id", "name"), "favorite": ("id", "on"), "known": ("name",), "cartridge": ("name", "machine"),
                  "start": ("id", "kind", "fresh"), "stop": ("id",), "keys": ("id", "text"),
                  "pointer": ("id", "x", "y", "click"), "play": ("id",), "press": ("id", "key", "down"),
+                 "unlock": ("id", "password", "recovery"),
                  "bundle": ("ids", "image", "q", "machine", "kind", "before", "after")}
 RETRO_WATCH = {"watch": ()}
 RETRO_FILE = {"piece": ("what", "id", "offset")}      # asked only by the route that hands a file over

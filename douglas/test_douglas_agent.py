@@ -848,6 +848,8 @@ check("without the token, what is not a machine, and a machine that is not runni
       [alive("screen", q, 10)[0] for q in ("id=0badc0de", "token=agent-token&id=../x", "token=agent-token&id=ffffffff")], [403, 400, 404])
 check("a picture is asked for by that route and by nothing that comes in as a question",
       [agent.retro("frame", {"id": "0badc0de"}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 400])
+check("what unlocks a volume is a change and never a question, which would put it in an address",
+      [agent.retro("unlock", {"id": 999, "password": "x"}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 200])
 code, got, _, _, end = alive("screen", "token=agent-token&id=0badc0de&stop", 40)
 check("and when the machine is stopped the answer ends, with its last picture whole", (code, end), (200, b"\r\n"))
 agent.TOKEN = was_token

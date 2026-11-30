@@ -457,7 +457,7 @@ if os.getuid():
     check("a drive the service may not read is a permission", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
           "no_permission")
 os.chmod(performa["path"], 0o644)
-for op, stone in (("unlock", "2"), ("write_back", "5")):
+for op, stone in (("write_back", "5"),):
     r = ask(op=op)
     has(f"{op}: not built yet, and said to be that", (r.get("not_built"), r["text"]), "True", f"milestone {stone}",
         "not a limit of this machine or of you")
@@ -965,10 +965,12 @@ put(inc, "performa-torn.hfs", torn)
 torn_id = wait(ask(op="import", name="performa-torn.hfs")["job"])["image"]
 check("a volume with a byte in every hundred wrong trips nothing: the job ends, one way or the other",
       wait(ask(op="recover", id=torn_id)["job"])["state"] in ("done", "failed"), True)
-put(inc, "apfs.img", apfs)
+xfs = blank(1 << 20)
+xfs[:4] = b"XFSB"
+put(inc, "xfs.img", xfs)
 has("an image whose filesystem is not read yet: said, as a part not built and not as a limit",
-    ask(op="recover", id=wait(ask(op="import", name="apfs.img")["job"])["image"])["text"],
-    "Files can be recovered from Macintosh HFS and HFS+, Amiga OFS and FFS, FAT, NTFS, ext and ISO 9660 volumes so far",
+    ask(op="recover", id=wait(ask(op="import", name="xfs.img")["job"])["image"])["text"], "holds XFS",
+    "Files can be recovered from Macintosh HFS, HFS+ and APFS, FileVault volumes, Amiga OFS and FFS, FAT, NTFS, ext and ISO 9660 volumes so far",
     "not built, not a limit of this machine")
 evil = bytearray(VOLUME)
 at = evil.find(b"Buy floppies.")
@@ -1125,6 +1127,223 @@ j = wait(ask(op="recover", id=sid)["job"])
 check("cut short, what is there is recovered and the rest is marked damaged",
       (j["state"], lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'damaged'", sid)[0]["n"] > 0,
        lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", sid)[0]["n"] > 0), ("done", True, True))
+
+print("== APFS, and a volume FileVault has locked: the mechanics, with stand-ins for the two libraries")
+standins = os.path.join(root, "libs")
+os.makedirs(standins)
+# libfsapfs, as far as this program uses it: a container is a description, as JSON, of the volumes and files in it.
+put(standins, "pyfsapfs.py", b'''
+import json
+
+
+class _Stream:
+    def __init__(self, data): self._d, self._at = data, 0
+    @property
+    def size(self): return len(self._d)
+    def seek(self, at, whence=0): self._at = at
+    def read(self, n=-1):
+        b = self._d[self._at:] if n is None or n < 0 else self._d[self._at:self._at + n]
+        self._at += len(b)
+        return b
+
+
+class _Attr(_Stream):
+    def __init__(self, name, data): super().__init__(data); self.name = name
+
+
+class _Entry(_Stream):
+    def __init__(self, vol, d):
+        super().__init__(d.get("data", "").encode("latin-1"))
+        if d.get("breaks"): self._d = self._d[:3]                      # the volume does not have all of it
+        self._v, self._e = vol, d
+        self.name, self.identifier, self.file_mode = d["name"], d["id"], d["mode"]
+        self.symbolic_link_target = d.get("to")
+        self.extended_attributes = [_Attr(n, v.encode("latin-1")) for n, v in d.get("xattrs", {}).items()]
+        self.number_of_sub_file_entries = len(d.get("kids", []))
+    @property
+    def size(self): return len(self._e.get("data", ""))
+    def get_sub_file_entry(self, i): return _Entry(self._v, self._e["kids"][i])
+    def get_creation_time_as_integer(self): return self._e.get("made", 0) * 10**9
+    def get_modification_time_as_integer(self): return self._e.get("changed", 0) * 10**9
+    def get_extended_attribute_by_name(self, name): return [a for a in self.extended_attributes if a.name == name][0]
+
+
+class _Volume:
+    def __init__(self, d): self._d, self._open, self._pw, self._rk, self.name = d, not d.get("password"), "", "", d["name"]
+    def is_locked(self): return not self._open
+    def set_password(self, pw): self._pw = pw
+    def set_recovery_password(self, rk): self._rk = rk
+    def unlock(self):
+        self._open = self._pw == self._d.get("password") or self._rk == self._d.get("recovery")
+        if not self._open: raise OSError("unable to unlock")
+    @property
+    def root_directory(self):
+        if not self._open: raise OSError("locked")
+        return _Entry(self, self._d["root"])
+    def get_file_entry_by_identifier(self, ident):
+        def find(e):
+            if e["id"] == ident: return e
+            for k in e.get("kids", []):
+                got = find(k)
+                if got: return got
+        return _Entry(self, find(self._d["root"]))
+
+
+class container:
+    def open_file_object(self, f):
+        f.seek(4096)
+        self._v = [_Volume(v) for v in json.loads(f.read(1 << 20).rstrip(b"\\x00"))["volumes"]]
+        self.number_of_volumes = len(self._v)
+    def get_volume(self, n): return self._v[n]
+''')
+# libfvde: the volume inside is the bytes after the header, each turned over with the password's first letter.
+put(standins, "pyfvde.py", b'''
+import json
+
+
+class volume:
+    def __init__(self): self._pw, self._rk, self._ok = "", "", False
+    def set_password(self, pw): self._pw = pw
+    def set_recovery_password(self, rk): self._rk = rk
+    def open_file_object(self, f):
+        self._f = f
+        f.seek(512)
+        self._want = json.loads(f.read(512).rstrip(b"\\x00"))
+        self._ok = self._pw == self._want["password"] or self._rk == self._want["recovery"]
+    def is_locked(self): return not self._ok
+    def get_size(self): return self._f.get_size() - 4096
+    def seek(self, at): self._at = at
+    def read(self, n):
+        self._f.seek(4096 + self._at)
+        return bytes(b ^ 0x5A for b in self._f.read(n))
+''')
+os.environ["RETRO_HELPER_PATH"] = standins
+real_python, retro.PYTHON = retro.PYTHON, sys.executable
+retro.LIBS.clear()
+check("which libraries the helper can load is asked of the helper itself", {k: v for k, v in retro.libs().items() if k != "at"},
+      {"pyfsapfs": True, "pyfvde": True})
+finder_info = (b"TEXTttxt" + bytes(24)).decode("latin-1")
+APFS_DISK = {"volumes": [
+    {"name": "Macintosh HD", "root": {"id": 2, "name": "", "mode": 0o040755, "kids": [
+        {"id": 16, "name": "Users", "mode": 0o040755, "made": 1500000000, "changed": 1500000100, "kids": [
+            {"id": 17, "name": "thesis notes.txt", "mode": 0o100644, "made": 1510000000, "changed": 1520000000,
+             "data": "Notes toward the thesis: lighthouses of the Great Lakes, and who kept them.\n",
+             "xattrs": {"com.apple.FinderInfo": finder_info, "com.apple.ResourceFork": "RSRC" * 30,
+                        "com.apple.quarantine": "0081;5a0f;Safari;", "com.apple.decmpfs": "fpmc"}},
+            {"id": 18, "name": "a way home", "mode": 0o120755, "to": "/Users/frank"},
+            {"id": 19, "name": "a pipe", "mode": 0o010644},
+            {"id": 21, "name": "torn.txt", "mode": 0o100644, "data": "this one is cut short", "breaks": True}]},
+        {"id": 20, "name": "notes/with:marks", "mode": 0o100644, "data": "a name with a slash and a colon\n"}]}},
+    {"name": "Frank's Data", "password": "correct horse", "recovery": "ABCD-EF12-GH34-IJ56-KL78-MN90", "root": {
+        "id": 2, "name": "", "mode": 0o040755, "kids": [
+            {"id": 30, "name": "diary 2019.txt", "mode": 0o100644, "made": 1550000000, "changed": 1550000000,
+             "data": "Kept behind FileVault: the diary of the year the lab closed.\n"}]}}]}
+apfs_img = bytearray(1 << 20)
+apfs_img[32:36] = b"NXSB"
+apfs_img[36:40] = struct.pack("<I", 4096)
+apfs_img[40:48] = struct.pack("<Q", 256)
+blob = json.dumps(APFS_DISK).encode()
+apfs_img[4096:4096 + len(blob)] = blob
+put(inc, "macbook.img", apfs_img)
+apfs_id = wait(ask(op="import", name="macbook.img", machine="MacBook Pro 2017")["job"])["image"]
+check("an APFS image is one the owner's screens offer to unlock", ask(op="image", id=apfs_id)["image"]["lockable"], True)
+j = wait(ask(op="recover", id=apfs_id)["job"])
+has("an APFS container is recovered through the library: the volume that is open is read, and the one FileVault locked is said to be",
+    (j["state"], j["result"]["said"]), "done", "5 files in 2 folders recovered", "1 file had extended attributes",
+    "1 symbolic link is written down", "1 file could not be read whole", "1 file is written down and not read",
+    "The volume Frank's Data is locked by FileVault and was not read: its password or recovery key is given on the owner's screens",
+    never=("damage to the volume",))
+rowsa = {r["path"]: r for r in lab.q("SELECT * FROM files WHERE image = ?", apfs_id)}
+note = rowsa["APFS/Macintosh HD/Users/thesis notes.txt"]
+side = open(os.path.join(os.path.dirname(lab.path(note["rel"])), "._thesis notes.txt"), "rb").read()
+check("a file with its type and creator from its Finder information, its dates, its resource fork and its attributes beside it; what "
+      "says how it was compressed is not kept, for the library has already used it",
+      (note["type"], note["creator"], note["data_len"], note["rsrc_len"], stamp(note["created"] + 0), stamp(note["modified"]),
+       open(lab.path(note["rel"]), "rb").read()[:23], retro.double_attrs(side), side[-120:] == b"RSRC" * 30),
+      ("TEXT", "ttxt", 76, 120, "2017-11-06 20:26:40", "2018-03-02 14:13:20", b"Notes toward the thesis", {"com.apple.quarantine": b"0081;5a0f;Safari;"}, True))
+check("a link is written down, a pipe is not read, a file the volume does not have all of is marked, and a name with a slash is one name",
+      ({r["name"]: (r["state"], r["why"][:40]) for r in rowsa.values() if r["state"] != "recovered"},
+       os.path.basename(lab.path(rowsa["APFS/Macintosh HD/notes/with:marks"]["rel"]))),
+      ({"a way home": ("link", "it is a symbolic link to /Users/frank: w"), "a pipe": ("unread", "it is a device or a pipe, which is writt"),
+        "torn.txt": ("damaged", "the volume does not have all of it")}, "notes_with:marks"))
+check("and found by its words", [h["name"] for h in ask(op="search", q="lighthouses Great Lakes", image=apfs_id)["hits"]], ["thesis notes.txt"])
+has("what unlocks a volume is the owner's to give, and never Douglas's", ask(op="unlock", id=apfs_id, password="correct horse")["text"],
+    "That is the owner's to do, in Mission Control")
+r = ask(True, op="unlock", id=apfs_id, password="wrong horse")
+has("given on the owner's screens, it is used for the one job and kept nowhere", r["text"], "used for this one job and kept nowhere")
+j = wait(r["job"])
+has("one that does not fit is said, and nothing of it is kept: the volume that was open is read as before",
+    (j["state"], j["result"]["said"]), "done", "5 files in 2 folders recovered",
+    "The volume Frank's Data is locked by FileVault and was not read: what was given did not open it. Nothing of it was kept")
+j = wait(ask(True, op="unlock", id=apfs_id, recovery="ABCD-EF12-GH34-IJ56-KL78-MN90")["job"])
+has("with the recovery key both volumes are read", (j["state"], j["result"]["said"]), "done", "6 files in 3 folders recovered",
+    never=("locked by FileVault",))
+check("what was behind FileVault is recovered and can be searched like anything else",
+      [(h["name"], h["path"]) for h in ask(op="search", q="diary lab closed", image=apfs_id)["hits"]],
+      [("diary 2019.txt", "APFS/Frank's Data/diary 2019.txt")])
+check("and what unlocked it is nowhere: not held any longer, not in the catalogue, not in a job, not in the archive's files",
+      (lab.secrets, [t for t in ("jobs", "events", "images", "files") for row in lab.q(f"SELECT * FROM {t}")
+                     if "ABCD-EF12" in json.dumps(list(row)) or "wrong horse" in json.dumps(list(row))],
+       subprocess.run(["grep", "-rl", "--exclude-dir=originals", "--exclude-dir=incoming", "-e", "ABCD-EF12", "-e", "wrong horse",
+                       lab.root], capture_output=True, text=True).stdout),       # the stand-in's disk has its own key written in it
+      ({}, [], ""))
+# FileVault 2: an HFS+ volume inside Core Storage.
+with open(os.path.join(fixtures, "macintosh-hd.json")) as f:
+    said_hd = json.load(f)
+inner_hd = PLUS[said_hd["inner_offset"]:said_hd["inner_offset"] + said_hd["inner_size"]]
+cs = bytearray(4096)
+cs[8:12] = struct.pack("<HH", 1, 0x10)
+cs[88:90] = b"CS"
+lock = json.dumps({"password": "tenth grade", "recovery": "ZZZZ-1111-YYYY-2222-XXXX-3333"}).encode()
+cs[512:512 + len(lock)] = lock
+put(inc, "filevault.img", bytes(cs) + bytes(b ^ 0x5A for b in inner_hd))
+has("a Core Storage volume is known for what it is, and as encrypted", said(bytes(cs) + bytes(4096)), "Core Storage", "FileVault 2", "encrypted")
+fv_id = wait(ask(op="import", name="filevault.img", machine="MacBook Air 2012")["job"])["image"]
+has("asked to recover it, Douglas is told it is locked and where its password is given", ask(op="recover", id=fv_id)["text"],
+    "holds a volume locked by FileVault", "given on the owner's screens", "never said in a conversation")
+j = wait(ask(True, op="unlock", id=fv_id, password="eleventh grade")["job"])
+has("the wrong password opens nothing", (j["state"], j.get("error") or ""), "failed", "did not open the volume")
+j = wait(ask(True, op="unlock", id=fv_id, password="tenth grade")["job"])
+has("with the password, the HFS+ volume inside is read by the reader that reads any other, a block at a time through the library",
+    (j["state"], j["result"]["said"]), "done", "81 files in 6 folders recovered", never=("damaged",))
+rowsf = {r["path"]: r["sha256"] for r in lab.q("SELECT * FROM files WHERE image = ?", fv_id)}
+check("every file the same as from the volume that was never locked", rowsf == {r["path"]: r["sha256"] for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}, True)
+check("and nothing decrypted was written but the files themselves: no unlocked copy of the volume is anywhere in the archive",
+      [os.path.join(d, n) for d, _s, names in os.walk(lab.root) for n in names
+       if "recovered" not in d and os.path.getsize(os.path.join(d, n)) >= len(inner_hd) and "originals" not in d and "incoming" not in d
+       and "catalog" not in d], [])
+caps_now = {x["id"]: (x["state"], x["proof"], x["level"]) for x in ask(op="capabilities")["capabilities"]}
+check("the capabilities say both work, and that only stand-ins have shown it", (caps_now["files_apfs"], caps_now["filevault"]),
+      (("ready", "apfs", "software"), ("ready", "standin", "software")))
+os.environ.pop("RETRO_HELPER_PATH")
+retro.LIBS.update(pyfsapfs=False, pyfvde=False, at=time.time() + 1e9)      # neither library, whatever this machine has
+has("without the library, each is a program that is missing: said so, with what installs it",
+    ask(op="recover", id=apfs_id)["text"] + ask(True, op="unlock", id=fv_id, password="x")["text"]
+    + json.dumps({x["id"]: x["why"] for x in ask(op="capabilities")["capabilities"] if x["id"] in ("files_apfs", "filevault")}),
+    "APFS is read with libfsapfs, and its Python binding is not installed", "sudo apt install python3-fsapfs",
+    "A FileVault volume is opened with libfvde", "sudo apt install python3-libfvde python3-fsapfs")
+retro.PYTHON = real_python
+retro.LIBS.clear()
+
+print("== APFS for real: the real libfsapfs on a container mkapfs makes, where both are installed")
+lib_python = next((py for py in ("/usr/bin/python3", "/usr/bin/python3.12", sys.executable) if os.path.exists(py) and subprocess.run(
+    [py, "-I", "-c", "import pyfsapfs"], capture_output=True).returncode == 0), "")
+if not (lib_python and _sh_which("mkapfs")):
+    skipped("libfsapfs's Python binding or mkapfs is not installed here: no real APFS container was opened")
+else:
+    real_apfs = os.path.join(inc, "real-apfs.img")
+    with open(real_apfs, "wb") as f:
+        f.truncate(600 << 20)                              # the smallest mkapfs will make; nearly all of it holes
+    made_ok = subprocess.run(["mkapfs", "-L", "Made On Linux", real_apfs], capture_output=True).returncode == 0
+    retro.PYTHON = lib_python
+    retro.LIBS.clear()
+    real_id = wait(ask(op="import", name="real-apfs.img")["job"], limit=120)["image"]
+    j = wait(ask(op="recover", id=real_id)["job"], limit=120)
+    has("a real APFS container is opened by the real library and its one empty volume read: no files, and no error",
+        (made_ok, j["state"], j["result"]["said"]), "True", "done", "0 files in 0 folders recovered")
+    ask(True, op="remove", id=real_id, sure=True)
+    retro.PYTHON = real_python
+    retro.LIBS.clear()
 
 print("== Amiga disks that amitools made, read")
 with open(os.path.join(fixtures, "amiga.json")) as f:
@@ -1927,19 +2146,24 @@ has("how each part was shown to work is its own question: by its own tests, agai
     "Verified on real hardware, as the owner has said: nothing yet.")
 check("and each part is in one of the four and no more", sorted(len(lv["parts"]) > 0 for lv in pr["levels"]) and
       sum(len(lv["parts"]) for lv in pr["levels"]) == len([x for x in c["capabilities"] if x["state"] == "ready"]), True)
+retro.LIBS.update(pyfsapfs=False, pyfvde=False, at=time.time() + 1e9)      # as on a machine with neither library
 m = ask(op="compatibility")
+retro.LIBS.clear()
 row = {x["fs"]: x for x in m["matrix"]}
 check("the filesystems, each with what is done with it: identified, recovered, metadata, encrypted",
       [(row[k]["identify"], row[k]["extract"], row[k]["metadata"], row[k]["encrypted"], row[k]["proof"])
        for k in ("HFS", "HFS+ / HFSX", "APFS", "NTFS")],
-      [("ready", "ready", "ready", "na", "reference"), ("ready", "ready", "ready", "not_built", "checked"),
-       ("ready", "not_built", "not_built", "not_built", "synthetic"),
+      [("ready", "ready", "ready", "na", "reference"), ("ready", "ready", "ready", "no_software", "checked"),
+       ("ready", "no_software", "no_software", "no_software", "apfs"),
        ("ready", row["NTFS"]["extract"], row["NTFS"]["metadata"], "not_built", "reference")])
-has("in words, with FileVault as a part to come and no password kept", m["text"],
+has("in words, with FileVault and APFS waiting on their libraries here, and no password kept", m["text"],
     "HFS: identified, yes; files recovered, yes; metadata kept, yes (resource forks, Finder information",
-    "HFS+ / HFSX: identified, yes; files recovered, yes; metadata kept, yes (resource forks", "Not yet: extended attributes",
+    "HFS+ / HFSX: identified, yes; files recovered, yes; metadata kept, yes (resource forks", "What Mac OS X compressed is given back",
     "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
-    "encrypted volumes, not built yet (FileVault 2 (Core Storage), with libfvde)", "No password is ever kept or written down")
+    "encrypted volumes, not until a program is installed (FileVault 2 (Core Storage), opened by libfvde with the password or "
+    "recovery key the owner gives: its Python binding is not installed)",
+    "APFS: identified, yes; files recovered, not until a program is installed (through libfsapfs: its Python binding is not installed)",
+    "No password is ever kept or written down")
 has("to say a thing was verified on real hardware is the owner's", ask(op="attest", what="acquire")["text"], "the owner's to do")
 has("and only of a thing there is", ask(True, op="attest", what="teleport")["text"], "What can be attested")
 ask(True, op="attest", what="acquire", note="Performa drive through the IDE adapter")

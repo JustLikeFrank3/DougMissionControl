@@ -142,6 +142,11 @@ export function hitLine(h: any): string {
   return parts.join(' · ');
 }
 
+/** A FileVault recovery key is six groups of four letters and digits; anything else is a password. */
+export function looksLikeRecoveryKey(text: unknown): boolean {
+  return /^[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$/.test(String(text || '').trim());
+}
+
 /** A controller for fingers: each button as the service names it, what it
     says, and where it sits in a grid of seven columns and four rows. A
     console has the four more that a Super Nintendo's pad has. */
