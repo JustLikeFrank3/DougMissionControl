@@ -58,11 +58,11 @@ settings_up() {
         sed -i 's/^VOICE_HISTORY_IDLE_S=.*/VOICE_HISTORY_IDLE_S=0/' "$f"
         echo "  VOICE_HISTORY_IDLE_S was $v: it is 0 now (a conversation does not end for having gone quiet)"
     fi
-    # A reply stopped at 400 tokens, in the middle of a sentence.
+    # A reply stopped at 400 tokens, in the middle of a sentence; then at 1500.
     v="$(envval "$f" LLM_MAX_TOKENS)"
-    if [ "$v" = 400 ]; then
-        sed -i 's/^LLM_MAX_TOKENS=.*/LLM_MAX_TOKENS=1500/' "$f"
-        echo "  LLM_MAX_TOKENS was 400: it is 1500 now (room for a whole answer)"
+    if [ "$v" = 400 ] || [ "$v" = 1500 ]; then
+        sed -i 's/^LLM_MAX_TOKENS=.*/LLM_MAX_TOKENS=4096/' "$f"
+        echo "  LLM_MAX_TOKENS was $v: it is 4096 now (room for a long answer)"
     fi
 }
 

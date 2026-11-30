@@ -347,6 +347,17 @@ is kept with the conversation and stands at the top of what he is shown, and
 the next part to go is added to it. What ChatGPT says to him is not a
 conversation of his and is not kept.
 
+**How long a message may be.** A typed turn was 2,000 characters, and a
+longer one was cut there without a word, at five places on the way: the
+phone's box, the panel's keyboard, the deck, the agent and the pipeline. It
+is 60,000 now at each (`VOICE_MAX_SAY_CHARS`), and one longer than that is
+turned away and said to be, not cut. Of a message that starts a job, 20,000
+characters are the job. His reply may run to 4,096 tokens (`LLM_MAX_TOKENS`,
+which `update.sh` raises from the older 400 or 1,500), and a line of the
+record is shown on a screen up to 20,000 characters where it was cut at
+2,000. What a screen is handed at once is the newest of the record that
+fits what the deck reads; the earlier lines come as it scrolls up.
+
 **In a code editor** — Continue in VS Code, on the owner's own computer,
 talking to Douglas himself and not the bare model. The pipeline has always
 answered `/v1/chat/completions` in the OpenAI wire format, for the chat

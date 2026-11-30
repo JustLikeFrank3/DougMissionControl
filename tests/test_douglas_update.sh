@@ -23,7 +23,7 @@ CONF
 out="$("$up" --settings "$tmpdir/old.env")"
 want='# douglas-voice
 VOICE_PTT_TOKEN=not-a-real-token
-LLM_MAX_TOKENS=1500
+LLM_MAX_TOKENS=4096
 VOICE_MAX_LISTEN_S=20
 VOICE_HISTORY_CHARS=24000
 VOICE_HISTORY_IDLE_S=0

@@ -1891,7 +1891,9 @@ def douglas_say(text: str, via: str, image: object = None,
         return False, "DOUGLAS_AGENT_TOKEN unset in boot.env"
     url = (f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/say"
            f"?token={DOUGLAS_AGENT_TOKEN}")
-    payload = {"text": text[:2000], "via": via if via in ("deck", "phone") else "deck"}
+    # Whole: it used to be cut at 2,000 characters here, without a word.
+    # What is too long is Douglas's to say, and he says so.
+    payload = {"text": text[:60000], "via": via if via in ("deck", "phone") else "deck"}
     if image:
         payload["image"] = image
 

@@ -772,8 +772,20 @@ check("where he keeps several conversations, a screen is given the lines of the 
        agent.transcript()[-1]["chat"], len(agent.transcript_before(None, 3, "../x")["lines"])),
       (["line 0", "line 1", "line 2", "line 3"][-agent.TRANSCRIPT_TURNS:], ["line 0", "line 1", "line 2"],
        ["line 4", "line 5"], "0123456789ab", 3))
+with open(transcript_file, "w") as f:
+    for i in range(12):
+        f.write(json.dumps({"ts": 3000 + i, "who": "douglas", "text": f"{i} " + "long answer " * 2500, "via": "phone"}) + "\n")
 with open(voice_file, "w") as f:
     json.dump({"state": "idle", "ts": time.time()}, f)
+was_turns, agent.TRANSCRIPT_TURNS = agent.TRANSCRIPT_TURNS, 40
+got = agent.transcript()
+check("a long answer of his is given to a screen whole, up to what a line may be, where it was cut at two "
+      "thousand characters; and what a screen is handed at once is the newest that fits what the deck reads, "
+      "the earlier lines being asked for as it scrolls up",
+      (len(got[-1]["text"]), got[-1]["text"][:3], sum(len(x["text"]) for x in got) <= agent.STATUS_TEXT_MAX,
+       1 < len(got) < 12, len(agent.transcript_before(None, 12)["lines"])),
+      (agent.LINE_MAX, "11 ", True, True, 12))
+agent.TRANSCRIPT_TURNS = was_turns
 agent.TRANSCRIPT_CHUNK = real_chunk
 real_cap = agent.TRANSCRIPT_READ_MAX
 agent.TRANSCRIPT_READ_MAX = 2000     # a record far longer than one request may read

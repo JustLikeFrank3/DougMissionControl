@@ -385,7 +385,7 @@ TTS_PORT=10210
 #TTS_VOICE=
 TTS_FALLBACK_PORT=10200
 LLM_URL=http://127.0.0.1:8081
-LLM_MAX_TOKENS=1500
+LLM_MAX_TOKENS=4096
 # Lookups (weather, news, Wikipedia, reading a web page) are on. Each one
 # sends its own words to a public service; DOUGLAS_TOOLS=0 turns them off.
 #DOUGLAS_TOOLS=0

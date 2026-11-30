@@ -98,6 +98,14 @@ TOKEN = os.environ.get("DOUGLAS_AGENT_TOKEN", "")
 LLM_URL = os.environ.get("LLM_URL", "http://127.0.0.1:8081").rstrip("/")
 VOICE_STATE_FILE = os.environ.get("VOICE_STATE_FILE", "/run/douglas/voice.json")
 SAY_BODY_MAX = 12 * 1024 * 1024          # a typed turn may carry a picture
+SAY_MAX = 60000                          # characters of one typed turn: what the pipeline takes
+# A line of the record as a screen is given it. It was cut at 2,000
+# characters, which a long answer of his is well past. What /status carries
+# of the record is also held to a size (STATUS_TEXT_MAX), because the deck
+# reads no more than a quarter megabyte of it: the newest lines that fit,
+# and the earlier ones are asked for as the screen scrolls up.
+LINE_MAX = 20000
+STATUS_TEXT_MAX = 150000
 HEAR_BODY_MAX = 6 * 1024 * 1024          # a recording from a phone, as base64
 SPEECH_MAX = 8 * 1024 * 1024             # a reply's audio on its way back
 PICTURE_MAX = 16 * 1024 * 1024           # a picture he drew, on its way to a screen
@@ -641,7 +649,12 @@ def transcript(chat: str = "") -> list[dict]:
         turn = _turn(line)
         if turn is not None and (not chat or turn.get("chat") == chat):
             turns.append(turn)
-    return turns[-TRANSCRIPT_TURNS:]
+    turns, size = turns[-TRANSCRIPT_TURNS:], 0
+    for i in range(len(turns) - 1, -1, -1):
+        size += len(turns[i]["text"])
+        if size > STATUS_TEXT_MAX and i < len(turns) - 1:
+            return turns[i + 1:]
+    return turns
 
 
 def _turn(line) -> dict | None:
@@ -655,7 +668,7 @@ def _turn(line) -> dict | None:
         return None
     turn = {"ts": t.get("ts"),
             "who": "user" if t.get("who") == "user" else "douglas",
-            "text": str(t["text"])[:2000],
+            "text": str(t["text"])[:LINE_MAX],
             "via": str(t.get("via") or "voice")}
     if PICTURE_ID.fullmatch(str(t.get("image") or "")):
         turn["image"] = t["image"]       # he drew one: GET /picture?id= has it
@@ -743,7 +756,7 @@ def relay_say(body: dict) -> tuple[int, dict]:
     if not text and not image:
         return 400, {"ok": False, "message": "nothing to say"}
     url = VOICE_PTT_URL.replace("/ptt", "/say", 1) if VOICE_PTT_URL else ""
-    payload = {"text": text[:2000], "via": str(body.get("via") or "deck"),
+    payload = {"text": text[:SAY_MAX], "via": str(body.get("via") or "deck"),
                "speak": bool(body.get("speak"))}
     if image:
         payload["image"] = image            # base64, passed on untouched

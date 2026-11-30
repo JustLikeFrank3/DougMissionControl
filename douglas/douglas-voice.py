@@ -117,8 +117,8 @@ LLM_MODEL = E("LLM_MODEL", "douglas")
 # Room for a whole answer: at 400 a long one stopped in the middle of a
 # sentence. How short a spoken reply should be is said to him with the
 # message, not enforced by cutting it. The wait is sized to go with it.
-LLM_MAX_TOKENS = int(E("LLM_MAX_TOKENS", "1500"))
-LLM_TIMEOUT_S = float(E("LLM_TIMEOUT_S", "300"))
+LLM_MAX_TOKENS = int(E("LLM_MAX_TOKENS", "4096"))
+LLM_TIMEOUT_S = float(E("LLM_TIMEOUT_S", "600"))
 # Who Douglas is and, as importantly, what he cannot know. The first version
 # said only "you are the household's assistant" and the model filled the gap
 # with a living room, a sofa and a dog that do not exist: with no sensors and
@@ -428,7 +428,12 @@ RECORD_QUIET_S = HISTORY_IDLE_S or 300.0
 CHATS_DIR = E("VOICE_CHATS_DIR", "")
 CHATS_SHOWN = 40                # how many of them the screens are given
 MAX_LISTEN_S = float(E("VOICE_MAX_LISTEN_S", "20"))
-MAX_SAY_CHARS = int(E("VOICE_MAX_SAY_CHARS", "2000"))   # one typed turn
+# One typed turn. It was 2,000 characters, and a longer one was cut there
+# without a word at every step of the way from a screen to him. It is as
+# much as the model can reasonably be handed at once, and one that is longer
+# still is turned away and said to be, not cut.
+MAX_SAY_CHARS = int(E("VOICE_MAX_SAY_CHARS", "60000"))
+TASK_MAX = 20000                # of that, how much of it a job is made of
 MIN_LISTEN_S = float(E("VOICE_MIN_LISTEN_S", "0.3"))
 # Whisper, handed a quiet room, does not say "nothing": it says "you", or
 # thanks someone for watching. A transcript that is only one of those, from
@@ -4936,7 +4941,7 @@ def tool_repo(do: str = "", repo: str = "", path: str = "", words: str = "", tas
         # that were about the repository: the rest of the conversation is
         # no part of a job.
         talk = [t for t in ctx.get("talk") or [] if isinstance(t, dict)]
-        args = {"repo": repo or CONVO["repo"], "task": " ".join(str(task or said).split())[:2000],
+        args = {"repo": repo or CONVO["repo"], "task": " ".join(str(task or said).split())[:TASK_MAX],
                 "before": [t["said"] for t in talk][-3:]}
         brief = {}
         named = BRANCH_NAMED.search(args["task"]) if do in ("work", "fix") else None
@@ -5289,7 +5294,7 @@ def job_brief(said: str, repo: str = "", convo=(), ask=None) -> dict:
     text that goes with them, and the line the person is shown. `convo` is
     the conversation in turns (see convo_for_job); `ask` is the call to the
     model server, replaceable in tests."""
-    said = " ".join(str(said).split())[:2000]
+    said = " ".join(str(said).split())[:TASK_MAX]
     if not POINTS_AT_ADVICE.search(said):
         return {}
     ask = ask or complete
@@ -5375,7 +5380,7 @@ def repo_wanted(said: str, ask=None, before: str = "", last: str = "") -> dict |
     message that points back at it ("clone it"); `last` is what the job
     that ended a short while ago was asked to do, if one did: a change
     asked for now may be more of that."""
-    whole = " ".join(str(said).split())[:2000]      # what a job is made of: all of it
+    whole = " ".join(str(said).split())[:TASK_MAX]  # what a job is made of: all of it
     said = whole[:600]                              # what is asked about: its start is enough
     before = " ".join(str(before).split())[:300]
     if not said:
@@ -6323,7 +6328,10 @@ class Pipeline:
         """A typed turn, with or without a picture. Answered on its own thread
         so the request that carried it returns at once; the reply arrives in
         the transcript."""
-        text = " ".join(str(text or "").split())[:MAX_SAY_CHARS]
+        text = " ".join(str(text or "").split())
+        if len(text) > MAX_SAY_CHARS:               # said, not cut: half a message is another message
+            return False, (f"That is longer than Douglas takes at once ({len(text):,} characters, "
+                           f"{MAX_SAY_CHARS:,} at most).")
         if image:
             if not EYES_URL:
                 return False, "Douglas cannot see pictures: no vision model is set up"

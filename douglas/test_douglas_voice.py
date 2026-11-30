@@ -4597,7 +4597,7 @@ repo_says("What did it do?", goes_on=True)
 check("a job that ran for longer than a conversation is kept does not come back to one that has been forgotten: "
       "its end is part of the conversation, which goes on from there",
       (any("Add a --verbose flag to hello.py." in str(m.get("content")) for m in SHOP["shown"]),
-       time.time() - rp.last_exchange < 30, voice.HISTORY_IDLE_S, voice.LLM_MAX_TOKENS), (True, True, 3600.0, 1500))
+       time.time() - rp.last_exchange < 30, voice.HISTORY_IDLE_S, voice.LLM_MAX_TOKENS), (True, True, 3600.0, 4096))
 voice.WORKING["job"] = "875c0c1f"
 rp.last_exchange = time.time() - voice.HISTORY_IDLE_S - 60
 repo_says("And how long has it been?", goes_on=True)
@@ -4828,6 +4828,19 @@ check("a yes typed in the editor counts for nothing, like one typed on the chat 
       ("editor" in voice.NO_YES, "editor" in voice.VIAS,
        (lambda p: (p.resume(), p.chats.index[p.chat["id"]]["via"] in voice.PAGES)[1])(chat_pipe())),
       (True, True, False))
+
+CH["say"] = lambda msgs: {"content": "Read, all of it."}
+lengthy = "Here is the whole plan. " + "Step by step, and then the next step. " * 400
+n = len(chat_file_lines())
+check("a long typed message reaches him whole, where it was cut at two thousand characters without a word; one "
+      "past what he takes at once is turned away and said to be, not cut",
+      (cp2.say(lengthy, "phone"), until(lambda: len(chat_file_lines()) >= n + 2 and cp2.state == "idle") or True,
+       len(lengthy) > 15000, lengthy.strip()[-40:] in next(m["content"] for m in reversed(CH["shown"])
+                                                           if m["role"] == "user"),
+       cp2.say("y" * (voice.MAX_SAY_CHARS + 1), "phone")),
+      ((True, "thinking"), True, True, True,
+       (False, f"That is longer than Douglas takes at once ({voice.MAX_SAY_CHARS + 1:,} characters, "
+               f"{voice.MAX_SAY_CHARS:,} at most).")))
 
 # -- with no place to keep them there is the one, as before
 plain = voice.Pipeline(voice.StateFile(c_state), voice.Transcript(c_lines), send=lambda *a: True,
@@ -5376,7 +5389,7 @@ voice.LLM_URL = f"http://127.0.0.1:9"
 check("and with the model server not answering, that is what the page is told",
       api("/chat/completions", errands[0]), (502, {"error": {"message": "the model server did not answer", "type": "server_error"}}))
 voice.LLM_URL = was_llm
-long = "word " * 700
+long = "word " * (voice.MAX_SAY_CHARS // 5 + 100)
 check("what cannot be answered is refused with the reason: no messages, a last message that is not the person's, "
       "nothing in it, one too long, a picture that is not one, and what is not JSON",
       [api("/chat/completions", b)[0:2] if not isinstance(b, bytes) else api("/chat/completions", b)[0]
@@ -5386,7 +5399,7 @@ check("what cannot be answered is refused with the reason: no messages, a last m
                  b"[1, 2]", b"not json")],
       [(400, voice.api_error("messages must be a list of messages")), (400, voice.api_error("the last message must be the user's")),
        (400, voice.api_error("there is nothing in the last message")),
-       (400, voice.api_error("that is longer than Douglas takes at once (3,499 characters, 2,000 at most): give the bare "
+       (400, voice.api_error("that is longer than Douglas takes at once (60,499 characters, 60,000 at most): give the bare "
                              "model a long text")),
        (400, voice.api_error("a picture must be base64")), 400, 400])
 check("a picture that comes with the message is taken out of it, the first one, with the words",
