@@ -31,7 +31,7 @@ var NAMED_KEYS = ['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'backspa
 var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
 var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
              cartridge: 'reading the cartridge in',
-             backup: 'backing up', export: 'exporting', convert: 'converting the documents of',
+             backup: 'backing up', check_backup: 'checking', export: 'exporting', convert: 'converting the documents of',
              bundle: 'putting together' };
 var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
               checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
@@ -398,6 +398,7 @@ export function retroView(host, opts) {
     var acts = el('div', 'mem-acts');
     acts.appendChild(act('CHECK THE ARCHIVE', '', 'tap', function () { change({ op: 'verify' }); }));
     acts.appendChild(act('BACK IT UP', '', 'tap', function () { change({ op: 'backup' }); }));
+    acts.appendChild(act('CHECK THE BACKUP', '', 'tap', function () { change({ op: 'check_backup' }); }));
     body.appendChild(acts);
     if (st.caps && st.caps.ok) {
       capGroups(st.caps.capabilities).forEach(function (g) {

@@ -189,6 +189,7 @@ export function RetroCard() {
           <View style={st.acts}>
             <Btn label="CHECK THE ARCHIVE" onPress={() => change({ op: 'verify' })} style={st.act} />
             <Btn label="BACK IT UP" onPress={() => change({ op: 'backup' })} style={st.act} />
+            <Btn label="CHECK THE BACKUP" onPress={() => change({ op: 'check_backup' })} style={st.act} />
           </View>
         </Line>
         {caps && caps.ok ? capGroups(caps.capabilities).map(([head, rows]) => (

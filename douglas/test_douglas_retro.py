@@ -2339,9 +2339,20 @@ retro.BACKUP_DIR = ""
 has("with nowhere to back up to: said, as a setting that is missing", ask(op="backup")["text"],
     "RETRO_BACKUP_DIR", "a setting that is missing, not something that cannot be done")
 retro.BACKUP_DIR = bdir
+put(lab.path("firmware"), "Kept.rom", b"a ROM the owner put here: not to be had again from anywhere else")
+has("with no backup yet, there is none to check", wait(ask(op="check_backup")["job"], limit=60).get("error") or "", "There is no backup to check")
 j = wait(ask(op="backup")["job"])
 kept_images = ask(op="images")["images"]
-has("backed up", (j["state"], j["result"]["said"]), "done", f"{len(kept_images)} masters", "the catalogue, and a manifest")
+has("backed up", (j["state"], j["result"]["said"]), "done", f"{len(kept_images)} masters", "the catalogue, a manifest, and the checksum of each of its",
+    "sha256sum -c checks the backup without this program")
+ran = subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=bdir, capture_output=True, text=True)
+sum_lines = [line.split("  ", 1)[1] for line in open(os.path.join(bdir, "SHA256SUMS")).read().splitlines()]
+check("the backup checks out by a program that is not this one, and its list has every master, the catalogue, the manifest, "
+      "a recovered file with what is kept beside it, a save, and the ROM the owner put in the firmware directory",
+      (ran.returncode, ran.stdout, all(i["sha256"] in open(os.path.join(bdir, "SHA256SUMS")).read() for i in kept_images),
+       [w for w in ("catalog/retro.db", "MANIFEST.json", rows[essay]["rel"],
+                    os.path.join(os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay"), "firmware/Kept.rom")
+        if w not in sum_lines], any(x.startswith("saves/") for x in sum_lines)), (0, "", True, [], True))
 with open(os.path.join(bdir, "MANIFEST.json")) as f:
     man = json.load(f)
 check("the manifest has every image with its checksum, where it came from, and its files",
@@ -2354,7 +2365,12 @@ rest = os.path.join(root, "restored")
 ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
                      env=dict(os.environ, RETRO_DIR=rest), capture_output=True, text=True)
 has("restored by the program alone, into an empty place", (ran.returncode, ran.stdout), "0",
-    f"{len(kept_images)} of {len(kept_images)} masters restored")
+    f"{len(kept_images)} of {len(kept_images)} masters restored", "other files, each checked against the checksum the backup has for it")
+again = subprocess.run(["sha256sum", "-c", "--quiet", os.path.join(bdir, "SHA256SUMS")], cwd=rest, capture_output=True, text=True)
+check("and what was restored checks out against the backup's own list, by a program that is not this one: every file of it",
+      (again.returncode, again.stdout.replace("MANIFEST.json: FAILED open or read\n", "")), (1, ""))
+check("the one thing not brought back is the manifest, which is of the backup and not of the archive; the ROM is back",
+      (os.path.exists(os.path.join(rest, "MANIFEST.json")), open(os.path.join(rest, "firmware", "Kept.rom"), "rb").read()[:5]), (False, b"a ROM"))
 lab3 = retro.Lab(rest)
 check("the restored archive has the same images, the same files, and finds the same paper",
       (sorted(i["sha256"] for i in lab3.call({"op": "images"}, False)["images"]) == sorted(i["sha256"] for i in kept_images),
@@ -2364,6 +2380,32 @@ lab3.db.close()
 ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
                      env=dict(os.environ, RETRO_DIR=rest), capture_output=True, text=True)
 has("never over an archive that is there", ran.stderr, "has an archive in it already")
+j = wait(ask(op="check_backup")["job"], limit=120)
+has("the backup is checked: every file read back, its catalogue opened, and a trial restore made by the same command and removed",
+    (j["state"], j["result"]["said"]), "done", "checks out: each of its", "files was read back and is what it was",
+    f"its catalogue opens and lists {len(kept_images)} images", "restored whole into an empty place by the same command you would use",
+    f"{len(kept_images)} masters came back, each matching its checksum", "The trial was removed afterwards",
+    "Nothing has been brought in since that is not in it")
+check("and the trial is gone", [n for n in os.listdir(lab.path("working")) if n.startswith("restore-trial")], [])
+put(inc, "after-the-backup.adf", bytes(range(256)) * 3520)
+late = wait(ask(op="import", name="after-the-backup.adf")["job"])["image"]
+has("an image brought in since is said not to be in it", wait(ask(op="check_backup")["job"], limit=120)["result"]["said"],
+    "1 image brought in since (after-the-backup.adf) is not in it yet: back up again")
+ask(True, op="remove", id=late, sure=True)
+side_victim = os.path.join(bdir, os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay")
+with open(side_victim, "r+b") as f:
+    f.seek(60)
+    f.write(b"rot")
+j = wait(ask(op="check_backup")["job"], limit=120)
+has("a file that rotted in the backup, even one kept beside another, is found and named, and the job fails",
+    (j["state"], j.get("error") or ""), "failed", "did NOT check out", "._Fahrenheit 451 essay is not what it was when it was backed up")
+ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
+                     env=dict(os.environ, RETRO_DIR=os.path.join(root, "restored3")), capture_output=True, text=True)
+has("and a restore from it says which file is not to be trusted", (ran.returncode, ran.stdout), "1",
+    "._Fahrenheit 451 essay: it is not what it was when it was backed up")
+os.utime(lab.path(os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay"))      # touched: the next backup copies it afresh
+wait(ask(op="backup")["job"])
+has("backed up again, it checks out again", wait(ask(op="check_backup")["job"], limit=120)["result"]["said"], "checks out")
 victim = os.path.join(bdir, lab.image(vol_id)["path"])
 os.chmod(victim, 0o640)
 with open(victim, "r+b") as f:

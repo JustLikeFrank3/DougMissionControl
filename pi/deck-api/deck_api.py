@@ -2054,7 +2054,7 @@ RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "imag
                "jobs", "job", "history", "upload_status", "compatibility", "proof", "files", "file", "search",
                "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
-                 "upload_begin", "upload_piece", "upload_end", "recover", "backup", "export", "attest", "convert",
+                 "upload_begin", "upload_piece", "upload_end", "recover", "backup", "check_backup", "export", "attest", "convert",
                  "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
                 "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",

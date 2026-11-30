@@ -30,3 +30,25 @@ should be enough.
 A backup is a second copy at full size; there is no compression and no
 history of earlier states. Snapshots of the backup are the backup disk's
 business (a NAS does that well).
+
+## Checked by something else
+
+A backup carries `SHA256SUMS`: every file in it with its checksum, in the
+form `sha256sum -c` reads. So the backup, and an archive restored from
+it, can be checked with a program that is not this one.
+
+`check_backup` reads every file of the backup back against that list,
+opens the catalogue in it, says which images were brought in since, and,
+where there is room, restores the whole backup into an empty place with
+the same command the owner would use (`douglas-retro.py restore`), looks
+over what came back, and removes it. A restore holds every file, not only
+the masters, to the backup's list, and names any that does not match.
+
+The firmware directory (ROMs the owner supplied, which are to be had
+from nowhere else) is backed up with the rest. A machine's working disks
+are not: they are copies of masters with what an emulator wrote to them.
+
+The tests restore into an empty directory in a process of its own and
+check the result with `sha256sum`, then let a file rot in the backup and
+expect it found and named.
+

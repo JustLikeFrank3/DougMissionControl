@@ -5550,7 +5550,7 @@ def work_line(got: dict) -> str:
 
 RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
             "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility", "proof",
-            "recover", "files", "file", "search", "convert", "backup", "export", "bundle",
+            "recover", "files", "file", "search", "convert", "backup", "check_backup", "export", "bundle",
             "games", "game", "saves", "save", "favorite", "known", "readers", "cartridge",
             "emulators", "emulator", "start", "play", "stop", "screenshot", "keys", "pointer",
             # Not built yet: asked for, the service says which milestone brings each.
@@ -5600,7 +5600,8 @@ RETRO_TOOL = (
     "oldest there is), convert (make PDFs, and text that can be searched, of the old "
     "documents recovered from an image: Word, RTF, WordPerfect and the Macintosh word "
     "processors; the originals stay as they are), backup (copy the archive to its backup "
-    "place), export (one image with its files, checksums and where they came from, to carry "
+    "place), check_backup (read the backup back against its checksums and try restoring "
+    "it), export (one image with its files, checksums and where they came from, to carry "
     "away), bundle (put the files a search finds, or all of an image's, together as one zip "
     "for the person to download in Mission Control). Games: games (the game library; kind favorites, recent, saves, regions or "
     "duplicates; name for one console; words for a title), game (one game: its checksums, "

@@ -2559,7 +2559,7 @@ class Lab:
            "inspect": ("id",), "jobs": ("state",), "job": ("id",), "cancel": ("id",), "verify": ("id",),
            "history": ("limit",), "compatibility": (), "proof": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
-           "backup": (), "export": ("id",), "convert": ("id",),
+           "backup": (), "check_backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
            "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine"),
            "bundle": ("ids", "image", "q", "machine", "kind", "before", "after"),
@@ -2734,7 +2734,7 @@ class Lab:
     def job_said(self, j: dict) -> str:
         p, verb = j["progress"], {"import": "Bringing in", "acquire": "Imaging", "verify": "Checking",
                                   "cartridge": "Reading the cartridge in", "bundle": "Putting together",
-                                  "recover": "Recovering the files of", "backup": "Backing up",
+                                  "recover": "Recovering the files of", "backup": "Backing up", "check_backup": "Checking",
                                   "export": "Exporting", "convert": "Converting the documents of"}[j["kind"]]
         s = f"Job {j['id']}: {verb.lower()} {j['what']}. "
         if j["state"] == "queued":
@@ -4722,8 +4722,8 @@ class Lab:
     def mirror(self, src: str, dst: str, stop: threading.Event, want: str = "") -> bool:
         """One file copied if it is not there already at that size. With
         `want`, it is hashed on the way and has to be that."""
-        try:
-            if os.path.getsize(dst) == os.path.getsize(src):
+        try:                                           # there already, the same size and from the same moment: it is the same
+            if os.path.getsize(dst) == os.path.getsize(src) and (want or int(os.path.getmtime(dst)) == int(os.path.getmtime(src))):
                 return False
         except OSError:
             pass
@@ -4778,7 +4778,7 @@ class Lab:
             done += r["size"]
             self.progress(ident, done=done, total=total)
         self.progress(ident, phase="copying what was recovered")
-        others = sum(self.tree(self.path(d), os.path.join(dest, d), stop) for d in ("recovery-maps", "recovered", "converted", "saves"))
+        others = sum(self.tree(self.path(d), os.path.join(dest, d), stop) for d in BACKED_UP)
         os.makedirs(os.path.join(dest, "catalog"), exist_ok=True)
         snap = os.path.join(dest, "catalog", "retro.db")
         for old in (snap + ".part", ):
@@ -4791,10 +4791,108 @@ class Lab:
         os.replace(snap + ".part", snap)
         with open(os.path.join(dest, "MANIFEST.json"), "w", encoding="utf-8") as f:
             json.dump(self.manifest(rows), f, indent=1)
-        return {"masters": len(rows), "copied": copied, "others": others, "said": (
+        # Every file of the backup with its checksum, in the form sha256sum reads: so that the backup can be checked,
+        # and a restore held to it, by a program that is not this one. A master's is the one it came in with; the
+        # rest are read back from the backup itself, which is also the proof that they can be.
+        self.progress(ident, phase="writing down the checksum of every file in the backup", done=0, total=0)
+        known = {r["path"]: r["sha256"] for r in rows}
+        sums = []
+        for rel in backup_files(dest):
+            self.stand_aside(stop)
+            sums.append(f"{known.get(rel) or sha256_of(os.path.join(dest, rel))}  {rel}")
+        with open(os.path.join(dest, "SHA256SUMS.part"), "w", encoding="utf-8") as f:
+            f.write("\n".join(sums) + "\n")
+        os.replace(os.path.join(dest, "SHA256SUMS.part"), os.path.join(dest, "SHA256SUMS"))
+        return {"masters": len(rows), "copied": copied, "others": others, "sums": len(sums), "said": (
             f"The archive is backed up to {dest}: {count(len(rows), 'master')} ({copied} copied now, each checked "
-            f"against its checksum on the way; the rest were there already), {count(others, 'other file')}, the "
-            "catalogue, and a manifest. It can be restored by itself: douglas-retro.py restore.")}
+            f"against its checksum on the way; the rest were there already), {count(others, 'other file')} copied, the "
+            f"catalogue, a manifest, and the checksum of each of its {len(sums)} files (SHA256SUMS: sha256sum -c checks "
+            "the backup without this program). It can be restored by itself: douglas-retro.py restore. Ask for the "
+            "backup to be checked to have that tried.")}
+
+    def do_check_backup(self, ident: str, args: dict, stop: threading.Event) -> dict:
+        """The backup read back, every file against its checksum; its
+        catalogue opened; and, where there is room, restored whole into an
+        empty place by the same command the owner would use, looked over,
+        and removed."""
+        dest = BACKUP_DIR
+        if not dest or not os.path.isfile(os.path.join(dest, "SHA256SUMS")):
+            raise Problem("There is no backup to check, or it was made before each file's checksum was written down: "
+                          "back the archive up, and then it can be checked.")
+        with open(os.path.join(dest, "SHA256SUMS"), encoding="utf-8") as f:
+            sums = [line.rstrip("\n").split("  ", 1) for line in f if "  " in line]
+        total, done, wrong = sum(os.path.getsize(os.path.join(dest, rel)) for _s, rel in sums
+                                 if os.path.exists(os.path.join(dest, rel))), 0, []
+        self.progress(ident, phase="reading the backup back", done=0, total=total)
+        for sha, rel in sums:
+            self.stand_aside(stop)
+            full = os.path.join(dest, rel)
+            if not os.path.isfile(full):
+                wrong.append(f"{rel} is not there")
+            else:
+                if sha256_of(full) != sha:
+                    wrong.append(f"{rel} is not what it was when it was backed up")
+                done += os.path.getsize(full)
+                self.progress(ident, done=done, total=total)
+        try:
+            snap = sqlite3.connect(f"file:{os.path.join(dest, 'catalog', 'retro.db')}?mode=ro", uri=True)
+            sound = snap.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            there = {r[0] for r in snap.execute("SELECT sha256 FROM images WHERE removed IS NULL")}
+            snap.close()
+        except sqlite3.Error:
+            sound, there = False, set()
+        if not sound:
+            wrong.append("the catalogue in the backup does not open as a sound database")
+        since = [r["label"] for r in self.q("SELECT * FROM images WHERE removed IS NULL") if r["sha256"] not in there]
+        trial = ""
+        if not wrong:
+            scratch = self.path("working", f"restore-trial-{ident}")
+            try:
+                self.room_for(total, "a trial restore of the backup")
+            except Problem:
+                trial = (" There is not the room here to restore it whole as a trial, so that was not tried: the "
+                         "check above is of the backup where it lies.")
+            else:
+                self.progress(ident, phase="restoring it into an empty place, as a trial")
+                try:
+                    ran = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "restore", dest],
+                                         env=dict(os.environ, RETRO_DIR=scratch), capture_output=True, text=True, timeout=24 * 3600)
+                    back = sqlite3.connect(f"file:{os.path.join(scratch, 'catalog', 'retro.db')}?mode=ro", uri=True)
+                    rows = back.execute("SELECT sha256, path FROM images WHERE removed IS NULL").fetchall()
+                    files = back.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+                    back.close()
+                    missing = [p for _s, p in rows if not os.path.isfile(os.path.join(scratch, p))]
+                    if ran.returncode or missing or {s for s, _p in rows} != there:
+                        wrong.append("a trial restore did not bring everything back: " + tidy(ran.stdout + ran.stderr, 300))
+                    else:
+                        trial = (f" It was then restored whole into an empty place by the same command you would use: "
+                                 f"{count(len(rows), 'master')} came back, each matching its checksum, with a catalogue "
+                                 f"of {count(files, 'recovered file')}. The trial was removed afterwards.")
+                except (OSError, sqlite3.Error, subprocess.TimeoutExpired) as e:
+                    wrong.append(f"a trial restore could not be finished ({type(e).__name__})")
+                finally:
+                    shutil.rmtree(scratch, ignore_errors=True)
+        if wrong:
+            self.note("service", f"the backup did not check out: {len(wrong)} things wrong", False)
+            raise Problem(f"The backup at {dest} did NOT check out: " + "; ".join(wrong[:6])
+                          + (f"; and {len(wrong) - 6} more" if len(wrong) > 6 else "")
+                          + ". Back the archive up again, and if it still does not check out, the disk it is on is failing.")
+        return {"files": len(sums), "since": len(since), "said": (
+            f"The backup at {dest} checks out: each of its {len(sums)} files was read back and is what it was when it "
+            f"was backed up, and its catalogue opens and lists {count(len(there), 'image')}." + trial
+            + (f" {count(len(since), 'image')} brought in since ({', '.join(tidy(x, 40) for x in since[:4])}"
+               f"{' and more' if len(since) > 4 else ''}) {'is' if len(since) == 1 else 'are'} not in it yet: back up again."
+               if since else " Nothing has been brought in since that is not in it."))}
+
+    def op_check_backup(self):
+        if not BACKUP_DIR or not os.path.isdir(BACKUP_DIR):
+            raise Problem("There is nowhere a backup is kept yet: RETRO_BACKUP_DIR in /etc/douglas/retro.env names the "
+                          "place. That is a setting that is missing, not something that cannot be done.")
+        if self.q("SELECT 1 FROM jobs WHERE kind IN ('backup', 'check_backup') AND state IN ('queued', 'running')"):
+            raise Problem("The archive is being backed up, or its backup checked, already.")
+        job = self.queue("check_backup", "the backup", {})
+        return (f"The backup at {BACKUP_DIR} is being checked: job {job}. Every file is read back against its checksum, "
+                "and where there is room it is restored whole into an empty place as a trial, and the trial removed."), {"job": job}
 
     def op_backup(self):
         if not BACKUP_DIR or not os.path.isdir(BACKUP_DIR):
@@ -5535,6 +5633,29 @@ def serve() -> None:
     servers[0].serve_forever()
 
 
+BACKED_UP = ("recovery-maps", "recovered", "converted", "saves", "firmware")      # besides the masters and the catalogue
+
+
+def sha256_of(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb", buffering=0) as f:
+        for block in iter(lambda: f.read(CHUNK), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def backup_files(dest: str) -> list[str]:
+    """Every file of a backup, by its path in it: all but the list of checksums itself."""
+    out = []
+    for folder, _dirs, names in os.walk(dest):
+        for name in names:
+            rel = os.path.relpath(os.path.join(folder, name), dest)
+            if rel not in ("SHA256SUMS", "SHA256SUMS.part") and not name.endswith(".part") and os.path.isfile(os.path.join(folder, name)) \
+                    and not os.path.islink(os.path.join(folder, name)):
+                out.append(rel)
+    return sorted(out)
+
+
 def restore(src: str) -> None:
     """An archive brought back from a backup, into an empty RETRO_DIR."""
     db = os.path.join(src, "catalog", "retro.db")
@@ -5561,13 +5682,29 @@ def restore(src: str) -> None:
             bad.append(f"{label}: the copy in the backup does not match its checksum, and was not restored")
         else:
             os.chmod(os.path.join(RETRO_DIR, rel), 0o440)
-    for d in ("recovery-maps", "recovered", "converted", "saves"):
-        if os.path.isdir(os.path.join(src, d)):
-            shutil.copytree(os.path.join(src, d), os.path.join(RETRO_DIR, d), dirs_exist_ok=True)
-    os.makedirs(os.path.join(RETRO_DIR, "catalog"), exist_ok=True)
-    shutil.copy2(db, os.path.join(RETRO_DIR, "catalog", "retro.db"))
-    print(f"{len(rows) - len(bad)} of {len(rows)} masters restored to {RETRO_DIR}, each checked against its checksum, "
-          "with the catalogue and what was recovered.")
+    # Everything else, each file held to the checksum the backup wrote down for it, where it wrote them down.
+    sums = {}
+    if os.path.isfile(os.path.join(src, "SHA256SUMS")):
+        with open(os.path.join(src, "SHA256SUMS"), encoding="utf-8") as f:
+            sums = {rel: sha for sha, rel in (line.rstrip("\n").split("  ", 1) for line in f if "  " in line)}
+    others = 0
+    for rel in backup_files(src):
+        if rel.split(os.sep)[0] not in BACKED_UP and rel != os.path.join("catalog", "retro.db"):
+            continue
+        dst = os.path.join(RETRO_DIR, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        try:
+            shutil.copy2(os.path.join(src, rel), dst)
+        except OSError as e:
+            bad.append(f"{rel}: {e}")
+            continue
+        if rel in sums and sha256_of(dst) != sums[rel]:
+            bad.append(f"{rel}: it is not what it was when it was backed up. It was restored as it is, and is not to be trusted")
+        others += 1
+    print(f"{len(rows) - len([b for b in bad if 'not restored' in b or ': [' in b])} of {len(rows)} masters restored to {RETRO_DIR}, "
+          f"each checked against its checksum, with the catalogue and {others - 1} other files"
+          + (", each checked against the checksum the backup has for it." if sums else
+             ". The backup has no list of checksums for those (it was made before one was written): they were not checked."))
     for line in bad:
         print("NOT restored: " + line)
     sys.exit(1 if bad else 0)

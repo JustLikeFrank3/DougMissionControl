@@ -10,7 +10,7 @@ export const RETRO_TABS: [string, string][] = [['overview', 'OVERVIEW'], ['hardw
                                                ['games', 'GAMES'], ['machines', 'MACHINES'], ['jobs', 'JOBS']];
 export const NAMED_KEYS = ['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'backspace', 'f1', 'ctrl+alt+delete'];
 export const VERB: Record<string, string> = { import: 'bringing in', acquire: 'imaging', verify: 'checking',
-                                              recover: 'recovering the files of', backup: 'backing up', export: 'exporting',
+                                              recover: 'recovering the files of', backup: 'backing up', check_backup: 'checking', export: 'exporting',
                                               cartridge: 'reading the cartridge in',
                                               convert: 'converting the documents of', bundle: 'putting together' };
 const PROOF: Record<string, string> = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
