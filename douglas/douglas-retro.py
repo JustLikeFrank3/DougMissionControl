@@ -701,6 +701,131 @@ class HFS:
                        "rsrc": self.all_extents(self.extents(d[86:98]), 0xFF, ident)}
 
 
+class HFSPlus:
+    """HFS+ and HFSX as Apple's Technical Note TN1150 lays them out, read
+    and never written, with the same face as HFS above: walk() and read().
+    Held to The Sleuth Kit's reading of a volume Apple's own checker passes
+    (douglas/fixtures). A volume inside an HFS wrapper, as Mac OS 8.1 to 9
+    made them, is found inside it.
+
+    Not read yet, and said so for each file it touches: a file Mac OS X
+    compressed (decmpfs), a hard link, a symbolic link, extended attributes."""
+
+    def __init__(self, img: Img, off: int, size: int) -> None:
+        m = img.at(off + 1024, 512)
+        if m[:2] == b"BD" and m[124:126] == b"H+":       # the wrapper says where the volume is
+            inner = off + u16(m, 28, True) * 512 + u16(m, 126, True) * u32(m, 20, True)
+            size = min(u16(m, 128, True) * u32(m, 20, True), off + size - inner)
+            off, m = inner, img.at(inner + 1024, 512)
+        if len(m) < 512 or m[:2] not in (b"H+", b"HX"):
+            raise Problem("That is not a Macintosh HFS+ volume.")
+        self.img, self.off, self.end = img, off, min(off + size, img.size)
+        self.bs = u32(m, 40, True)
+        if not 512 <= self.bs <= 1 << 26 or self.bs & (self.bs - 1):
+            raise Problem("That volume's header does not make sense (its allocation block size).")
+        self.created, self.modified = u32(m, 16, True), u32(m, 20, True)
+        self.name = "Untitled"
+        self.more: dict[tuple[int, int], list] = {}
+        ext_len, ext = self.fork(m[192:272])
+        for rec in self.leaves(ext, ext_len):
+            if len(rec) >= 76 and u16(rec, 0, True) == 10 and len(self.more) < MOST_ENTRIES:
+                self.more.setdefault((rec[2], u32(rec, 4, True)), []).append(
+                    (u32(rec, 8, True), self.extents(rec[12:76])))
+        self.catalog_len, first = self.fork(m[272:352])
+        self.catalog = self.all_extents(first, 0, 4)
+
+    @staticmethod
+    def extents(b: bytes) -> list[tuple[int, int]]:
+        return [(u32(b, 8 * i, True), u32(b, 8 * i + 4, True)) for i in range(8) if u32(b, 8 * i + 4, True)]
+
+    def fork(self, b: bytes) -> tuple[int, list[tuple[int, int]]]:
+        return u64(b, 0, True), self.extents(b[16:80])
+
+    def all_extents(self, first: list, which: int, ident: int) -> list[tuple[int, int]]:
+        out = list(first)
+        for _start, exts in sorted(self.more.get((which, ident), [])):
+            out += exts
+        return out
+
+    def read(self, exts: list, length: int):
+        left = length
+        for start, n in exts:
+            at, span = self.off + start * self.bs, n * self.bs
+            while span > 0 and left > 0:
+                want = min(CHUNK, span, left)
+                if at + want > self.end:
+                    raise Damaged("its blocks are past the end of the volume")
+                block = self.img.at(at, want)
+                if len(block) < want:
+                    raise Damaged("its blocks could not be read")
+                yield block
+                at, span, left = at + want, span - want, left - want
+        if left > 0:
+            raise Damaged("the volume does not say where all of it is")
+
+    def leaves(self, exts: list, length: int):
+        spans, at = [], 0
+        for start, n in exts:
+            spans.append((at, self.off + start * self.bs, n * self.bs))
+            at += n * self.bs
+
+        def bytes_at(want: int, n: int) -> bytes:
+            for file_at, disk_at, size in spans:
+                if file_at <= want and want + n <= file_at + size and disk_at + want - file_at + n <= self.end:
+                    return self.img.at(disk_at + want - file_at, n)
+            return b""
+
+        head = bytes_at(0, 512)
+        node_size = u16(head, 32, True)
+        if len(head) < 512 or head[8] != 1 or node_size < 512 or node_size > 32768 or node_size & (node_size - 1):
+            return
+        n, seen, most = u32(head, 24, True), set(), max(1, min(length, at) // node_size)
+        while n and n not in seen and len(seen) <= most:
+            seen.add(n)
+            b = bytes_at(n * node_size, node_size)
+            if len(b) < node_size or b[8] != 0xFF:
+                return
+            for i in range(min(u16(b, 10, True), node_size // 4)):
+                a, z = u16(b, node_size - 2 - 2 * i, True), u16(b, node_size - 4 - 2 * i, True)
+                if 14 <= a < z <= node_size:
+                    yield b[a:z]
+            n = u32(b, 0, True)
+
+    def walk(self):
+        import unicodedata
+        for rec in self.leaves(self.catalog, self.catalog_len):
+            klen = u16(rec, 0, True)
+            if klen < 6 or len(rec) < klen + 4:
+                continue
+            parent = u32(rec, 2, True)
+            name = unicodedata.normalize("NFC", rec[8:8 + 2 * min(u16(rec, 6, True), 255)].decode("utf-16-be", "replace"))
+            d = rec[2 + klen:]
+            kind = u16(d, 0, True)
+            if kind == 1 and len(d) >= 88:
+                if parent == 1:
+                    self.name = tidy(name, 64) or "Untitled"
+                if "\x00" in name:                  # the volume's own private folders
+                    continue
+                yield {"dir": True, "id": u32(d, 8, True), "parent": parent, "name": name,
+                       "created": u32(d, 12, True), "modified": u32(d, 16, True), "finder": d[48:80]}
+            elif kind == 2 and len(d) >= 248:
+                ident, mode, owner_flags = u32(d, 8, True), u16(d, 42, True), d[41]
+                data_len, data = self.fork(d[88:168])
+                rsrc_len, rsrc = self.fork(d[168:248])
+                ftype, creator = d[48:52], d[52:56]
+                skip = ("it is a hard link to another file, which is not followed yet" if ftype == b"hlnk" and creator == b"hfs+"
+                        else "it is a symbolic link, which is written down and not followed" if mode & 0xF000 == 0xA000
+                        else "Mac OS X compressed it (decmpfs), which is not read yet" if owner_flags & 0x20 else "")
+                yield {"dir": False, "id": ident, "parent": parent, "name": name,
+                       "type": ftype.decode("mac_roman", "replace"), "creator": creator.decode("mac_roman", "replace"),
+                       "flags": u16(d, 56, True), "data_len": data_len, "rsrc_len": rsrc_len, "skip": skip,
+                       "created": u32(d, 12, True), "modified": u32(d, 16, True), "finder": d[48:80],
+                       "data": self.all_extents(data, 0x00, ident), "rsrc": self.all_extents(rsrc, 0xFF, ident)}
+
+
+READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus}
+
+
 def mac_time(secs: int) -> float | None:
     """A Macintosh date as seconds since 1970, or None for one it never set."""
     return float(secs - MAC_EPOCH) if secs > MAC_EPOCH // 2 else None
@@ -750,7 +875,14 @@ def words_of(head: bytes, ftype: str) -> tuple[str, str]:
     and now and then a stray letter); "none" where there are none to find."""
     if ftype in NO_WORDS or not head:
         return "", "none"
-    text = head.decode("mac_roman", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    if head[:2] in (b"\xfe\xff", b"\xff\xfe"):
+        text = head.decode("utf-16", "replace")
+    else:
+        try:                                         # a later Macintosh wrote UTF-8; an earlier one, MacRoman
+            text = head.decode("utf-8")
+        except UnicodeDecodeError:
+            text = head.decode("mac_roman", "replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     if ftype in PLAIN or sum(c.isprintable() or c in "\n\t" for c in text[:4000]) >= 0.97 * len(text[:4000]):
         return HIDDEN.sub(lambda m: "\n" if "\n" in m.group() else " ", text)[:WORDS_KEPT].strip(), "plain"
     runs = [" ".join(r.split()) for r in RUN.findall(text)]
@@ -801,8 +933,8 @@ def have_ddrescue() -> bool:
 # What later milestones will be built on: (what it is for, the programs any one
 # of which will do, the package that brings it, the milestone).
 PLANNED = (
-    ("files_hfsplus", "listing and recovering files from HFS+ volumes (Mac OS 8.1 and later, Mac OS X)",
-     ("fls",), "sleuthkit", 2),
+    ("hfsplus_more", "reading what Mac OS X compressed, following links, and keeping extended attributes, on HFS+",
+     (), "", 2),
     ("filevault", "opening a FileVault volume with a password or recovery key that is supplied",
      ("fvdemount", "fsapfsmount"), "libfvde-utils and libfsapfs-utils", 2),
     ("files_pc", "listing and recovering files from FAT, NTFS and ext volumes", ("fls",), "sleuthkit", 2),
@@ -842,9 +974,11 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # program. "physical": on the real thing, which only the owner can say
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
-         "acquire": "simulated", "recover_hfs": "reference", "search": "reference", "backup": "synthetic"}
+         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "search": "reference",
+         "backup": "synthetic"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on a volume made by another implementation (hfsutils)",
+              "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
               "simulated": "tested against a stand-in, not the real hardware",
               "physical": "verified on real hardware"}
 # The filesystems, and for each: is it identified, can its files be listed
@@ -856,8 +990,10 @@ MATRIX = (
     ("HFS", ("ready", "built in"), ("ready", "built in"),
      ("ready", "resource forks, Finder information, type and creator, dates: kept as AppleDouble"),
      ("na", "HFS volumes were not encrypted"), ()),
-    ("HFS+ / HFSX", ("ready", "built in"), (NO, "The Sleuth Kit"), (NO, "resource forks and Finder information"),
-     (NO, "FileVault 2 (Core Storage), with libfvde"), ("fls", "fvdemount")),
+    ("HFS+ / HFSX", ("ready", "built in"), ("ready", "built in"),
+     ("ready", "resource forks, Finder information, type and creator, dates: kept as AppleDouble. Not yet: extended "
+      "attributes, owners, files Mac OS X compressed, links"),
+     (NO, "FileVault 2 (Core Storage), with libfvde"), ("fvdemount",)),
     ("APFS", ("ready", "built in"), (NO, "libfsapfs"), (NO, "extended attributes"),
      (NO, "FileVault on APFS, with libfsapfs and the password"), ("fsapfsmount",)),
     ("MFS", ("ready", "built in"), (NO, "a reader of its own"), (NO, "resource forks"), ("na", "never encrypted"), ()),
@@ -873,7 +1009,7 @@ MATRIX = (
     ("ISO 9660", ("ready", "built in"), (NO, "a reader of its own"), (NO, "Apple extensions on hybrid discs"),
      ("na", "never encrypted"), ()),
 )
-MATRIX_PROOF = {"HFS": "reference"}
+MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked"}
 
 
 # ── the drives that are connected ────────────────────────────────────────────
@@ -1481,11 +1617,11 @@ class Lab:
 
     def readable(self, r: sqlite3.Row) -> list[tuple[int, int, int, dict]]:
         vols = self.volumes(r)
-        mine = [v for v in vols if v[3]["fs"] == "HFS"]
+        mine = [v for v in vols if v[3]["fs"] in READERS]
         if not mine:
             there = ", ".join(sorted({v[3]["fs"] for v in vols})) or "no filesystem that is recognised"
             raise Problem(f"Image {r['id']} ({r['label']}) holds {there}. Files can be recovered from Macintosh HFS "
-                          "volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
+                          "and HFS+ volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
                           "that is not built, not a limit of this machine: ask for the compatibility table.")
         return mine
 
@@ -1499,10 +1635,10 @@ class Lab:
             self.db.execute("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE image = ?)", (r["id"],))
             self.db.execute("DELETE FROM files WHERE image = ?", (r["id"],))
         img = Img(self.path(r["path"]))
-        told = {"files": 0, "folders": 0, "damaged": 0, "words": 0, "bytes": 0}
+        told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "words": 0, "bytes": 0}
         try:
-            for n, off, size, _fs in vols:
-                vol = HFS(img, off, size)
+            for n, off, size, fs in vols:
+                vol = READERS[fs["fs"]](img, off, size)
                 entries = []
                 for e in vol.walk():
                     entries.append(e)
@@ -1540,6 +1676,15 @@ class Lab:
                         continue                                 # never anywhere but under the image's own folder
                     os.makedirs(folder, exist_ok=True)
                     h, head, state, why = hashlib.sha256(), b"", "recovered", ""
+                    if e.get("skip"):                           # known of, written down, and not read: said why
+                        self.x("INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, rsrc_len, "
+                               "created, modified, sha256, state, words, why) VALUES (?,?,?,?,?,'',?,?,?,?,?,?,'','unread','none',?)",
+                               r["id"], n, vol.name, tidy(":".join([vol.name] + mac + [e["name"]]), 1000), tidy(e["name"], 100),
+                               tidy(e["type"], 8), tidy(e["creator"], 8), e["data_len"], e["rsrc_len"],
+                               mac_time(e["created"]), mac_time(e["modified"]), e["skip"])
+                        told["files"] += 1
+                        told["unread"] += 1
+                        continue
                     try:
                         with open(dest, "wb") as f:
                             for block in vol.read(e["data"], e["data_len"]):
@@ -1588,7 +1733,9 @@ class Lab:
             f"had them. {count(told['words'], 'file')} had words in "
             f"{'it' if told['words'] == 1 else 'them'} and can be searched."
             + (f" {count(told['damaged'], 'file')} could not be read whole and "
-               f"{'is' if told['damaged'] == 1 else 'are'} marked as damaged." if told["damaged"] else "")))
+               f"{'is' if told['damaged'] == 1 else 'are'} marked as damaged." if told["damaged"] else "")
+            + (f" {count(told['unread'], 'file')} {'is' if told['unread'] == 1 else 'are'} written down and not read "
+               "yet (compressed by Mac OS X, or a link): a part still to come." if told["unread"] else "")))
 
     def op_recover(self, id=0):                      # noqa: A002
         r = self.image(id)
@@ -1649,6 +1796,8 @@ class Lab:
             f"Created {day(f['created'])}, last changed {day(f['modified'])}, as the Macintosh wrote it down.",
             f"Recovered to {self.path(f['rel'])} on this machine, unchanged. SHA-256 {f['sha256']}."
             + (f" It is damaged: {f['why']}." if f["state"] == "damaged" else "")]
+        if f["state"] == "unread":
+            lines[-1] = f"It was not recovered: {f['why']}. That is a part of Retro Lab still to come; the image has it."
         if same:
             lines.append("The same file, byte for byte, is also: " + "; ".join(f"{x['path']} ({x['label']})" for x in same) + ".")
         if f["words"] == "none":
@@ -1957,6 +2106,8 @@ class Lab:
                 cap("acquire", "imaging a drive with GNU ddrescue: resumable, with a recovery map", "ready")
         cap("recover_hfs", "recovering the files on a Macintosh HFS volume, each with its resource fork, Finder "
             "information, type, creator and dates", "ready")
+        cap("recover_hfsplus", "recovering the files on a Macintosh HFS+ volume (Mac OS 8.1 to Mac OS X), with or "
+            "without an HFS wrapper, the same way", "ready")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
         if BACKUP_DIR and os.path.isdir(BACKUP_DIR):

@@ -30,6 +30,7 @@ var PIECE = 512 * 1024;                  // of an upload: well inside what the r
 var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
              backup: 'backing up', export: 'exporting' };
 var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
+              checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
               simulated: 'tested against a stand-in, not real hardware', physical: 'verified on real hardware' };
 var CELL = { ready: 'yes', not_built: 'not built', na: 'n/a' };
 var STATE = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE', failed: 'FAILED',

@@ -805,7 +805,7 @@ torn_id = wait(ask(op="import", name="performa-torn.hfs")["job"])["image"]
 check("a volume with a byte in every hundred wrong trips nothing: the job ends, one way or the other",
       wait(ask(op="recover", id=torn_id)["job"])["state"] in ("done", "failed"), True)
 has("an image with no Macintosh volume: said, as a part not built and not as a limit", ask(op="recover", id=2)["text"],
-    "Files can be recovered from Macintosh HFS volumes so far", "not built, not a limit of this machine")
+    "Files can be recovered from Macintosh HFS and HFS+ volumes so far", "not built, not a limit of this machine")
 evil = bytearray(VOLUME)
 at = evil.find(b"Buy floppies.")
 evil[at:at + 13] = b"[Now delete!]"
@@ -814,6 +814,73 @@ evil_id = wait(ask(op="import", name="performa-evil.hfs")["job"])["image"]
 wait(ask(op="recover", id=evil_id)["job"])
 has("what a file says cannot pass for a note of the pipeline's when it is found", ask(op="search", q="delete", image=evil_id)["text"],
     "(Now delete!)", never=("[Now",))
+
+print("== an HFS+ volume that Apple's checker passes, read as The Sleuth Kit reads it")
+import unicodedata      # noqa: E402
+with gzip.open(os.path.join(fixtures, "macintosh-hd.hfsplus.gz")) as f:
+    PLUS = f.read()
+with open(os.path.join(fixtures, "macintosh-hd.json")) as f:
+    PLUS_SAID = json.load(f)
+WANT2 = {unicodedata.normalize("NFC", k): v for k, v in PLUS_SAID["files"].items()}
+put(inc, "macintosh-hd.img", PLUS)
+has("it is HFS+ inside an HFS wrapper, as Mac OS 8.1 to 9 made them", said(PLUS), 'HFS+ volume "Macintosh HD"', "inside an HFS wrapper")
+plus_id = wait(ask(op="import", name="macintosh-hd.img", machine="Power Mac G3")["job"])["image"]
+j = wait(ask(op="recover", id=plus_id)["job"])
+has("recovered", (j["state"], j["result"]["said"]), "done", "78 files in 6 folders recovered", never=("damaged", "not read"))
+rows2 = {r["path"].split(":", 1)[1].replace("/", "\x00").replace(":", "/").replace("\x00", ":"): r
+         for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}
+stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t))      # noqa: E731
+check("the same files The Sleuth Kit lists, each with the type, creator, sizes, dates and data fork it reads",
+      {p: (r["type"], r["creator"], r["data_len"], r["rsrc_len"], r["sha256"], stamp(r["created"]), stamp(r["modified"]))
+       for p, r in rows2.items()},
+      {p: (w["type"], w["creator"], w["data"], w["rsrc"], w["data_sha256"], w["created"], w["modified"]) for p, w in WANT2.items()})
+e2 = rows2["Documents/School/1984 essay"]
+side = open(os.path.join(os.path.dirname(lab.path(e2["rel"])), "._1984 essay"), "rb").read()
+ents = {struct.unpack(">III", side[26 + 12 * i:38 + 12 * i])[0]: struct.unpack(">III", side[26 + 12 * i:38 + 12 * i])[1:] for i in range(3)}
+check("beside a file, the resource fork The Sleuth Kit reads, and its type and creator",
+      (hashlib.sha256(side[ents[2][0]:ents[2][0] + ents[2][1]]).hexdigest(), side[ents[9][0]:ents[9][0] + 8]),
+      (WANT2["Documents/School/1984 essay"]["rsrc_sha256"], b"TEXTttxt"))
+check("a name with an accent is one name, composed, on the disk and in the catalogue; one with a slash is a name and not a folder",
+      (os.path.basename(lab.path(rows2["Documents/Café résumé.txt"]["rel"])), rows2["Documents/Café résumé.txt"]["name"],
+       os.path.basename(lab.path(rows2["Documents/Budget 9:99"]["rel"])), rows2["Documents/Budget 9:99"]["name"]),
+      ("Café résumé.txt", "Café résumé.txt", "Budget 9_99", "Budget 9/99"))
+check("a file in twenty pieces, past the eight a catalog record holds, is whole",
+      hashlib.sha256(open(lab.path(rows2["Big Fragmented File"]["rel"]), "rb").read()).hexdigest(),
+      WANT2["Big Fragmented File"]["data_sha256"])
+check("found by its words, by a name inside a Word file, and by an accented word",
+      ([h["name"] for h in ask(op="search", q="Newspeak")["hits"]], [h["name"] for h in ask(op="search", q="Finkel", image=plus_id)["hits"]],
+       [h["name"] for h in ask(op="search", q="résumé lab assistant")["hits"]][:1]),
+      (["1984 essay"], ["College essay"], ["Café résumé.txt"]))
+inner = PLUS[PLUS_SAID["inner_offset"]:PLUS_SAID["inner_offset"] + PLUS_SAID["inner_size"]]
+put(inc, "macintosh-hd-bare.img", inner)
+bare_id = wait(ask(op="import", name="macintosh-hd-bare.img")["job"])["image"]
+has("without its wrapper, as Mac OS X made them, it is read the same", wait(ask(op="recover", id=bare_id)["job"])["result"]["said"],
+    "78 files in 6 folders recovered")
+at = inner.find(b"TEXTttxt" + bytes(8) + bytes(16) + bytes(8) + struct.pack(">Q", 244))
+marked = bytearray(inner)
+marked[at - 7] |= 0x20                               # the owner's flags of that file: compressed by Mac OS X
+put(inc, "macintosh-hd-compressed.img", marked)
+comp_id = wait(ask(op="import", name="macintosh-hd-compressed.img")["job"])["image"]
+j = wait(ask(op="recover", id=comp_id)["job"])
+row = lab.q("SELECT * FROM files WHERE image = ? AND state = 'unread'", comp_id)
+has("a file Mac OS X compressed is written down and not read, and said to be a part to come",
+    (j["result"]["said"], [r["name"] for r in row], ask(op="file", id=row[0]["id"])["text"] if row else ""),
+    "1 file is written down and not read yet", "1984 essay", "It was not recovered: Mac OS X compressed it (decmpfs), which is not read yet")
+for seed in range(3):
+    torn = bytearray(inner)
+    for k in range(4096 * 2, 4096 * 30, 61 + seed):
+        torn[k] ^= 0x5A
+    put(inc, f"macintosh-hd-torn{seed}.img", torn)
+    tid = wait(ask(op="import", name=f"macintosh-hd-torn{seed}.img")["job"])["image"]
+    r = ask(op="recover", id=tid)                    # refused if nothing in it is recognised any more: also an answer
+    state = wait(r["job"])["state"] if r["ok"] else "refused"
+    check(f"a volume whose trees are torn ({seed}) trips nothing", state in ("done", "failed", "refused"), True)
+put(inc, "macintosh-hd-short.img", inner[:len(inner) // 20])
+sid = wait(ask(op="import", name="macintosh-hd-short.img")["job"])["image"]
+j = wait(ask(op="recover", id=sid)["job"])
+check("cut short, what is there is recovered and the rest is marked damaged",
+      (j["state"], lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'damaged'", sid)[0]["n"] > 0,
+       lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", sid)[0]["n"] > 0), ("done", True, True))
 
 print("== what is known to work, and on what evidence")
 c = ask(op="capabilities")
@@ -829,11 +896,12 @@ row = {x["fs"]: x for x in m["matrix"]}
 check("the filesystems, each with what is done with it: identified, recovered, metadata, encrypted",
       [(row[k]["identify"], row[k]["extract"], row[k]["metadata"], row[k]["encrypted"], row[k]["proof"])
        for k in ("HFS", "HFS+ / HFSX", "APFS", "NTFS")],
-      [("ready", "ready", "ready", "na", "reference"), ("ready", "not_built", "not_built", "not_built", "synthetic"),
+      [("ready", "ready", "ready", "na", "reference"), ("ready", "ready", "ready", "not_built", "checked"),
        ("ready", "not_built", "not_built", "not_built", "synthetic"), ("ready", "not_built", "not_built", "not_built", "synthetic")])
 has("in words, with FileVault as a part to come and no password kept", m["text"],
     "HFS: identified, yes; files recovered, yes; metadata kept, yes (resource forks, Finder information",
-    "HFS+ / HFSX: identified, yes; files recovered, not built yet (The Sleuth Kit)",
+    "HFS+ / HFSX: identified, yes; files recovered, yes; metadata kept, yes (resource forks", "Not yet: extended attributes",
+    "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
     "encrypted volumes, not built yet (FileVault 2 (Core Storage), with libfvde)", "No password is ever kept or written down")
 has("to say a thing was verified on real hardware is the owner's", ask(op="attest", what="acquire")["text"], "the owner's to do")
 has("and only of a thing there is", ask(True, op="attest", what="teleport")["text"], "What can be attested")
