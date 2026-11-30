@@ -3551,7 +3551,7 @@ class Lab:
             "own to draw on", milestone=4, installed=[x for x in ("fs-uae",) if which(x)], package="fs-uae")
         cap("fleet", "taking in a drive that was imaged on another machine: tools/retro-acquire.py, run there, reads it and "
             "sends it here in pieces, checked by the checksum taken where it was read", "ready")
-                cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
+        cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
         if self.sense and self.sense.tag(1.0):
             n = self.q("SELECT COUNT(*) AS n FROM file_vecs")[0]["n"]
