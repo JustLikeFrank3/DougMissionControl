@@ -6577,6 +6577,100 @@ check("the journal has which thing was asked and how it went, and never a drive'
        "retro import: answered" in journal.getvalue(),
        [w for w in ("QUANTUM", "Workbench", "Amiga 1200", "passwd", "Fahrenheit", "Bradbury", "Performa") if w in journal.getvalue()]),
       (True, True, True, []))
+print("== Retro Lab: what a message needs looked up there, settled before he answers")
+
+
+def says(line):
+    return lambda msgs, tools=None, most=0, temp=0.0: {"content": line}
+
+
+check("the question's one line is made into the lookup: a search with its words, a look, or nothing",
+      [voice.retro_wanted("x", ask=says(line)) for line in (
+          "SEARCH Fahrenheit 451 essay", "search: \"ninth grade song\".", "CAPABILITIES", "Proof.", "FILESYSTEMS", "DEVICES",
+          "IMAGES", "JOBS", "STORAGE", "GAMES", "MACHINES", "HISTORY", "NONE", "SEARCH", "ACQUIRE sdb", "", "<think>hm</think>GAMES")],
+      [{"do": "search", "words": "Fahrenheit 451 essay"}, {"do": "search", "words": "ninth grade song"}, {"do": "capabilities"},
+       {"do": "proof"}, {"do": "compatibility"}, {"do": "devices"}, {"do": "images"}, {"do": "jobs"}, {"do": "storage"},
+       {"do": "games"}, {"do": "emulators"}, {"do": "history"}, None, None, None, None, {"do": "games"}])
+check("only looking is ever done this way: nothing that starts, changes or removes is a route",
+      sorted(set(voice.RETRO_ROUTES.values()) - set(retro.Lab.OPS)) + [d for d in voice.RETRO_ROUTES.values() if d in (
+          "acquire", "import", "recover", "convert", "start", "play", "stop", "keys", "pointer", "backup", "export", "cancel", "verify")], [])
+
+
+def boom(*a, **k):
+    raise OSError("the model server is away")
+
+
+check("with no answer from the model there is no lookup, and his own reply stands", voice.retro_wanted("which floppies do I have", ask=boom), None)
+check("which messages are asked about at all: ones that speak of old disks, files, games and machines",
+      [bool(voice.RETRO_WORDS.search(t)) for t in (
+          "Can you read my old Amiga floppies?", "find my Fahrenheit essay from the Performa", "is the archive backed up",
+          "which games do I have for the Game Boy", "image the drive I just plugged in", "find my ninth grade song",
+          "what's the weather tomorrow", "turn the lamp off", "who won the match last night")],
+      [True, True, True, True, True, True, False, False, False])
+RETRO_SEEN = {"routes": [], "shown": []}
+
+
+def retro_route(said, before=""):
+    RETRO_SEEN["routes"].append(said)
+    return RETRO_SEEN["route"]
+
+
+def retro_llm(msgs, tools=None):
+    RETRO_SEEN["shown"] = list(msgs)
+    return {"content": "You have one image, Workbench."}
+
+
+q_state, q_lines = os.path.join(rdir, "route.json"), os.path.join(rdir, "route.jsonl")
+qp = voice.Pipeline(voice.StateFile(q_state), voice.Transcript(q_lines), send=lambda *a: True, snd_format=lambda: (16000, 2, 1),
+                    stt=fake_stt, llm=lambda m: voice.llm(m, retro_llm), tts=fake_tts, routed=lambda *a, **k: None,
+                    wanted=lambda *a, **k: {"query": "should never be searched for"}, retroed=retro_route)
+
+
+def route_says(text):
+    def lines():
+        try:
+            with open(q_lines, encoding="utf-8") as f:
+                return [json.loads(x) for x in f]
+        except OSError:
+            return []
+    n = len(lines())
+    qp.forget()
+    qp.say(text, "phone")
+    until(lambda: len(lines()) >= n + 2 and qp.state == "idle")
+    return lines()[n + 1]["text"]
+
+
+RETRO_SEEN["route"] = {"do": "images"}
+voice.RETRO_ROUTE = False
+route_says("which disk images are in the archive?")
+check("switched off, which it is until it has been measured, nothing is asked about and nothing looked up for him",
+      (RETRO_SEEN["routes"], [m["role"] for m in RETRO_SEEN["shown"]].count("tool")), ([], 0))
+voice.RETRO_ROUTE = True
+journal.seek(0)
+journal.truncate()
+route_says("which disk images are in the archive?")
+tool_msgs = [m for m in RETRO_SEEN["shown"] if m["role"] == "tool"]
+told_last = next((m["content"] for m in reversed(RETRO_SEEN["shown"]) if m["role"] == "user"), "")
+check("switched on: the message is asked about, the one lookup is made before he says a word, and he is handed it as a call he made, "
+      "with what to do with it",
+      (RETRO_SEEN["routes"], len(tool_msgs), "Workbench" in tool_msgs[0]["content"] if tool_msgs else False,
+       "This program has just asked Retro Lab this for you" in told_last,
+       "asked something of Retro Lab (images): done before he answers" in journal.getvalue(), "Workbench" in journal.getvalue()),
+      (["which disk images are in the archive?"], 1, True, True, True, False))
+RETRO_SEEN["route"], RETRO_SEEN["routes"] = None, []
+route_says("can you back up my phone to the archive?")
+check("a message that needs nothing looked up there is answered as before",
+      (len(RETRO_SEEN["routes"]), [m["role"] for m in RETRO_SEEN["shown"]].count("tool")), (1, 0))
+RETRO_SEEN["routes"] = []
+route_says("what's the capital of France?")
+check("and one that speaks of none of it is not even asked about", RETRO_SEEN["routes"], [])
+RETRO_SEEN["route"] = {"do": "search", "words": "ninth grade song"}
+was_private = voice.CONVO["private"]
+route_says("find my old ninth grade song")
+check("a search of the person's own old files is made here and not on the web, and the conversation is private from then on",
+      ([m["name"] for m in RETRO_SEEN["shown"] if m["role"] == "tool"], voice.CONVO["private"]), (["retro"], True))
+voice.CONVO["private"] = was_private
+voice.RETRO_ROUTE = False
 rsrv.shutdown()
 rsrv.server_close()
 os.unlink(os.path.join(rdir, "assistant.sock"))
