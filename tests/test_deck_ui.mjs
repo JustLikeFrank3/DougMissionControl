@@ -770,7 +770,7 @@ test('a file that was found says what it is, when, and where it came from; a tab
 
 test('how far a part is proven is said as it is: a stand-in is never called hardware', () => {
   assert.equal(rl.proofWord('simulated'), 'tested against a stand-in, not real hardware');
-  assert.equal(rl.proofWord('reference'), 'tested on a volume hfsutils made');
+  assert.equal(rl.proofWord('reference'), 'tested on volumes other programs made');
   assert.equal(rl.proofWord('physical'), 'verified on real hardware');
   assert.equal(rl.proofWord(undefined), '');
   assert.deepEqual(rl.capGroups([{ id: 'backup', state: 'no_setting' }]).map(g => g[0]), ['A SETTING IS MISSING']);

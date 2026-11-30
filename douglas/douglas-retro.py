@@ -253,6 +253,7 @@ class Img:
     """An image, or a drive, read a little at a time."""
 
     def __init__(self, path: str) -> None:
+        self.path = path
         self.f = open(path, "rb", buffering=0)
         self.size = self.f.seek(0, os.SEEK_END)
 
@@ -836,7 +837,99 @@ class HFSPlus:
                        "data": self.all_extents(data, 0x00, ident), "rsrc": self.all_extents(rsrc, 0xFF, ident)}
 
 
-READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus}
+class TSK:
+    """The filesystems of PCs, Linux machines and CDs, read through The
+    Sleuth Kit (fls to list, icat to read a file), which is made for reading
+    disks that may be damaged and never writes to one. With the same face as
+    the two readers above. Held to volumes that mkfs.fat and mcopy, mke2fs,
+    mkntfs and ntfscp, and genisoimage made (douglas/fixtures/make-pc.sh).
+
+    Deleted files, which it can also see, are left alone for now; a link is
+    written down and not followed."""
+
+    KINDS = {"FAT12": "fat", "FAT16": "fat", "FAT32": "fat", "exFAT": "exfat", "NTFS": "ntfs", "ext2": "ext",
+             "ext3": "ext", "ext4": "ext", "ISO 9660": "iso9660"}
+    sep, coding = "/", "cp1252"
+
+    def __init__(self, img: Img, off: int, size: int, fs: dict | None = None) -> None:
+        self.fls, self.icat = which("fls"), which("icat")
+        if not self.fls or not self.icat:
+            raise Problem("The Sleuth Kit is not installed on this machine, and that is what reads this kind of "
+                          "volume (sudo apt install sleuthkit). A program that is missing, not something that "
+                          "cannot be done.")
+        self.kind = self.KINDS[(fs or {}).get("fs", "")]
+        self.where = ["-f", self.kind, "-o", str(off // 512), img.path]
+        self.name = tidy((fs or {}).get("label") or (fs or {}).get("fs") or "volume", 64)
+
+    def walk(self):
+        try:
+            out = subprocess.run([self.fls, "-r", "-u", "-m", "/"] + self.where, capture_output=True, timeout=1800)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Problem(f"The Sleuth Kit could not list that volume ({type(e).__name__}).") from None
+        if out.returncode and not out.stdout:
+            raise Problem("The Sleuth Kit could not read that volume: " + tidy(out.stderr.decode("utf-8", "replace"), 200))
+        # It goes on past a folder it cannot read, and says so only here. A recovery that is short of
+        # folders has to say that it is.
+        self.trouble = tidy(out.stderr.decode("utf-8", "replace"), 200) if out.returncode or out.stderr.strip() else ""
+        seen, folders, parents = 0, {}, set()
+        for line in out.stdout.decode("utf-8", "replace").splitlines():
+            head, _, rest = line.partition("|")
+            parts = rest.rsplit("|", 9)
+            if len(parts) != 10 or seen > MOST_ENTRIES:
+                continue
+            path, inode, mode, _uid, _gid, size, _a, mtime, _c, crtime = parts
+            if path.endswith(("($FILE_NAME)", "(Volume Label Entry)")) or ":" in inode and self.kind == "ntfs":
+                continue
+            names = [x for x in path.split("/") if x]
+            if not names or names[0].startswith("$") or names[-1] in (".", ".."):
+                continue                                  # the filesystem's own files
+            seen += 1
+            try:
+                size, changed, made = int(size), int(mtime) or int(crtime), int(crtime)
+            except ValueError:
+                continue
+            e = {"dir": mode.startswith("d/"), "id": seen, "parent": 0, "folders": names[:-1], "name": names[-1],
+                 "created": made + MAC_EPOCH if made else 0, "modified": changed + MAC_EPOCH if changed else 0,
+                 "finder": b"", "type": "", "creator": "", "flags": 0, "data_len": size, "rsrc_len": 0,
+                 "data": inode, "rsrc": None,
+                 "skip": "" if mode[:2] in ("r/", "d/") else "it is a link or a device, which is written down and not followed"}
+            if e["dir"]:
+                folders["/".join(names)] = inode
+            parents.add("/".join(names[:-1]))
+            yield e
+        # A folder with nothing in it may be empty, or may be one it could not read and passed over without
+        # a word. Asked for by itself, such a folder is an error: that is how the two are told apart.
+        for path, inode in list(folders.items())[:2000]:
+            if path in parents or self.trouble:
+                continue
+            try:
+                one = subprocess.run([self.fls] + self.where + [inode], capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if one.returncode:
+                self.trouble = f"the folder {tidy(path, 80)}: " + tidy(one.stderr.decode("utf-8", "replace"), 120)
+
+    def read(self, inode, length: int):
+        if not inode or not length:
+            return
+        proc = subprocess.Popen([self.icat] + self.where + [str(inode)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        left = length
+        try:
+            while left > 0:
+                block = proc.stdout.read(min(CHUNK, left))
+                if not block:
+                    break
+                left -= len(block)
+                yield block
+        finally:
+            proc.stdout.close()
+            proc.kill()
+            proc.wait()
+        if left > 0:
+            raise Damaged("The Sleuth Kit could not read all of it from the volume")
+
+
+READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus, **{k: TSK for k in TSK.KINDS}}
 
 # ── an old document, made into one that opens today ─────────────────────────
 #
@@ -940,7 +1033,7 @@ WORDS_KEPT = 200_000            # characters of a file kept to be searched
 RUN = re.compile(r"[A-Za-z0-9 ,.;:!?'\"()\-\u00c0-\u024f\u2018-\u201d\r\n\t]{6,}")
 
 
-def words_of(head: bytes, ftype: str) -> tuple[str, str]:
+def words_of(head: bytes, ftype: str, coding: str = "mac_roman") -> tuple[str, str]:
     """The words in a file, and how they were come by: "plain" for a text
     file, read as the Macintosh wrote it; "salvaged" for the runs of words
     found among a word processor's own bytes (not a conversion: no layout,
@@ -953,7 +1046,7 @@ def words_of(head: bytes, ftype: str) -> tuple[str, str]:
         try:                                         # a later Macintosh wrote UTF-8; an earlier one, MacRoman
             text = head.decode("utf-8")
         except UnicodeDecodeError:
-            text = head.decode("mac_roman", "replace")
+            text = head.decode(coding, "replace")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if ftype in PLAIN or sum(c.isprintable() or c in "\n\t" for c in text[:4000]) >= 0.97 * len(text[:4000]):
         return HIDDEN.sub(lambda m: "\n" if "\n" in m.group() else " ", text)[:WORDS_KEPT].strip(), "plain"
@@ -1009,7 +1102,6 @@ PLANNED = (
      (), "", 2),
     ("filevault", "opening a FileVault volume with a password or recovery key that is supplied",
      ("fvdemount", "fsapfsmount"), "libfvde-utils and libfsapfs-utils", 2),
-    ("files_pc", "listing and recovering files from FAT, NTFS and ext volumes", ("fls",), "sleuthkit", 2),
     ("files_apfs", "reading APFS volumes", ("fsapfsinfo",), "libfsapfs-utils", 2),
     ("convert_media", "converting pictures, sound and video", ("ffmpeg",), "ffmpeg", 2),
     ("ocr", "reading the words in a picture of a page", ("tesseract",), "tesseract-ocr", 2),
@@ -1043,10 +1135,10 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # program. "physical": on the real thing, which only the owner can say
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
-         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "search": "reference",
+         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_pc": "reference", "search": "reference",
          "backup": "synthetic", "convert": "partly"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
-              "reference": "tested on a volume made by another implementation (hfsutils)",
+              "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
               "partly": "tested with LibreOffice on Word and RTF files LibreOffice made; no file from a Macintosh "
                         "word processor (ClarisWorks, MacWrite, Word 5) has been through it yet",
@@ -1068,19 +1160,20 @@ MATRIX = (
     ("APFS", ("ready", "built in"), (NO, "libfsapfs"), (NO, "extended attributes"),
      (NO, "FileVault on APFS, with libfsapfs and the password"), ("fsapfsmount",)),
     ("MFS", ("ready", "built in"), (NO, "a reader of its own"), (NO, "resource forks"), ("na", "never encrypted"), ()),
-    ("FAT12 / FAT16 / FAT32", ("ready", "built in"), (NO, "The Sleuth Kit"), (NO, "long names and dates"),
+    ("FAT12 / FAT16 / FAT32", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "long names and dates"),
      ("na", "never encrypted by itself"), ("fls",)),
-    ("exFAT", ("ready", "built in"), (NO, "The Sleuth Kit"), (NO, "dates"), ("na", "never encrypted by itself"), ("fls",)),
-    ("NTFS", ("ready", "built in"), (NO, "The Sleuth Kit"), (NO, "alternate data streams and dates"),
+    ("exFAT", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "dates"), ("na", "never encrypted by itself"), ("fls",)),
+    ("NTFS", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "names and dates. Not yet: alternate data streams, owners"),
      (NO, "BitLocker, with dislocker and the recovery key"), ("fls", "dislocker-fuse")),
-    ("ext2 / ext3 / ext4", ("ready", "built in"), (NO, "The Sleuth Kit"), (NO, "owners, modes and dates"),
+    ("ext2 / ext3 / ext4", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "names and dates. Not yet: owners, modes, links"),
      (NO, "LUKS, with cryptsetup and the passphrase"), ("fls", "cryptsetup")),
     ("Amiga OFS / FFS", ("ready", "built in"), (NO, "amitools"), (NO, "protection bits and comments"),
      ("na", "never encrypted"), ("xdftool",)),
-    ("ISO 9660", ("ready", "built in"), (NO, "a reader of its own"), (NO, "Apple extensions on hybrid discs"),
-     ("na", "never encrypted"), ()),
+    ("ISO 9660", ("ready", "built in"), ("tsk", "The Sleuth Kit"), ("tsk", "long names (Joliet, Rock Ridge) and dates. Not "
+     "yet: the Macintosh half of a hybrid disc"), ("na", "never encrypted"), ("fls",)),
 )
-MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked"}
+MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked", "FAT12 / FAT16 / FAT32": "reference",
+                "NTFS": "reference", "ext2 / ext3 / ext4": "reference", "ISO 9660": "reference"}
 
 
 # ── the drives that are connected ────────────────────────────────────────────
@@ -1696,8 +1789,12 @@ class Lab:
         if not mine:
             there = ", ".join(sorted({v[3]["fs"] for v in vols})) or "no filesystem that is recognised"
             raise Problem(f"Image {r['id']} ({r['label']}) holds {there}. Files can be recovered from Macintosh HFS "
-                          "and HFS+ volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
+                          "and HFS+, FAT, NTFS, ext and ISO 9660 volumes so far; the others are identified and not read yet. That is a part of Retro Lab "
                           "that is not built, not a limit of this machine: ask for the compatibility table.")
+        if any(READERS[v[3]["fs"]] is TSK for v in mine) and not (which("fls") and which("icat")):
+            raise Problem("The Sleuth Kit is not installed on this machine, and that is what reads this kind of "
+                          "volume (sudo apt install sleuthkit). A program that is missing, not something that "
+                          "cannot be done.")
         return mine
 
     def do_recover(self, ident: str, args: dict, stop: threading.Event) -> dict:
@@ -1710,15 +1807,18 @@ class Lab:
             self.db.execute("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE image = ?)", (r["id"],))
             self.db.execute("DELETE FROM files WHERE image = ?", (r["id"],))
         img = Img(self.path(r["path"]))
-        told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "words": 0, "bytes": 0}
+        told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "words": 0, "bytes": 0, "trouble": ""}
         try:
             for n, off, size, fs in vols:
-                vol = READERS[fs["fs"]](img, off, size)
+                reader = READERS[fs["fs"]]
+                vol = reader(img, off, size, fs) if reader is TSK else reader(img, off, size)
+                sep, coding = getattr(vol, "sep", ":"), getattr(vol, "coding", "mac_roman")
                 entries = []
                 for e in vol.walk():
                     entries.append(e)
                     if len(entries) > MOST_ENTRIES:
                         break
+                told["trouble"] = told["trouble"] or getattr(vol, "trouble", "")
                 dirs = {e["id"]: e for e in entries if e["dir"]}
                 total = sum(e["data_len"] + e["rsrc_len"] for e in entries if not e["dir"])
                 root = os.path.join(base, f"{n}-{safe_name(vol.name)}")
@@ -1727,6 +1827,8 @@ class Lab:
 
                 def where(e: dict) -> tuple[list[str], list[str]]:
                     """A file's folders, outermost first: as the Macintosh named them, and as this disk can."""
+                    if "folders" in e:
+                        return e["folders"], [safe_name(x) for x in e["folders"]]
                     names, at, seen = [], e["parent"], set()
                     while at in dirs and at not in seen and at != 2 and len(names) < 100:
                         seen.add(at)
@@ -1754,7 +1856,7 @@ class Lab:
                     if e.get("skip"):                           # known of, written down, and not read: said why
                         self.x("INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, rsrc_len, "
                                "created, modified, sha256, state, words, why) VALUES (?,?,?,?,?,'',?,?,?,?,?,?,'','unread','none',?)",
-                               r["id"], n, vol.name, tidy(":".join([vol.name] + mac + [e["name"]]), 1000), tidy(e["name"], 100),
+                               r["id"], n, vol.name, tidy(sep.join([vol.name] + mac + [e["name"]]), 1000), tidy(e["name"], 100),
                                tidy(e["type"], 8), tidy(e["creator"], 8), e["data_len"], e["rsrc_len"],
                                mac_time(e["created"]), mac_time(e["modified"]), e["skip"])
                         told["files"] += 1
@@ -1783,8 +1885,8 @@ class Lab:
                             os.utime(dest, (when, when))
                         except (OSError, OverflowError):
                             pass
-                    body, how = words_of(head, e["type"])
-                    path = ":".join([vol.name] + mac + [e["name"]])
+                    body, how = words_of(head, e["type"], coding)
+                    path = sep.join([vol.name] + mac + [e["name"]])
                     with self.lock:
                         fid = self.db.execute(
                             "INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, rsrc_len, "
@@ -1793,7 +1895,7 @@ class Lab:
                              tidy(e["type"], 8), tidy(e["creator"], 8), e["data_len"], e["rsrc_len"],
                              mac_time(e["created"]), when, h.hexdigest(), state, how, why)).lastrowid
                         self.db.execute("INSERT INTO files_fts (rowid, name, path, body) VALUES (?,?,?,?)",
-                                        (fid, e["name"], path.replace(":", " "), body))
+                                        (fid, e["name"], path.replace(sep, " "), body))
                     told["files"] += 1
                     told["damaged"] += state == "damaged"
                     told["words"] += how != "none"
@@ -1809,6 +1911,9 @@ class Lab:
             f"{'it' if told['words'] == 1 else 'them'} and can be searched."
             + (f" {count(told['damaged'], 'file')} could not be read whole and "
                f"{'is' if told['damaged'] == 1 else 'are'} marked as damaged." if told["damaged"] else "")
+            + (" Not all of the volume could be listed, so there may be folders that are missing from this: "
+               f"the reader said \"{told['trouble']}\". That is damage to the volume or a short image, not a "
+               "limit of Retro Lab." if told["trouble"] else "")
             + (f" {count(told['unread'], 'file')} {'is' if told['unread'] == 1 else 'are'} written down and not read "
                "yet (compressed by Mac OS X, or a link): a part still to come." if told["unread"] else "")))
 
@@ -2112,12 +2217,16 @@ class Lab:
 
     def op_compatibility(self):
         rows = []
+        tsk = "ready" if which("fls") and which("icat") else "no_software"
         for fs, ident, extract, meta, crypt, tools in MATRIX:
+            extract = (tsk, extract[1] if tsk == "ready" else "The Sleuth Kit is not installed: sudo apt install sleuthkit") \
+                if extract[0] == "tsk" else extract
+            meta = (tsk, meta[1]) if meta[0] == "tsk" else meta
             rows.append({"fs": fs, "identify": ident[0], "extract": extract[0], "extract_how": extract[1],
                          "metadata": meta[0], "metadata_how": meta[1], "encrypted": crypt[0], "encrypted_how": crypt[1],
                          "installed": [t for t in tools if which(t)],
                          "proof": self.proof("fs:" + fs, MATRIX_PROOF.get(fs, "synthetic"))})
-        word = {"ready": "yes", NO: "not built yet", "na": "does not apply"}
+        word = {"ready": "yes", NO: "not built yet", "na": "does not apply", "no_software": "not until a program is installed"}
         lines = ["What Retro Lab does with each filesystem: saying what it is, recovering its files, keeping what a "
                  "file carries besides its bytes, and opening an encrypted volume with a password that is supplied."]
         lines += [f"{r['fs']}: identified, {word[r['identify']]}; files recovered, {word[r['extract']]}"
@@ -2326,6 +2435,12 @@ class Lab:
             "information, type, creator and dates", "ready")
         cap("recover_hfsplus", "recovering the files on a Macintosh HFS+ volume (Mac OS 8.1 to Mac OS X), with or "
             "without an HFS wrapper, the same way", "ready")
+        if which("fls") and which("icat"):
+            cap("recover_pc", "recovering the files on FAT, exFAT, NTFS, ext2/3/4 and ISO 9660 volumes (DOS, Windows, "
+                "Linux, CDs), through The Sleuth Kit", "ready")
+        else:
+            cap("recover_pc", "recovering the files on DOS, Windows, Linux and CD volumes", "no_software",
+                "The Sleuth Kit is not installed: sudo apt install sleuthkit")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
         if soffice():

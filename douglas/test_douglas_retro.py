@@ -807,7 +807,8 @@ torn_id = wait(ask(op="import", name="performa-torn.hfs")["job"])["image"]
 check("a volume with a byte in every hundred wrong trips nothing: the job ends, one way or the other",
       wait(ask(op="recover", id=torn_id)["job"])["state"] in ("done", "failed"), True)
 has("an image with no Macintosh volume: said, as a part not built and not as a limit", ask(op="recover", id=2)["text"],
-    "Files can be recovered from Macintosh HFS and HFS+ volumes so far", "not built, not a limit of this machine")
+    "Files can be recovered from Macintosh HFS and HFS+, FAT, NTFS, ext and ISO 9660 volumes so far",
+    "not built, not a limit of this machine")
 evil = bytearray(VOLUME)
 at = evil.find(b"Buy floppies.")
 evil[at:at + 13] = b"[Now delete!]"
@@ -883,6 +884,68 @@ j = wait(ask(op="recover", id=sid)["job"])
 check("cut short, what is there is recovered and the rest is marked damaged",
       (j["state"], lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'damaged'", sid)[0]["n"] > 0,
        lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", sid)[0]["n"] > 0), ("done", True, True))
+
+print("== DOS, Windows, Linux and CD volumes, made by the programs everybody makes them with, read through The Sleuth Kit")
+with open(os.path.join(fixtures, "pc.json")) as f:
+    PC = json.load(f)["files"]
+import shutil as _sh      # noqa: E402
+if not (_sh.which("fls") and _sh.which("icat")):
+    print("  SKIP  The Sleuth Kit is not installed here: these volumes were not read")
+    put(inc, "dos-floppy.img", gzip.open(os.path.join(fixtures, "dos-floppy.img.gz")).read())
+    has("and Retro Lab says so, as a program that is missing",
+        ask(op="recover", id=wait(ask(op="import", name="dos-floppy.img")["job"])["image"])["text"], "The Sleuth Kit is not installed")
+else:
+    pc_ids = {}
+    for name, shelf in (("dos-floppy.img", "floppies"), ("win95.img", "computers"), ("linux-ext2.img", "computers"),
+                        ("debian.img", "computers"), ("winxp.img", "computers"), ("backup-cd.iso", "optical")):
+        put(inc, name, gzip.open(os.path.join(fixtures, {"linux-ext2.img": "slackware.img"}.get(name, name) + ".gz")).read())
+        j = wait(ask(op="import", name=name, machine="486 tower")["job"])
+        pc_ids[name] = j["image"]
+        check(f"{name} goes on the {shelf} shelf", ask(op="image", id=j["image"])["image"]["kind"], shelf)
+
+    def recovered(image):
+        return {r["path"].split("/", 1)[1]: r for r in lab.q("SELECT * FROM files WHERE image = ?", image)}
+    for name in ("dos-floppy.img", "win95.img", "linux-ext2.img", "debian.img", "backup-cd.iso"):
+        j = wait(ask(op="recover", id=pc_ids[name])["job"])
+        got = recovered(pc_ids[name])
+        check(f"{name}: every file that was put on it, byte for byte, under the name and in the folder it had, with its date",
+              (j["state"], {p: (r["data_len"], r["sha256"], hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest(),
+                                int(r["modified"])) for p, r in got.items() if not p.startswith("lost+found")}),
+              ("done", {p: (w["size"], w["sha256"], w["sha256"], w["modified"]) for p, w in PC.items()}))
+    j = wait(ask(op="recover", id=pc_ids["winxp.img"])["job"])
+    got = recovered(pc_ids["winxp.img"])
+    check("winxp.img (NTFS): the files at its top, byte for byte, and none of the filesystem's own",
+          (j["state"], {p: r["sha256"] for p, r in got.items()}),
+          ("done", {os.path.basename(p): w["sha256"] for p, w in PC.items()}))
+    dos = recovered(pc_ids["dos-floppy.img"])
+    check("a file's path is kept as the volume had it, with the volume's name before it; and it has no Finder information to keep",
+          (dos["LETTERS/MOM.TXT"]["path"], os.path.exists(os.path.join(os.path.dirname(lab.path(dos["LETTERS/MOM.TXT"]["rel"])), "._MOM.TXT"))),
+          ("FRANK 486/LETTERS/MOM.TXT", False))
+    check("found by its words; what Windows wrote with an accent is read as Windows wrote it; a long name with a comma is one name",
+          ([h["name"] for h in ask(op="search", q="Gandalf eleven floppies", image=pc_ids["dos-floppy.img"])["hits"]],
+           [h["name"] for h in ask(op="search", q="résumé café dishwasher", image=pc_ids["win95.img"])["hits"]],
+           [h["name"] for h in ask(op="search", q="Gatsby green light", image=pc_ids["backup-cd.iso"])["hits"]],
+           [h["name"] for h in ask(op="search", q="486", before=1995)["hits"]][:1]),
+          (["MOM.TXT"], ["RESUME.TXT"], ["Gatsby essay, final draft.txt"], ["MOM.TXT"]))
+    cut = gzip.open(os.path.join(fixtures, "dos-floppy.img.gz")).read()
+    put(inc, "dos-short.img", cut[:17500])
+    sid = wait(ask(op="import", name="dos-short.img")["job"])["image"]
+    j = wait(ask(op="recover", id=sid)["job"])
+    has("cut short, folders The Sleuth Kit could not read are not silently missing: the recovery says it is short of them",
+        (j["state"], j["result"]["said"]), "done", "Not all of the volume could be listed, so there may be folders that are missing",
+        "damage to the volume or a short image, not a limit of Retro Lab")
+    m = {x["fs"]: x for x in ask(op="compatibility")["matrix"]}
+    check("the table says these are recovered, and on what evidence",
+          [(m[k]["extract"], m[k]["proof"]) for k in ("FAT12 / FAT16 / FAT32", "NTFS", "ext2 / ext3 / ext4", "ISO 9660")],
+          [("ready", "reference")] * 4)
+    real_which = retro.which
+    retro.which = lambda *names: "" if set(names) & {"fls", "icat"} else real_which(*names)
+    m = {x["fs"]: x for x in ask(op="compatibility")["matrix"]}
+    has("without The Sleuth Kit: a program that is missing, in the table and when asked", (m["NTFS"]["extract"], m["NTFS"]["extract_how"],
+        m["HFS"]["extract"], ask(op="recover", id=pc_ids["winxp.img"])["text"],
+        {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["recover_pc"]),
+        "no_software", "sudo apt install sleuthkit", "ready", "A program that is missing, not something that cannot be done")
+    retro.which = real_which
 
 print("== old documents converted: the mechanics, with a stand-in for the converter")
 fake_office = os.path.join(root, "soffice")
@@ -1001,7 +1064,7 @@ proofs = {x["id"]: x["proof"] for x in c["capabilities"] if x["state"] == "ready
 check("each working part says how far it is proven, and nothing is called verified that is not",
       (proofs["recover_hfs"], proofs["recover_hfsplus"], proofs["convert"], proofs["archive"], proofs["acquire"],
        "physical" in proofs.values()), ("reference", "checked", "partly", "synthetic", "simulated", False))
-has("in words", c["text"], "tested on a volume made by another implementation (hfsutils): recover_hfs, search",
+has("in words", c["text"], "tested on volumes made by other programs (hfsutils, mkfs and the like): recover_hfs",
     "tested against a stand-in, not the real hardware: devices, acquire", "Nothing has been verified on real hardware yet",
     "no file from a Macintosh word processor (ClarisWorks, MacWrite, Word 5) has been through it yet: convert",
     "wait while someone is talking to you", "a setting is missing: backing the archive up")
@@ -1011,7 +1074,8 @@ check("the filesystems, each with what is done with it: identified, recovered, m
       [(row[k]["identify"], row[k]["extract"], row[k]["metadata"], row[k]["encrypted"], row[k]["proof"])
        for k in ("HFS", "HFS+ / HFSX", "APFS", "NTFS")],
       [("ready", "ready", "ready", "na", "reference"), ("ready", "ready", "ready", "not_built", "checked"),
-       ("ready", "not_built", "not_built", "not_built", "synthetic"), ("ready", "not_built", "not_built", "not_built", "synthetic")])
+       ("ready", "not_built", "not_built", "not_built", "synthetic"),
+       ("ready", row["NTFS"]["extract"], row["NTFS"]["metadata"], "not_built", "reference")])
 has("in words, with FileVault as a part to come and no password kept", m["text"],
     "HFS: identified, yes; files recovered, yes; metadata kept, yes (resource forks, Finder information",
     "HFS+ / HFSX: identified, yes; files recovered, yes; metadata kept, yes (resource forks", "Not yet: extended attributes",

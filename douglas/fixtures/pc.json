@@ -1,0 +1,40 @@
+{
+ "files": {
+  "AUTOEXEC.BAT": {
+   "modified": 915192000,
+   "sha256": "04de3458cda70198745452cd4c8b8faa6e23097e12ccafdb57519417bf44ef9b",
+   "size": 48
+  },
+  "EMPTY.TXT": {
+   "modified": 915192000,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "GAMES/DOOM/DOOMSAV0.DSG": {
+   "modified": 915192000,
+   "sha256": "e96760a87768717bcebcfd25ddc7d46b4dbc95a4b0014def080c08539f7d90d0",
+   "size": 10240
+  },
+  "LETTERS/MOM.TXT": {
+   "modified": 762859800,
+   "sha256": "071d02a053daf4240a4dcc81b82ecdd8828e9bc12f2245d04aec0f8f19437005",
+   "size": 124
+  },
+  "LETTERS/RESUME.TXT": {
+   "modified": 915192000,
+   "sha256": "b4c7189a906acbbc239cfc305367bd80c14d59444b1f46e179b520d9f4c2ec16",
+   "size": 55
+  },
+  "School Work/Gatsby essay, final draft.txt": {
+   "modified": 915192000,
+   "sha256": "eaa37bd955a4ef1deee1c4edd5af09842fb145ee2393cb960035607cfa3048c1",
+   "size": 107
+  },
+  "School Work/Lighthouse story.doc": {
+   "modified": 915192000,
+   "sha256": "80a32f0aaa83bdecc5f728e7a7e32e91b4e33967df8d35b7b931426e63dd63a3",
+   "size": 9216
+  }
+ },
+ "made_by": "mkfs.fat and mcopy, mke2fs -d, mkntfs and ntfscp, genisoimage"
+}

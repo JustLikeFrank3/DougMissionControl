@@ -29,7 +29,7 @@ var TABS = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARC
 var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
 var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
              backup: 'backing up', export: 'exporting', convert: 'converting the documents of' };
-var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
+var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
               checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
               partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
               simulated: 'tested against a stand-in, not real hardware', physical: 'verified on real hardware' };

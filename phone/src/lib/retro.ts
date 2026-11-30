@@ -11,7 +11,7 @@ export const RETRO_TABS: [string, string][] = [['overview', 'OVERVIEW'], ['hardw
 export const VERB: Record<string, string> = { import: 'bringing in', acquire: 'imaging', verify: 'checking',
                                               recover: 'recovering the files of', backup: 'backing up', export: 'exporting',
                                               convert: 'converting the documents of' };
-const PROOF: Record<string, string> = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
+const PROOF: Record<string, string> = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
                                         checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
                                         partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
                                         simulated: 'tested against a stand-in, not real hardware',
