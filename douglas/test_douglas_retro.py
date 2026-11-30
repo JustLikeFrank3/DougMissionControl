@@ -443,7 +443,7 @@ if os.getuid():
     check("a drive the service may not read is a permission", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
           "no_permission")
 os.chmod(performa["path"], 0o644)
-for op, stone in (("unlock", "2"), ("pointer", "4"), ("start", "4"), ("games", "5")):
+for op, stone in (("unlock", "2"), ("pointer", "4"), ("start", "4"), ("play", "5")):
     r = ask(op=op)
     has(f"{op}: not built yet, and said to be that", (r.get("not_built"), r["text"]), "True", f"milestone {stone}",
         "not a limit of this machine or of you")
@@ -1101,6 +1101,145 @@ else:
         {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["recover_pc"]),
         "no_software", "sudo apt install sleuthkit", "ready", "A program that is missing, not something that cannot be done")
     retro.which = real_which
+
+print("== the game library: test cartridges with real headers")
+import zlib as _z      # noqa: E402
+
+
+def snes(title, region=1, rev=0, fill=7, copier=False):
+    rom = bytearray(bytes([fill]) * (256 << 10))
+    h = bytearray(0x20)
+    h[:21] = title.encode().ljust(21)
+    h[0x19], h[0x1B] = region, rev
+    struct.pack_into("<HH", h, 0x1C, 0xFFFF ^ 0x4321, 0x4321)
+    rom[0x7FC0:0x7FE0] = h
+    return (bytes(512) if copier else b"") + bytes(rom)
+
+
+gb = bytearray(32768)
+gb[0x104:0x10C] = b"\xce\xed\x66\x66\xcc\x0d\x00\x0b"
+gb[0x134:0x13F] = b"TEST TETRIS"
+gb[0x14A] = 1
+gbc = bytearray(gb)
+gbc[0x134:0x143] = b"TEST DX".ljust(15, b"\x00")
+gbc[0x143] = 0x80
+gba = bytearray(65536)
+gba[4:12] = b"\x24\xff\xae\x51\x69\x9a\xa2\x21"
+gba[0xA0:0xAC] = b"TEST ADVANCE"
+gba[0xAC:0xB0] = b"ATAE"
+gba[0xBC] = 1
+gen = bytearray(131072)
+gen[0x100:0x110] = b"SEGA GENESIS    "
+gen[0x120:0x150] = b"TEST SONIC JP".ljust(48)
+gen[0x150:0x180] = b"TEST SONIC".ljust(48)
+gen[0x180:0x18E] = b"GM 00001009-00"
+gen[0x1F0:0x1F3] = b"JUE"
+n64 = bytearray(b"\x80\x37\x12\x40" + bytes(0x1C) + b"TEST KART 64".ljust(20) + bytes(0x0A) + b"E\x01" + bytes(range(256)) * 64)
+n64 = n64[:len(n64) - len(n64) % 4]
+v64 = bytearray(n64)
+for k in range(0, len(v64), 2):
+    v64[k], v64[k + 1] = v64[k + 1], v64[k]
+nes = b"NES\x1a\x02\x01\x10\x00" + bytes(8) + bytes(range(256)) * 160
+carts = {"Test Quest (USA).sfc": snes("TEST QUEST"), "Test Quest (Japan).smc": snes("TEST QUEST", region=0, fill=9, copier=True),
+         "tetris.gb": gb, "dx.gbc": gbc, "advance.gba": gba, "sonic.md": gen, "kart.z64": n64, "kart-swapped.v64": v64,
+         "mapper1.nes": nes}
+gids = {}
+for name, data in carts.items():
+    put(inc, name, data)
+    j = wait(ask(op="import", name=name)["job"])
+    gids[name] = lab.q("SELECT id FROM games WHERE image = ?", j["image"])[0]["id"]
+g = {n: ask(op="game", id=i)["game"] for n, i in gids.items()}
+check("each is known for its console, title, region and revision by what its own header says",
+      {n: (v["platform"], v["title"], v["region"], v["revision"]) for n, v in g.items()},
+      {"Test Quest (USA).sfc": ("Super Nintendo", "Test Quest", "USA", ""), "Test Quest (Japan).smc": ("Super Nintendo", "Test Quest", "Japan", ""),
+       "tetris.gb": ("Game Boy", "Test Tetris", "", ""), "dx.gbc": ("Game Boy Color", "Test Dx", "", ""),
+       "advance.gba": ("Game Boy Advance", "Test Advance", "USA", "1"), "sonic.md": ("Sega Genesis", "Test Sonic", "Japan, USA, Europe", ""),
+       "kart.z64": ("Nintendo 64", "Test Kart 64", "USA", "1"), "kart-swapped.v64": ("Nintendo 64", "Test Kart 64", "USA", "1"),
+       "mapper1.nes": ("NES", "mapper1", "", "")})
+check("its checksums are of the game itself: without the header a copier put before it, without the NES's own header, and in "
+      "the byte order the cartridge has, however the image was written",
+      (g["Test Quest (Japan).smc"]["crc32"], g["mapper1.nes"]["crc32"], g["kart-swapped.v64"]["sha1"] == g["kart.z64"]["sha1"],
+       g["kart-swapped.v64"]["sha256"] == g["kart.z64"]["sha256"]),
+      (f"{_z.crc32(carts['Test Quest (Japan).smc'][512:]):08x}", f"{_z.crc32(nes[16:]):08x}", True, False))
+has("the library, by console", ask(op="games")["text"], "for the Super Nintendo", "1 for the Game Boy Advance",
+    "Test Kart 64, Nintendo 64, USA, revision 1", "not in any catalogue that was brought in")
+check("by console, by a word of its title, and the ones sold in more than one place",
+      (len(ask(op="games", platform="nintendo 64")["games"]), [v["title"] for v in ask(op="games", q="sonic")["games"]],
+       sorted((v["title"], v["region"]) for v in ask(op="games", kind="regions")["games"])),
+      (2, ["Test Sonic"], [("Test Quest", "Japan"), ("Test Quest", "USA")]))
+import hashlib as _h      # noqa: E402
+put(inc, "Nintendo - Super Nintendo Entertainment System.dat", ('<?xml version="1.0"?><datafile><header><name>Nintendo - Super '
+    'Nintendo Entertainment System</name></header><game name="Frank\'s Test Quest (USA) (Rev 1)"><rom name="x.sfc" size="262144" '
+    f'crc="{_z.crc32(carts["Test Quest (USA).sfc"]):08X}" sha1="{_h.sha1(carts["Test Quest (USA).sfc"]).hexdigest()}"/></game>'
+    '<game name="Other Game (Europe)"><rom name="y.sfc" size="1" crc="00000000" sha1="00"/></game></datafile>').encode())
+has("a catalogue of known cartridges is brought in, and the games it knows are known from then on", ask(op="known", name="Super Nintendo")["text"],
+    "2 known cartridges from the catalogue for Nintendo - Super Nintendo Entertainment System", "1 game in the library is known")
+k = ask(op="game", id=gids["Test Quest (USA).sfc"])
+has("a game the catalogue knows takes its name, region and revision from it, and is said to be a good copy",
+    (k["game"]["title"], k["game"]["region"], k["game"]["revision"], k["text"]), "Frank's Test Quest", "USA", "'1'",
+    "A catalogue of known cartridges has it as: Frank's Test Quest (USA) (Rev 1). So the image is a good copy")
+has("one it does not know says so", ask(op="game", id=gids["Test Quest (Japan).smc"])["text"], "No catalogue that was brought in knows it")
+put(inc, "bomb.dat", b'<?xml version="1.0"?><datafile><game name="x"><rom')
+has("a catalogue that is not one is turned down", ask(op="known", name="bomb.dat")["text"], "not a catalogue this can read")
+put(inc, "quest.srm", b"save one" + bytes(2040))
+has("a save is kept as a version", ask(op="save", id=gids["Test Quest (USA).sfc"], name="quest.srm")["text"], "Kept as version 1")
+has("the same save again is not kept twice", ask(op="save", id=gids["Test Quest (USA).sfc"], name="quest.srm")["text"],
+    "byte for byte the save already kept as version 1")
+put(inc, "quest.srm", b"save two" + bytes(2040))
+has("a later one is a new version, and the first is still there", ask(op="save", id=gids["Test Quest (USA).sfc"], name="quest")["text"],
+    "Kept as version 2", "The earlier ones are still there")
+sv = ask(op="saves", id=gids["Test Quest (USA).sfc"])["game"]["save_list"]
+check("both versions are on the disk, read-only, each what it was",
+      [(x["version"], open(lab.path(lab.q("SELECT path FROM saves WHERE id = ?", x["id"])[0]["path"]), "rb").read(8),
+        stat.S_IMODE(os.stat(lab.path(lab.q("SELECT path FROM saves WHERE id = ?", x["id"])[0]["path"])).st_mode)) for x in sv],
+      [(2, b"save two", 0o440), (1, b"save one", 0o440)])
+has("a favourite", (ask(op="favorite", id=gids["tetris.gb"])["text"], [v["title"] for v in ask(op="games", kind="favorites")["games"]],
+                    ask(op="favorite", id=gids["tetris.gb"], on=False)["text"]), "is a favourite now", "Test Tetris", "no longer a favourite")
+check("the games with saves", [v["title"] for v in ask(op="games", kind="saves")["games"]], ["Frank's Test Quest"])
+has("to play one is said to be a part that is not built", ask(op="play")["text"], "milestone 5", "not a limit of this machine")
+
+print("== a cartridge in a reader, with a stand-in for the reader")
+if not (_sh.which("fls") and _sh.which("icat")):
+    print("  SKIP  The Sleuth Kit is not installed here: the reader was not read")
+else:
+    cart = put(drives, "sdk", gzip.open(os.path.join(fixtures, "retrode.img.gz")).read())
+    lsblk_says(SYSTEM, {"name": "sdk", "path": cart, "size": os.path.getsize(cart), "vendor": "Retrode", "model": "Retrode 2",
+                        "serial": "RT1", "children": [{"name": "sdk1", "size": 1, "fstype": "vfat", "label": "RETRODE"}]},
+               drive("sdl", hfs(), serial="BIG", model="WD Elements", size=2 << 40, rm=False, hotplug=False))
+    has("a reader is known by its name, and a large drive is not taken for one", ask(op="readers")["text"],
+        "1 drive that may be a cartridge reader", "sdk: Retrode Retrode 2", "It can be read", never=("sdl",))
+    r = ask(op="cartridge")
+    has("with one reader connected it need not be named; the cartridge is said to be only read", r["text"],
+        "The cartridge in sdk (Retrode Retrode 2) is being read", "read twice", "only read")
+    j = wait(r["job"])
+    has("the game is in the library, read twice with the same result, and its save kept", (j["state"], j["result"]["said"]),
+        "done", "Franks Test Quest is game", "read twice with the same result", "its save is kept as version 1", "The cartridge was only read")
+    cg = ask(op="game", id=j["result"]["games"][0]["game"])["game"]
+    check("as the cartridge's own header has it, with its save",
+          (cg["platform"], cg["region"], cg["revision"], cg["saves"],
+           open(lab.path(lab.q("SELECT path FROM saves WHERE game = ?", cg["id"])[0]["path"]), "rb").read(28)),
+          ("Super Nintendo", "USA", "2", 1, b"SAVE: three hearts, the lamp"))
+    check("the reader's volume is byte for byte what it was", hashlib.sha256(open(cart, "rb").read()).hexdigest(),
+          hashlib.sha256(gzip.open(os.path.join(fixtures, "retrode.img.gz")).read()).hexdigest())
+    j = wait(ask(op="cartridge", name="sdk")["job"])
+    has("read again, neither the game nor its save is kept twice", j["result"]["said"], "the archive already had this exact image",
+        "its save is the one already kept as version 1")
+    real_read, flips = retro.TSK.read, [0]
+
+    def flaky(self, inode, length):
+        flips[0] += 1
+        for block in real_read(self, inode, length):
+            yield bytes([block[0] ^ (flips[0] & 1)]) + block[1:]
+    lab.x("UPDATE images SET removed = ? WHERE id = ?", time.time(), cg["image"])
+    retro.TSK.read = flaky
+    j = wait(ask(op="cartridge", name="sdk")["job"])
+    retro.TSK.read = real_read
+    has("a cartridge that reads differently the second time is not kept, and says what to do", (j["state"], j["error"] or j["result"].get("said")),
+        "read differently the second time and was not kept", "clean the cartridge's contacts")
+    lsblk_says(SYSTEM)
+    has("with none connected: said, as hardware that is not there", (ask(op="readers")["text"],
+        {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["cartridge"]), "No cartridge reader is connected", "no_hardware")
+lsblk_says(SYSTEM, drive("sdm", hfs(), serial="M1", size=2 << 30))
 
 print("== old documents converted: the mechanics, with a stand-in for the converter")
 fake_office = os.path.join(root, "soffice")

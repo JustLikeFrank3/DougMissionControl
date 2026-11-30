@@ -48,6 +48,23 @@ mkntfs -q -F -L WINXP "$work/winxp.img" >/dev/null
 # A CD: ISO 9660 with Joliet, so that the long names are on it.
 genisoimage -quiet -J -r -V "FRANKS_BACKUP_1999" -o "$work/backup-cd.iso" "$tree"
 
+# What a cartridge reader shows (a Retrode, a GB Operator): a small FAT volume with the game in the cartridge
+# as a file, and its save beside it. The game is a made-up one with a real Super Nintendo header.
+python3 - "$work" <<'PY'
+import struct, sys, os
+rom = bytearray(os.urandom(0) + bytes(range(256)) * 1024)            # 256 KB
+h = bytearray(0x20)
+h[:21] = b"FRANKS TEST QUEST".ljust(21)
+h[0x15], h[0x17], h[0x19], h[0x1B] = 0x20, 8, 1, 2                    # LoROM, 256 KB, USA, revision 2
+struct.pack_into("<HH", h, 0x1C, 0xFFFF ^ 0x1234, 0x1234)
+rom[0x7FC0:0x7FE0] = h
+open(os.path.join(sys.argv[1], "FRANKS TEST QUEST.sfc"), "wb").write(rom)
+open(os.path.join(sys.argv[1], "FRANKS TEST QUEST.srm"), "wb").write(b"SAVE: three hearts, the lamp" + bytes(8164))
+PY
+dd if=/dev/zero of="$work/retrode.img" bs=1024 count=1024 status=none
+mkfs.fat -F 12 -n "RETRODE" -i 20100101 "$work/retrode.img" >/dev/null
+MTOOLS_SKIP_CHECK=1 mcopy -i "$work/retrode.img" "$work/FRANKS TEST QUEST.sfc" "$work/FRANKS TEST QUEST.srm" ::
+
 python3 - "$tree" "$here/pc.json" <<'PY'
 import hashlib, json, os, sys
 tree, out = sys.argv[1], sys.argv[2]
@@ -60,5 +77,5 @@ for folder, _d, names in os.walk(tree):
 json.dump({"made_by": "mkfs.fat and mcopy, mke2fs -d, mkntfs and ntfscp, genisoimage", "files": files}, open(out, "w"), indent=1, sort_keys=True)
 print(len(files), "files written down")
 PY
-for f in dos-floppy.img win95.img slackware.img debian.img winxp.img backup-cd.iso; do gzip -9n -c "$work/$f" > "$here/$f.gz"; done
+for f in dos-floppy.img win95.img slackware.img debian.img winxp.img backup-cd.iso retrode.img; do gzip -9n -c "$work/$f" > "$here/$f.gz"; done
 ls -la "$here"/*.img.gz "$here"/*.iso.gz

@@ -1247,6 +1247,84 @@ def words_of(head: bytes, ftype: str, coding: str = "mac_roman") -> tuple[str, s
     return (found, "salvaged") if len(found) >= 40 else ("", "none")
 
 
+# ── a cartridge, known for what it is ───────────────────────────────────────
+#
+# What a ROM says of itself in its own header: its console, its title, where
+# it was sold and which revision it is. And three checksums of the game as
+# the catalogues of known cartridges (No-Intro) take them: without the
+# header a copier put before it, and in the byte order the cartridge has.
+
+SAVE_EXT = (".sav", ".srm", ".sra", ".eep", ".fla", ".mpk", ".dsv", ".bat", ".brm")
+REGIONS = {"J": "Japan", "E": "USA", "U": "USA", "P": "Europe", "D": "Germany", "F": "France", "S": "Spain",
+           "I": "Italy", "A": "Asia", "K": "Korea", "B": "Brazil"}
+SNES_REGION = {0: "Japan", 1: "USA", 2: "Europe", 3: "Sweden", 6: "France", 8: "Spain", 9: "Germany", 10: "Italy",
+               13: "Korea", 17: "Australia"}
+
+
+def game_text(b: bytes) -> str:
+    return tidy(b.split(b"\x00", 1)[0].decode("ascii", "replace").replace("\ufffd", " "), 60).strip()
+
+
+def rom_facts(head: bytes, size: int, name: str) -> dict | None:
+    """A cartridge image's console, title, region and revision, from its own
+    header, with how many bytes of copier's header to leave out of its
+    checksums and whether its bytes are swapped. None for what is no ROM."""
+    ext = os.path.splitext(name)[1].lower()
+    if head[:4] == b"NES\x1a":
+        return {"platform": "NES", "title": "", "region": "", "revision": "", "skip": 16, "swap": 0,
+                "note": f"mapper {(head[6] >> 4) | (head[7] & 0xF0)}"}
+    n64 = {b"\x80\x37\x12\x40": 0, b"\x37\x80\x40\x12": 2, b"\x40\x12\x37\x80": 4}.get(head[:4])
+    if n64 is not None:
+        h = unswap(head[:0x40], n64)
+        return {"platform": "Nintendo 64", "title": game_text(h[0x20:0x34]), "region": REGIONS.get(chr(h[0x3E]), ""),
+                "revision": str(h[0x3F]) if h[0x3F] else "", "skip": 0, "swap": n64, "note": ""}
+    if head[4:12] == b"\x24\xff\xae\x51\x69\x9a\xa2\x21":
+        return {"platform": "Game Boy Advance", "title": game_text(head[0xA0:0xAC]),
+                "region": REGIONS.get(chr(head[0xAF]), ""), "revision": str(head[0xBC]) if head[0xBC] else "",
+                "skip": 0, "swap": 0, "note": game_text(head[0xAC:0xB0])}
+    if head[0x104:0x10C] == b"\xce\xed\x66\x66\xcc\x0d\x00\x0b":
+        colour = head[0x143] in (0x80, 0xC0)
+        return {"platform": "Game Boy Color" if colour else "Game Boy", "title": game_text(head[0x134:0x143 if colour else 0x144]),
+                "region": "Japan" if head[0x14A] == 0 else "", "revision": str(head[0x14C]) if head[0x14C] else "",
+                "skip": 0, "swap": 0, "note": ""}
+    if head[0x100:0x104] == b"SEGA":
+        codes = head[0x1F0:0x1F3].decode("ascii", "replace")
+        return {"platform": "Sega Genesis", "title": game_text(head[0x150:0x180]) or game_text(head[0x120:0x150]),
+                "region": ", ".join({"J": "Japan", "U": "USA", "E": "Europe"}[c] for c in dict.fromkeys(codes) if c in "JUE"),
+                "revision": "",
+                "skip": 0, "swap": 0, "note": game_text(head[0x180:0x18E])}
+    if head[0x7FF0:0x7FF8] == b"TMR SEGA":
+        return {"platform": "Sega Master System", "title": "", "region": "Japan" if head[0x7FFF] >> 4 == 3 else "",
+                "revision": "", "skip": 0, "swap": 0, "note": ""}
+    skip = 512 if size % 1024 == 512 else 0                 # what a copier put before the game
+    for at in (0x7FC0, 0xFFC0):                             # the Super Nintendo's header, in one of two places
+        h = head[skip + at:skip + at + 0x20]
+        if len(h) == 0x20 and u16(h, 0x1C) ^ u16(h, 0x1E) == 0xFFFF and all(32 <= c < 127 for c in h[:21]):
+            return {"platform": "Super Nintendo", "title": game_text(h[:21]), "region": SNES_REGION.get(h[0x19], ""),
+                    "revision": str(h[0x1B]) if h[0x1B] else "", "skip": skip, "swap": 0, "note": ""}
+    if ext in ROM_EXT:
+        return {"platform": ROM_EXT[ext], "title": "", "region": "", "revision": "", "skip": skip if ext in (".sfc", ".smc") else 0,
+                "swap": 0, "note": "nothing in it says what it is: this is by its name"}
+    return None
+
+
+def unswap(b: bytes, how: int) -> bytes:
+    """A Nintendo 64 image's bytes in the order the cartridge has them."""
+    if not how:
+        return b
+    a = array.array("H" if how == 2 else "I", b[:len(b) - len(b) % how])
+    a.byteswap()
+    return a.tobytes() + b[len(b) - len(b) % how:]
+
+
+def dat_name_facts(name: str) -> tuple[str, str]:
+    """Where a game was sold and which revision, from the way No-Intro names it."""
+    tags = re.findall(r"\(([^)]*)\)", name)
+    region = next((t for t in tags if re.match(r"(USA|Europe|Japan|World|Germany|France|Spain|Italy|Korea|Asia|Brazil|Australia)", t)), "")
+    rev = next((t for t in tags if re.match(r"(Rev|v\d|Beta|Proto)", t)), "")
+    return region, rev.removeprefix("Rev ")
+
+
 # ── ddrescue's map ───────────────────────────────────────────────────────────
 
 def read_map(path: str) -> dict:
@@ -1304,12 +1382,13 @@ PLANNED = (
     ("emulate_mac", "running a recovered Macintosh", ("BasiliskII", "SheepShaver", "qemu-system-ppc"),
      "basilisk2, sheepshaver or qemu-system-ppc", 4),
     ("emulate_pc", "running a recovered DOS or Windows PC", ("dosbox-x", "qemu-system-i386"), "dosbox-x or qemu", 4),
-    ("games", "the game library, cartridge readers and saves", ("retroarch", "mame"), "retroarch", 5),
+    ("play", "playing a game from the library in an emulator, with its save and a controller", ("retroarch", "mame"),
+     "retroarch", 5),
+    ("write_back", "writing a save back to a cartridge", (), "", 5),
     ("fleet", "imaging a drive that is connected to another machine", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
-LATER = {"readers": "games", "cartridge": "games", "games": "games", "game": "games", "saves": "games",
-         "save": "games", "emulators": "emulate_mac", "emulator": "emulate_mac", "start": "emulate_mac",
+LATER = {"play": "play", "write_back": "write_back", "emulators": "emulate_mac", "emulator": "emulate_mac", "start": "emulate_mac",
          "stop": "emulate_mac", "screenshot": "emulate_mac", "keys": "emulate_mac", "pointer": "emulate_mac",
          "unlock": "filevault"}
 RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partition tables; HFS, HFS+, HFSX, MFS, "
@@ -1325,7 +1404,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
-         "backup": "synthetic", "convert": "partly"}
+         "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
@@ -1509,6 +1588,18 @@ CREATE INDEX IF NOT EXISTS files_sha ON files (sha256);
 CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(name, path, body, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS file_vecs (
     file INTEGER PRIMARY KEY, tag TEXT NOT NULL, vec BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS games (
+    id INTEGER PRIMARY KEY, image INTEGER NOT NULL UNIQUE, platform TEXT NOT NULL, title TEXT NOT NULL,
+    region TEXT NOT NULL DEFAULT '', revision TEXT NOT NULL DEFAULT '', crc32 TEXT NOT NULL, md5 TEXT NOT NULL,
+    sha1 TEXT NOT NULL, known TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', favorite INTEGER NOT NULL DEFAULT 0,
+    last_played REAL, plays INTEGER NOT NULL DEFAULT 0, added REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS saves (
+    id INTEGER PRIMARY KEY, game INTEGER NOT NULL, version INTEGER NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+    path TEXT NOT NULL, source TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS dat (
+    sha1 TEXT, md5 TEXT, crc32 TEXT, size INTEGER, name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS dat_sha1 ON dat (sha1);
+CREATE INDEX IF NOT EXISTS dat_crc ON dat (crc32, size);
 CREATE TABLE IF NOT EXISTS attested (
     what TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', ts REAL NOT NULL);
 """
@@ -1526,7 +1617,9 @@ class Lab:
            "inspect": ("id",), "jobs": ("state",), "job": ("id",), "cancel": ("id",), "verify": ("id",),
            "history": ("limit",), "compatibility": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
-           "backup": (), "export": ("id",), "convert": ("id",)}
+           "backup": (), "export": ("id",), "convert": ("id",),
+           "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
+           "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine")}
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
@@ -1554,6 +1647,12 @@ class Lab:
         self.voice = (0.0, False)                     # when the voice pipeline's state was last read, and what it was
         self.sense = Sense(EMBED_SOCKET) if EMBED_SOCKET else None
         # What was running when the service stopped is picked up again.
+        for r in self.q("SELECT i.id FROM images i LEFT JOIN games g ON g.image = i.id WHERE i.kind = 'cartridges' "
+                        "AND i.removed IS NULL AND g.id IS NULL"):            # cartridge images from before there was a library
+            try:
+                self.catalogue_game(r["id"])
+            except OSError:
+                pass
         again = self.q("SELECT id, kind FROM jobs WHERE state = 'running'")
         for row in again:
             self.x("UPDATE jobs SET state = 'queued', attempts = attempts + 1 WHERE id = ?", row["id"])
@@ -1655,6 +1754,8 @@ class Lab:
                 "map, format, created, verified, sound) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
                 sha, kind, label, found["size"], rel, source, origin, machine, int(complete), bad, mapfile,
                 json.dumps(found), time.time(), time.time())
+            if found["container"] == "rom":
+                self.catalogue_game(ident)
             return ident, False
 
     # ── jobs ──
@@ -1681,6 +1782,7 @@ class Lab:
 
     def job_said(self, j: dict) -> str:
         p, verb = j["progress"], {"import": "Bringing in", "acquire": "Imaging", "verify": "Checking",
+                                  "cartridge": "Reading the cartridge in",
                                   "recover": "Recovering the files of", "backup": "Backing up",
                                   "export": "Exporting", "convert": "Converting the documents of"}[j["kind"]]
         s = f"Job {j['id']}: {verb.lower()} {j['what']}. "
@@ -2284,6 +2386,334 @@ class Lab:
                ". Its words were salvaged, not converted" if h["words"] == "salvaged" and not words else "") + "."
             for h in hits]), {"hits": hits, "total": total})
 
+    # ── the games ──
+    def catalogue_game(self, image: int) -> int | None:
+        """A cartridge image written down as a game: what its header says,
+        its checksums as the catalogues take them, and its name where a
+        catalogue that was brought in knows it."""
+        import zlib
+        r = self.image(image)
+        with open(self.path(r["path"]), "rb") as f:
+            head = f.read(0x10200)
+            facts = rom_facts(head, r["size"], r["origin"])
+            if not facts:
+                return None
+            f.seek(facts["skip"])
+            crc, md5, sha1, size = 0, hashlib.md5(), hashlib.sha1(), 0     # noqa: S324 - what the catalogues are keyed by
+            while True:
+                block = f.read(CHUNK)
+                if not block:
+                    break
+                block = unswap(block, facts["swap"])
+                crc = zlib.crc32(block, crc)
+                md5.update(block)
+                sha1.update(block)
+                size += len(block)
+        crc = f"{crc & 0xFFFFFFFF:08x}"
+        hit = self.q("SELECT name FROM dat WHERE sha1 = ? OR (crc32 = ? AND size = ?) LIMIT 1", sha1.hexdigest(), crc, size)
+        known = hit[0]["name"] if hit else ""
+        region, rev = dat_name_facts(known) if known else ("", "")
+        title = (re.sub(r"\s*\(.*$", "", known) if known else facts["title"].title()
+                 or os.path.splitext(os.path.basename(r["origin"]))[0] or r["label"])
+        with self.lock:
+            was = self.q("SELECT id FROM games WHERE image = ?", image)
+            if was:
+                self.x("UPDATE games SET platform = ?, title = ?, region = ?, revision = ?, crc32 = ?, md5 = ?, sha1 = ?, "
+                       "known = ?, note = ? WHERE id = ?", facts["platform"], tidy(title, 100), region or facts["region"],
+                       rev or facts["revision"], crc, md5.hexdigest(), sha1.hexdigest(), tidy(known, 160), facts["note"], was[0]["id"])
+                return was[0]["id"]
+            return self.x("INSERT INTO games (image, platform, title, region, revision, crc32, md5, sha1, known, note, added) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?,?)", image, facts["platform"], tidy(title, 100), region or facts["region"],
+                          rev or facts["revision"], crc, md5.hexdigest(), sha1.hexdigest(), tidy(known, 160), facts["note"],
+                          time.time())
+
+    def game(self, ident) -> sqlite3.Row:
+        try:
+            rows = self.q("SELECT g.*, i.label, i.sha256, i.size, i.origin, i.created AS archived FROM games g JOIN images i "
+                          "ON i.id = g.image WHERE g.id = ? AND i.removed IS NULL", int(ident))
+        except (TypeError, ValueError):
+            rows = []
+        if not rows:
+            raise Problem(f"There is no game {tidy(ident, 20)} in the library. Ask for the games to see their numbers.")
+        return rows[0]
+
+    def game_view(self, g: sqlite3.Row) -> dict:
+        n = self.q("SELECT COUNT(*) AS n, MAX(created) AS t FROM saves WHERE game = ?", g["id"])[0]
+        return {"id": g["id"], "image": g["image"], "platform": g["platform"], "title": g["title"], "region": g["region"],
+                "revision": g["revision"], "crc32": g["crc32"], "md5": g["md5"], "sha1": g["sha1"], "sha256": g["sha256"],
+                "known": g["known"], "note": g["note"], "favorite": bool(g["favorite"]), "last_played": g["last_played"],
+                "plays": g["plays"], "size": g["size"], "saves": n["n"], "last_save": n["t"], "added": g["added"]}
+
+    def op_games(self, platform="", q="", kind=""):
+        sql, args = ("SELECT g.*, i.label, i.sha256, i.size, i.origin, i.created AS archived FROM games g JOIN images i "
+                     "ON i.id = g.image WHERE i.removed IS NULL"), []
+        if platform:
+            sql, args = sql + " AND g.platform LIKE ?", args + ["%" + str(platform)[:40].replace("%", "") + "%"]
+        if q:
+            like = "%" + str(q)[:80].replace("%", "") + "%"
+            sql, args = sql + " AND (g.title LIKE ? OR g.known LIKE ? OR i.label LIKE ?)", args + [like] * 3
+        if kind == "favorites":
+            sql += " AND g.favorite = 1"
+        elif kind == "recent":
+            sql += " AND g.last_played IS NOT NULL"
+        elif kind == "saves":
+            sql += " AND g.id IN (SELECT game FROM saves)"
+        elif kind and kind not in ("regions", "duplicates"):
+            raise Problem("Games can be asked for as: favorites, recent, saves, regions or duplicates.")
+        rows = self.q(sql + (" ORDER BY g.last_played DESC" if kind == "recent" else " ORDER BY g.platform, g.title") + " LIMIT 500", *args)
+        views = [self.game_view(g) for g in rows]
+        if kind in ("regions", "duplicates"):                # the same game more than once: sold in several places, or dumped twice
+            by: dict[tuple, list] = {}
+            for v in views:
+                by.setdefault((v["platform"], v["title"].lower()), []).append(v)
+            views = [v for group in by.values() if len(group) > 1 and (kind == "duplicates" or len({x["region"] for x in group}) > 1)
+                     for v in group]
+        if not views:
+            total = self.q("SELECT COUNT(*) AS n FROM games")[0]["n"]
+            return ("There is no game like that in the library." if total else
+                    "The game library is empty. A game is in it once its cartridge image is in the archive: bring one in "
+                    "from the incoming directory, or read a cartridge in a reader."), {"games": []}
+        by_console: dict[str, int] = {}
+        for v in views:
+            by_console[v["platform"]] = by_console.get(v["platform"], 0) + 1
+        return ("\n".join([f"{count(len(views), 'game')}: " + ", ".join(f"{n} for the {c}" for c, n in by_console.items()) + "."]
+                          + [f"game {v['id']}: {v['title']}, {v['platform']}"
+                             + (f", {v['region']}" if v["region"] else "") + (f", revision {v['revision']}" if v["revision"] else "")
+                             + (", a favourite" if v["favorite"] else "")
+                             + (f", {count(v['saves'], 'save')} kept" if v["saves"] else "")
+                             + (f", last played {day(v['last_played'])}" if v["last_played"] else "")
+                             + ("" if v["known"] else ", not in any catalogue that was brought in") + "."
+                             for v in views[:40]] + ([f"And {len(views) - 40} more."] if len(views) > 40 else [])),
+                {"games": views})
+
+    def op_game(self, id=0):                         # noqa: A002
+        g = self.game(id)
+        v = self.game_view(g)
+        saves = self.q("SELECT * FROM saves WHERE game = ? ORDER BY version DESC LIMIT 20", g["id"])
+        return ("\n".join(x for x in [
+            f"Game {v['id']}: {v['title']}, for the {v['platform']}" + (f", sold in {v['region']}" if v["region"] else "")
+            + (f", revision {v['revision']}" if v["revision"] else "") + ".",
+            (f"A catalogue of known cartridges has it as: {v['known']}. So the image is a good copy." if v["known"] else
+             "No catalogue that was brought in knows it by its checksums: either none was brought in for this console, "
+             "or the image is not a clean copy."),
+            f"The cartridge image is image {v['image']} in the archive ({g['label']}), {amount(v['size'])}, brought in on "
+            f"{day(g['archived'])}. CRC32 {v['crc32']}, SHA-1 {v['sha1']}, SHA-256 {v['sha256']}.",
+            (f"{count(len(saves), 'save')} kept, newest first: " + "; ".join(
+                f"version {x['version']} from {day(x['created'])} ({amount(x['size'])}, {x['source']})" for x in saves) + "."
+             if saves else "No save is kept for it."),
+            (f"Played {count(v['plays'], 'time')}, last on {day(v['last_played'])}." if v["plays"] else ""),
+            f"Note: {v['note']}" if v["note"] else ""] if x), {"game": dict(v, save_list=[
+                {"id": x["id"], "version": x["version"], "size": x["size"], "sha256": x["sha256"], "source": x["source"],
+                 "origin": x["origin"], "created": x["created"]} for x in saves])})
+
+    def keep_save(self, game: int, src, size: int, source: str, origin: str, stop: threading.Event | None = None) -> tuple[int, bool]:
+        """A save file kept as the next version of a game's saves, unless it
+        is byte for byte the newest one. Earlier versions are never replaced."""
+        tmp = self.path("saves", f".part-{secrets.token_hex(4)}")
+        h = hashlib.sha256()
+        with open(tmp, "wb") as out:
+            for block in iter(lambda: src.read(CHUNK), b""):
+                out.write(block)
+                h.update(block)
+        with self.lock:
+            last = self.q("SELECT version, sha256 FROM saves WHERE game = ? ORDER BY version DESC LIMIT 1", game)
+            if last and last[0]["sha256"] == h.hexdigest():
+                os.unlink(tmp)
+                return last[0]["version"], True
+            version = (last[0]["version"] if last else 0) + 1
+            rel = os.path.join("saves", str(game), f"{version:04d}-{h.hexdigest()[:12]}.sav")
+            os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+            os.chmod(tmp, 0o440)
+            os.rename(tmp, self.path(rel))
+            self.x("INSERT INTO saves (game, version, sha256, size, path, source, origin, created) VALUES (?,?,?,?,?,?,?,?)",
+                   game, version, h.hexdigest(), os.path.getsize(self.path(rel)), rel, source, tidy(origin, 160), time.time())
+            return version, False
+
+    def op_saves(self, id=0):                        # noqa: A002
+        text, more = self.op_game(id)
+        return text, more
+
+    def op_save(self, id=0, name=""):                # noqa: A002
+        g = self.game(id)
+        files = {f["name"]: f for f in self.incoming()}
+        if name not in files:
+            near = [n for n in files if str(name).lower() in n.lower()] if str(name).strip() else list(files)
+            if len(near) != 1:                               # of several, the ones that are saves by their ending
+                near = [n for n in near if n.lower().endswith(SAVE_EXT)]
+            if len(near) != 1:
+                raise Problem("Which save file? " + ("In the incoming directory: " + ", ".join(tidy(n, 60) for n in list(files)[:20]) + "."
+                                                     if files else "The incoming directory is empty."))
+            name = near[0]
+        if files[name]["size"] > 64 << 20:
+            raise Problem("That is too large to be a cartridge's save.")
+        fd = os.open(self.path("incoming", name), os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            version, same = self.keep_save(g["id"], f, files[name]["size"], "import", name)
+        self.note("request", f"a save kept for game {g['id']} (version {version})")
+        return ((f"That is byte for byte the save already kept as version {version} of {g['title']}: it was not kept twice."
+                 if same else f"Kept as version {version} of the saves of {g['title']}. The earlier ones are still there.")
+                + " The file in incoming can be deleted."), {"game": g["id"], "version": version}
+
+    def op_favorite(self, id=0, on=True):            # noqa: A002
+        g = self.game(id)
+        self.x("UPDATE games SET favorite = ? WHERE id = ?", int(on is not False and on not in ("0", "false", "off", "no")), g["id"])
+        return f"{g['title']} is {'a favourite now' if self.game(id)['favorite'] else 'no longer a favourite'}.", {"game": g["id"]}
+
+    def op_known(self, name=""):
+        """A catalogue of known cartridges (a No-Intro DAT), brought in from
+        the incoming directory: games are then known by their checksums."""
+        import xml.etree.ElementTree as ET
+        files = {f["name"]: f for f in self.incoming()}
+        if name not in files:
+            near = [n for n in files if n.lower().endswith((".dat", ".xml")) and str(name).lower() in n.lower()]
+            if len(near) != 1:
+                raise Problem("Which catalogue? It is a .dat file (No-Intro's, for one console) put in the incoming directory.")
+            name = near[0]
+        if files[name]["size"] > 64 << 20:
+            raise Problem("That file is too large to be a catalogue of cartridges.")
+        fd = os.open(self.path("incoming", name), os.O_RDONLY | os.O_NOFOLLOW)
+        rows, platform = [], ""
+        try:
+            with os.fdopen(fd, "rb") as f:
+                for _ev, el in ET.iterparse(f, events=("end",)):
+                    if el.tag == "header":
+                        platform = tidy(el.findtext("name") or "", 80)
+                    elif el.tag == "game":
+                        for rom in el.findall("rom"):
+                            a = rom.attrib
+                            try:
+                                size = int(a.get("size") or 0)
+                            except ValueError:
+                                size = 0
+                            rows.append((str(a.get("sha1") or "").lower(), str(a.get("md5") or "").lower(),
+                                         str(a.get("crc") or "").lower().zfill(8), size, tidy(el.get("name") or a.get("name"), 160), platform))
+                        el.clear()
+                    if len(rows) > 500_000:
+                        break
+        except ET.ParseError:
+            raise Problem("That file is not a catalogue this can read (No-Intro's DAT files are XML).") from None
+        if not rows:
+            raise Problem("There was no game in that file.")
+        with self.lock:
+            self.db.execute("DELETE FROM dat WHERE platform = ?", (platform,))
+            self.db.executemany("INSERT INTO dat (sha1, md5, crc32, size, name, platform) VALUES (?,?,?,?,?,?)", rows)
+        n = 0
+        for g in self.q("SELECT g.image, g.known FROM games g JOIN images i ON i.id = g.image WHERE i.removed IS NULL"):
+            self.catalogue_game(g["image"])
+        n = self.q("SELECT COUNT(*) AS n FROM games WHERE known != ''")[0]["n"]
+        self.note("request", f"a catalogue of {len(rows)} known cartridges brought in")
+        return (f"{count(len(rows), 'known cartridge')} from the catalogue" + (f" for {platform}" if platform else "")
+                + f" can be told by their checksums now. {count(n, 'game')} in the library "
+                f"{'is' if n == 1 else 'are'} known to a catalogue."), {"known": len(rows)}
+
+    # ── a cartridge in a reader ──
+    def readers(self) -> list[dict]:
+        """The connected drives that are a cartridge reader's: one that says
+        so in its name, or anything small and removable (a reader that gives
+        no name shows the cartridge as a little drive too)."""
+        out = []
+        for d in devices():
+            named = re.search(r"retrode|gb ?operator|epilogue|cartridge|sanni", (d["vendor"] + " " + d["model"]).lower())
+            if d["system"] or d["protected"] or not d["size"] or not (named or (d["removable"] and d["size"] <= 256 << 20)):
+                continue
+            out.append(dict(d, reader=bool(named), readable=os.access(d["path"], os.R_OK) and bool(which("fls") and which("icat"))))
+        return out
+
+    def op_readers(self):
+        rs = self.readers()
+        if not rs:
+            return ("No cartridge reader is connected. A Retrode or a GB Operator shows the cartridge in it as a small "
+                    "drive, and appears here when it is plugged in with a cartridge. (A reader that writes to its own "
+                    "SD card, like the Sanni, is read by putting that card in.)"), {"readers": []}
+        return ("\n".join([f"{count(len(rs), 'drive')} that may be a cartridge reader:"] + [
+            f"{d['name']}: {' '.join(x for x in (d['vendor'], d['model']) if x) or 'a small removable drive'}, {amount(d['size'])}"
+            + ("" if d["reader"] else " (it does not say it is a reader; it is small and removable)")
+            + (". It can be read." if d["readable"] else ". It cannot be read: " + (
+                "The Sleuth Kit is not installed" if not which("fls") else "this service may not read it") + ".")
+            for d in rs]), {"readers": rs})
+
+    def op_cartridge(self, name="", machine=""):
+        rs = {d["name"]: d for d in self.readers()}
+        name = str(name or "").strip().removeprefix("/dev/")
+        if not name and len(rs) == 1:
+            name = next(iter(rs))
+        if name not in rs:
+            raise Problem(("There is no cartridge reader called " + repr(tidy(name, 30)) + ". " if name else "Which reader? ")
+                          + ("The readers are: " + ", ".join(rs) + "." if rs else "None is connected."))
+        if not rs[name]["readable"]:
+            raise Problem(f"{name} cannot be read: " + ("The Sleuth Kit is not installed (sudo apt install sleuthkit)."
+                                                         if not which("fls") else "this service may not read it."))
+        d = rs[name]
+        what = " ".join(x for x in (d["vendor"], d["model"]) if x) or name
+        job = self.queue("cartridge", what, {"name": name, "size": d["size"], "serial": d["serial"], "what": what,
+                                             "machine": tidy(machine, 80)})
+        self.note("request", f"a cartridge to be read from {name} (job {job})")
+        return (f"The cartridge in {name} ({what}) is being read: job {job}. The game is read twice and the two readings "
+                "compared; its save, if the cartridge has one, is kept as a new version. The cartridge is only read."), {"job": job}
+
+    def do_cartridge(self, ident: str, args: dict, stop: threading.Event) -> dict:
+        d = next((x for x in self.readers() if x["name"] == args["name"]), None)
+        if not d or d["size"] != args["size"] or d["serial"] != args["serial"]:
+            raise Problem(f"The reader ({args['what']}) is no longer connected as {args['name']}.")
+        img = Img(d["path"])
+        try:
+            found = inspect(d["path"])
+            vols = ([(0, 0, found["size"], found["fs"])] if found.get("fs") else []) + [
+                (p["n"], p["start"], p["size"], p["fs"]) for p in found.get("partitions") or [] if p.get("fs")]
+            vols = [v for v in vols if v[3]["fs"] in TSK.KINDS]
+            if not vols:
+                raise Problem("Nothing on the reader is a volume that can be read: is a cartridge in it?")
+            games, saves, unsure = [], [], []
+            for _n, off, size, fs in vols:
+                vol = TSK(img, off, size, fs)
+                entries = [e for e in vol.walk() if not e["dir"] and not e["skip"]]
+                roms = [e for e in entries if os.path.splitext(e["name"])[1].lower() in ROM_EXT and 0 < e["data_len"] <= 512 << 20]
+                kept = {}
+                for e in roms:
+                    self.check(stop)
+                    self.room_for(e["data_len"], e["name"])
+                    part = self.path("originals", ".partial", f"{ident}-{len(games)}.img")
+                    sums = []
+                    for attempt in range(2):                  # read twice: a dirty contact reads differently each time
+                        h = hashlib.sha256()
+                        with open(part, "wb") as out:
+                            for block in vol.read(e["data"], e["data_len"]):
+                                out.write(block)
+                                h.update(block)
+                        sums.append(h.hexdigest())
+                    if sums[0] != sums[1]:
+                        os.unlink(part)
+                        unsure.append(e["name"])
+                        continue
+                    image, dup = self.admit(part, sums[0], "cartridges", os.path.splitext(e["name"])[0], "cartridge", e["name"],
+                                            args.get("machine") or "")
+                    g = self.q("SELECT id, title FROM games WHERE image = ?", image)
+                    if g:
+                        kept[os.path.splitext(e["name"])[0].lower()] = g[0]
+                        games.append({"game": g[0]["id"], "title": g[0]["title"], "image": image, "already": dup})
+                for e in entries:
+                    stem, ext = os.path.splitext(e["name"])
+                    g = kept.get(stem.lower()) or (next(iter(kept.values())) if len(kept) == 1 else None)
+                    if ext.lower() in SAVE_EXT and g and 0 < e["data_len"] <= 64 << 20:
+                        import io
+                        version, same = self.keep_save(g["id"], io.BytesIO(b"".join(vol.read(e["data"], e["data_len"]))),
+                                                       e["data_len"], "cartridge", e["name"])
+                        saves.append({"game": g["id"], "version": version, "already": same})
+        finally:
+            img.close()
+        if not games and not unsure:
+            raise Problem("No game was found on the reader: it shows no file with a cartridge image's ending.")
+        said = []
+        for g in games:
+            said.append(f"{g['title']} is game {g['game']} in the library" + (" (the archive already had this exact image)" if g["already"] else "")
+                        + ", read twice with the same result")
+        for x in saves:
+            said.append(f"its save is {'the one already kept as' if x['already'] else 'kept as'} version {x['version']}")
+        return {"image": games[0]["image"] if games else None, "games": games, "saves": saves, "unsure": unsure, "said": (
+            ("; ".join(said) + ". " if said else "")
+            + (f"{', '.join(tidy(u, 60) for u in unsure)} read differently the second time and was not kept: clean the "
+               "cartridge's contacts and read it again. " if unsure else "") + "The cartridge was only read.")}
+
     # ── documents converted ──
     def run_converter(self, cmd: list[str], work: str) -> str:
         """One run of a converter, shut in and timed. What went wrong, or nothing."""
@@ -2714,6 +3144,17 @@ class Lab:
         else:
             cap("recover_pc", "recovering the files on DOS, Windows, Linux and CD volumes", "no_software",
                 "The Sleuth Kit is not installed: sudo apt install sleuthkit")
+        n = self.q("SELECT COUNT(*) AS n FROM games")[0]["n"]
+        cap("games", f"the game library ({count(n, 'game')}): each cartridge image known by its console, title, region and "
+            "checksums, by a catalogue of known cartridges where one was brought in, with versions of its saves", "ready")
+        if not (which("fls") and which("icat")):
+            cap("cartridge", "reading a cartridge in a reader", "no_software", "The Sleuth Kit is not installed: sudo apt install sleuthkit")
+        elif drives is None or not self.readers():
+            cap("cartridge", "reading a cartridge in a reader that shows it as a small drive (Retrode, GB Operator)",
+                "no_hardware", "no cartridge reader is connected")
+        else:
+            cap("cartridge", "reading a cartridge in a reader that shows it as a small drive (Retrode, GB Operator): the "
+                "game read twice and compared, its save kept as a new version", "ready")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
         if self.sense and self.sense.tag(1.0):
