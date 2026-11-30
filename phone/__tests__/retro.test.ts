@@ -3,7 +3,7 @@
 
 import { fmtAgo } from '../src/lib/format';
 import { byConsole, capGroups, deviceLine, fmtBytes, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
-         proofWord, screenPoint, summary } from '../src/lib/retro';
+         frameUrl, padButtons, proofWord, screenPoint, summary } from '../src/lib/retro';
 
 describe('Retro Lab', () => {
   test('bytes as a person says them, and a dash for a number that is not known', () => {
@@ -75,6 +75,17 @@ describe('Retro Lab', () => {
     expect(screenPoint(359.9, 199.9, 360, 200, 720, 400)).toEqual({ x: 719, y: 399 });
     expect(screenPoint(360, 10, 360, 200, 720, 400)).toBeNull();
     expect(screenPoint(10, 10, 0, 0, 720, 400)).toBeNull();
+  });
+
+  test('a machine played from the phone: a controller for fingers, and where its newest picture is asked for', () => {
+    expect(padButtons('amiga').map((b) => b.key)).toEqual(['up', 'left', 'right', 'down', 'select', 'start', 'b', 'a']);
+    expect(padButtons('console').map((b) => b.key).slice(8)).toEqual(['y', 'x', 'l', 'r']);
+    const at = padButtons('console').map((b) => [b.col, b.row, b.wide || 1]);
+    const cells = at.flatMap(([c, r, w]) => Array.from({ length: w }, (_, i) => (c + i) + ',' + r));
+    expect(new Set(cells).size).toBe(cells.length);                       // no button lies on another
+    expect(Math.max(...at.map(([c, , w]) => c + w))).toBeLessThanOrEqual(7);
+    expect(frameUrl('http://node1:8080', '0badc0de', 7)).toBe('http://node1:8080/api/douglas/retro/screen?one=1&id=0badc0de&n=7');
+    expect(proofWord('played')).toBe('played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
   });
 
   test('the pill: not read is not empty, and not installed is neither', () => {

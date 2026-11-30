@@ -18,6 +18,9 @@ const PROOF: Record<string, string> = { synthetic: 'tested on images the tests m
                                         partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
                                         booted: 'run with the real QEMU on a test boot disk; no old system started in it yet',
                                         untried: 'the emulator starts; no Macintosh system has been booted in it',
+  started: 'run in the real FS-UAE as far as its built-in Kickstart’s Workbench screen',
+  played: 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet',
+  realtool: 'run with the real programs on files those programs made',
                                         simulated: 'tested against a stand-in, not real hardware',
                                         physical: 'verified on real hardware' };
 const CELL: Record<string, string> = { ready: 'yes', not_built: 'not built', na: 'n/a' };
@@ -136,6 +139,28 @@ export function hitLine(h: any): string {
   if (h.words === 'read') parts.push('words read off the picture');
   if (h.media) parts.push('converted to ' + (String(h.media).split('.').pop() || '').toUpperCase());
   return parts.join(' · ');
+}
+
+/** A controller for fingers: each button as the service names it, what it
+    says, and where it sits in a grid of seven columns and four rows. A
+    console has the four more that a Super Nintendo's pad has. */
+export function padButtons(kind: unknown): { key: string; label: string; col: number; row: number; wide?: number; round?: boolean }[] {
+  const base = [
+    { key: 'up', label: '▲', col: 1, row: 0 }, { key: 'left', label: '◀', col: 0, row: 1 },
+    { key: 'right', label: '▶', col: 2, row: 1 }, { key: 'down', label: '▼', col: 1, row: 2 },
+    { key: 'select', label: 'SELECT', col: 0, row: 3, wide: 2 }, { key: 'start', label: 'START', col: 2, row: 3, wide: 2 },
+    { key: 'b', label: 'B', col: 4, row: 2, round: true }, { key: 'a', label: 'A', col: 5, row: 1, round: true },
+  ];
+  return kind === 'console' ? base.concat([
+    { key: 'y', label: 'Y', col: 4, row: 1, round: true }, { key: 'x', label: 'X', col: 5, row: 0, round: true },
+    { key: 'l', label: 'L', col: 4, row: 3 }, { key: 'r', label: 'R', col: 5, row: 3, wide: 2 },
+  ]) : base;
+}
+
+/** Where a running machine's newest picture is asked for: a new address each
+    time, so that no picture that was kept is shown for it. */
+export function frameUrl(base: string, id: string, n: number): string {
+  return base + RETRO_ROUTE + '/screen?one=1&id=' + encodeURIComponent(id) + '&n=' + n;
 }
 
 /** How far a working part has been proven. Never more than was shown. */

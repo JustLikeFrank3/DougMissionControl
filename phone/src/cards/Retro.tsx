@@ -12,13 +12,16 @@
    An image file is not sent from the app yet: that is done from the phone
    page, or by copying it into the incoming directory on Douglas. */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createAudioPlayer } from 'expo-audio';
+import type { AudioPlayer } from 'expo-audio';
+import { Image as LiveImage } from 'expo-image';
 import { Image, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { byConsole, capGroups, deviceLine, fmtBytes, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
-         NAMED_KEYS, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
+import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+         NAMED_KEYS, padButtons, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
 import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
 function Line({ tone, dim, tag, title, text, meta, first, children, onPress }:
@@ -48,6 +51,72 @@ function H({ children }: { children: string }) {
   return <T size={10} ls={0.16} tone="mut" style={{ marginTop: 8 }}>{children}</T>;
 }
 
+/** A running machine, live on the phone: its newest picture asked for as soon
+    as the last has been shown, a controller under the thumbs, and its sound.
+    A phone cannot show a picture that keeps coming, so it asks again and
+    again; a button is down for as long as it is touched. */
+function Live({ m, onPoint }: { m: any; onPoint: (x: number, y: number) => void }) {
+  const { deck } = useDeck();
+  const [n, setN] = useState(1);
+  const [shown, setShown] = useState({ w: 0, h: 0 });
+  const [sound, setSound] = useState(false);
+  const player = useRef<AudioPlayer | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const auth = deck.token ? { Authorization: 'Bearer ' + deck.token } : undefined;
+  // A picture that did not come is asked for again, a moment later: the machine may only just have started.
+  const again = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hush = () => {
+    if (player.current) { try { player.current.pause(); player.current.remove(); } catch { /* it was gone already */ } }
+    player.current = null;
+  };
+  useEffect(() => () => { hush(); if (again.current) clearTimeout(again.current); }, []);
+  const press = (key: string, down: boolean) => {       // one after another, so that down and up arrive in that order
+    queue.current = queue.current.then(() => deck.post(RETRO_ROUTE, { op: 'press', id: m.id, key: 'pad:' + key, down }));
+  };
+  const listen = () => {
+    if (sound) { hush(); setSound(false); return; }
+    try {
+      player.current = createAudioPlayer({ uri: deck.base + RETRO_ROUTE + '/sound?wav=1&id=' + m.id, headers: auth });
+      player.current.play();
+      setSound(true);
+    } catch { hush(); }
+  };
+  const w = m.width || 640, h = m.height || 480, cell = 44;
+  return (
+    <View>
+      <Pressable accessibilityLabel={'the screen of machine ' + m.id + ', live'}
+                 onLayout={(e) => setShown({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+                 onPress={(e) => {
+                   const at = screenPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, shown.w, shown.h, w, h);
+                   if (at && m.kind !== 'console') onPoint(at.x, at.y);
+                 }}>
+        <LiveImage source={{ uri: frameUrl(deck.base, m.id, n), headers: auth }} cachePolicy="none" transition={0} contentFit="fill"
+                   onLoad={() => setN((v) => v + 1)}
+                   onError={() => { again.current = setTimeout(() => setN((v) => v + 1), 700); }}
+                   style={{ width: '100%', aspectRatio: w / h, backgroundColor: '#000', marginTop: 6 }} />
+      </Pressable>
+      {m.sound ? (
+        <View style={{ flexDirection: 'row', marginTop: 6 }}>
+          <Chip label={sound ? 'SOUND: ON' : 'SOUND: OFF'} on={sound} onPress={listen} />
+        </View>
+      ) : null}
+      {m.pad ? (
+        <View style={{ height: cell * 4 + 12, width: cell * 7 + 24, marginTop: 8 }} accessibilityLabel="a controller">
+          {padButtons(m.kind).map((b) => (
+            <Pressable key={b.key} accessibilityRole="button" accessibilityLabel={b.key}
+                       onPressIn={() => press(b.key, true)} onPressOut={() => press(b.key, false)}
+                       style={({ pressed }) => [st.pad, { left: b.col * (cell + 4), top: b.row * (cell + 4), width: cell * (b.wide || 1) + 4 * ((b.wide || 1) - 1),
+                                                           height: cell, borderRadius: b.round ? cell / 2 : 6 },
+                                                pressed && { backgroundColor: C.cy }]}>
+              <T size={11}>{b.label}</T>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function RetroCard() {
   const { deck } = useDeck();
   const [tab, setTab] = useState('overview');
@@ -67,7 +136,7 @@ export function RetroCard() {
   const running: any[] = emus && emus.ok ? emus.running || [] : [];
   // A running machine's screen, as often as the page is looked at.
   const [shot, reShot] = usePoll(RETRO_ROUTE + '?op=screenshot' + (running[0] ? '&id=' + running[0].id : ''), 2500,
-                                 tab === 'machines' && running.length > 0);
+                                 tab === 'machines' && running.length > 0 && !running[0].live);
   const [typed, setTyped] = useState('');
   const [shown, setShown] = useState({ w: 0, h: 0 });
   const [q, setQ] = useState('');
@@ -322,6 +391,8 @@ export function RetroCard() {
               <Line key={g.id} first={i === 0} tag={'GAME ' + g.id} dim={!g.known} title={(g.favorite ? '★ ' : '') + g.title}
                     meta={gameLine(g, now)}>
                 <View style={st.acts}>
+                  <Btn label="PLAY IT" tone="acc" small style={st.act}
+                       onPress={() => change({ op: 'play', id: g.id }, (a) => { if (a && a.ok) setTab('machines'); })} />
                   <Btn label={g.favorite ? 'NOT A FAVOURITE' : 'FAVOURITE'} small style={st.act}
                        onPress={() => change({ op: 'favorite', id: g.id, on: !g.favorite })} />
                 </View>
@@ -347,7 +418,9 @@ export function RetroCard() {
             <H>{'RUNNING · ' + String(m.id).toUpperCase()}</H>
             <Line first tag={String(m.kind).toUpperCase()} title={m.label}
                   meta={m.what + ' · ' + m.mb + ' MB · no network · its disk is its own, the image is not touched'}>
-              {shot && shot.ok && shot.png ? (
+              {m.live ? (
+                <Live m={m} onPoint={(x, y) => { deck.post(RETRO_ROUTE, { op: 'pointer', id: m.id, x, y, click: 'left' }); }} />
+              ) : shot && shot.ok && shot.png ? (
                 // A touch on the picture is a click where it lands on the machine's own screen.
                 <Pressable accessibilityLabel={'the screen of machine ' + m.id}
                            onLayout={(e) => setShown({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
@@ -368,7 +441,7 @@ export function RetroCard() {
                 {NAMED_KEYS.map((k) => <Chip key={k} label={k.toUpperCase()} onPress={() => { keys(m.id, '<' + k + '>'); }} />)}
               </View>
               <View style={st.acts}>
-                <Btn label="LOOK AGAIN" style={st.act} onPress={reShot} />
+                {m.live ? null : <Btn label="LOOK AGAIN" style={st.act} onPress={reShot} />}
                 <Btn label="STOP IT" tone="warn" style={st.act} onPress={() => change({ op: 'stop', id: m.id })} />
               </View>
             </Line>
@@ -377,7 +450,8 @@ export function RetroCard() {
         <H>WHAT AN IMAGE CAN BE RUN IN</H>
         {(emus.kinds || []).map((k: any, i: number) => (
           <Line key={k.kind} first={i === 0} tag={String(k.kind).toUpperCase()} dim={!!k.why_not} title={k.what}
-                meta={k.why_not ? 'cannot be started: ' + k.why_not : 'can be started: RUN IT on an image, under ARCHIVE'} />
+                meta={k.why_not ? 'cannot be started: ' + k.why_not
+                      : k.kind === 'console' ? 'can be started: PLAY IT on a game, under GAMES' : 'can be started: RUN IT on an image, under ARCHIVE'} />
         ))}
         <T size={11} tone="mut">Whether an old system really boots in one is not known until it is tried.</T>
       </View>
@@ -454,5 +528,6 @@ const st = StyleSheet.create({
   bar: { height: 4, backgroundColor: C.ln, borderRadius: 2, overflow: 'hidden', marginTop: 3 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   act: { flexGrow: 1, flexBasis: 130, minHeight: 44 },
+  pad: { position: 'absolute', borderWidth: 1, borderColor: C.ln, alignItems: 'center', justifyContent: 'center' },
   find: { borderWidth: 1, borderColor: C.ln, color: C.fg, fontFamily: MONO, fontSize: 14, padding: 12, marginTop: 6 },
 });

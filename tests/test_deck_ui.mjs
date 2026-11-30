@@ -793,6 +793,29 @@ test('a game in a line, the games a console at a time, and where a touch on a ma
   assert.equal(rl.proofWord('booted'), 'run with the real QEMU on a test boot disk; no old system started in it yet');
 });
 
+test('a machine played from this screen: its keyboard, a controller and the sound, as the service takes them', () => {
+  const key = (key, code) => rl.keyName({ key, code });
+  assert.deepEqual([key('Enter', 'Enter'), key('ArrowUp', 'ArrowUp'), key(' ', 'Space'), key('F5', 'F5'), key('Escape', 'Escape')],
+    ['enter', 'up', 'space', 'f5', 'esc']);
+  assert.deepEqual([key('A', 'KeyA'), key('é', 'KeyE'), key('!', 'Digit1'), key('/', 'Slash')], ['a', 'e', '1', '/'],
+    'the key that was struck, whatever Shift or a layout makes of it');
+  assert.deepEqual([key('Control', 'ControlRight'), key('Control', 'ControlLeft'), key('Shift', 'ShiftRight')], ['rctrl', 'ctrl', 'rshift'],
+    'the right-hand ones are told apart: an Amiga\u2019s fire button is one');
+  assert.deepEqual([key('AudioVolumeUp', 'AudioVolumeUp'), key('é', ''), key('', '')], ['', '', ''], 'a key it has no name for is not sent');
+  const gp = { buttons: [{ pressed: true }, { pressed: false, value: 0 }, 0, 0, 0, 0, 0, 0, 0, { pressed: true }, 0, 0, 0, 0, { value: 1 }, 0],
+               axes: [0.9, -0.7] };
+  assert.deepEqual(rl.padButtons(gp), ['b', 'left', 'right', 'start', 'up'], 'buttons by the standard layout, and the stick as the cross');
+  assert.deepEqual(rl.padButtons(null), []);
+  assert.deepEqual(rl.padButtons({ buttons: [], axes: [0.2, 0.3] }), [], 'a stick at rest holds nothing down');
+  assert.deepEqual(rl.padChanges(['a', 'left'], ['a', 'right']), [['left', false], ['right', true]], 'what was let go first, then what went down');
+  assert.deepEqual(rl.padChanges([], []), []);
+  const one = rl.pcmFloats(new Uint8Array([0x00, 0x40, 0x00, 0xc0, 0xff]), null);
+  assert.deepEqual([Array.from(one.floats), Array.from(one.carry)], [[0.5, -0.5], [0xff]], 'low byte first, and half a sample kept for the next piece');
+  const two = rl.pcmFloats(new Uint8Array([0x7f]), one.carry);
+  assert.deepEqual([two.floats.length, Math.round(two.floats[0] * 1000), two.carry], [1, 1000, null]);
+  assert.equal(rl.proofWord('played'), 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
+});
+
 test('Retro Lab is among the tools the owner can switch', () => {
   assert.ok(own.TOOLS.some(t => t[0] === 'retro'));
 });

@@ -17,6 +17,11 @@
 #   config   /etc/douglas/retro.env (written only if missing)
 #   and      LibreOffice (headless), for converting old documents, if apt can
 #            reach it; RETRO_NO_OFFICE=1 leaves it out
+#   and      ImageMagick, FFmpeg and Tesseract, for old pictures, sound, film
+#            and scanned pages; RETRO_NO_MEDIA=1 leaves them out
+#   and      with RETRO_WITH_EMULATORS=1: QEMU, FS-UAE, RetroArch and its
+#            cores, Basilisk II, and Xvfb, xdotool and PulseAudio for the
+#            screen nobody sits at that they run on
 #   archive  /srv/retro-lab (RETRO_DIR in retro.env, if it is to be elsewhere:
 #            then the unit's ReadWritePaths wants a drop-in too)
 #   and      RETRO_SOCKET in /etc/douglas/voice.env and RETRO_OWNER_SOCKET in
@@ -78,6 +83,16 @@ if ! command -v soffice >/dev/null && [ "${RETRO_NO_OFFICE:-0}" != 1 ]; then
         && echo "LibreOffice is installed now, for converting old documents" \
         || echo "LibreOffice could not be installed: old documents cannot be converted until it is"
 fi
+# ImageMagick, FFmpeg and Tesseract: what old pictures, sound and film are
+# made into something that opens today with, and a scanned page read. Without
+# them everything works but that, and he says which is not installed.
+# RETRO_NO_MEDIA=1 leaves them out.
+if [ "${RETRO_NO_MEDIA:-0}" != 1 ]; then
+    for p in imagemagick ffmpeg tesseract-ocr; do
+        dpkg -s "$p" >/dev/null 2>&1 || apt-get install -y --no-install-recommends "$p" >/dev/null 2>&1 \
+            || echo "$p could not be installed"
+    done
+fi
 # The Sleuth Kit: what DOS, Windows, Linux and CD volumes, and a cartridge in
 # its reader, are read with. Small.
 command -v fls >/dev/null || apt-get install -y --no-install-recommends sleuthkit >/dev/null 2>&1 \
@@ -90,6 +105,19 @@ if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ] && ! command -v qemu-system-i386 >/dev/n
 fi
 command -v qemu-system-i386 >/dev/null \
     || echo "QEMU is not installed: no old machine can be run (RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh)"
+# The emulators that draw in a window, and the stage each is given: a screen
+# in memory, a sound card that plays to nobody, a keyboard worked by xdotool.
+# A package that is not to be had is said and passed over: each is asked for
+# by itself, so that one missing core does not keep the rest out.
+if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ]; then
+    for p in xvfb xdotool ffmpeg pulseaudio fs-uae retroarch basilisk2 libretro-nestopia libretro-snes9x \
+             libretro-gambatte libretro-mgba libretro-genesisplusgx; do
+        dpkg -s "$p" >/dev/null 2>&1 || apt-get install -y --no-install-recommends "$p" >/dev/null 2>&1 \
+            || echo "$p could not be installed"
+    done
+fi
+command -v Xvfb >/dev/null && command -v xdotool >/dev/null \
+    || echo "Xvfb or xdotool is not installed: no Amiga can be run and no game played (RETRO_WITH_EMULATORS=1)"
 [ -f /opt/douglas/douglas-work.py ] \
     || echo "The workshop is not installed (work-setup.sh): a converter runs with limits, and is not shut in by the kernel"
 

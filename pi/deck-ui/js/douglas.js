@@ -335,6 +335,7 @@ export function wireDouglas() {
   // the drives, the incoming directory and the phone.
   retro = retroView($('dgl-rl'), { get: getJSON, post: post, count: $('dgl-rl-count'),
                                    countClass: 'ntc-n', upload: false,
+                                   stream: function (path) { return path; },     // a running machine, live: this panel needs no token
                                    type: function (title, text, save) { openKeyboard(title, save, text); } });
   notices = noticesView($('dgl-ntc'), { get: getJSON, post: post, count: $('dgl-ntc-count'),
                                         countClass: 'ntc-n', over: 8 });

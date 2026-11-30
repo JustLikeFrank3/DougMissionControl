@@ -2924,16 +2924,18 @@ class Handler(BaseHTTPRequestHandler):
             what = path.rsplit("/", 1)[1]
             try:
                 with urllib.request.urlopen(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro/{what}?token={DOUGLAS_AGENT_TOKEN}"
-                                            f"&id={ident}" + ("&wav=1" if (query.get("wav") or [""])[0] == "1" else ""), timeout=30) as r:
+                                            f"&id={ident}" + "".join(f"&{k}=1" for k in ("wav", "one") if (query.get(k) or [""])[0] == "1"),
+                                            timeout=30) as r:
                     self.send_response(200)
-                    for h in ("Content-Type", "X-Sound-Rate"):
+                    for h in ("Content-Type", "Content-Length", "X-Sound-Rate"):
                         if r.headers.get(h):
                             self.send_header(h, r.headers[h])
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Connection", "close")
                     self.end_headers()
                     self.close_connection = True
-                    self._note(f"retro {what} of a machine watched")
+                    if (query.get("one") or [""])[0] != "1":     # a line for watching, not for each picture of it
+                        self._note(f"retro {what} of a machine watched")
                     while True:
                         block = r.read1(65536)                 # whatever has come, at once: a picture waits for nothing
                         if not block:

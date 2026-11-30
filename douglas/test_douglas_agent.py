@@ -838,6 +838,8 @@ check("what it plays comes as plain samples, and at what rate is said", (code, k
 code, got, kind, _, _ = alive("sound", "token=agent-token&id=0badc0de&wav=1", 48)
 check("or as a WAV with no end, for a player that wants a file", (kind, got[:4], got[8:16], got[24:28], got[44:]),
       ("audio/wav", b"RIFF", b"WAVEfmt ", (22050).to_bytes(4, "little"), b"\x01\x00\x02\x00"))
+code, got, kind, _, _ = alive("screen", "token=agent-token&id=0badc0de&one=1", 4000)
+check("or one picture and no more, for a screen that asks again instead", (code, kind, got[:2], got[-2:], len(got)), (200, "image/jpeg", b"\xff\xd8", b"\xff\xd9", 15))
 check("a button put down and let go reaches the machine in that order, through the list of changes and not the list of looks",
       ([agent.retro("press", {"id": "0badc0de", "key": "pad:a", "down": d}, agent.RETRO_CHANGES)[1]["ok"] for d in (True, False)],
        stage.pressed, agent.retro("press", {"id": "0badc0de", "key": "pad:a"}, agent.RETRO_LOOKS)[0]),

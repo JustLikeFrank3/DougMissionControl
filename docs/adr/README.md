@@ -24,3 +24,4 @@ that is changed gets a new record that names the one it replaces.
 | [0017](0017-machines-in-qemu.md) | An old machine is run in QEMU, with no window |
 | [0018](0018-games-by-their-headers.md) | A game is known by its own header, and by a catalogue where there is one |
 | [0019](0019-acquisition-from-another-machine.md) | A drive elsewhere is read where it is, and sent as an upload |
+| [0020](0020-a-stage-and-a-plain-stream.md) | An emulator that draws gets a stage, and its screen travels as plain pictures |

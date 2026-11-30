@@ -38,6 +38,9 @@ var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested o
               partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
               booted: 'run with the real QEMU on a test boot disk; no old system started in it yet',
               untried: 'the emulator starts; no Macintosh system has been booted in it',
+              started: 'run in the real FS-UAE as far as its built-in Kickstart\u2019s Workbench screen',
+              played: 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet',
+              realtool: 'run with the real programs on files those programs made',
               simulated: 'tested against a stand-in, not real hardware', physical: 'verified on real hardware' };
 var CELL = { ready: 'yes', not_built: 'not built', na: 'n/a' };
 var STATE = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE', failed: 'FAILED',
@@ -194,6 +197,71 @@ export function byConsole(games) {
   return Object.keys(by).sort().map(function (k) { return [k, by[k]]; });
 }
 
+/* ── a running machine, live: what the keyboard, a controller and the sound are made into ── */
+
+var KEY_NAMES = { Enter: 'enter', Escape: 'esc', Tab: 'tab', ' ': 'space', Backspace: 'backspace', Delete: 'delete',
+                  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end',
+                  PageUp: 'pageup', PageDown: 'pagedown', Control: 'ctrl', Alt: 'alt', Shift: 'shift', Meta: 'cmd' };
+var KEY_MARKS = '-=[];\'`\\,./';
+/** The service's name for the key of a keyboard event, or '' for one it has none for. */
+export function keyName(e) {
+  var k = (e && e.key) || '';
+  if (KEY_NAMES[k]) {
+    if (e.code === 'ControlRight') return 'rctrl';
+    if (e.code === 'AltRight') return 'ralt';
+    if (e.code === 'ShiftRight') return 'rshift';
+    return KEY_NAMES[k];
+  }
+  if (/^F([1-9]|1[0-2])$/.test(k)) return k.toLowerCase();
+  if (e && /^Key[A-Z]$/.test(e.code || '')) return e.code.slice(3).toLowerCase();   // the key, whatever Shift makes of it
+  if (e && /^Digit[0-9]$/.test(e.code || '')) return e.code.slice(5);
+  if (k.length === 1 && /[a-z0-9]/i.test(k)) return k.toLowerCase();
+  return k.length === 1 && KEY_MARKS.indexOf(k) >= 0 ? k : '';
+}
+
+// A controller's buttons, by the numbers the browser's "standard" layout gives them.
+var PAD_BUTTONS = { 0: 'b', 1: 'a', 2: 'y', 3: 'x', 4: 'l', 5: 'r', 8: 'select', 9: 'start',
+                    12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+/** Which of a controller's buttons are down, as the service names them: the stick counts as the cross. */
+export function padButtons(gp) {
+  var down = {};
+  if (!gp) return [];
+  (gp.buttons || []).forEach(function (b, i) {
+    if (PAD_BUTTONS[i] && (b === 1 || (b && (b.pressed || b.value > 0.5)))) down[PAD_BUTTONS[i]] = true;
+  });
+  var ax = gp.axes || [];
+  if (ax[0] < -0.5) down.left = true;
+  if (ax[0] > 0.5) down.right = true;
+  if (ax[1] < -0.5) down.up = true;
+  if (ax[1] > 0.5) down.down = true;
+  return Object.keys(down).sort();
+}
+
+/** What changed between two looks at a controller: [name, down], the ones let go first. */
+export function padChanges(before, now) {
+  var out = [];
+  (before || []).forEach(function (b) { if ((now || []).indexOf(b) < 0) out.push([b, false]); });
+  (now || []).forEach(function (b) { if ((before || []).indexOf(b) < 0) out.push([b, true]); });
+  return out;
+}
+
+/** Samples as they come (16 bits, low byte first) made into what a browser plays. A piece
+    may end half way through a sample: that byte is `carry`, and begins the next. */
+export function pcmFloats(bytes, carry) {
+  var all = bytes;
+  if (carry && carry.length) {
+    all = new Uint8Array(carry.length + bytes.length);
+    all.set(carry, 0);
+    all.set(bytes, carry.length);
+  }
+  var n = all.length >> 1, out = new Float32Array(n);
+  for (var i = 0; i < n; i++) {
+    var v = all[2 * i] | (all[2 * i + 1] << 8);
+    out[i] = (v >= 32768 ? v - 65536 : v) / 32768;
+  }
+  return { floats: out, carry: all.length & 1 ? all.slice(all.length - 1) : null };
+}
+
 /** Where on a machine's screen a touch on its picture lands: the picture's
     own pixels, whatever size it is shown at. Null for a touch off it. */
 export function screenPoint(x, y, shownW, shownH, w, h) {
@@ -236,7 +304,8 @@ function pieceOf(file, at) {
  * at how it stands, for a card that is closed.
  */
 export function retroView(host, opts) {
-  var st = { games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
+  var stream = opts.href || opts.stream;      // how this screen reaches a picture that keeps coming, if it can
+  var st = { live: null, games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
              tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
              jobs: null, history: null, open: 0, detail: null, sending: null, matrix: null, q: '', hits: null,
              file: 0, fileDetail: null };
@@ -625,6 +694,9 @@ export function retroView(host, opts) {
           var d = st.gameDetail;
           r.appendChild(el('div', 'ntc-m rl-pre', !d ? '…' : d.text || 'node1 did not answer'));
           var acts = el('div', 'mem-acts');
+          acts.appendChild(act('PLAY IT', 'go', 'tap', function () {
+            change({ op: 'play', id: g.id }, function (a) { if (a && a.ok) st.tab = 'machines'; });
+          }));
           acts.appendChild(act(g.favorite ? 'NOT A FAVOURITE' : 'FAVOURITE', '', 'tap', function () {
             change({ op: 'favorite', id: g.id, on: !g.favorite });
           }));
@@ -643,17 +715,155 @@ export function retroView(host, opts) {
     });
   }
 
+  /** A running machine, live: its screen as it changes, its sound, and this
+      screen's keyboard, mouse, controller and fingers as its own. Made once
+      for a machine and kept while it runs, so that looking again at the
+      rest of the tab lets go of no key that is held. */
+  function liveFor(m) {
+    if (st.live && st.live.id === m.id) return st.live;
+    if (st.live) st.live.stop();
+    var node = el('div', 'rl-live'), pic = el('img', 'rl-screen'), bar = el('div', 'mem-states');
+    var queue = Promise.resolve(), held = {}, keys = false, sound = null, padWas = [], timer = null, moved = 0;
+    function press(key, down) {              // one after another, so that down and up arrive in that order
+      if (!!held[key] === down) return;
+      held[key] = down;
+      queue = queue.then(function () { return opts.post(ROUTE, { op: 'press', id: m.id, key: key, down: down }); });
+    }
+    function onKey(e) {
+      var t = e.target && e.target.tagName;
+      if (!keys || t === 'INPUT' || t === 'TEXTAREA') return;
+      var name = keyName(e);
+      if (!name) return;
+      e.preventDefault();
+      if (!e.repeat) press(name, e.type === 'keydown');
+    }
+    function point(e, click) {
+      var box = pic.getBoundingClientRect();
+      var at = screenPoint(e.clientX - box.left, e.clientY - box.top, box.width, box.height,
+                           pic.naturalWidth || m.width, pic.naturalHeight || m.height);
+      if (!at) return;
+      queue = queue.then(function () {
+        return opts.post(ROUTE, { op: 'pointer', id: m.id, x: at.x, y: at.y, click: click || '' });
+      });
+    }
+    pic.src = stream(ROUTE + '/screen?id=' + m.id);
+    pic.alt = 'the screen of machine ' + m.id + ', live';
+    pic.draggable = false;
+    pic.addEventListener('click', function (e) { point(e, 'left'); });
+    pic.addEventListener('contextmenu', function (e) { e.preventDefault(); point(e, 'right'); });
+    if (m.kind !== 'console') {
+      pic.addEventListener('mousemove', function (e) {     // the pointer follows, a few times a second
+        if (Date.now() - moved < 120) return;
+        moved = Date.now();
+        point(e, '');
+      });
+    }
+    node.appendChild(pic);
+    function bars() {
+      bar.innerHTML = '';
+      if (!opts.type) {
+        bar.appendChild(chip(keys ? 'KEYBOARD: THE MACHINE\u2019S' : 'KEYBOARD: THIS PAGE\u2019S', keys, function () {
+          keys = !keys;
+          if (!keys) Object.keys(held).forEach(function (k) { if (k.indexOf('pad:') < 0) press(k, false); });
+          bars();
+        }));
+      }
+      if (m.sound && typeof fetch === 'function' && (window.AudioContext || window.webkitAudioContext)) {
+        bar.appendChild(chip(sound ? 'SOUND: ON' : 'SOUND: OFF', !!sound, function () {
+          if (sound) { sound.stop(); sound = null; } else sound = listen(stream(ROUTE + '/sound?id=' + m.id));
+          bars();
+        }));
+      }
+    }
+    bars();
+    node.appendChild(bar);
+    if (m.pad) {                                // a controller for fingers: held while touched
+      var pad = el('div', 'rl-pad');
+      [['up', '\u25B2', 'u'], ['left', '\u25C0', 'l'], ['right', '\u25B6', 'r'], ['down', '\u25BC', 'd'],
+       ['select', 'SELECT', 'se'], ['start', 'START', 'st'], ['b', 'B', 'b'], ['a', 'A', 'a']]
+        .concat(m.kind === 'console' ? [['y', 'Y', 'y'], ['x', 'X', 'x'], ['l', 'L', 'sl'], ['r', 'R', 'sr']] : [])
+        .forEach(function (b) {
+          var btn = el('button', 'rl-btn rl-btn-' + b[2], b[1]);
+          btn.type = 'button';
+          btn.setAttribute('aria-label', b[0]);
+          function to(down) { return function (e) { e.preventDefault(); press('pad:' + b[0], down); }; }
+          btn.addEventListener('pointerdown', to(true));
+          ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { btn.addEventListener(n, to(false)); });
+          btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+          pad.appendChild(btn);
+        });
+      node.appendChild(pad);
+    }
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keyup', onKey, true);
+    if (m.pad && typeof navigator !== 'undefined' && navigator.getGamepads) {
+      timer = setInterval(function () {         // a controller plugged in to this screen: looked at sixty times a second
+        var gp = [].filter.call(navigator.getGamepads() || [], function (g) { return g && g.connected; })[0];
+        var now = padButtons(gp);
+        padChanges(padWas, now).forEach(function (c) { press('pad:' + c[0], c[1]); });
+        padWas = now;
+      }, 16);
+    }
+    st.live = {
+      id: m.id, node: node,
+      stop: function () {
+        document.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('keyup', onKey, true);
+        if (timer) clearInterval(timer);
+        if (sound) sound.stop();
+        pic.src = '';
+        st.live = null;
+      },
+    };
+    return st.live;
+  }
+
+  /** What a machine plays, heard here: the samples as they come, each piece
+      played straight after the last, and a little behind so that none is late. */
+  function listen(url) {
+    var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, next = 0, carry = null, over = false;
+    fetch(url, { signal: ctl ? ctl.signal : undefined, cache: 'no-store' }).then(function (r) {
+      if (!r.ok || !r.body) throw new Error('no sound');
+      var rate = Number(r.headers.get('X-Sound-Rate')) || 22050, reader = r.body.getReader();
+      function pump() {
+        return reader.read().then(function (got) {
+          if (got.done || over) return null;
+          var p = pcmFloats(got.value, carry);
+          carry = p.carry;
+          if (p.floats.length) {
+            var buf = ctx.createBuffer(1, p.floats.length, rate), src = ctx.createBufferSource();
+            buf.getChannelData(0).set(p.floats);
+            src.buffer = buf;
+            src.connect(ctx.destination);
+            var now = ctx.currentTime;
+            if (next < now + 0.02 || next > now + 0.4) next = now + 0.06;     // fallen behind, or too far ahead: begin again
+            src.start(next);
+            next += buf.duration;
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function () { if (!over) say('The machine\u2019s sound stopped coming.', true); });
+    return { stop: function () { over = true; if (ctl) ctl.abort(); if (ctx.close) ctx.close(); } };
+  }
+
   function paintMachines() {
     if (unread(st.emus)) return;
     var running = st.emus.running || [];
+    if (st.live && !running.some(function (m) { return m.id === st.live.id; })) st.live.stop();
     running.forEach(function (m) {
       heading('RUNNING · ' + m.id.toUpperCase());
       var r = row('', m.label, m.kind.toUpperCase(), null, m.what + ' · ' + m.mb + ' MB · started ' +
                   fmtAgo(m.started, Date.now() / 1000) + ' ago · no network · its disk is its own, the image is not touched');
       var s = st.shotFor === m.id ? st.shot : null;
-      if (s && s.ok && s.png) {
+      if (stream) {                              // a screen that can show a picture that keeps coming: live
+        r.appendChild(liveFor(m).node);
+        if (s && s.ok && s.screen) r.appendChild(el('div', 'ntc-m rl-pre rl-mono', s.screen));
+      } else if (s && s.ok && s.png) {
         var pic = el('img', 'rl-screen');
-        pic.src = 'data:image/png;base64,' + s.png;
+        pic.src = 'data:' + (s.mime || 'image/png') + ';base64,' + s.png;
         pic.alt = 'the screen of machine ' + m.id;
         pic.addEventListener('click', function (e) {     // a touch on the picture is a click where it lands
           var box = pic.getBoundingClientRect();
@@ -699,7 +909,7 @@ export function retroView(host, opts) {
       });
       r.appendChild(keys);
       var acts = el('div', 'mem-acts');
-      acts.appendChild(act('LOOK AGAIN', '', 'tap', function () { look(m.id); }));
+      if (!stream) acts.appendChild(act('LOOK AGAIN', '', 'tap', function () { look(m.id); }));
       acts.appendChild(act('STOP IT', 'warn', 'tap', function () { change({ op: 'stop', id: m.id }); }));
       r.appendChild(acts);
       body.appendChild(r);
@@ -707,7 +917,8 @@ export function retroView(host, opts) {
     heading('WHAT AN IMAGE CAN BE RUN IN');
     (st.emus.kinds || []).forEach(function (k) {
       body.appendChild(row(k.why_not ? 'over' : '', k.what, k.kind.toUpperCase(), null,
-        k.why_not ? 'cannot be started: ' + k.why_not : 'can be started: RUN IT on an image, under ARCHIVE'));
+        k.why_not ? 'cannot be started: ' + k.why_not
+          : k.kind === 'console' ? 'can be started: PLAY IT on a game, under GAMES' : 'can be started: RUN IT on an image, under ARCHIVE'));
     });
     body.appendChild(el('div', 'ntc-m', 'Whether an old system really boots in one is not known until it is tried.'));
     if ((st.emus.history || []).length) {
@@ -765,7 +976,12 @@ export function retroView(host, opts) {
     }
     tabs.innerHTML = '';
     TABS.forEach(function (t) {
-      tabs.appendChild(chip(t[1], st.tab === t[0], function () { st.tab = t[0]; paint(); refresh(); }));
+      tabs.appendChild(chip(t[1], st.tab === t[0], function () {
+        st.tab = t[0];
+        if (st.live && st.tab !== 'machines') st.live.stop();      // not looked at: not watched, and its keys are this page's again
+        paint();
+        refresh();
+      }));
     });
     body.innerHTML = '';
     if (st.storage && st.storage.absent) {
@@ -799,7 +1015,8 @@ export function retroView(host, opts) {
     if (st.tab === 'machines') {
       asks.push(get('emulators', 'emus').then(function () {
         var running = (st.emus && st.emus.running) || [];
-        if (running.length) return look(running[0].id);       // its screen, as often as the tab is looked at
+        // Its screen, as often as the tab is looked at: where it is not shown live, or it is a PC whose text can be read.
+        if (running.length && (!stream || running[0].kind === 'pc')) return look(running[0].id);
         st.shot = null;
         return null;
       }));
@@ -807,6 +1024,12 @@ export function retroView(host, opts) {
     return Promise.all(asks).then(function () {
       // Something is being typed: what was read is kept, and painted at the next look.
       if (document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+      // A machine is being played: it is left as it is while it is still running, so that no button held is let go.
+      if (st.tab === 'machines' && st.live && body.contains(st.live.node) &&
+          ((st.emus && st.emus.running) || []).some(function (m) { return m.id === st.live.id; })) {
+        if (opts.count) { var s = summary(st.storage, st.jobs); opts.count.textContent = s.text; }
+        return;
+      }
       // What a change came to stays long enough to be read.
       if (!quiet && st.storage && st.storage.ok && !st.sending && Date.now() - (st.saidAt || 0) > 20000) say('');
       paint();

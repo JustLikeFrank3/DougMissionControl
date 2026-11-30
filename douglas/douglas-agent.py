@@ -38,9 +38,11 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              in or uploaded in pieces, a job stopped, a
                              master removed
     GET  /retro/file?token=<t>&what=file|pdf|preview|media|master|bundle&id=<n>
-    GET  /retro/screen?token=<t>&id=<machine>
+    GET  /retro/screen?token=<t>&id=<machine>[&one=1]
         The screen of a running machine, live: one picture after another
         (multipart/x-mixed-replace), for as long as it runs and is watched.
+        With one=1, its newest picture and no more: for a screen that asks
+        again and again instead.
     GET  /retro/sound?token=<t>&id=<machine>[&wav=1]
         What it plays, live: plain samples, 16 bits, one channel.
                              one recovered file, its PDF, an image or a zip
@@ -1354,10 +1356,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            return self._retro_live(path == "/retro/sound", q.get("id"), q.get("wav") == "1")
+            return self._retro_live(path == "/retro/sound", q.get("id"), q.get("wav") == "1", q.get("one") == "1")
         return self._send(404, {"error": "not found"})
 
-    def _retro_live(self, sound: bool, ident, wav: bool) -> None:
+    def _retro_live(self, sound: bool, ident, wav: bool, one: bool = False) -> None:
         """A running machine's screen, or what it plays, for as long as it
         runs and somebody is there to take it. Each picture is asked for at
         the owner's door once there is a newer one than the last; nothing
@@ -1372,6 +1374,15 @@ class Handler(BaseHTTPRequestHandler):
             code, got = retro("sound" if sound else "frame", {"id": ident, mark: 0}, RETRO_LIVE)
             if code != 200 or not got.get("ok"):
                 return self._send(404 if code == 200 else code, got)
+            if one and not sound:
+                block = base64.b64decode(got.get("data") or "")
+                self.send_response(200)
+                self.send_header("Content-Type", str(got.get("mime") or "image/jpeg"))
+                self.send_header("Content-Length", str(len(block)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(block)
+                return None
             self.send_response(200)
             self.send_header("Content-Type", ("audio/wav" if wav else "application/octet-stream") if sound
                              else "multipart/x-mixed-replace; boundary=retroframe")

@@ -1397,7 +1397,7 @@ MACHINES = {
 # card plays as plain samples: the newest of each is kept here in memory, and
 # handed to whoever asks at the owner's door. Nothing listens on a network.
 
-STAGE_FPS = int(E("RETRO_STAGE_FPS", "15"))
+STAGE_FPS = int(E("RETRO_STAGE_FPS", "20"))
 STAGE_SETTLE = 1.5                                   # how long an emulator is given to fall over before it is called started
 SOUND_RATE = 22050
 XKEYS = {"enter": "Return", "return": "Return", "esc": "Escape", "escape": "Escape", "tab": "Tab", "space": "space",
@@ -1482,12 +1482,14 @@ class Stage:
     def watch(self) -> None:
         """What the screen shows and the sound card plays, read off them from here on."""
         ff = which("ffmpeg")
-        shown = self.spawn([ff, "-loglevel", "quiet", "-f", "x11grab", "-framerate", str(STAGE_FPS), "-video_size",
-                            f"{self.w}x{self.h}", "-i", self.display, "-f", "mjpeg", "-q:v", "7", "pipe:1"], out=subprocess.PIPE)
+        shown = self.spawn([ff, "-loglevel", "quiet", "-fflags", "nobuffer", "-f", "x11grab", "-framerate", str(STAGE_FPS),
+                            "-video_size", f"{self.w}x{self.h}", "-i", self.display, "-f", "mjpeg", "-q:v", "7",
+                            "-flush_packets", "1", "pipe:1"], out=subprocess.PIPE)
         threading.Thread(target=self.frames, args=(shown,), daemon=True).start()
         if "PULSE_SERVER" in self.env:
-            heard = self.spawn([ff, "-loglevel", "quiet", "-f", "pulse", "-i", "retro.monitor", "-ac", "1", "-ar", str(SOUND_RATE),
-                                "-f", "s16le", "pipe:1"], out=subprocess.PIPE)
+            heard = self.spawn([ff, "-loglevel", "quiet", "-fflags", "nobuffer", "-f", "pulse", "-fragment_size", "2048", "-i",
+                                "retro.monitor", "-ac", "1", "-ar", str(SOUND_RATE), "-f", "s16le", "-flush_packets", "1", "pipe:1"],
+                               out=subprocess.PIPE)
             threading.Thread(target=self.samples, args=(heard,), daemon=True).start()
 
     def frames(self, proc: subprocess.Popen) -> None:
