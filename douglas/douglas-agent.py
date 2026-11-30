@@ -37,7 +37,7 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              the owner has a drive imaged, an image brought
                              in or uploaded in pieces, a job stopped, a
                              master removed
-    GET  /retro/file?token=<t>&what=file|pdf|preview|media|master|bundle&id=<n>
+    GET  /retro/file?token=<t>&what=file|pdf|preview|media|master|bundle|save&id=<n>
     GET  /retro/screen?token=<t>&id=<machine>[&one=1]
         The screen of a running machine, live: one picture after another
         (multipart/x-mixed-replace), for as long as it runs and is watched.
@@ -935,7 +935,7 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "bundle": ("ids", "image", "q", "machine", "kind", "before", "after")}
 RETRO_WATCH = {"watch": ()}
 RETRO_FILE = {"piece": ("what", "id", "offset")}      # asked only by the route that hands a file over
-RETRO_WHATS = ("file", "pdf", "preview", "media", "master", "bundle")
+RETRO_WHATS = ("file", "pdf", "preview", "media", "master", "bundle", "save")
 RETRO_LIVE = {"frame": ("id", "after"), "sound": ("id", "offset")}   # asked only by the routes that show a machine live
 RETRO_WATCHERS = threading.Semaphore(6)               # so many live pictures and sounds at once, and no more
 

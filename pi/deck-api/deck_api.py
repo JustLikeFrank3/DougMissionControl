@@ -39,7 +39,7 @@ following its journald output. flightsim-boot.sh is unmodified.
                                  or uploaded in pieces, a job stopped, a master removed
     GET  /api/douglas/retro/screen ?id=<machine>   its screen, live, picture after picture
     GET  /api/douglas/retro/sound  ?id=<machine>   what it plays, live, as plain samples
-    GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle&id=<n>:
+    GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle|save&id=<n>:
                                  a recovered file, its PDF, an image or a zip of
                                  several, for the owner to keep
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
@@ -2958,7 +2958,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
             what, ident = (query.get("what") or [""])[0], (query.get("id") or [""])[0]
-            if what not in ("file", "pdf", "preview", "media", "master", "bundle") or not re.fullmatch(r"[0-9a-f]{1,12}", ident):
+            if what not in ("file", "pdf", "preview", "media", "master", "bundle", "save") or not re.fullmatch(r"[0-9a-f]{1,12}", ident):
                 return self._json(400, {"ok": False, "text": "That is not something Retro Lab hands over."})
             if not DOUGLAS_AGENT_TOKEN:
                 return self._json(502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"})

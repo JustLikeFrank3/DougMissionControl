@@ -771,6 +771,11 @@ export function retroView(host, opts) {
           acts.appendChild(act('PLAY IT', 'go', 'tap', function () {
             change({ op: 'play', id: g.id }, function (a) { if (a && a.ok) st.tab = 'machines'; });
           }));
+          if (opts.href && g.saves) {           // its newest save, to keep or carry to another emulator
+            var keepSave = el('div', 'mem-states');
+            keepSave.appendChild(link('ITS NEWEST SAVE', 'save', g.id));
+            r.appendChild(keepSave);
+          }
           acts.appendChild(act(g.favorite ? 'NOT A FAVOURITE' : 'FAVOURITE', '', 'tap', function () {
             change({ op: 'favorite', id: g.id, on: !g.favorite });
           }));

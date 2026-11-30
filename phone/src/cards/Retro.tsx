@@ -433,6 +433,7 @@ export function RetroCard() {
                 <View style={st.acts}>
                   <Btn label="PLAY IT" tone="acc" small style={st.act}
                        onPress={() => change({ op: 'play', id: g.id }, (a) => { if (a && a.ok) setTab('machines'); })} />
+                  {g.saves ? <Btn label="ITS NEWEST SAVE" small style={st.act} onPress={() => keep('save', g.id)} /> : null}
                   <Btn label={g.favorite ? 'NOT A FAVOURITE' : 'FAVOURITE'} small style={st.act}
                        onPress={() => change({ op: 'favorite', id: g.id, on: !g.favorite })} />
                 </View>

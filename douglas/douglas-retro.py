@@ -4879,7 +4879,14 @@ class Lab:
             if not JOB_ID.fullmatch(str(ident or "")) or not os.path.exists(self.path("reports", "exports", f"bundle-{ident}.zip")):
                 raise Problem("There is no such bundle: it may have been cleared away after a week.")
             return self.path("reports", "exports", f"bundle-{ident}.zip"), f"retro-lab-{ident}.zip", "application/zip"
-        raise Problem("What can be handed over: file, pdf, preview, media, master, bundle.")
+        if what == "save":                                   # a game's newest save, to carry to another emulator or a cartridge
+            g = self.game(ident)
+            last = self.q("SELECT * FROM saves WHERE game = ? ORDER BY version DESC LIMIT 1", g["id"])
+            if not last:
+                raise Problem(f"No save is kept for {g['title']}.")
+            return (self.path(last[0]["path"]), re.sub(r"[^A-Za-z0-9._ ()-]", "_", g["title"])[:70] + f" (save {last[0]['version']}).sav",
+                    "application/octet-stream")
+        raise Problem("What can be handed over: file, pdf, preview, media, master, bundle, save.")
 
     def op_piece(self, what="", id="", offset=0):    # noqa: A002
         path, name, mime = self.handed(what, id)

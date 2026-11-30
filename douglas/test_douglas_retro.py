@@ -1681,6 +1681,13 @@ check("both versions are on the disk, read-only, each what it was",
 has("a favourite", (ask(op="favorite", id=gids["tetris.gb"])["text"], [v["title"] for v in ask(op="games", kind="favorites")["games"]],
                     ask(op="favorite", id=gids["tetris.gb"], on=False)["text"]), "is a favourite now", "Test Tetris", "no longer a favourite")
 check("the games with saves", [v["title"] for v in ask(op="games", kind="saves")["games"]], ["Frank's Test Quest"])
+saved_game = ask(op="games", kind="saves")["games"][0]
+piece = ask(True, op="piece", what="save", id=saved_game["id"])
+newest = lab.q("SELECT * FROM saves WHERE game = ? ORDER BY version DESC LIMIT 1", saved_game["id"])[0]
+check("a game's newest save can be handed over, to keep or to carry to another emulator: under the game's name and which save it is",
+      (piece["name"], hashlib.sha256(base64.b64decode(piece["data"])).hexdigest() == newest["sha256"],
+       ask(True, op="piece", what="save", id=gids["tetris.gb"])["text"]),
+      (f"Frank_s Test Quest (save {newest['version']}).sav", True, "No save is kept for Test Tetris."))      # a name any disk takes
 
 print("== a cartridge in a reader, with a stand-in for the reader")
 if not (_sh.which("fls") and _sh.which("icat")):
