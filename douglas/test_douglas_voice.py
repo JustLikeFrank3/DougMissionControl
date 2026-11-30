@@ -5828,6 +5828,36 @@ check("tools sent on the chat page's line are not his to call: that line answers
        api("/chat/completions", {"messages": ASK[:1], "tools": ED_TOOLS}, token="editor-line-token")[0],
        api("/chat/completions", {"messages": ASK, "tools": [{"type": "retrieval"}]}, token="editor-line-token")[0],
        len(AG["asks"])), (200, 0, 400, 400, 0))
+# What Continue really sends, which the first version turned away as no conversation: a tool that answered with nothing.
+CREATED = ASK + [{"role": "assistant", "content": "", "tool_calls": [
+                     {"id": "k1", "type": "function", "function": {"name": "create_new_file", "arguments": "{}"}},
+                     {"id": "k2", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
+                 {"role": "tool", "tool_call_id": "k1", "content": ""}]
+AG["asks"].clear()
+AG["script"] = [{"content": "The file is there now."}]
+code, got = api("/chat/completions", {"messages": CREATED, "tools": ED_TOOLS}, token="editor-line-token")
+sent = AG["asks"][-1][0]
+check("a tool of the editor's that answered with nothing is not the end of the conversation: it is said to have "
+      "returned nothing, a call that was never answered is answered as not run, and he goes on",
+      (code, got["choices"][0]["message"]["content"], [(m["role"], m["content"]) for m in sent[-2:]]),
+      (200, "The file is there now.", [("tool", voice.EDITOR_NOTHING), ("tool", voice.EDITOR_NOT_RUN)]))
+AG["asks"].clear()
+AG["script"] = [{"content": "Going on."}]
+n = len(chat_file_lines())
+code, got = api("/chat/completions", {"messages": ASK + [{"role": "assistant", "content": "I have read it."}],
+                                      "tools": ED_TOOLS}, token="editor-line-token")
+check("one that ends on his own words is one he is asked to go on from, and no message of the person's is "
+      "written into the record for it",
+      (code, AG["asks"][-1][0][-1], [x["who"] for x in chat_file_lines()[n:]]),
+      (200, {"role": "user", "content": voice.EDITOR_GO_ON}, ["douglas"]))
+check("with no message at all, or a last one of the person's with no words, there is nothing to answer, and it "
+      "is said so",
+      [api("/chat/completions", {"messages": m, "tools": ED_TOOLS}, token="editor-line-token")
+       for m in ([], [{"role": "user", "content": "  "}])],
+      [(400, voice.api_error("there is nothing to answer: no message, or a last message with no words in it (the "
+                             "last message must be the person's, or what a tool answered)", "server_error")),
+       (400, voice.api_error("there is nothing to answer: no message, or a last message with no words in it",
+                             "server_error"))])
 big = [{"role": "user", "content": "first"}] + [
     x for i in range(40) for x in ({"role": "assistant", "content": "", "tool_calls": [
         {"id": f"k{i}", "function": {"name": "read_file", "arguments": "{}"}}]},
