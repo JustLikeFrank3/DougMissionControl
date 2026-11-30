@@ -18,7 +18,7 @@
 import { wireHold } from './ui.js';
 import { fmtAgo } from './format.js';
 
-var WHERE = { webui: 'the chat page', phone: 'the phone', deck: 'the panel', voice: 'by voice', chat: 'a chat window' };
+var WHERE = { webui: 'the chat page', editor: 'the code editor', phone: 'the phone', deck: 'the panel', voice: 'by voice', chat: 'a chat window' };
 var WHAT = { push: 'A PUSH', job: 'A JOB', forget: 'FORGETTING', records: 'A CHANGE TO YOUR RECORDS' };
 /* What each tool is, in a few words, and whether it can change anything. */
 export var TOOLS = [
@@ -239,7 +239,7 @@ export function approvalView(host, opts) {
   };
 }
 
-var CHAT_WHERE = { webui: 'chat page', phone: 'phone', deck: 'panel', voice: 'voice', chat: 'chat window' };
+var CHAT_WHERE = { webui: 'chat page', editor: 'code editor', phone: 'phone', deck: 'panel', voice: 'voice', chat: 'chat window' };
 
 /** His conversations as rows, the one last spoken in first: its name, how
     much was said in it and when, and whether it is the one in front of him. */
