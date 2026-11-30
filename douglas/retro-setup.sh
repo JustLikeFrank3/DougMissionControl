@@ -157,6 +157,17 @@ if [ -n "$backup" ]; then
 else
     rm -f /etc/systemd/system/douglas-retro.service.d/backup.conf
 fi
+# The embedding model the memory finds things by their sense with, if it is
+# installed (embed-setup.sh): Retro Lab asks it too, for recovered files.
+if [ -f /etc/systemd/system/douglas-embed.service ] && getent group douglas-embed >/dev/null; then
+    install -d -m 755 /etc/systemd/system/douglas-retro.service.d
+    printf '# Written by retro-setup.sh: this unit may ask douglas-embed for vectors.\n[Service]\nSupplementaryGroups=douglas-embed\n' \
+        > /etc/systemd/system/douglas-retro.service.d/embed.conf
+    grep -q '^RETRO_EMBED_SOCKET=' "$env" \
+        || printf '\n# Finding recovered files by their sense (douglas-embed).\nRETRO_EMBED_SOCKET=/run/douglas-embed/embed.sock\n' >> "$env"
+else
+    rm -f /etc/systemd/system/douglas-retro.service.d/embed.conf
+fi
 # Each of the two callers is given its group, and only its group.
 for pair in douglas-voice:douglas-retro-assistant douglas-agent:douglas-retro-owner; do
     install -d -m 755 "$(dirname "$(dropin "${pair%%:*}")")"

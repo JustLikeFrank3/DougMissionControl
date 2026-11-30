@@ -82,6 +82,9 @@ Settings (environment; /etc/douglas/retro.env):
                         while someone is talking to Douglas
                                                    /run/douglas/voice.json
     RETRO_YIELD         0: it does not                                  1
+    RETRO_EMBED_SOCKET  douglas-embed's socket, to find files by their sense
+                        as well as their words; empty: words only
+    RETRO_EMBED_MIN     how close a file found only by its sense must be 0.30
     RETRO_SOFFICE       LibreOffice, to convert old documents with
                                                       (soffice, on PATH)
     RETRO_FENCE         the workshop's program, whose fence a converter is
@@ -95,8 +98,11 @@ Settings (environment; /etc/douglas/retro.env):
 from __future__ import annotations
 
 import base64
+import array
 import hashlib
+import http.client
 import json
+import math
 import os
 import pwd
 import re
@@ -147,6 +153,14 @@ YIELD_MOST = float(E("RETRO_YIELD_MOST", "180"))
 SOFFICE = E("RETRO_SOFFICE")
 FENCE = E("RETRO_FENCE", "/opt/douglas/douglas-work.py")
 CONVERT_S = int(E("RETRO_CONVERT_S", "120"))            # one document, at most
+# Finding a recovered file by its sense as well as its words: the small
+# embedding model the memory uses (douglas-embed), at its Unix socket. Empty:
+# words only.
+EMBED_SOCKET = E("RETRO_EMBED_SOCKET")
+EMBED_DIM = int(E("RETRO_EMBED_DIM", "768"))
+EMBED_QUERY = E("RETRO_EMBED_QUERY", "task: search result | query: {text}")
+EMBED_DOC = E("RETRO_EMBED_DOC", "title: {subject} | text: {text}")
+EMBED_MIN = float(E("RETRO_EMBED_MIN", "0.30"))       # how close a file found only by its sense has to be
 CONVERT_MOST = int(float(E("RETRO_CONVERT_MB", "64")) * (1 << 20))   # the largest file a converter is handed
 CLIENTS = E("RETRO_CLIENTS", "douglas").split()
 OWNERS = E("RETRO_OWNERS", "douglas").split()
@@ -931,6 +945,68 @@ class TSK:
 
 READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus, **{k: TSK for k in TSK.KINDS}}
 
+class Sense:
+    """The embedding service the memory uses, asked for a vector of a file's
+    words and of a question. It is told words and gives back numbers; it never
+    sees the archive. What made a vector (`tag`) is kept with it, so that a
+    change of model has every vector made again. When it does not answer it is
+    left alone for half a minute, and search is by words, as without it."""
+
+    def __init__(self, path: str) -> None:
+        self.path, self.known, self.down_until = path, None, 0.0
+
+    def ask(self, path: str, body, timeout: float):
+        c = http.client.HTTPConnection("localhost", timeout=timeout)
+        c.sock = socket.socket(socket.AF_UNIX)
+        c.sock.settimeout(timeout)
+        try:
+            c.sock.connect(self.path)
+            c.request("POST" if body is not None else "GET", path, json.dumps(body) if body is not None else None,
+                      {"Content-Type": "application/json"})
+            r = c.getresponse()
+            data = r.read(64_000_000)
+            if r.status != 200:
+                raise OSError(f"the embedding service said {r.status}")
+            return json.loads(data)
+        finally:
+            c.close()
+
+    def failed(self) -> None:
+        self.down_until, self.known = time.time() + 30, None
+
+    def tag(self, timeout: float = 2.0) -> str | None:
+        if self.known or time.time() < self.down_until:
+            return self.known
+        try:
+            name = str((self.ask("/v1/models", None, timeout).get("data") or [{}])[0].get("id") or "")
+            if not name:
+                raise ValueError
+        except (OSError, ValueError, http.client.HTTPException, AttributeError, IndexError, TypeError):
+            self.failed()
+            return None
+        how = hashlib.sha256(f"{EMBED_QUERY}\n{EMBED_DOC}".encode()).hexdigest()[:8]
+        self.known = f"{os.path.basename(name)}|{EMBED_DIM}|{how}"
+        return self.known
+
+    def vectors(self, texts: list[str], timeout: float) -> list[bytes] | None:
+        """A vector a text, each of length one, as the bytes they are kept as."""
+        if not texts or time.time() < self.down_until:
+            return None
+        try:
+            data = self.ask("/v1/embeddings", {"input": texts, "encoding_format": "float"}, timeout)
+            out = []
+            for x in sorted(data["data"], key=lambda x: x.get("index", 0)):
+                v = [float(n) for n in x["embedding"][:EMBED_DIM]]
+                size = math.sqrt(math.sumprod(v, v)) or 1.0
+                out.append(array.array("f", [n / size for n in v]).tobytes())
+            if len(out) != len(texts):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            self.failed()
+            return None
+        return out
+
+
 # ── an old document, made into one that opens today ─────────────────────────
 #
 # A converter reads a file somebody made thirty years ago with a program that
@@ -1105,7 +1181,6 @@ PLANNED = (
     ("files_apfs", "reading APFS volumes", ("fsapfsinfo",), "libfsapfs-utils", 2),
     ("convert_media", "converting pictures, sound and video", ("ffmpeg",), "ffmpeg", 2),
     ("ocr", "reading the words in a picture of a page", ("tesseract",), "tesseract-ocr", 2),
-    ("search_sense", "finding recovered files by their sense as well as their words", (), "", 2),
     ("emulator_export", "opening a document no converter reads in the program that made it, in an emulator, "
      "and saving it out again", (), "", 4),
     ("files_amiga", "listing and recovering files from Amiga disks", ("xdftool",), "amitools", 3),
@@ -1135,7 +1210,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # program. "physical": on the real thing, which only the owner can say
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
-         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_pc": "reference", "search": "reference",
+         "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
@@ -1316,6 +1391,8 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS files_image ON files (image, path);
 CREATE INDEX IF NOT EXISTS files_sha ON files (sha256);
 CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(name, path, body, tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS file_vecs (
+    file INTEGER PRIMARY KEY, tag TEXT NOT NULL, vec BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS attested (
     what TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', ts REAL NOT NULL);
 """
@@ -1359,6 +1436,7 @@ class Lab:
         self.stops: dict[str, threading.Event] = {}
         self.live: dict[str, dict] = {}               # a running job's progress, as it is now
         self.voice = (0.0, False)                     # when the voice pipeline's state was last read, and what it was
+        self.sense = Sense(EMBED_SOCKET) if EMBED_SOCKET else None
         # What was running when the service stopped is picked up again.
         again = self.q("SELECT id, kind FROM jobs WHERE state = 'running'")
         for row in again:
@@ -1804,6 +1882,7 @@ class Lab:
         base = self.path("recovered", str(r["id"]))
         shutil.rmtree(base, ignore_errors=True)        # recovered again, it is recovered afresh
         with self.lock:
+            self.db.execute("DELETE FROM file_vecs WHERE file IN (SELECT id FROM files WHERE image = ?)", (r["id"],))
             self.db.execute("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE image = ?)", (r["id"],))
             self.db.execute("DELETE FROM files WHERE image = ?", (r["id"],))
         img = Img(self.path(r["path"]))
@@ -2036,7 +2115,7 @@ class Lab:
             limit = 10
         words = re.findall(r"[^\W_]+(?:'[^\W_]+)?", str(q)[:300])[:12]
         dated = "f.modified IS NULL, f.modified " + ("DESC" if order == "newest" else "ASC")
-        rows, loose = [], False
+        rows, loose, near = [], False, {}
         if words:
             for joiner in (" AND ", " OR "):               # every word; failing that, any of them
                 try:
@@ -2045,12 +2124,15 @@ class Lab:
                         "FROM files_fts JOIN files f ON f.id = files_fts.rowid JOIN images i ON i.id = f.image "
                         "WHERE files_fts MATCH ? AND " + " AND ".join(where) + " ORDER BY "
                         + (dated if order else "bm25(files_fts, 6.0, 2.0, 1.0)") + " LIMIT ?",
-                        joiner.join('"' + w.replace('"', "") + '"' for w in words), *args, limit)
+                        joiner.join('"' + w.replace('"', "") + '"' for w in words), *args,
+                        limit if order else max(limit, 40))      # deep enough to put together with what the sense finds
                 except sqlite3.OperationalError:
                     rows = []
                 if rows or len(words) == 1:
                     break
                 loose = True
+            if not order:
+                rows, near = self.by_sense(str(q)[:300], rows, where, args, limit)
         else:
             rows = self.q("SELECT f.*, i.label, i.machine, '' AS snip FROM files f JOIN images i ON i.id = f.image "
                           "WHERE " + " AND ".join(where) + " ORDER BY " + dated + " LIMIT ?", *args, limit)
@@ -2061,7 +2143,12 @@ class Lab:
         if not rows:
             return (f"Nothing among the {count(total, 'recovered file')} matches that. The search is by the words in "
                     "a file, its name and its path; try other words, or fewer."), {"hits": [], "total": total}
-        hits = [dict(self.file_view(f), label=f["label"], machine=f["machine"], snippet=tidy(f["snip"], 300)) for f in rows]
+        hits = [dict(self.file_view(f), label=f["label"], machine=f["machine"], snippet=tidy(f["snip"], 300),
+                     by="sense" if f["id"] in near and not f["snip"] else "words") for f in rows]
+        for h in hits:
+            if h["by"] == "sense":                           # no word of the question is in it: its beginning, to go by
+                body = self.q("SELECT body FROM files_fts WHERE rowid = ?", h["id"])
+                h["snippet"] = tidy(body[0]["body"] if body else "", 240)
         head = (f"{count(len(hits), 'file')} found" + (" (no file has all of those words; these have some of them)"
                                                         if loose and rows else "")
                 + (f", {order} first" if order else ", the best match first") + ". These are the owner's own old "
@@ -2070,7 +2157,8 @@ class Lab:
             f"file {h['id']}: \"{h['name']}\", {h['type'] or 'no type'}, {amount(h['size'])}, last changed "
             f"{day(h['modified'])}; it was at {h['path']} on {h['label']}"
             + (f" (the computer {h['machine']})" if h["machine"] else "")
-            + (f". It says: {h['snippet']}" if h["snippet"] else
+            + (f". It has none of those words and was found by what it is about; it begins: {h['snippet']}"
+               if h["by"] == "sense" and h["snippet"] else f". It says: {h['snippet']}" if h["snippet"] else
                ". Its words were salvaged, not converted" if h["words"] == "salvaged" and not words else "") + "."
             for h in hits]), {"hits": hits, "total": total})
 
@@ -2180,6 +2268,7 @@ class Lab:
                             worded += 1
                             self.db.execute("UPDATE files SET words = 'converted' WHERE id = ?", (f["id"],))
                             self.db.execute("UPDATE files_fts SET body = ? WHERE rowid = ?", (text, f["id"]))
+                            self.db.execute("DELETE FROM file_vecs WHERE file = ?", (f["id"],))    # made again, of its real text
                     else:
                         failed += 1
                         self.db.execute("UPDATE files SET convert_why = ? WHERE id = ?", (why, f["id"]))
@@ -2210,6 +2299,66 @@ class Lab:
         self.x("UPDATE jobs SET image = ? WHERE id = ?", r["id"], job)
         return (f"The documents of image {r['id']} ({r['label']}) are being converted: job {job}. Each original stays "
                 "as it is; a PDF is put beside it under converted, and its text is what a search finds from then on."), {"job": job}
+
+    # ── found by its sense ──
+    def by_sense(self, q: str, rows: list, where: list, args: list, limit: int) -> tuple[list, dict]:
+        """What the words found, put together with what the question's sense
+        finds (reciprocal rank fusion, as the memory does it). A file found
+        only by its sense has to be close enough. With no embedding service,
+        or none that answers in a second, the words' list as it was."""
+        tag = self.sense.tag(1.0) if self.sense else None
+        got = self.sense.vectors([EMBED_QUERY.format(text=q)], 1.5) if tag else None
+        if not got:
+            return rows[:limit], {}
+        qv = array.array("f", got[0])
+        near = {}
+        for r in self.q("SELECT v.file, v.vec FROM file_vecs v JOIN files f ON f.id = v.file JOIN images i ON i.id = f.image "
+                        "WHERE v.tag = ? AND " + " AND ".join(where), tag, *args):
+            v = array.array("f", r["vec"])
+            if len(v) == len(qv):
+                sim = math.sumprod(qv, v)
+                if sim >= EMBED_MIN:
+                    near[r["file"]] = sim
+        best = sorted(near, key=near.get, reverse=True)[:40]
+        score: dict[int, float] = {}
+        for rank, f in enumerate(rows):
+            score[f["id"]] = score.get(f["id"], 0) + 1 / (60 + rank)
+        for rank, fid in enumerate(best):
+            score[fid] = score.get(fid, 0) + 1 / (60 + rank)
+        have = {f["id"]: f for f in rows}
+        missing = [fid for fid in score if fid not in have]
+        if missing:
+            for f in self.q("SELECT f.*, i.label, i.machine, '' AS snip FROM files f JOIN images i ON i.id = f.image "
+                            "WHERE f.id IN (" + ",".join("?" * len(missing)) + ")", *missing):
+                have[f["id"]] = f
+        return [have[fid] for fid in sorted(score, key=score.get, reverse=True) if fid in have][:limit], near
+
+    def embed(self, most: int = 16) -> int:
+        """Vectors for files that have words and no vector yet, a few at a time."""
+        tag = self.sense.tag() if self.sense else None
+        if not tag or self.talking():
+            return 0
+        rows = self.q("SELECT f.id, f.name, x.body FROM files f JOIN files_fts x ON x.rowid = f.id LEFT JOIN file_vecs v "
+                      "ON v.file = f.id AND v.tag = ? WHERE f.words != 'none' AND v.file IS NULL LIMIT ?", tag, most)
+        if not rows:
+            return 0
+        got = self.sense.vectors([EMBED_DOC.format(subject=r["name"], text=r["body"][:1500]) for r in rows], 120)
+        if not got or self.sense.known != tag:
+            return 0
+        with self.lock:
+            for r, v in zip(rows, got):
+                self.db.execute("INSERT OR REPLACE INTO file_vecs (file, tag, vec) VALUES (?,?,?)", (r["id"], tag, v))
+        return len(rows)
+
+    def embedding(self) -> None:
+        """By itself: every file with words is given its vector, behind everything else."""
+        while True:
+            try:
+                while self.embed():
+                    time.sleep(0.2)
+            except Exception as e:                   # noqa: BLE001 - this thread outlives a bad round
+                log(f"making vectors tripped: {type(e).__name__}")
+            time.sleep(20)
 
     # ── what is known to work ──
     def proof(self, key: str, default: str = "synthetic") -> str:
@@ -2443,6 +2592,16 @@ class Lab:
                 "The Sleuth Kit is not installed: sudo apt install sleuthkit")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
+        if self.sense and self.sense.tag(1.0):
+            n = self.q("SELECT COUNT(*) AS n FROM file_vecs")[0]["n"]
+            cap("search_sense", f"finding recovered files by what they are about, as well as by their words ({n} "
+                "files have been read for that so far)", "ready")
+        elif self.sense:
+            cap("search_sense", "finding recovered files by what they are about", "no_software",
+                "the embedding service (douglas-embed) is not answering: search is by words meanwhile")
+        else:
+            cap("search_sense", "finding recovered files by what they are about, as well as by their words", "no_setting",
+                "RETRO_EMBED_SOCKET is not set: embed-setup.sh, then retro-setup.sh again. Search is by words meanwhile")
         if soffice():
             cap("convert", "converting old documents (Word, RTF, WordPerfect, and the Macintosh word processors "
                 "LibreOffice reads) to PDF and to text that can be searched, each as a copy"
@@ -2970,6 +3129,8 @@ def serve() -> None:
     for _ in range(WORKERS):
         threading.Thread(target=lab.work, daemon=True).start()
     threading.Thread(target=lab.keep_house, daemon=True).start()
+    if lab.sense:
+        threading.Thread(target=lab.embedding, daemon=True).start()
     r = lab.room()
     log(f"the archive is {lab.root}: {r['held'] >> 20} MB held, room for {r['left'] >> 20} MB more; "
         f"{WORKERS} worker{'' if WORKERS == 1 else 's'}; ddrescue {'installed' if have_ddrescue() else 'not installed'}; "

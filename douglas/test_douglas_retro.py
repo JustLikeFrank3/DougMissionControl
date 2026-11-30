@@ -778,7 +778,99 @@ has("words salvaged from a word processor's file are said to be that", ask(op="f
 has("a file with no words says so, and that conversion is not built", ask(op="file", id=ask(op="search", kind="music")["hits"][0]["id"])["text"],
     "No words were found in it", "does not do yet")
 
+print("== found by what it is about, with a stand-in for the embedding model")
+import http.server      # noqa: E402
+import socketserver     # noqa: E402
+import zlib             # noqa: E402
+MEANINGS = ["books book literature novel novels reading censorship burn firemen library",
+            "freedom comfort society dystopia totalitarian government control",
+            "music song melody tune composition midi", "shopping buy errands floppies groceries"]
+EMB = {"down": False, "asked": 0}
+
+
+def fake_vector(text):
+    v = [0.0] * 64
+    for w in __import__("re").findall(r"[a-z]+", text.lower()):
+        hit = [n for n, m in enumerate(MEANINGS) if w in m.split()]
+        for n in hit:
+            v[n] += 1.0
+        if not hit and len(w) > 3 and w not in ("title", "text", "task", "search", "result", "query"):
+            v[8 + zlib.crc32(w.encode()) % 56] += 0.25
+    return v if any(v) else [0.0] * 63 + [1.0]
+
+
+class FakeEmbed(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def reply(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(503 if EMB["down"] else 200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply({"data": [{"id": "fake-embed.gguf"}]})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        EMB["asked"] += len(body["input"])
+        self.reply({"data": [{"index": n, "embedding": fake_vector(t)} for n, t in enumerate(body["input"])]})
+
+
+class UnixHTTP(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def get_request(self):
+        req, _ = super().get_request()
+        return req, ("local", 0)
+
+
+esock = os.path.join(root, "embed.sock")
+esrv = UnixHTTP(esock, FakeEmbed)
+threading.Thread(target=esrv.serve_forever, daemon=True).start()
+retro.EMBED_DIM, retro.EMBED_MIN = 64, 0.5
+check("with no embedding service set: a question in other words than the file's finds nothing, and the capability says a "
+      "setting is missing", (ask(op="search", q="censorship literature")["hits"],
+                             {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["search_sense"]), ([], "no_setting"))
+lab.sense = retro.Sense(esock)
+made = 0
+while True:
+    n = lab.embed()
+    made += n
+    if not n:
+        break
+with_words = lab.q("SELECT COUNT(*) AS n FROM files WHERE words != 'none'")[0]["n"]
+check("every file with words is given a vector, once, and a file with none is not",
+      (made, lab.q("SELECT COUNT(*) AS n FROM file_vecs")[0]["n"], lab.embed()), (with_words, with_words, 0))
+s2 = ask(op="search", q="censorship literature")
+has("now it is found by what it is about, and said to have been", (s2["hits"][0]["name"], s2["hits"][0]["by"], s2["text"]),
+    "Fahrenheit 451 essay", "sense", "It has none of those words and was found by what it is about; it begins: Fahrenheit 451 and the Fear")
+check("what the words find still comes first, and the two are put together",
+      ([h["name"] for h in ask(op="search", q="Fahrenheit")["hits"]][:1],
+       sorted(h["name"] for h in ask(op="search", q="totalitarian dystopia")["hits"])),
+      (["Fahrenheit 451 essay"], ["Brave New World report"]))
+check("what is about nothing here is not found by its sense either; and the filters hold",
+      (ask(op="search", q="zeppelin airship")["hits"], ask(op="search", q="censorship literature", after=1997)["hits"],
+       ask(op="search", q="censorship literature", machine="Amiga 1200")["hits"]), ([], [], []))
+has("the capability says it works, with how many files, and that it was a stand-in", [x for x in ask(op="capabilities")["capabilities"]
+    if x["id"] == "search_sense"][0], "'state': 'ready'", f"{with_words} files have been read", "'proof': 'simulated'")
+EMB["down"] = True
+lab.sense.known = None
+check("when the embedding service does not answer, search is by words, as without it, and nothing trips",
+      (ask(op="search", q="censorship literature")["hits"], [h["name"] for h in ask(op="search", q="Fahrenheit")["hits"]][:1]),
+      ([], ["Fahrenheit 451 essay"]))
+EMB["down"] = False
+lab.sense.down_until = 0
+j = wait(ask(op="recover", id=vol_id)["job"])
+check("recovered again, an image's old vectors go with its old files", lab.q("SELECT COUNT(*) AS n FROM file_vecs")[0]["n"], 0)
+while lab.embed():
+    pass
+lab.sense = None                                     # the rest of this is about words
+
 print("== the same volume inside a partition map, and one that is damaged")
+fid = ask(op="search", q="Fahrenheit 451")["hits"][0]["id"]
 disk = bytearray(apm_disk())
 disk[128 * 512:128 * 512 + len(VOLUME)] = VOLUME
 for n in range(1, 4):
