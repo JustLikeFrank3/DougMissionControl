@@ -1470,7 +1470,7 @@ PLANNED = (
     ("play", "playing a game from the library in an emulator, with its save and a controller", ("retroarch", "mame"),
      "retroarch", 5),
     ("write_back", "writing a save back to a cartridge", (), "", 5),
-    ("fleet", "imaging a drive that is connected to another machine", (), "", 6),
+    ("fleet_live", "watching a drive being read on another machine from here, as it is read", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
 LATER = {"play": "play", "write_back": "write_back", "unlock": "filevault"}
@@ -1488,7 +1488,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "emulate_pc": "booted", "emulate_mac": "untried"}
+         "emulate_pc": "booted", "emulate_mac": "untried", "fleet": "simulated"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
@@ -1549,7 +1549,8 @@ SHORT = {"archive": "keeping images in the archive, each with its checksum", "im
          "floppy": "reading floppies at the flux level", "emulate_sound": "a running machine's sound, and a controller",
          "emulator_export": "exporting a document through the program that made it, in an emulator",
          "play": "playing a game in an emulator", "write_back": "writing a save back to a cartridge",
-         "fleet": "imaging a drive connected to another machine"}
+         "fleet": "taking in a drive imaged on another machine (tools/retro-acquire.py, run there)",
+         "fleet_live": "watching a drive being read on another machine, as it is read"}
 
 
 # ── the drives that are connected ────────────────────────────────────────────
@@ -3548,7 +3549,9 @@ class Lab:
             cap("emulate_mac", "running a Macintosh's image in an emulator", "no_software", whys["mac-ppc"])
         cap("emulate_amiga", "running an Amiga's image", "not_built", "milestone 4 of the plan: FS-UAE needs a screen of its "
             "own to draw on", milestone=4, installed=[x for x in ("fs-uae",) if which(x)], package="fs-uae")
-        cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
+        cap("fleet", "taking in a drive that was imaged on another machine: tools/retro-acquire.py, run there, reads it and "
+            "sends it here in pieces, checked by the checksum taken where it was read", "ready")
+                cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
         if self.sense and self.sense.tag(1.0):
             n = self.q("SELECT COUNT(*) AS n FROM file_vecs")[0]["n"]
