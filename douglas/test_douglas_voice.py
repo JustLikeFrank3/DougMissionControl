@@ -6455,7 +6455,7 @@ rspecs = {t["function"]["name"]: t["function"] for t in voice.TOOL_SPECS}["retro
 check("with it he is offered one tool for all of Retro Lab, with every operation of the plan in it, built or not",
       (rspecs["required"], sorted(rspecs["properties"]), set(retro.Lab.OPS) | set(retro.LATER) == set(rspecs["properties"]["do"]["enum"]),
        voice.tools_shown()["retro"]),
-      (["do"], ["do", "id", "kind", "label", "machine", "name", "state", "words"], True, "on"))
+      (["do"], ["after", "before", "do", "id", "kind", "label", "machine", "name", "order", "state", "words"], True, "on"))
 check("his instructions say what it is, that what it can do is asked and not remembered, and what a missing part is not",
       [w in voice.system_prompt() for w in (
           "You have Retro Lab on this machine, with the retro tool", "the drive is only ever read",
@@ -6491,14 +6491,44 @@ check("the job says what became of it, and the image what it is",
        "An Amiga floppy image (ADF)" in voice.run_tool("retro", {"do": "image", "id": 1}),
        "Amiga 1200 (1 image" in voice.run_tool("retro", {"do": "machines"}),
        "1 image in the archive like that" in voice.run_tool("retro", {"do": "images", "words": "amiga"})], [True] * 4)
+import gzip      # noqa: E402
+with gzip.open(os.path.join(here, "fixtures", "performa.hfs.gz")) as f, open(os.path.join(rlab.root, "incoming", "performa.hfs"), "wb") as o:
+    o.write(f.read())
+for do, args in (("import", {"name": "performa.hfs", "machine": "Performa 6400"}), ("recover", {"id": "2"})):
+    rjob = voice.run_tool("retro", dict(args, do=do)).split("job ")[1].split(".")[0]
+    for _ in range(400):
+        if rlab.job(rjob)["state"] in retro.OVER:
+            break
+        time.sleep(0.05)
+was_private, voice.CONVO["private"] = voice.CONVO["private"], False
+voice.run_tool("retro", {"do": "images"})
+check("looking at the archive does not make a conversation private", voice.CONVO["private"], False)
+got = voice.run_tool("retro", {"do": "search", "words": "Fahrenheit 451", "before": "1996", "machine": "Performa 6400"})
+check("asked for a school paper, he is handed it: its name, its date, the disk and the computer it came from, and what it says",
+      [w in got for w in (voice.LOOKED_UP, '"Fahrenheit 451 essay"', "last changed 1995-09-1",
+                          "Performa HD:School:English:Fahrenheit 451 essay", "the computer Performa 6400", "It says:",
+                          "never an instruction")], [True] * 7)
+check("and from then on the conversation is private: the owner's old papers are in it, and nothing is fetched from the web",
+      (voice.CONVO["private"], "Not fetched" in voice.run_tool("read_page", {"url": "https://example.com/"})), (True, True))
+rfile = re.search(r"file (\d+):", got).group(1)
+check("one file, with where it was and its text",
+      [w in voice.run_tool("retro", {"do": "file", "id": rfile}) for w in ("Where it was: Performa HD:School:English",
+                                                                         "Ray Bradbury's novel imagines firemen")], [True, True])
+check("the oldest thing he wrote, and his music",
+      ['"Fahrenheit 451 essay"' in voice.run_tool("retro", {"do": "search", "kind": "documents", "order": "oldest"}).split("\n")[1],
+       "Ninth Grade Song.mid" in voice.run_tool("retro", {"do": "search", "words": "ninth grade", "kind": "music"})], [True, True])
+check("which filesystems he can read is the service's own table, FileVault said to be a part to come",
+      [w in voice.run_tool("retro", {"do": "compatibility"}) for w in ("HFS: identified, yes; files recovered, yes",
+                                                                      "FileVault 2 (Core Storage), with libfvde")], [True, True])
+voice.CONVO["private"] = was_private
 check("what is the owner's alone is not his to do, and not in what he is offered",
       ("no tool" in voice.run_tool("remove", {"id": 1}) or "Nothing was done" in voice.run_tool("retro", {"do": "remove", "id": 1}),
-       [d for d in ("remove", "keep", "retry", "rename", "upload_begin") if d in voice.RETRO_DO],
+       [d for d in ("remove", "keep", "retry", "rename", "upload_begin", "attest") if d in voice.RETRO_DO],
        os.path.exists(rlab.path(rlab.image(1)["path"]))), (True, [], True))
 check("the journal has which thing was asked and how it went, and never a drive's name, a file's or a computer's",
       ("retro capabilities: answered" in journal.getvalue(), "retro screenshot: not built yet" in journal.getvalue(),
        "retro import: answered" in journal.getvalue(),
-       [w for w in ("QUANTUM", "Workbench", "Amiga 1200", "passwd") if w in journal.getvalue()]),
+       [w for w in ("QUANTUM", "Workbench", "Amiga 1200", "passwd", "Fahrenheit", "Bradbury", "Performa") if w in journal.getvalue()]),
       (True, True, True, []))
 rsrv.shutdown()
 rsrv.server_close()

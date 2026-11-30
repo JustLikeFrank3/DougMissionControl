@@ -1,0 +1,466 @@
+{
+ "files": {
+  ":Applications:SimpleText": {
+   "created": 2862844800,
+   "creator": "ttxt",
+   "data": 0,
+   "data_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "modified": 2862844800,
+   "rsrc": 5124,
+   "rsrc_sha256": "8e241eac64b159d0fa66bae7eace6146ad67d9ebc314d76bae724a1a3ae75fbf",
+   "type": "APPL"
+  },
+  ":Big Fragmented File": {
+   "created": 2912844800,
+   "creator": "????",
+   "data": 300000,
+   "data_sha256": "be4c88edc04c2a1f0721450fad9718e34755e8cfac475d78700130aab822f0ba",
+   "modified": 2912844800,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "BINA"
+  },
+  ":Filler:f01": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "01c66cd8109e1072162665b1c905ec8a44578e14cd28559f925c35774fc4f802",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f03": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "4f305bbe4ba7dba6254ad41cdcea396c0a3b991b166f267e922adec1cf631a87",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f05": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "88f20ae3ce4ac2a10aa8a07b53eb35de28a6422348aff268ced0fd5f66c0acc1",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f07": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "345cebb7f883acae5ff5fe07abc1b46f9b0809617e31c4c494b1d3c2003514f6",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f09": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "9af34bcc0449e00d42317e49ecbac7bb3d39d24bed81336dbe160995f301c97d",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f11": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "6ba13f4a773c69526a0f0cd4982cf18931fe67450fa5976c42a8e84e29f695c8",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f13": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "8d72c42882f9f37286912538f3b343d4be48c575ba5ca1fb5e7520c41b66a1e0",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f15": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "8e6cad102edce2fd83dbe8fa3e9dbd4a25f58d19422b7f81e2b3fbdccd675b1a",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f17": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "a57707d509699cb6ba968d3d7de6685c316e554192fd57db87a51ebebcada01c",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f19": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "0627fbb552e064c83344f98c2add62ede7234002affbad92584bc1af005ca726",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f21": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "02bb98597e80528f21704231d05b8bcde09fff4813bdc982d82707431d0441f3",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f23": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "c9e9a94e55d126ed2059be3d13944e97bd56ce5d3ecd2165dad75e4a69993c5f",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f25": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "572b9e299395c0829ba8e7034aa75ed1923d65c067ecc2543d1e5cb123c68bea",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f27": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "740882f4678d7808c853e8038a6bf2a1ee1ef49fcf38e1409113af11ab699c7f",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f29": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "5944be3a9d06ff49f747dc009455a0c698accb4e34bef2483a614c130bc69ba9",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f31": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "a73f13aaf4eddf7ca52e2e5f0d577c772570396396c4f36b9711663cfa4a29d1",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f33": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "35fd323d7ee2f81f07466aef698ac835ded78f4de4285f9c25f08519c0e52beb",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f35": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "f32ecbfbb3f316513502b89ff68c066665dbf8c1dc05e5e63d07a0292801cb9c",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f37": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "23c257ec8bdb290c9feb0ec51d7c0140463d890d6c8bf570bab8393d91e4af03",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f39": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "ccb024d6b78da011352e546765e5635bbb329fd6476517456b2f061cdc572c61",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f41": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "841e093a6a7adb15e562c35d1bd35f41680c0d0852b3de5c28b054839911145a",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f43": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "c232c998a8f07197ebdf18c269b2379ca436ec323bebbfff55b1c39e1580852d",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f45": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "51288bf7520680be6ec20ff855ff05c50d2980211b12c982d1f34d03ddd873ef",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f47": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "7522a7b2b6dc260b67c16121aa89deec9f37029ae4cc48b0325dc013b2d6eb1e",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f49": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "78d116b6ad995adb85fd07c783a6beaccdad4353e643225cf1b759778427286a",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f51": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "f6a634acc1320e6d75cf20fe9af31b54fd48fff69bf0e2a1e9c6e455e79ca45a",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f53": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "05f60a0e3545d4206c350c322ea0ddc3025ee35b5a766e5e66fcc1fa6fd2b90d",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f55": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "6df2065eea7194cb295f0ec4c0ff397279ac1855634e0322008f2153aef9c642",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f57": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "1f965a2609fb74419bbb03e4435e52a0360329cfd4b0e2612d03579cfff373b5",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f59": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "5f365ba7b97ff139657b5e068ce74f83f97374e11dc9defaef8c753073b2a947",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f61": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "7e853e5fe2624d312d5678c497c8018f489a79fccff66a5a72a30b9a310da17b",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f63": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "5af241c8a790d16a6c9b85b903bbad8c5a3bb8871df7f8ad631595efd641c9f5",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f65": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "f8157e9d63f826c76846ab3930de8062fac9ffa9fe81e7b06fd77bf068cda98c",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f67": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "c1f7438b6116c2d1c70d5a957d70c0b6ddb4ac6cb6b250ebd316d649fcea98d3",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f69": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "0352b935e26c4e0202ae6d08f7819ed4924f98cf540c0e38c93577d8a696559d",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f71": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "e7689087fa7da0fddef2ba35f83c29c2fa61cf2dbe2a962054064495148a53f8",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f73": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "93a6dba9dbe0c2c741515223c18db08eefe08023c31382679fa8c37263cebd9e",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f75": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "e5486c9a968dcdc1ad230a210ecbac9e60320fee94a1693b34440ed4b6ddb17f",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f77": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "5b1893379959486f8d8b736b22e247406eceb04adb2f85d70d85ff89a51dfa47",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Filler:f79": {
+   "created": 3878891456,
+   "creator": "UNIX",
+   "data": 16384,
+   "data_sha256": "1a0614de66ed016b17b02d07325486b4f8bcd343d3ea999788df2410f51daa28",
+   "modified": 3878891456,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "????"
+  },
+  ":Music:Ninth Grade Song.mid": {
+   "created": 2894844800,
+   "creator": "TVOD",
+   "data": 518,
+   "data_sha256": "8972a85b24e965ee1f6348b88be3af899b944e1b032455e7495866374d7fb00b",
+   "modified": 2894845300,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "Midi"
+  },
+  ":School:English:Brave New World report": {
+   "created": 2902844800,
+   "creator": "BOBO",
+   "data": 897,
+   "data_sha256": "4923cff10904067cd873e2695433350ea52c63b4bda85fa674dd19e04fda8efd",
+   "modified": 2903344800,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "CWWP"
+  },
+  ":School:English:Fahrenheit 451 essay": {
+   "created": 2893844800,
+   "creator": "ttxt",
+   "data": 289,
+   "data_sha256": "f4d05c2e79928637723ab79c51da7b3bc798c4eb9abc275198e348ac014849a4",
+   "modified": 2893934800,
+   "rsrc": 892,
+   "rsrc_sha256": "bb1d08060b993783f7f53aba06f7faa4a72b0e6357318b2a73f48b24af33344a",
+   "type": "TEXT"
+  },
+  ":School:Notes 9/14/95": {
+   "created": 2893944800,
+   "creator": "ttxt",
+   "data": 44,
+   "data_sha256": "0c9fc8461f6a2a5b2c9781a5ff4a00d1e4268c038757da007fc21d964ee3c95d",
+   "modified": 2893944800,
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "TEXT"
+  }
+ },
+ "made_by": "hfsutils (hformat, hcopy, hls)",
+ "volume": "Performa HD"
+}

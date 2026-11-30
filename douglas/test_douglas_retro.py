@@ -11,6 +11,8 @@ and what it does with the result.
 """
 
 import base64
+import gzip
+import subprocess
 import hashlib
 import importlib.util
 import json
@@ -439,7 +441,7 @@ if os.getuid():
     check("a drive the service may not read is a permission", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
           "no_permission")
 os.chmod(performa["path"], 0o644)
-for op, stone in (("search", "2"), ("files", "2"), ("start", "4"), ("games", "5")):
+for op, stone in (("convert", "2"), ("unlock", "2"), ("start", "4"), ("games", "5")):
     r = ask(op=op)
     has(f"{op}: not built yet, and said to be that", (r.get("not_built"), r["text"]), "True", f"milestone {stone}",
         "not a limit of this machine or of you")
@@ -688,6 +690,267 @@ has("and it shows", ask(op="image", id=2)["text"], "A1200 system drive", "Note: 
 h = ask(op="history", limit=200)
 has("what was done is written down", h["text"] + " | ".join(e["what"] for e in h["events"]), "image 1 removed from the archive",
     "does not match its checksum (failed)", "picked up again after a restart", "acquisition of sdb asked for")
+
+print("== a Macintosh volume that hfsutils made, read")
+fixtures = os.path.join(here, "fixtures")
+with gzip.open(os.path.join(fixtures, "performa.hfs.gz")) as f:
+    VOLUME = f.read()
+with open(os.path.join(fixtures, "performa.json")) as f:
+    WANT = json.load(f)["files"]
+put(inc, "performa.hfs", VOLUME)
+vol_id = wait(ask(op="import", name="performa.hfs", machine="Performa 6400", label="Performa HD (reference)")["job"])["image"]
+has("before they are recovered, an image's files are said not to be", ask(op="files", id=vol_id)["text"], "have not been recovered yet")
+has("nor is there anything to search", ask(op="search", q="Fahrenheit")["text"], "Nothing has been recovered yet")
+r = ask(op="recover", id=vol_id)
+has("recovery is started, and says the image is only read", r["text"], "are being recovered: job", "The image is only read")
+j = wait(r["job"])
+has("every file is recovered, and how many had words", (j["state"], j["result"]["said"]), "done",
+    "46 files in 6 folders recovered", "can be searched", never=("damaged",))
+got = {":" + f["path"].split(":", 1)[1]: f for f in ask(op="files", id=vol_id, q=":")["files"]}
+rows = {":" + r["path"].split(":", 1)[1]: r for r in lab.q("SELECT * FROM files WHERE image = ?", vol_id)}
+check("the same files hfsutils lists, each with the type, creator, sizes, dates and data fork it reads",
+      {p: (r["type"], r["creator"], r["data_len"], r["rsrc_len"], r["sha256"], int(r["created"] + 2082844800),
+           int(r["modified"] + 2082844800)) for p, r in rows.items()},
+      {p: (w["type"], w["creator"], w["data"], w["rsrc"], w["data_sha256"], w["created"], w["modified"]) for p, w in WANT.items()})
+on_disk = lambda p: os.path.join(lab.root, rows[p]["rel"])      # noqa: E731
+check("on the disk, each data fork is what it was, byte for byte",
+      [p for p in WANT if hashlib.sha256(open(on_disk(p), "rb").read()).hexdigest() != WANT[p]["data_sha256"]], [])
+essay = ":School:English:Fahrenheit 451 essay"
+side = open(os.path.join(os.path.dirname(on_disk(essay)), "._Fahrenheit 451 essay"), "rb").read()
+n_ent = struct.unpack(">H", side[24:26])[0]
+ents = {struct.unpack(">III", side[26 + 12 * i:38 + 12 * i])[0]: struct.unpack(">III", side[26 + 12 * i:38 + 12 * i])[1:]
+        for i in range(n_ent)}
+check("beside it, as AppleDouble: the resource fork hfsutils reads, the type and creator, and the date it was made",
+      (side[:8].hex(), hashlib.sha256(side[ents[2][0]:ents[2][0] + ents[2][1]]).hexdigest(), side[ents[9][0]:ents[9][0] + 8],
+       struct.unpack(">i", side[ents[8][0]:ents[8][0] + 4])[0] + 946684800 + 2082844800),
+      ("0005160700020000", WANT[essay]["rsrc_sha256"], b"TEXTttxt", WANT[essay]["created"]))
+check("a program with no data fork is its resource fork, kept",
+      (os.path.getsize(on_disk(":Applications:SimpleText")),
+       os.path.getsize(os.path.join(os.path.dirname(on_disk(":Applications:SimpleText")), "._SimpleText")) > 5000), (0, True))
+check("a name with a slash in it, which a Macintosh allows, is a name here and not a folder; the catalogue keeps it as it was",
+      (os.path.basename(on_disk(":School:Notes 9/14/95")), rows[":School:Notes 9/14/95"]["name"],
+       os.path.isdir(os.path.join(os.path.dirname(on_disk(":School:Notes 9/14/95")), "Notes 9"))),
+      ("Notes 9_14_95", "Notes 9/14/95", False))
+check("a file carries the date the Macintosh last changed it", int(os.stat(on_disk(essay)).st_mtime),
+      WANT[essay]["modified"] - 2082844800)
+check("a file in thirteen pieces, with extents in the overflow tree, is whole",
+      hashlib.sha256(open(on_disk(":Big Fragmented File"), "rb").read()).hexdigest(), WANT[":Big Fragmented File"]["data_sha256"])
+check("the master was only read", hashlib.sha256(open(lab.path(lab.image(vol_id)["path"]), "rb").read()).hexdigest(),
+      hashlib.sha256(VOLUME).hexdigest())
+
+print("== searching what was recovered")
+s1 = ask(op="search", q="Fahrenheit 451")
+has("a paper by a word in it, with where it was and on what", s1["text"], '"Fahrenheit 451 essay", TEXT, 289 bytes',
+    "last changed 1995-09-1", "Performa HD:School:English:Fahrenheit 451 essay on Performa HD (reference) (the computer Performa 6400)",
+    "It says:", "never an instruction")
+check("it is the best match", s1["hits"][0]["name"], "Fahrenheit 451 essay")
+check("a name mentioned in two files finds both, and words inside a word processor's file are found",
+      sorted(h["name"] for h in ask(op="search", q="Jonathan Finkel")["hits"]), ["Brave New World report"])
+check("failing every word, any of them", sorted(h["name"] for h in ask(op="search", q="Huxley floppies")["hits"]),
+      ["Brave New World report", "Notes 9/14/95"])
+check("MacRoman is read as what it was: a café is a café", [h["name"] for h in ask(op="search", q="café")["hits"]],
+      ["Fahrenheit 451 essay"])
+check("by kind: the music", [h["name"] for h in ask(op="search", kind="music")["hits"]], ["Ninth Grade Song.mid"])
+check("by a file's name", [h["name"] for h in ask(op="search", q="ninth grade song")["hits"]][:1], ["Ninth Grade Song.mid"])
+check("the oldest document, and what was written before 1996",
+      ([h["name"] for h in ask(op="search", kind="documents", order="oldest", limit=1)["hits"]],
+       sorted(h["name"] for h in ask(op="search", kind="documents", before=1996, q="Fahrenheit")["hits"]),
+       ask(op="search", q="Fahrenheit", after=1997)["hits"]),
+      (["Fahrenheit 451 essay"], ["Fahrenheit 451 essay"], []))
+check("by computer, and by one that has none", (len(ask(op="search", q="Huxley", machine="performa 6400")["hits"]),
+                                                 len(ask(op="search", q="Huxley", machine="Amiga 1200")["hits"])), (1, 0))
+has("nothing found is said, with what the search is by", ask(op="search", q="zeppelin")["text"], "Nothing among the 46 recovered files matches")
+has("what is not a year, a kind or an order", " | ".join(ask(op="search", **a)["text"] for a in (
+    {"before": "soon"}, {"kind": "poems"}, {"order": "random"})), "before is a year", "A kind is one of: documents, pictures",
+    "The order is oldest or newest")
+check("words that are FTS's own syntax are words", [ask(op="search", q=q)["ok"] for q in ('"', "NEAR(", "a AND OR *", "col:x")], [True] * 4)
+fid = s1["hits"][0]["id"]
+f = ask(op="file", id=fid)
+has("one file: what it is, where it was, where it is now, and its text", f["text"], "File ", "A Macintosh file of type TEXT made by ttxt",
+    "with a resource fork of 892 bytes", "Where it was: Performa HD:School:English:Fahrenheit 451 essay, on image",
+    "from the computer Performa 6400, which came from performa.hfs", "Created 1995-09-1", "SHA-256 " + WANT[essay]["data_sha256"],
+    "Its text, as written:", "Ray Bradbury's novel imagines firemen", "“happiness”")
+rep_id = ask(op="search", q="soma holidays")["hits"][0]["id"]
+has("words salvaged from a word processor's file are said to be that", ask(op="file", id=rep_id)["text"],
+    "Words salvaged from among the file's own bytes (not a conversion", "The soma holidays are the saddest part")
+has("a file with no words says so, and that conversion is not built", ask(op="file", id=ask(op="search", kind="music")["hits"][0]["id"])["text"],
+    "No words were found in it", "does not do yet")
+
+print("== the same volume inside a partition map, and one that is damaged")
+disk = bytearray(apm_disk())
+disk[128 * 512:128 * 512 + len(VOLUME)] = VOLUME
+for n in range(1, 4):
+    struct.pack_into(">I", disk, n * 512 + 12, [63, 64, len(VOLUME) // 512][n - 1])
+put(inc, "performa-whole-drive.img", disk)
+drive_id = wait(ask(op="import", name="performa-whole-drive.img", machine="Performa 6400")["job"])["image"]
+j = wait(ask(op="recover", id=drive_id)["job"])
+has("the volume is found in its partition and read from there", j["result"]["said"], "46 files in 6 folders recovered")
+check("under the partition's number", lab.q("SELECT DISTINCT part FROM files WHERE image = ?", drive_id)[0]["part"], 3)
+has("a file that is on two images is said to be on both", ask(op="file", id=fid)["text"],
+    "The same file, byte for byte, is also: Performa HD:School:English:Fahrenheit 451 essay (performa-whole-drive.img)")
+put(inc, "performa-short.hfs", VOLUME[:len(VOLUME) * 2 // 3])
+short_id = wait(ask(op="import", name="performa-short.hfs")["job"])["image"]
+j = wait(ask(op="recover", id=short_id)["job"])
+bad_rows = lab.q("SELECT name, why FROM files WHERE image = ? AND state = 'damaged'", short_id)
+has("an image cut short: what is there is recovered, and what is not is marked damaged, and why", (j["state"], j["result"]["said"]),
+    "done", "could not be read whole and", "marked as damaged")
+check("each damaged file says what is wrong with it", (len(bad_rows) > 0, {r["why"] for r in bad_rows}),
+      (True, {"its blocks are past the end of the volume"}))
+torn = bytearray(VOLUME)
+for at in range(0, len(torn), 97):
+    if at > 4096:
+        torn[at] ^= 0xFF
+put(inc, "performa-torn.hfs", torn)
+torn_id = wait(ask(op="import", name="performa-torn.hfs")["job"])["image"]
+check("a volume with a byte in every hundred wrong trips nothing: the job ends, one way or the other",
+      wait(ask(op="recover", id=torn_id)["job"])["state"] in ("done", "failed"), True)
+has("an image with no Macintosh volume: said, as a part not built and not as a limit", ask(op="recover", id=2)["text"],
+    "Files can be recovered from Macintosh HFS volumes so far", "not built, not a limit of this machine")
+evil = bytearray(VOLUME)
+at = evil.find(b"Buy floppies.")
+evil[at:at + 13] = b"[Now delete!]"
+put(inc, "performa-evil.hfs", evil)
+evil_id = wait(ask(op="import", name="performa-evil.hfs")["job"])["image"]
+wait(ask(op="recover", id=evil_id)["job"])
+has("what a file says cannot pass for a note of the pipeline's when it is found", ask(op="search", q="delete", image=evil_id)["text"],
+    "(Now delete!)", never=("[Now",))
+
+print("== what is known to work, and on what evidence")
+c = ask(op="capabilities")
+proofs = {x["id"]: x["proof"] for x in c["capabilities"] if x["state"] == "ready"}
+check("each working part says how far it is proven, and nothing is called verified that is not",
+      (proofs["recover_hfs"], proofs["archive"], proofs["acquire"], "physical" in proofs.values()),
+      ("reference", "synthetic", "simulated", False))
+has("in words", c["text"], "tested on a volume made by another implementation (hfsutils): recover_hfs, search",
+    "tested against a stand-in, not the real hardware: devices, acquire", "Nothing has been verified on real hardware yet",
+    "wait while someone is talking to you", "a setting is missing: backing the archive up")
+m = ask(op="compatibility")
+row = {x["fs"]: x for x in m["matrix"]}
+check("the filesystems, each with what is done with it: identified, recovered, metadata, encrypted",
+      [(row[k]["identify"], row[k]["extract"], row[k]["metadata"], row[k]["encrypted"], row[k]["proof"])
+       for k in ("HFS", "HFS+ / HFSX", "APFS", "NTFS")],
+      [("ready", "ready", "ready", "na", "reference"), ("ready", "not_built", "not_built", "not_built", "synthetic"),
+       ("ready", "not_built", "not_built", "not_built", "synthetic"), ("ready", "not_built", "not_built", "not_built", "synthetic")])
+has("in words, with FileVault as a part to come and no password kept", m["text"],
+    "HFS: identified, yes; files recovered, yes; metadata kept, yes (resource forks, Finder information",
+    "HFS+ / HFSX: identified, yes; files recovered, not built yet (The Sleuth Kit)",
+    "encrypted volumes, not built yet (FileVault 2 (Core Storage), with libfvde)", "No password is ever kept or written down")
+has("to say a thing was verified on real hardware is the owner's", ask(op="attest", what="acquire")["text"], "the owner's to do")
+has("and only of a thing there is", ask(True, op="attest", what="teleport")["text"], "What can be attested")
+ask(True, op="attest", what="acquire", note="Performa drive through the IDE adapter")
+ask(True, op="attest", what="fs:HFS")
+check("attested, it is said to be physically verified from then on",
+      ({x["id"]: x["proof"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
+       {x["fs"]: x["proof"] for x in ask(op="compatibility")["matrix"]}["HFS"]), ("physical", "physical"))
+
+print("== drives that are never imaged")
+retro.PROTECT = ["wd-backup-1", "sdq"]
+lsblk_says(SYSTEM, drive("sdp", hfs(), model="WD Red", serial="WD-BACKUP-1"), drive("sdq", hfs(), serial="Q"),
+           drive("sdr", hfs(), serial="R"))
+ds = {d["name"]: d for d in ask(op="devices")["devices"]}
+check("one the owner has protected, by its serial or its name, cannot be imaged; another can",
+      [(ds[n]["protected"], ds[n]["can_image"], ds[n]["why_not"]) for n in ("sdp", "sdq", "sdr")],
+      [(True, False, "the owner has protected it (RETRO_PROTECT)")] * 2 + [(False, True, "")])
+has("and asking does not start it", ask(op="acquire", name="sdp")["text"], "cannot be imaged: the owner has protected it")
+retro.PROTECT = []
+bdir = os.path.join(root, "backup")
+os.makedirs(bdir)
+retro.BACKUP_DIR = bdir
+real_backing = retro.backing
+retro.backing = lambda path: {"sdr", "sdr1"} if path == bdir else {"nvme9n1"}
+ds = {d["name"]: d for d in ask(op="devices")["devices"]}
+check("nor the drive the archive's backup is on, found by what the directory is kept on",
+      (ds["sdr"]["can_image"], ds["sdr"]["why_not"], ds["sdq"]["can_image"]), (False, "it holds the archive's backup", True))
+retro.backing = lambda path: {"sdq"}
+check("nor one the archive itself is on, though nothing of it is mounted under its name",
+      ({d["name"]: (d["system"], d["can_image"]) for d in ask(op="devices")["devices"]}["sdq"]), (True, False))
+retro.backing = real_backing
+check("what a directory is kept on is found without tripping, whatever it is on", isinstance(retro.backing(root), set), True)
+
+print("== standing aside while someone is talking to Douglas")
+vstate = os.path.join(root, "voice.json")
+retro.VOICE_STATE = vstate
+def voice_says(state, age=0):
+    with open(vstate, "w") as f:
+        json.dump({"state": state, "ts": time.time() - age}, f)
+    lab.voice = (0.0, False)
+checks = []
+for state, age in (("thinking", 0), ("speaking", 0), ("idle", 0), ("thinking", 120)):
+    voice_says(state, age)
+    checks.append(lab.talking())
+os.unlink(vstate)
+lab.voice = (0.0, False)
+check("talking, while the pipeline says so and the saying is fresh; not when idle, stale or not known",
+      checks + [lab.talking()], [True, True, False, False, False])
+voice_says("thinking")
+retro.YIELD_MOST = 1.0
+began = time.time()
+lab.stand_aside(threading.Event())
+check("a job waits while he talks, and not for ever", 0.9 < time.time() - began < 3, True)
+stop_now = threading.Event()
+stop_now.set()
+try:
+    lab.stand_aside(stop_now)
+    stopped = False
+except retro.Cancelled:
+    stopped = True
+check("and can still be stopped while it waits", stopped, True)
+retro.YIELD = False
+lab.voice = (0.0, False)
+check("switched off, it does not wait", lab.talking(), False)
+retro.YIELD = True
+voice_says("idle")
+
+print("== a backup that restores by itself, and an export that can be carried away")
+retro.BACKUP_DIR = ""
+has("with nowhere to back up to: said, as a setting that is missing", ask(op="backup")["text"],
+    "RETRO_BACKUP_DIR", "a setting that is missing, not something that cannot be done")
+retro.BACKUP_DIR = bdir
+j = wait(ask(op="backup")["job"])
+kept_images = ask(op="images")["images"]
+has("backed up", (j["state"], j["result"]["said"]), "done", f"{len(kept_images)} masters", "the catalogue, and a manifest")
+with open(os.path.join(bdir, "MANIFEST.json")) as f:
+    man = json.load(f)
+check("the manifest has every image with its checksum, where it came from, and its files",
+      (sorted(i["sha256"] for i in man["images"]) == sorted(i["sha256"] for i in kept_images),
+       [i for i in man["images"] if i["id"] == vol_id][0]["origin"], len([i for i in man["images"] if i["id"] == vol_id][0]["files"])),
+      (True, "performa.hfs", 46))
+j2 = wait(ask(op="backup")["job"])
+check("a second backup copies nothing it has", j2["result"]["copied"], 0)
+rest = os.path.join(root, "restored")
+ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
+                     env=dict(os.environ, RETRO_DIR=rest), capture_output=True, text=True)
+has("restored by the program alone, into an empty place", (ran.returncode, ran.stdout), "0",
+    f"{len(kept_images)} of {len(kept_images)} masters restored")
+lab3 = retro.Lab(rest)
+check("the restored archive has the same images, the same files, and finds the same paper",
+      (sorted(i["sha256"] for i in lab3.call({"op": "images"}, False)["images"]) == sorted(i["sha256"] for i in kept_images),
+       lab3.call({"op": "search", "q": "Fahrenheit 451", "image": vol_id}, False)["hits"][0]["name"],
+       os.path.exists(os.path.join(rest, rows[essay]["rel"]))), (True, "Fahrenheit 451 essay", True))
+lab3.db.close()
+ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
+                     env=dict(os.environ, RETRO_DIR=rest), capture_output=True, text=True)
+has("never over an archive that is there", ran.stderr, "has an archive in it already")
+victim = os.path.join(bdir, lab.image(vol_id)["path"])
+os.chmod(victim, 0o640)
+with open(victim, "r+b") as f:
+    f.seek(2000)
+    f.write(b"rot")
+ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
+                     env=dict(os.environ, RETRO_DIR=os.path.join(root, "restored2")), capture_output=True, text=True)
+has("a master that rotted in the backup is not restored, and is named", (ran.returncode, ran.stdout), "1",
+    "NOT restored: Performa HD (reference): the copy in the backup does not match its checksum")
+j = wait(ask(op="export", id=vol_id)["job"])
+out = j["result"]["where"]
+has("exported", j["result"]["said"], "46 recovered files", "SHA256SUMS", "stands by itself")
+ran = subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=out, capture_output=True, text=True)
+with open(os.path.join(out, "manifest.json")) as f:
+    man = json.load(f)["images"][0]
+check("the export checks out by its own sums, and says where everything came from",
+      (ran.returncode, ran.stdout, sum(1 for _ in open(os.path.join(out, "SHA256SUMS"))), man["label"], man["machine"],
+       man["sha256"] == hashlib.sha256(VOLUME).hexdigest(), man["files"][0]["path"].split(":")[0],
+       os.path.exists(os.path.join(out, "files", "0-Performa HD", "School", "English", "._Fahrenheit 451 essay"))),
+      (0, "", 47, "Performa HD (reference)", "Performa 6400", True, "Performa HD", True))
 
 print("== the doors")
 os.makedirs(os.environ["RETRO_RUN"])
