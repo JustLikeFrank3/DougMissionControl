@@ -18,3 +18,9 @@ that is changed gets a new record that names the one it replaces.
 | [0011](0011-passwords-for-encrypted-volumes.md) | A password is given on the owner's screens, used once, kept nowhere |
 | [0012](0012-hfsplus-is-read-here-too.md) | HFS+ is read here too, and The Sleuth Kit is the witness |
 | [0013](0013-a-converter-is-handed-a-copy.md) | A converter is handed a copy, in the workshop's fence |
+| [0014](0014-pc-volumes-through-the-sleuth-kit.md) | PC, Linux and CD volumes are read through The Sleuth Kit |
+| [0015](0015-search-by-sense.md) | Files are found by their sense with the memory's own model |
+| [0016](0016-amiga-is-read-here.md) | The Amiga's filesystems are read here, and held to amitools |
+| [0017](0017-machines-in-qemu.md) | An old machine is run in QEMU, with no window |
+| [0018](0018-games-by-their-headers.md) | A game is known by its own header, and by a catalogue where there is one |
+| [0019](0019-acquisition-from-another-machine.md) | A drive elsewhere is read where it is, and sent as an upload |
