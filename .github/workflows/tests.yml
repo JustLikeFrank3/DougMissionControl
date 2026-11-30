@@ -57,6 +57,32 @@ jobs:
           fi
           echo "all passed"
 
+  # Retro Lab against the real programs: the emulators on a screen nobody
+  # sits at, the converters, the libraries that read APFS. In the job above
+  # a part whose program is missing says SKIP and passes; here every program
+  # is installed and RETRO_TEST_REAL=1 makes a SKIP a failure, so that a
+  # real-tool test cannot go missing without a word. What still cannot be
+  # shown here is said by the tests themselves: nothing a Macintosh wrote,
+  # no FileVault volume, no drive, no cartridge.
+  retro-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The programs Retro Lab drives
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            sleuthkit lzfse python3-fsapfs python3-libfvde apfsprogs \
+            libreoffice-writer-nogui imagemagick ffmpeg tesseract-ocr \
+            qemu-system-x86 qemu-utils \
+            xvfb xdotool pulseaudio libgl1-mesa-dri \
+            retroarch libretro-nestopia fs-uae
+      - name: Retro Lab, with nothing left out
+        env:
+          RETRO_TEST_REAL: "1"
+        run: python3 douglas/test_douglas_retro.py
+
   # The phone app (phone/): its types and the tests of its pure logic. No
   # iOS build: that needs a Mac and a signing identity, and is done by hand.
   phone:
