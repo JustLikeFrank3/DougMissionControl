@@ -1463,6 +1463,8 @@ with open(os.path.join(pretend, "images.tsv"), "w", encoding="utf-8") as f:
     f.write("image\tfilesystem\tpassword\trecovery\tmade_on_macos\nhfsplus.img\tHFS+J\t\t\tnone: made here\n")
 with open(os.path.join(pretend, "manifest.tsv"), "w", encoding="utf-8") as f:
     for path, w in sorted(OSX_SAID.items()):
+        if w.get("packed") in lz_kinds:                # without the lzfse program those are not read here, and are not asked for
+            continue
         posix = path                                   # the fixture's paths are already as a Macintosh shows them
         if "symlink" in w:
             f.write(f"hfsplus.img\t{posix}\tlink\t0\t\t0\t\t\t\t1\t0\t{w['symlink']}\t\n")
@@ -1474,7 +1476,8 @@ with open(os.path.join(pretend, "manifest.tsv"), "w", encoding="utf-8") as f:
     f.write("hfsplus.img\tDocuments/Never there\tfile\t5\t" + "0" * 64 + "\t0\t\t\t\t1\t0\t\t\n")
 got = held_to_a_macintosh(pretend)
 check("a folder of such images is read, and every file held to its line: all agree but the one the manifest invents",
-      [(n, a, w) for n, a, w in got], [("hfsplus.img", len(OSX_SAID), ["Documents/Never there: not recovered"])])
+      [(n, a, w) for n, a, w in got],
+      [("hfsplus.img", len([w for w in OSX_SAID.values() if w.get("packed") not in lz_kinds]), ["Documents/Never there: not recovered"])])
 mac = os.path.join(fixtures, "mac")
 if not os.path.exists(os.path.join(mac, "manifest.tsv")):
     print("  NOTE  no disk a Macintosh made is here yet: tools/make-mac-fixtures.sh makes them, on a Macintosh, for douglas/fixtures/mac/")
