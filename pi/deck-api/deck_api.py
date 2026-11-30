@@ -2934,6 +2934,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header("Connection", "close")
                     self.end_headers()
                     self.close_connection = True
+                    self.connection.settimeout(20)           # a screen that has stopped taking it is let go of
                     if (query.get("one") or [""])[0] != "1":     # a line for watching, not for each picture of it
                         self._note(f"retro {what} of a machine watched")
                     while True:

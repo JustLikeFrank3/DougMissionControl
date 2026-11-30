@@ -82,7 +82,7 @@ function tickMemory() {
   if (tab === 'did') did.refresh();
   if (tab === 'cam' && cameras) cameras.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
-  if (retro) { if (tab === 'rl') retro.refresh(); else retro.glance(); }
+  if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
 }
 
 function memoryPoll(on) {

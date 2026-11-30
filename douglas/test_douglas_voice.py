@@ -6670,6 +6670,11 @@ route_says("find my old ninth grade song")
 check("a search of the person's own old files is made here and not on the web, and the conversation is private from then on",
       ([m["name"] for m in RETRO_SEEN["shown"] if m["role"] == "tool"], voice.CONVO["private"]), (["retro"], True))
 voice.CONVO["private"] = was_private
+RETRO_SEEN["route"] = {"do": "search", "words": "zeppelin timetable"}
+route_says("search for my zeppelin timetable")
+check("a search that finds nothing of the person's has read nothing of theirs: the turn goes on as if unasked, and is no more private",
+      ([m["role"] for m in RETRO_SEEN["shown"]].count("tool"), voice.CONVO["private"]), (0, was_private))
+voice.CONVO["private"] = was_private
 voice.RETRO_ROUTE = False
 rsrv.shutdown()
 rsrv.server_close()

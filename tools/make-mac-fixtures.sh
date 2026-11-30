@@ -164,7 +164,15 @@ plain() {                                        # NAME, filesystem as hdiutil n
     note "== $name ($fs)"
     rm -f "$OUT/$name.dmg"
     hdiutil create -size 40m -fs "$fs" -volname "$label" -layout GPTSPUD "$OUT/$name.dmg" >/dev/null || { failed="$failed $name"; return; }
-    dev=$(attach "$OUT/$name.dmg") || { failed="$failed $name"; return; }
+    dev=$(attach "$OUT/$name.dmg")
+    # Not attached, or not mounted where it should be: nothing is copied anywhere, least of all onto this Macintosh's own disk.
+    if [ -z "$dev" ] || ! mount | grep -q " on /Volumes/$label "; then
+        note "   $name did not attach and mount: not made"
+        [ -n "$dev" ] && hdiutil detach "$dev" >/dev/null 2>&1
+        rm -f "$OUT/$name.dmg"
+        failed="$failed $name"
+        return
+    fi
     if fill "$TREE" "/Volumes/$label"; then
         manifest_of "$name.img" "/Volumes/$label" >> "$OUT/manifest.tsv"
         printf '%s\t%s\t\t\t%s\n' "$name.img" "$fs" "$(sw_vers -productVersion)" >> "$OUT/images.tsv"
@@ -180,11 +188,18 @@ apfs_locked() {
     note "== $name (APFS: an open volume, and one FileVault has locked)"
     rm -f "$OUT/$name.dmg"
     hdiutil create -size 120m -fs APFS -volname "Retro Open" -layout GPTSPUD "$OUT/$name.dmg" >/dev/null || { failed="$failed $name"; return; }
-    dev=$(attach "$OUT/$name.dmg") || { failed="$failed $name"; return; }
+    dev=$(attach "$OUT/$name.dmg")
+    if [ -z "$dev" ] || ! mount | grep -q " on /Volumes/Retro Open "; then
+        note "   $name did not attach and mount: not made"
+        [ -n "$dev" ] && hdiutil detach "$dev" >/dev/null 2>&1
+        rm -f "$OUT/$name.dmg"
+        failed="$failed $name"
+        return
+    fi
     # The container is the APFS store this image's volume lives in.
     container=$(diskutil info "/Volumes/Retro Open" | awk -F': *' '/APFS Container/ {print $2; exit}')
     if [ -n "$container" ] && printf '%s' "$PASSWORD" | diskutil apfs addVolume "$container" APFS "Retro Locked" -stdinpassphrase >/dev/null \
-        && fill "$TREE" "/Volumes/Retro Open" && fill "$TREE" "/Volumes/Retro Locked"; then
+        && mount | grep -q " on /Volumes/Retro Locked " && fill "$TREE" "/Volumes/Retro Open" && fill "$TREE" "/Volumes/Retro Locked"; then
         manifest_of "$name.img:Retro Open" "/Volumes/Retro Open" >> "$OUT/manifest.tsv"
         manifest_of "$name.img:Retro Locked" "/Volumes/Retro Locked" >> "$OUT/manifest.tsv"
         printf '%s\t%s\t%s\t\t%s\n' "$name.img" "APFS, with the volume Retro Locked locked" "$PASSWORD" "$(sw_vers -productVersion)" >> "$OUT/images.tsv"
@@ -204,17 +219,34 @@ filevault2() {
     note "== $name (HFS+ inside Core Storage, locked)"
     rm -f "$OUT/$name.dmg"
     hdiutil create -size 120m -fs HFS+J -volname "Retro FileVault" -layout GPTSPUD "$OUT/$name.dmg" >/dev/null || { failed="$failed $name"; return; }
-    dev=$(attach "$OUT/$name.dmg") || { failed="$failed $name"; return; }
+    dev=$(attach "$OUT/$name.dmg")
+    if [ -z "$dev" ] || ! mount | grep -q " on /Volumes/Retro FileVault "; then
+        note "   $name did not attach and mount: not made"
+        [ -n "$dev" ] && hdiutil detach "$dev" >/dev/null 2>&1
+        rm -f "$OUT/$name.dmg"
+        failed="$failed $name"
+        return
+    fi
     if fill "$TREE" "/Volumes/Retro FileVault" && manifest_of "$name.img" "/Volumes/Retro FileVault" > "$OUT/.fv.tsv" \
         && printf '%s' "$PASSWORD" | diskutil coreStorage convert "/Volumes/Retro FileVault" -stdinpassphrase >/dev/null 2>&1; then
-        # Encrypting goes on after the command returns: wait until Core Storage says it is done.
-        for i in $(seq 1 120); do
-            diskutil coreStorage list 2>/dev/null | grep -q 'Conversion Status: *Complete' && break
+        # Encrypting goes on after the command returns: wait until Core Storage says THIS volume is done. (Asked of
+        # the volume itself: this Macintosh's own disk may be Core Storage too, and has been done for years.)
+        lv=$(diskutil info "/Volumes/Retro FileVault" | awk -F': *' '/Device Node/ {print $2; exit}')
+        through=0
+        for i in $(seq 1 150); do
+            if diskutil coreStorage info "$lv" 2>/dev/null | grep -q 'Conversion Status: *Complete'; then through=1; break; fi
             sleep 2
         done
+        if [ "$through" != 1 ]; then
+            note "   Core Storage did not say that it had finished encrypting $name: not made"
+            [ -n "$lv" ] && diskutil eject "$lv" >/dev/null 2>&1
+            hdiutil detach "$dev" >/dev/null 2>&1
+            rm -f "$OUT/$name.dmg" "$OUT/.fv.tsv"
+            failed="$failed $name"
+            return
+        fi
         cat "$OUT/.fv.tsv" >> "$OUT/manifest.tsv"
         printf '%s\t%s\t%s\t\t%s\n' "$name.img" "HFS+ in Core Storage (FileVault 2)" "$PASSWORD" "$(sw_vers -productVersion)" >> "$OUT/images.tsv"
-        lv=$(diskutil info "/Volumes/Retro FileVault" | awk -F': *' '/Device Node/ {print $2; exit}')
         [ -n "$lv" ] && diskutil eject "$lv" >/dev/null 2>&1
         hdiutil detach "$dev" >/dev/null 2>&1
         raw_of "$OUT/$name.dmg" "$name" && made="$made $name.img" || failed="$failed $name"
@@ -273,7 +305,9 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 mkdir -p "$OUT" || exit 1
-TREE="$(mktemp -d)/tree"
+WORK="$(mktemp -d)" || exit 1
+[ -n "$WORK" ] && [ -d "$WORK" ] || exit 1
+TREE="$WORK/tree"
 plant "$TREE"
 : > "$OUT/manifest.tsv"
 printf 'image\tfilesystem\tpassword\trecovery\tmade_on_macos\n' > "$OUT/images.tsv"
@@ -284,7 +318,7 @@ plain apfs "APFS" "Retro APFS"
 apfs_locked
 filevault2
 
-rm -rf "$(dirname "$TREE")"
+rm -rf "$WORK"
 note ""
 note "Made in $OUT:$made"
 [ -n "$failed" ] && note "Not made (this macOS would not, or a step failed):$failed"

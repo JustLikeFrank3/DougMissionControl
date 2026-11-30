@@ -1373,12 +1373,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(429, {"ok": False, "text": "Too many screens are watching machines at once."})
         import base64
         try:
+            self.connection.settimeout(20)                # a screen that has stopped taking it does not keep its place for ever
             mark = "offset" if sound else "after"
             code, got = retro("sound" if sound else "frame", {"id": ident, mark: 0}, RETRO_LIVE)
             if code != 200 or not got.get("ok"):
                 return self._send(404 if code == 200 else code, got)
             if one and not sound:
                 block = base64.b64decode(got.get("data") or "")
+                if not block:
+                    return self._send(503, {"ok": False, "text": "The machine's screen has shown nothing yet."})
                 self.send_response(200)
                 self.send_header("Content-Type", str(got.get("mime") or "image/jpeg"))
                 self.send_header("Content-Length", str(len(block)))

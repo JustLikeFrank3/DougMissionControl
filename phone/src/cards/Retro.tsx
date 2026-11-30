@@ -69,10 +69,18 @@ function Live({ m, onPoint }: { m: any; onPoint: (x: number, y: number) => void 
     if (player.current) { try { player.current.pause(); player.current.remove(); } catch { /* it was gone already */ } }
     player.current = null;
   };
-  useEffect(() => () => { hush(); if (again.current) clearTimeout(again.current); }, []);
+  const held = useRef<Record<string, boolean>>({});
   const press = (key: string, down: boolean) => {       // one after another, so that down and up arrive in that order
-    queue.current = queue.current.then(() => deck.post(RETRO_ROUTE, { op: 'press', id: m.id, key: 'pad:' + key, down }));
+    held.current[key] = down;
+    queue.current = queue.current.then(() => deck.post(RETRO_ROUTE, { op: 'press', id: m.id, key: 'pad:' + key, down }))
+      .catch(() => null);
   };
+  // Gone from the screen: the sound stops, no picture is asked for again, and no button is left held on the machine.
+  useEffect(() => () => {
+    hush();
+    if (again.current) clearTimeout(again.current);
+    Object.keys(held.current).forEach((k) => { if (held.current[k]) press(k, false); });
+  }, []);
   const listen = () => {
     if (sound) { hush(); setSound(false); return; }
     try {
@@ -91,7 +99,7 @@ function Live({ m, onPoint }: { m: any; onPoint: (x: number, y: number) => void 
                    if (at && m.kind !== 'console') onPoint(at.x, at.y);
                  }}>
         <LiveImage source={{ uri: frameUrl(deck.base, m.id, n), headers: auth }} cachePolicy="none" transition={0} contentFit="fill"
-                   onLoad={() => setN((v) => v + 1)}
+                   onLoad={() => { again.current = setTimeout(() => setN((v) => v + 1), 60); }}
                    onError={() => { again.current = setTimeout(() => setN((v) => v + 1), 700); }}
                    style={{ width: '100%', aspectRatio: w / h, backgroundColor: '#000', marginTop: 6 }} />
       </Pressable>
@@ -138,7 +146,9 @@ export function RetroCard() {
   const [shot, reShot] = usePoll(RETRO_ROUTE + '?op=screenshot' + (running[0] ? '&id=' + running[0].id : ''), 2500,
                                  tab === 'machines' && running.length > 0 && !running[0].live);
   const [typed, setTyped] = useState('');
-  const [lend, setLend] = useState(0);              // an image whose recovered files the next machine started is lent
+  const [lend, setLend] = useState(0);
+  // What was typed to unlock one image is not left for another, nor for a tab come back to.
+  useEffect(() => { setSecret(''); }, [open, tab]);              // an image whose recovered files the next machine started is lent
   const [secret, setSecret] = useState('');          // what unlocks a FileVault volume: here until it is sent, and nowhere after
   const [shown, setShown] = useState({ w: 0, h: 0 });
   const [q, setQ] = useState('');

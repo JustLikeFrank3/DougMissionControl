@@ -790,7 +790,8 @@ export function retroView(host, opts) {
     return opts.get(ROUTE + '?op=screenshot&id=' + id).then(function (s) {
       st.shot = s || { ok: false };
       st.shotFor = id;
-      paint();
+      // A machine being watched live is left as it is: what refresh() paints, it paints once it has looked at everything.
+      if (!(st.live && body.contains(st.live.node))) paint();
     });
   }
 
@@ -802,15 +803,23 @@ export function retroView(host, opts) {
     if (st.live && st.live.id === m.id) return st.live;
     if (st.live) st.live.stop();
     var node = el('div', 'rl-live'), pic = el('img', 'rl-screen'), bar = el('div', 'mem-states');
-    var queue = Promise.resolve(), held = {}, keys = false, sound = null, padWas = [], timer = null, moved = 0;
+    var queue = Promise.resolve(), held = {}, keys = false, sound = null, padWas = [], timer = null, moved = 0, moving = false;
     function press(key, down) {              // one after another, so that down and up arrive in that order
       if (!!held[key] === down) return;
       held[key] = down;
-      queue = queue.then(function () { return opts.post(ROUTE, { op: 'press', id: m.id, key: key, down: down }); });
+      queue = queue.then(function () { return opts.post(ROUTE, { op: 'press', id: m.id, key: key, down: down }); })
+        .catch(function () { return null; });   // one that did not get through does not stop the ones after it
+    }
+    function letGo() {                       // everything that is down, let go: nothing is left held on the machine
+      Object.keys(held).forEach(function (k) { if (held[k]) press(k, false); });
     }
     function onKey(e) {
       var t = e.target && e.target.tagName;
-      if (!keys || t === 'INPUT' || t === 'TEXTAREA') return;
+      // Only while the machine is on the screen: a card that is closed, or a tab that is not up, takes no keys.
+      if (!keys || t === 'INPUT' || t === 'TEXTAREA' || !node.isConnected || node.offsetParent === null) {
+        if (e.type === 'keyup' && held[keyName(e)]) press(keyName(e), false);
+        return;
+      }
       var name = keyName(e);
       if (!name) return;
       e.preventDefault();
@@ -821,9 +830,16 @@ export function retroView(host, opts) {
       var at = screenPoint(e.clientX - box.left, e.clientY - box.top, box.width, box.height,
                            pic.naturalWidth || m.width, pic.naturalHeight || m.height);
       if (!at) return;
+      if (!click) {                          // a move: the newest only, and none while one is on its way
+        if (moving) return;
+        moving = true;
+        opts.post(ROUTE, { op: 'pointer', id: m.id, x: at.x, y: at.y, click: '' })
+          .then(function () { moving = false; }, function () { moving = false; });
+        return;
+      }
       queue = queue.then(function () {
-        return opts.post(ROUTE, { op: 'pointer', id: m.id, x: at.x, y: at.y, click: click || '' });
-      });
+        return opts.post(ROUTE, { op: 'pointer', id: m.id, x: at.x, y: at.y, click: click });
+      }).catch(function () { return null; });
     }
     pic.src = stream(ROUTE + '/screen?id=' + m.id);
     pic.alt = 'the screen of machine ' + m.id + ', live';
@@ -843,7 +859,7 @@ export function retroView(host, opts) {
       if (!opts.type) {
         bar.appendChild(chip(keys ? 'KEYBOARD: THE MACHINE\u2019S' : 'KEYBOARD: THIS PAGE\u2019S', keys, function () {
           keys = !keys;
-          if (!keys) Object.keys(held).forEach(function (k) { if (k.indexOf('pad:') < 0) press(k, false); });
+          if (!keys) letGo();
           bars();
         }));
       }
@@ -875,6 +891,8 @@ export function retroView(host, opts) {
     }
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('keyup', onKey, true);
+    window.addEventListener('blur', letGo);
+    document.addEventListener('visibilitychange', letGo);
     if (m.pad && typeof navigator !== 'undefined' && navigator.getGamepads) {
       timer = setInterval(function () {         // a controller plugged in to this screen: looked at sixty times a second
         var gp = [].filter.call(navigator.getGamepads() || [], function (g) { return g && g.connected; })[0];
@@ -886,8 +904,11 @@ export function retroView(host, opts) {
     st.live = {
       id: m.id, node: node,
       stop: function () {
+        letGo();
         document.removeEventListener('keydown', onKey, true);
         document.removeEventListener('keyup', onKey, true);
+        window.removeEventListener('blur', letGo);
+        document.removeEventListener('visibilitychange', letGo);
         if (timer) clearInterval(timer);
         if (sound) sound.stop();
         pic.src = '';
@@ -1132,5 +1153,7 @@ export function retroView(host, opts) {
   }
 
   paint();
-  return { refresh: refresh, glance: glance };
+  /** The card is closed, or the screen has gone to another tab: a machine is no longer watched or played from here. */
+  function close() { if (st.live) { st.live.stop(); paint(); } }
+  return { refresh: refresh, glance: glance, close: close };
 }

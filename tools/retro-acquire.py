@@ -193,15 +193,16 @@ class Station:
         self.deck, self.what, self.last = deck, what, 0.0
         self.name = socket.gethostname().split(".")[0][:60] or "a station"
 
-    def tell(self, phase: str, done: int = 0, total: int = 0, bad: int = 0, drives: str = "", now: bool = False) -> None:
+    def tell(self, phase: str, done: int = 0, total: int = 0, bad: int = 0, drives: str = "", now: bool = False) -> bool:
         if not self.deck or (not now and time.time() - self.last < 5):
-            return
+            return False
         self.last = time.time()
         try:
             self.deck.ask({"op": "station", "name": self.name, "label": self.what, "state": phase, "done": int(done),
                            "total": int(total), "bad": int(bad), "drives": drives}, timeout=5, tries=1)
-        except BaseException:      # noqa: BLE001 - the work goes on whether or not it was heard
-            pass
+            return True
+        except (Exception, SystemExit):      # noqa: BLE001 - the work goes on whether or not it was heard
+            return False
 
 
 def image(d: dict, dest: str, ddrescue: str, station: "Station | None" = None) -> int:
@@ -215,9 +216,14 @@ def image(d: dict, dest: str, ddrescue: str, station: "Station | None" = None) -
             good, bad = read_map(dest + ".map")
             station.tell("reading", good, d["size"], bad)
         good, bad = read_map(dest + ".map")
-        if proc.returncode and not good:
-            station.tell("failed", 0, d["size"], now=True)
-            sys.exit("ddrescue could not read the drive.")
+        if proc.returncode:
+            # It stopped before it was through: the adapter came loose, or it was interrupted. What it read is in
+            # the buffer with its map, and the same command goes on from there: it is not sent as it is, with the
+            # rest of the drive as zeros.
+            station.tell("failed", good, d["size"], bad, now=True)
+            sys.exit("ddrescue could not read the drive." if not good else
+                     f"ddrescue stopped before it was through, at {amount(good)} of {amount(d['size'])}. What it read is kept: "
+                     "run the same command again to go on.")
         return d["size"] - good
     say(f"ddrescue is not installed here, so {d['path']} is read plainly: a part that cannot be read becomes zeros, and "
         "nothing is tried twice. For a drive that is failing, install ddrescue (gddrescue) first.")
@@ -348,8 +354,9 @@ def main(argv: list[str] | None = None) -> int:
                    f" - mounted ({', '.join(d['mounted'][:2])}): unmount it first" if d["mounted"] else " - can be imaged"))
         if args.deck and token:                              # Retro Lab is told which drives are here, to be asked for
             can = [f"{d['name']} ({d['model'] or 'no name'}, {amount(d['size'])})" for d in found if not d["system"]]
-            Station(Deck(args.deck, token)).tell("idle", drives="; ".join(can[:6]), now=True)
-            say("Retro Lab has been told which drives are connected here.")
+            told = Station(Deck(args.deck, token)).tell("idle", drives="; ".join(can[:6]), now=True)
+            say("Retro Lab has been told which drives are connected here." if told else
+                "Retro Lab could not be told which drives are connected here: the deck did not take it.")
         return 0
     if not args.deck or not token:
         sys.exit("The deck's address (--deck or RETRO_DECK) and its token (--token-file or RETRO_DECK_TOKEN) are needed.")

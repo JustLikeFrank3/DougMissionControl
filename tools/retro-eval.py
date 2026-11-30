@@ -238,8 +238,11 @@ def unaided(voice, ask=None, out=print) -> dict:
         name, do = call.get("name") or "", args.get("do") if isinstance(args, dict) else None
         ok = (name == "retro" and do in dos) if dos else name != "retro"
         rows.append({"said": said, "accept": list(dos), "tool": name, "do": do, "ok": ok, "error": m.get("error", "")})
-    mine = [r for r in rows if r["accept"]]
-    other = [r for r in rows if not r["accept"]]
+    unanswered = sum(1 for r in rows if r["error"])     # the model server did not answer: neither right nor wrong
+    if unanswered:
+        out(f"   {unanswered} of {len(rows)} got no answer from the model server, and are left out of the count")
+    mine = [r for r in rows if r["accept"] and not r["error"]]
+    other = [r for r in rows if not r["accept"] and not r["error"]]
     res = {"right": sum(r["ok"] for r in mine), "of": len(mine),
            "wrongly_reached_for": sum(not r["ok"] for r in other), "of_others": len(other),
            "no_tool_at_all": sum(not r["tool"] for r in mine), "seconds": spread(times), "rows": rows}
@@ -314,8 +317,14 @@ def search(retro_path: str, out=print) -> dict:
         for name in ("performa.hfs", "macintosh-hd.hfsplus"):
             with gzip.open(os.path.join(fixtures, name + ".gz")) as f, open(lab.path("incoming", name + ".img"), "wb") as o:
                 o.write(f.read())
-            ident = wait(ask(op="import", name=name + ".img")["job"]).get("image")
-            wait(ask(op="recover", id=ident)["job"])
+            got = ask(op="import", name=name + ".img")
+            ident = wait(got["job"]).get("image") if got.get("ok") else None
+            got = ask(op="recover", id=ident) if ident else {}
+            if not got.get("ok"):
+                out(f"== search: {name} could not be brought in and recovered in the scratch archive: not tried")
+                lab.db.close()
+                return {"tried": False}
+            wait(got["job"])
         sense = bool(os.environ.get("RETRO_EMBED_SOCKET"))
         end = time.time() + 300                         # the vectors are made behind the jobs: waited for
         while sense and time.time() < end:
@@ -400,8 +409,12 @@ def main() -> None:
     if every or a.tools:
         report["tools"] = unaided(voice)
     if every or a.search:
-        report["search"] = search(next((p for p in (a.retro, "/opt/douglas/douglas-retro.py",
+        try:
+            report["search"] = search(next((p for p in (a.retro, "/opt/douglas/douglas-retro.py",
                                                     os.path.join(REPO, "douglas", "douglas-retro.py")) if p and os.path.isfile(p)), ""))
+        except Exception as e:      # noqa: BLE001 - what was measured before this is still worth writing down
+            print(f"== search: it could not be tried ({type(e).__name__}: {e})")
+            report["search"] = {"tried": False, "error": type(e).__name__}
     report["verdict"] = verdict(report)
     print()
     print(report["verdict"])

@@ -1121,6 +1121,26 @@ has("a file says what was done with it", ask(op="file", id=rowsx["Mac OS X/Compr
     "com.apple.quarantine (21 bytes)", "It is not a file with anything in it: it is a symbolic link to ../../Documents/School/1984 essay")
 check("and is found by the words that were compressed", sorted(h["name"] for h in ask(op="search", q="Zip disks labelled", image=osx_id)["hits"])[:2],
       ["LZFSE in the attribute.txt", "LZVN in the attribute.txt"] if has_lz else ["zlib in the attribute.txt"])
+import zlib as _zlib      # noqa: E402
+check("what zlib packed is never unpacked to more than it should come to: ten megabytes that say they are 64 KB stop at 64 KB and a byte",
+      len(retro.inflate(_zlib.compress(bytes(10 << 20)), 65536)), 65537)
+
+
+class SmallPieces:
+    """An image that hands over a megabyte at a time, as the real one does."""
+    def __init__(self, data): self.data, self.size = data, len(data)
+    def at(self, off, n): return self.data[off:off + min(n, retro.CHUNK)]
+
+
+long_run = os.urandom(3 * retro.CHUNK + 4096)
+reader = retro.HFSPlus.__new__(retro.HFSPlus)
+reader.img, reader.off, reader.end, reader.bs = SmallPieces(long_run), 0, len(long_run), 4096
+check("a run of blocks longer than the image hands over at once is read whole: an attribute or a table of three megabytes is all there",
+      reader.span([(0, len(long_run) // 4096)], 0, len(long_run)) == long_run, True)
+lab.secrets[osx_id] = {"password": "left over from a job that never ran"}
+ask(op="recover", id=osx_id)
+check("a recovery asked for with no password uses none that was left from before: it is gone", lab.secrets, {})
+wait(lab.q("SELECT id FROM jobs WHERE kind = 'recover' ORDER BY created DESC LIMIT 1")[0]["id"])
 for seed in range(3):
     torn = bytearray(OSX)
     for k in range(4096 * 2, 4096 * 60, 53 + seed):
@@ -2550,16 +2570,31 @@ side_victim = os.path.join(bdir, os.path.dirname(rows[essay]["rel"]), "._Fahrenh
 with open(side_victim, "r+b") as f:
     f.seek(60)
     f.write(b"rot")
-j = wait(ask(op="check_backup")["job"], limit=120)
-has("a file that rotted in the backup, even one kept beside another, is found and named, and the job fails",
-    (j["state"], j.get("error") or ""), "failed", "did NOT check out", "._Fahrenheit 451 essay is not what it was when it was backed up")
 ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
                      env=dict(os.environ, RETRO_DIR=os.path.join(root, "restored3")), capture_output=True, text=True)
-has("and a restore from it says which file is not to be trusted", (ran.returncode, ran.stdout), "1",
-    "._Fahrenheit 451 essay: it is not what it was when it was backed up")
-os.utime(lab.path(os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay"))      # touched: the next backup copies it afresh
+has("a restore from a backup in which a file has rotted says which file is not to be trusted, and counts the masters by themselves",
+    (ran.returncode, ran.stdout), "1", "._Fahrenheit 451 essay: it is not what it was when it was backed up",
+    f"{len(kept_images)} of {len(kept_images)} masters restored")
+j = wait(ask(op="check_backup")["job"], limit=120)
+has("the check finds it, even one kept beside another, names it, fails, and sets it aside so that the next backup copies it afresh",
+    (j["state"], j.get("error") or "", os.path.exists(side_victim), os.path.exists(side_victim + ".part")), "failed", "did NOT check out",
+    "._Fahrenheit 451 essay is not what it was when it was backed up", "What was wrong has been set aside", "False, True")
 wait(ask(op="backup")["job"])
+check("which it does: the copy in the backup is the archive's again", open(side_victim, "rb").read() ==
+      open(lab.path(os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay"), "rb").read(), True)
 has("backed up again, it checks out again", wait(ask(op="check_backup")["job"], limit=120)["result"]["said"], "checks out")
+import sqlite3 as _sq      # noqa: E402
+forged = os.path.join(root, "forged-backup")
+os.makedirs(os.path.join(forged, "catalog"))
+shutil.copy(os.path.join(bdir, "catalog", "retro.db"), os.path.join(forged, "catalog", "retro.db"))
+fdb = _sq.connect(os.path.join(forged, "catalog", "retro.db"))
+fdb.execute("UPDATE images SET path = '../escaped.img' WHERE id = ?", (vol_id,))
+fdb.commit()
+fdb.close()
+ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", forged],
+                     env=dict(os.environ, RETRO_DIR=os.path.join(root, "restored-forged")), capture_output=True, text=True)
+has("a backup whose catalogue puts a master outside the archive: that master is not restored, and nothing is written there",
+    (ran.stdout, os.path.exists(os.path.join(root, "escaped.img"))), "the backup's catalogue has it somewhere that is no master's place", "False")
 victim = os.path.join(bdir, lab.image(vol_id)["path"])
 os.chmod(victim, 0o640)
 with open(victim, "r+b") as f:

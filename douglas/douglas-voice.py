@@ -7418,16 +7418,23 @@ class Pipeline:
                     began = time.time()
                     call = {"id": "retro", "type": "function", "function": {
                         "name": "retro", "arguments": json.dumps(want)}}
+                    was_private = CONVO["private"]
                     found = run_tool("retro", want, quiet=True, theirs=True)
                     # Which thing, and how long: never the words.
                     log(f"asked something of Retro Lab ({want['do']}): done before he answers, "
                         f"in {time.time() - began:.1f} s")
-                    told = RETRO_FOUND
-                    ctx["rounds"] = 2            # this lookup, and the one thing it may have been needed for
-                    remember(call, found)
-                    msgs[-1] = put()
-                    looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
-                              {"role": "tool", "tool_call_id": "retro", "name": "retro", "content": found}]
+                    if want["do"] == "search" and ("Nothing among the" in found[:400] or "Nothing has been recovered" in found[:400]):
+                        # Nothing of the person's was found, so nothing of theirs was read: the message may not
+                        # have been about their old files at all ("search for my flight"). The turn goes on as
+                        # if it had not been asked about, and the conversation is no more private than it was.
+                        CONVO["private"] = was_private
+                    else:
+                        told = RETRO_FOUND
+                        ctx["rounds"] = 2            # this lookup, and the one thing it may have been needed for
+                        remember(call, found)
+                        msgs[-1] = put()
+                        looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
+                                  {"role": "tool", "tool_call_id": "retro", "name": "retro", "content": found}]
             if TOOLS_ON and not ctx["sent"] and not looked:
                 # The weather or the news: looked up here, before he says a
                 # word, and handed to him as a call he made. (A message that

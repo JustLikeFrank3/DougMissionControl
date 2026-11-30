@@ -750,6 +750,13 @@ def limits() -> None:
     resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 30, 1 << 30))
 
 
+def inflate(data: bytes, most: int) -> bytes:
+    """What zlib packed, unpacked: and never to more than `most` and one
+    byte, however much it would come to. A stranger's disk says how long a
+    thing is; it is not taken at its word with this machine's memory."""
+    return zlib.decompressobj().decompress(data, most + 1)
+
+
 class HFSPlus:
     """HFS+ and HFSX as Apple's Technical Note TN1150 lays them out, read
     and never written, with the same face as HFS above: walk() and read().
@@ -799,6 +806,8 @@ class HFSPlus:
             d = rec[2 + klen:]
             kind = u32(d, 0, True)
             mine = self.attrs.setdefault(ident, {})
+            if len(mine) >= 128 and name not in mine:     # no file a Macintosh wrote has so many
+                continue
             if kind == 0x10 and len(d) >= 16:
                 mine[name] = d[16:16 + u32(d, 12, True)]
             elif kind == 0x20 and len(d) >= 88:
@@ -831,7 +840,13 @@ class HFSPlus:
                 want = min(size - skip, n)
                 if self.off + start * self.bs + skip + want > self.end:
                     raise Damaged("its blocks are past the end of the volume")
-                out += self.img.at(self.off + start * self.bs + skip, want)
+                got = 0
+                while got < want:                         # an image hands over a megabyte at a time
+                    piece = self.img.at(self.off + start * self.bs + skip + got, want - got)
+                    if not piece:
+                        raise Damaged("its blocks could not be read")
+                    out += piece
+                    got += len(piece)
                 at, n = at + want, n - want
             where += size
         if n > 0:
@@ -857,13 +872,37 @@ class HFSPlus:
             stream = b"".join(b"bvxn" + struct.pack("<II", raw, len(b)) + b for b, raw in blocks) + b"bvx$"
         else:                                             # each block is a whole stream: joined, they are one
             stream = b"".join(b[:-4] if b.endswith(b"bvx$") else b for b, _raw in blocks) + b"bvx$"
+        want = sum(raw for _b, raw in blocks)
         try:
-            got = subprocess.run([tool, "-decode"], input=stream, capture_output=True, timeout=120, preexec_fn=limits)
-        except (OSError, subprocess.TimeoutExpired):
-            raise Damaged("the lzfse program did not finish unpacking it") from None
-        if got.returncode or len(got.stdout) != sum(raw for _b, raw in blocks):
+            proc = subprocess.Popen([tool, "-decode"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    preexec_fn=limits)
+        except OSError:
+            raise Damaged("the lzfse program could not be started") from None
+
+        def feed() -> None:
+            try:
+                proc.stdin.write(stream)
+                proc.stdin.close()
+            except OSError:
+                pass
+        threading.Thread(target=feed, daemon=True).start()
+        timer = threading.Timer(120, proc.kill)
+        timer.start()
+        out = b""
+        try:
+            while len(out) <= want:                       # what it should come to, and one byte to know it came to more
+                block = proc.stdout.read(min(1 << 20, want + 1 - len(out)))
+                if not block:
+                    break
+                out += block
+        finally:
+            timer.cancel()
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+        if len(out) != want:
             raise Damaged("what Mac OS X compressed it to does not unpack to the size it should")
-        return got.stdout
+        return out
 
     def unpacked(self, c: dict, length: int):
         """A file Mac OS X compressed, as it was before: its data is in an
@@ -875,7 +914,7 @@ class HFSPlus:
                         or (kind == 11 and inline[:1] == b"\xff") or not length:
                     out = inline if kind == 1 else inline[1:]
                 elif kind == 3:
-                    out = zlib.decompress(inline)
+                    out = inflate(inline, min(length, 1 << 20))       # in an attribute: never more than a megabyte
                 else:
                     out = self.lz([(inline, length)], kind == 7)
                 if len(out) != length:
@@ -903,7 +942,7 @@ class HFSPlus:
                     raise Damaged("its table of compressed blocks does not make sense")
                 raw, block = min(65536, left), self.span(exts, at, size)
                 if kind == 4:
-                    out = block[1:] if block[0] & 0x0F == 0x0F else zlib.decompress(block)
+                    out = block[1:] if block[0] & 0x0F == 0x0F else inflate(block, raw)
                     if len(out) != raw:
                         raise Damaged("what Mac OS X compressed it to does not unpack to the size it should")
                     yield out
@@ -1029,7 +1068,10 @@ class HFSPlus:
             mine = dict(self.attrs.get(e.get("attrs_of", e["id"])) or {})
             packed = mine.pop("com.apple.decmpfs", None)
             if not e["skip"] and e["oflags"] & 0x20 and packed is not None:
-                head = self.attr(packed, 1 << 20)
+                try:
+                    head = self.attr(packed, 1 << 20)
+                except Damaged:
+                    head = b""
                 kind = int.from_bytes(head[4:8], "little")
                 if head[:4] != b"fpmc" or len(head) < 16 or kind not in self.PACKED:
                     e["skip"] = f"Mac OS X compressed it in a way that is not read (decmpfs type {kind})"
@@ -1297,11 +1339,11 @@ class Helper:
         except OSError:
             raise Problem("The helper that reads this kind of volume could not be started.") from None
         self.lock = threading.Lock()
-        self.proc.stdin.write(json.dumps(first).encode() + b"\n")
-        self.proc.stdin.flush()
         try:
+            self.proc.stdin.write(json.dumps(first).encode() + b"\n")
+            self.proc.stdin.flush()
             self.said = json.loads(self.proc.stdout.readline(1 << 20) or b"{}")
-        except ValueError:
+        except (OSError, ValueError):
             self.said = {}
         if not self.said.get("ok"):
             self.close()
@@ -1310,24 +1352,42 @@ class Helper:
     def ask(self, line: str):
         """The pieces of one answer."""
         with self.lock:
+            over = False
             try:
                 self.proc.stdin.write(line.encode() + b"\n")
                 self.proc.stdin.flush()
                 while True:
                     head = self.proc.stdout.read(4)
                     if len(head) < 4:
+                        over = True
                         raise Damaged("the library reading the volume stopped")
                     n = int.from_bytes(head, "big")
                     if n == 0:
+                        over = True
                         return
                     if n == 0xFFFFFFFF:
+                        over = True
                         raise Damaged(tidy(self.proc.stdout.readline(4096).decode("utf-8", "replace"), 200) or "it could not be read")
                     block = self.proc.stdout.read(n)
                     if len(block) < n:
+                        over = True
                         raise Damaged("the library reading the volume stopped")
                     yield block
             except OSError:
+                over = True
                 raise Damaged("the library reading the volume stopped") from None
+            finally:
+                # Whoever asked stopped listening half way: the rest of the answer is read and dropped, so that
+                # the next question is not answered with the end of this one.
+                while not over:
+                    try:
+                        head = self.proc.stdout.read(4)
+                        n = int.from_bytes(head, "big") if len(head) == 4 else 0
+                        if n == 0xFFFFFFFF:
+                            self.proc.stdout.readline(4096)
+                        over = n in (0, 0xFFFFFFFF) or len(self.proc.stdout.read(n)) < n
+                    except OSError:
+                        over = True
 
     def close(self) -> None:
         for f in (self.proc.stdin, self.proc.stdout):
@@ -1549,6 +1609,14 @@ def helper() -> None:
             if first.get("plist"):
                 vol.read_encrypted_root_plist(first["plist"])
             vol.open_file_object(win)
+            if not hasattr(vol, "read") and hasattr(vol, "get_volume_group"):      # the newer binding: the volume is one level down
+                vol = vol.get_volume_group().get_logical_volume(0)
+                if password:
+                    vol.set_password(password)
+                if recovery:
+                    vol.set_recovery_password(recovery)
+                if vol.is_locked():
+                    vol.unlock()
             if vol.is_locked():
                 return say({"ok": False, "text": "That password or recovery key did not open the volume. Nothing was kept: "
                                                  "it can be given again."})
@@ -1835,6 +1903,8 @@ def double_attrs(b: bytes) -> dict:
         return {}
     out, at = {}, 120
     for _ in range(min(u16(b, 118, True), 1024)):
+        if at + 11 > len(b):
+            break
         off, size, n = u32(b, at, True), u32(b, at + 4, True), b[at + 10]
         out[b[at + 11:at + 11 + n].rstrip(b"\x00").decode("utf-8", "replace")] = b[off:off + size]
         at += (11 + n + 3) & ~3
@@ -2068,9 +2138,18 @@ class Stage:
         self.display = f":{n}"
         run = os.path.join(self.home, "run")
         os.makedirs(run, exist_ok=True)
+        # A key for the screen, made new each time and kept in the machine's own directory: without it the screen
+        # takes no one, so that nothing else on this computer can look at it or type on it.
+        key = os.path.join(run, "Xauthority")
+
+        def field(b: bytes) -> bytes:
+            return len(b).to_bytes(2, "big") + b
+        with open(os.open(key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(b"\xff\xff" + field(b"") + field(str(n).encode()) + field(b"MIT-MAGIC-COOKIE-1") + field(secrets.token_bytes(16)))
         self.env = {"PATH": "/usr/bin:/bin:/usr/games", "HOME": self.home, "XDG_RUNTIME_DIR": run, "DISPLAY": self.display,
-                    "LANG": "C.UTF-8", "SDL_AUDIODRIVER": "pulse", "LIBGL_ALWAYS_SOFTWARE": "1"}
-        self.spawn([which("Xvfb"), self.display, "-screen", "0", f"{self.w}x{self.h}x24", "-nolisten", "tcp", "-nocursor"])
+                    "XAUTHORITY": key, "LANG": "C.UTF-8", "SDL_AUDIODRIVER": "pulse", "LIBGL_ALWAYS_SOFTWARE": "1"}
+        self.spawn([which("Xvfb"), self.display, "-screen", "0", f"{self.w}x{self.h}x24", "-nolisten", "tcp", "-nocursor",
+                    "-auth", key])
         for _ in range(100):
             if os.path.exists(f"/tmp/.X11-unix/X{n}"):
                 break
@@ -3104,6 +3183,9 @@ class Lab:
 
     def do_recover(self, ident: str, args: dict, stop: threading.Event) -> dict:
         r = self.image(args["id"])
+        # A password, if the owner gave one for this recovery: taken out of the one place it was before anything
+        # can go wrong, and gone when this is over, however it ends.
+        secret = self.secrets.pop(r["id"], None)
         vols = self.readable(r)
         self.room_for(sum(v[2] for v in vols), f"the files of image {r['id']}")
         base = self.path("recovered", str(r["id"]))
@@ -3115,8 +3197,7 @@ class Lab:
         img = Img(self.path(r["path"]))
         told = {"files": 0, "folders": 0, "damaged": 0, "unread": 0, "links": 0, "packed": 0, "attrs": 0, "words": 0, "bytes": 0,
                 "trouble": "", "locked": ""}
-        # A password, if the owner gave one for this recovery: taken out of the one place it was, and gone when this is over.
-        secret, opened = self.secrets.pop(r["id"], None), []
+        opened, spent = [], 0
         try:
             for n, off, size, fs in vols:
                 reader = READERS[fs["fs"]]
@@ -3175,12 +3256,15 @@ class Lab:
                         told["files"] += 1
                         told["links" if link else "unread"] += 1
                         continue
-                    kept = {}
+                    kept, held = {}, 0
                     for an, av in (e.get("xattrs") or {}).items():
                         try:
-                            kept[an] = vol.attr(av)
+                            got = vol.attr(av)
                         except Damaged:
-                            pass
+                            continue
+                        if held + len(got) > 16 << 20:           # sixteen megabytes of them a file, and no more
+                            continue
+                        kept[an], held = got, held + len(got)
                     try:
                         with open(dest, "wb") as f:
                             for block in vol.read(e["data"], e["data_len"]):
@@ -3188,6 +3272,15 @@ class Lab:
                                 h.update(block)
                                 if len(head) < TEXT_MOST:
                                     head += block[:TEXT_MOST - len(head)]
+                                spent += len(block)
+                                if spent >= 64 << 20:           # a volume can say a file is far larger than itself
+                                    spent = 0
+                                    if self.room()["left"] <= 0:
+                                        raise Problem(
+                                            f"The archive's disk filled up while the files of image {r['id']} were being "
+                                            f"recovered, at {tidy(e['name'], 60)}: recovery was stopped there. What was "
+                                            "recovered before it is kept. Make room, or look at that file: a volume that is "
+                                            "damaged, or made to, can say a file is far larger than the volume itself.")
                     except Damaged as x:
                         state, why = "damaged", str(x)
                     if e["rsrc_len"] or any(e["finder"]) or kept:
@@ -3219,7 +3312,7 @@ class Lab:
                             (r["id"], n, vol.name, tidy(path, 1000), tidy(e["name"], 100), os.path.relpath(dest, self.root),
                              tidy(e["type"], 8), tidy(e["creator"], 8), e["data_len"], e["rsrc_len"],
                              mac_time(e["created"]), when, h.hexdigest(), state, how, why,
-                             json.dumps({k: v for k, v in (("xattrs", {an: len(av) for an, av in kept.items()}),
+                             json.dumps({k: v for k, v in (("xattrs", {tidy(an, 127): len(av) for an, av in kept.items()}),
                                                            ("packed", e.get("packed")), ("link", e.get("link")),
                                                            ("names", e.get("names"))) if v}) if kept or e.get("packed") or e.get("link") else "")).lastrowid
                         self.db.execute("INSERT INTO files_fts (rowid, name, path, body) VALUES (?,?,?,?)",
@@ -3283,6 +3376,7 @@ class Lab:
     def op_recover(self, id=0):                      # noqa: A002
         r = self.image(id)
         self.readable(r)
+        self.secrets.pop(r["id"], None)                  # asked for without a password: none left from before is used
         if self.locked(r):
             raise Problem(f"Image {r['id']} ({r['label']}) holds a volume locked by FileVault. Its password or its "
                           "recovery key is given on the owner's screens, in Mission Control, for the one recovery it is "
@@ -3851,6 +3945,10 @@ class Lab:
                 if m.get("stage"):
                     m["stage"].close()
                     self.saved(m)
+                try:
+                    self.gather(sid, m)                   # what a program in it saved, before its disks are made afresh
+                except (OSError, sqlite3.Error, Problem):
+                    pass
                 self.x("UPDATE sessions SET ended = ?, why = ? WHERE id = ?", time.time(),
                        "it switched itself off" if m["proc"].returncode == 0 else f"it ended with status {m['proc'].returncode}", sid)
 
@@ -4005,9 +4103,20 @@ class Lab:
                     img.close()
             was = m.get("lent_before") or {}
             for rel, when in sorted(self.lent_before(m["shared"]).items()) if m.get("stage") and m.get("shared") else ():
+                full = os.path.join(m["shared"], rel)
                 if (rel not in was or when > was[rel] + 1) and not os.path.basename(rel).startswith("._") \
-                        and not rel.endswith(".uaem") and len(found) < 500:
+                        and not rel.endswith(".uaem") and len(found) < 500 and not os.path.islink(full) and os.path.isfile(full):
                     found.append((os.path.basename(rel), os.path.join(m["shared"], rel)))
+            # No more of it than fits: what an old program saved is small, and a machine gone wrong can write a great deal.
+            small, total = [], 0
+            for name, src in found:
+                size = os.path.getsize(src)
+                if total + size <= 256 << 20:
+                    small.append((name, src))
+                    total += size
+            left_out, found = len(found) - len(small), small
+            if total > self.room()["left"]:
+                return " What a program in it saved was not taken into the archive: there is not the room."
             if not found:
                 return " Nothing was saved in it to take into the archive."
             base = self.path("converted", "from-machines", str(lent), f"{time.strftime('%Y%m%d-%H%M%S')}-{sid}")
@@ -4036,7 +4145,8 @@ class Lab:
             self.note("service", f"{len(found)} files saved in machine {sid} taken into the archive")
             return (f" {count(len(found), 'file')} that a program in it saved {'was' if len(found) == 1 else 'were'} taken into "
                     f"the archive, among the files of image {lent}, each marked as made in an emulator and not recovered: "
-                    + ", ".join(tidy(n, 40) for n, _s in found[:6]) + (" and more" if len(found) > 6 else "") + ".")
+                    + ", ".join(tidy(n, 40) for n, _s in found[:6]) + (" and more" if len(found) > 6 else "") + "."
+                    + (f" {count(left_out, 'more')} would have come to over 256 MB, and were left." if left_out else ""))
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -5055,7 +5165,8 @@ class Lab:
         sums = []
         for rel in backup_files(dest):
             self.stand_aside(stop)
-            sums.append(f"{known.get(rel) or sha256_of(os.path.join(dest, rel))}  {rel}")
+            mine = self.path(rel)                          # the archive's own, where it still has it: not the copy's
+            sums.append(f"{known.get(rel) or sha256_of(mine if os.path.isfile(mine) and rel.split(os.sep)[0] != 'catalog' else os.path.join(dest, rel))}  {rel}")
         with open(os.path.join(dest, "SHA256SUMS.part"), "w", encoding="utf-8") as f:
             f.write("\n".join(sums) + "\n")
         os.replace(os.path.join(dest, "SHA256SUMS.part"), os.path.join(dest, "SHA256SUMS"))
@@ -5086,12 +5197,16 @@ class Lab:
             if not os.path.isfile(full):
                 wrong.append(f"{rel} is not there")
             else:
+                done += os.path.getsize(full)
                 if sha256_of(full) != sha:
                     wrong.append(f"{rel} is not what it was when it was backed up")
-                done += os.path.getsize(full)
+                    try:                                   # set aside, so that the next backup copies it afresh
+                        os.replace(full, full + ".part")
+                    except OSError:
+                        pass
                 self.progress(ident, done=done, total=total)
         try:
-            snap = sqlite3.connect(f"file:{os.path.join(dest, 'catalog', 'retro.db')}?mode=ro", uri=True)
+            snap = sqlite3.connect(f"file:{os.path.join(dest, 'catalog', 'retro.db')}?mode=ro&immutable=1", uri=True)
             sound = snap.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             there = {r[0] for r in snap.execute("SELECT sha256 FROM images WHERE removed IS NULL")}
             snap.close()
@@ -5113,7 +5228,7 @@ class Lab:
                 try:
                     ran = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "restore", dest],
                                          env=dict(os.environ, RETRO_DIR=scratch), capture_output=True, text=True, timeout=24 * 3600)
-                    back = sqlite3.connect(f"file:{os.path.join(scratch, 'catalog', 'retro.db')}?mode=ro", uri=True)
+                    back = sqlite3.connect(f"file:{os.path.join(scratch, 'catalog', 'retro.db')}?mode=ro&immutable=1", uri=True)
                     rows = back.execute("SELECT sha256, path FROM images WHERE removed IS NULL").fetchall()
                     files = back.execute("SELECT COUNT(*) FROM files").fetchone()[0]
                     back.close()
@@ -5132,7 +5247,8 @@ class Lab:
             self.note("service", f"the backup did not check out: {len(wrong)} things wrong", False)
             raise Problem(f"The backup at {dest} did NOT check out: " + "; ".join(wrong[:6])
                           + (f"; and {len(wrong) - 6} more" if len(wrong) > 6 else "")
-                          + ". Back the archive up again, and if it still does not check out, the disk it is on is failing.")
+                          + ". What was wrong has been set aside: back the archive up again, which copies it afresh, and "
+                          "check again. If it still does not check out, the disk the backup is on is failing.")
         return {"files": len(sums), "since": len(since), "said": (
             f"The backup at {dest} checks out: each of its {len(sums)} files was read back and is what it was when it "
             f"was backed up, and its catalogue opens and lists {count(len(there), 'image')}." + trial
@@ -5652,6 +5768,8 @@ class Lab:
             r = self.job(id)
             if r["state"] == "queued":
                 self.x("UPDATE jobs SET state = 'cancelled', ended = ? WHERE id = ?", time.time(), r["id"])
+                if r["kind"] == "recover":                   # what was given to unlock it goes with the job
+                    self.secrets.pop(r["image"], None)
             elif r["state"] == "running" and r["id"] in self.stops:
                 self.stops[r["id"]].set()
             else:
@@ -5983,11 +6101,16 @@ def restore(src: str) -> None:
         sys.exit(f"{src} is not a backup of Retro Lab's archive (it has no catalog/retro.db)")
     if os.path.exists(os.path.join(RETRO_DIR, "catalog", "retro.db")):
         sys.exit(f"{RETRO_DIR} has an archive in it already: a backup is restored into an empty place, never over one")
-    rows = sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute(
+    rows = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True).execute(
         "SELECT sha256, path, label FROM images WHERE removed IS NULL").fetchall()
-    bad = []
+    bad, lost = [], 0
     for sha, rel, label in rows:
         h = hashlib.sha256()
+        # Where a master goes is what the backup's catalogue says: taken only if it is a master's place, inside the archive.
+        if not re.fullmatch(r"originals/[a-z]+/[0-9a-f]{2}/[0-9a-f]{64}\.img", str(rel)):
+            lost += 1
+            bad.append(f"{label}: the backup's catalogue has it somewhere that is no master's place, and it was not restored")
+            continue
         os.makedirs(os.path.dirname(os.path.join(RETRO_DIR, rel)), exist_ok=True)
         try:
             with open(os.path.join(src, rel), "rb") as i, open(os.path.join(RETRO_DIR, rel), "wb") as o:
@@ -5995,10 +6118,16 @@ def restore(src: str) -> None:
                     o.write(block)
                     h.update(block)
         except OSError as e:
+            lost += 1
             bad.append(f"{label}: {e}")
+            try:
+                os.unlink(os.path.join(RETRO_DIR, rel))
+            except OSError:
+                pass
             continue
         if h.hexdigest() != sha:
             os.unlink(os.path.join(RETRO_DIR, rel))
+            lost += 1
             bad.append(f"{label}: the copy in the backup does not match its checksum, and was not restored")
         else:
             os.chmod(os.path.join(RETRO_DIR, rel), 0o440)
@@ -6018,11 +6147,11 @@ def restore(src: str) -> None:
         except OSError as e:
             bad.append(f"{rel}: {e}")
             continue
+        others += 1
         if rel in sums and sha256_of(dst) != sums[rel]:
             bad.append(f"{rel}: it is not what it was when it was backed up. It was restored as it is, and is not to be trusted")
-        others += 1
-    print(f"{len(rows) - len([b for b in bad if 'not restored' in b or ': [' in b])} of {len(rows)} masters restored to {RETRO_DIR}, "
-          f"each checked against its checksum, with the catalogue and {others - 1} other files"
+    print(f"{len(rows) - lost} of {len(rows)} masters restored to {RETRO_DIR}, "
+          f"each checked against its checksum, with the catalogue and {max(0, others - 1)} other files"
           + (", each checked against the checksum the backup has for it." if sums else
              ". The backup has no list of checksums for those (it was made before one was written): they were not checked."))
     for line in bad:

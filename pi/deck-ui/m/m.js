@@ -1174,6 +1174,7 @@ $('rl-head').addEventListener('click', function () {
   rlOpen = $('rl-body').hidden;
   $('rl-body').hidden = !rlOpen;
   $('rl-head').setAttribute('aria-expanded', rlOpen ? 'true' : 'false');
+  if (!rlOpen) retro.close();               // closed: a machine is not watched, and the page's keys are the page's again
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
 });
 function tickRetro() { if (rlOpen) retro.refresh(); else retro.glance(); }
