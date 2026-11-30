@@ -18,8 +18,10 @@
 # each chat in the editor, kept with his others. A message may be long and
 # keeps its line breaks, for the code it carries. A yes typed there counts
 # for nothing: what needs one waits in Mission Control, as from the chat
-# page. He cannot open or change files on the owner's computer; what he
-# changes is a repository cloned here, in his workshop.
+# page. By himself he cannot open or change files on the owner's computer.
+# In the editor's agent mode he can, through the editor's own tools and
+# with the leave the editor asks the owner for: see "the editor's agent
+# mode" in douglas-voice.py for what that is held to.
 #
 # It does not restart douglas-voice, which is how he learns of the line: do
 # that when nobody is talking to him (sudo systemctl restart douglas-voice).
@@ -78,6 +80,12 @@ models:
     apiKey: <the token>
     roles:
       - chat
+    # What lets Continue offer him its agent mode, in which he may call the
+    # editor's own tools (read a file, change one, run a command). Continue
+    # asks you before it runs what you have not allowed. Leave this out and
+    # he answers in words only.
+    capabilities:
+      - tool_use
   # The bare model, for what is not a conversation: inline edits and
   # autocomplete go to it, not to him.
   - name: Douglas (bare model)
@@ -91,5 +99,7 @@ models:
       - autocomplete
 
 Chat with "Douglas" selected is Douglas himself. He answers in one piece
-once he has thought, so the panel shows nothing until then.
+once he has thought, so the panel shows nothing until then. In Continue's
+agent mode he works in the project that is open: what he asks the editor to
+run is listed, by name, in his record in Mission Control.
 CONF
