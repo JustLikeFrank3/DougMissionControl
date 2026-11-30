@@ -1345,6 +1345,107 @@ else:
     retro.PYTHON = real_python
     retro.LIBS.clear()
 
+print("== disks a Macintosh made (tools/make-mac-fixtures.sh), read against what that Macintosh said of them")
+
+
+def held_to_a_macintosh(folder, python=""):
+    """Every image in `folder` recovered, and each file held to the line the
+    Macintosh that made it wrote of it in manifest.tsv. One line of what was
+    found per image: (image, files that agree, what does not)."""
+    with open(os.path.join(folder, "images.tsv"), encoding="utf-8") as f:
+        images = [line.rstrip("\n").split("\t") for line in f.read().splitlines()[1:] if line.strip()]
+    with open(os.path.join(folder, "manifest.tsv"), encoding="utf-8") as f:
+        lines = [line.split("\t") for line in f.read().split("\n") if line.strip()]
+    out = []
+    for name, fs, password, recovery, _macos in images:
+        src = os.path.join(folder, name)
+        if os.path.exists(src + ".gz"):
+            with gzip.open(src + ".gz") as f:
+                put(inc, "mac-" + name, f.read())
+        elif os.path.exists(src):
+            shutil.copyfile(src, os.path.join(inc, "mac-" + name))
+        else:
+            continue
+        if python:
+            retro.PYTHON = python
+            retro.LIBS.clear()
+        ident = wait(ask(op="import", name="mac-" + name)["job"], limit=300)["image"]
+        r = ask(True, op="unlock", id=ident, password=password, recovery=recovery) if password or recovery else ask(op="recover", id=ident)
+        if not r["ok"]:
+            out.append((name, 0, [r["text"][:200]]))
+            continue
+        j = wait(r["job"], limit=900)
+        rows = lab.q("SELECT * FROM files WHERE image = ?", ident)
+        sep = "/" if "APFS" in fs else ":"
+        mine, wrong, agree = {}, [], 0
+        for row in rows:                               # by the path a Macintosh shows: folders with slashes, a slash in a name as a colon
+            parts = row["path"].split(sep)[1:]         # without the volume's own name, or "APFS" where there are several
+            mine["/".join(p.replace("/", ":") if sep == ":" else p for p in parts)] = row
+        for image, path, kind, size, dsha, rsize, rsha, ftype, creator, nlink, comp, to, attrs in [x for x in lines if len(x) == 13]:
+            if image.split(":")[0] != name or kind == "dir":
+                continue
+            row = mine.get(unicodedata.normalize("NFC", (image.split(":", 1)[1] + "/" if ":" in image else "") + path))
+            if not row:
+                wrong.append(f"{path}: not recovered")
+                continue
+            more = json.loads(row["more"] or "{}")
+            if kind == "link":
+                ok = row["state"] == "link" and ("to " + to + ":") in row["why"]
+                why = "the link's target"
+            else:
+                side = b""
+                if row["rel"] and os.path.exists(os.path.join(os.path.dirname(lab.path(row["rel"])), "._" + os.path.basename(row["rel"]))):
+                    with open(os.path.join(os.path.dirname(lab.path(row["rel"])), "._" + os.path.basename(row["rel"])), "rb") as f:
+                        side = f.read()
+                kept = {n: hashlib.sha256(v).hexdigest() for n, v in retro.double_attrs(side).items()}
+                want = dict(a.rsplit("=", 1) for a in attrs.strip().split(";") if a)
+                tc = bytes.fromhex(ftype + creator).decode("mac_roman", "replace").strip("\x00") if ftype or creator else ""
+                checks = (("its data", row["state"] == "recovered" and row["data_len"] == int(size) and row["sha256"] == dsha),
+                          ("its resource fork", row["rsrc_len"] == int(rsize or 0) and
+                           (not int(rsize or 0) or hashlib.sha256(side[-int(rsize):]).hexdigest() == rsha)),
+                          ("its type and creator", (row["type"].strip() + row["creator"].strip()) == tc.replace(" ", "") or not tc),
+                          ("that it was compressed", (comp == "1") <= bool(more.get("packed")) or "APFS" in fs),
+                          ("that it is one of several names", (int(nlink or 1) > 1) <= (more.get("link") == "hard") or "APFS" in fs),
+                          ("its extended attributes", all(kept.get(n) == h for n, h in want.items())))
+                ok, why = all(c for _n, c in checks), ", ".join(n for n, c in checks if not c)
+            agree += ok
+            if not ok:
+                wrong.append(f"{path}: {why}")
+        out.append((name, agree, wrong + ([] if j["state"] == "done" else [j.get("error") or j["state"]])))
+        ask(True, op="remove", id=ident, sure=True)
+    return out
+
+
+# First the reading of such a folder itself, on one made here: the Mac OS X volume above, with its manifest written the way
+# the script writes one (from what The Sleuth Kit and the fixture say), so that the day a real one arrives it is only data.
+pretend = os.path.join(root, "mac-pretend")
+os.makedirs(pretend)
+put(pretend, "hfsplus.img", OSX)
+with open(os.path.join(pretend, "images.tsv"), "w", encoding="utf-8") as f:
+    f.write("image\tfilesystem\tpassword\trecovery\tmade_on_macos\nhfsplus.img\tHFS+J\t\t\tnone: made here\n")
+with open(os.path.join(pretend, "manifest.tsv"), "w", encoding="utf-8") as f:
+    for path, w in sorted(OSX_SAID.items()):
+        posix = path                                   # the fixture's paths are already as a Macintosh shows them
+        if "symlink" in w:
+            f.write(f"hfsplus.img\t{posix}\tlink\t0\t\t0\t\t\t\t1\t0\t{w['symlink']}\t\n")
+            continue
+        attrs = "".join(f"{n}={h};" for n, h in (w.get("xattrs_sha256") or {}).items())
+        f.write("\t".join(["hfsplus.img", posix, "file", str(w["data"]), w["data_sha256"], str(w["rsrc"]), w.get("rsrc_sha256", ""),
+                            w["type"].ljust(4).encode("mac_roman").hex(), w["creator"].ljust(4).encode("mac_roman").hex(),
+                            "2" if w.get("link") else "1", "1" if w.get("packed") else "0", "", attrs]) + "\n")
+    f.write("hfsplus.img\tDocuments/Never there\tfile\t5\t" + "0" * 64 + "\t0\t\t\t\t1\t0\t\t\n")
+got = held_to_a_macintosh(pretend)
+check("a folder of such images is read, and every file held to its line: all agree but the one the manifest invents",
+      [(n, a, w) for n, a, w in got], [("hfsplus.img", len(OSX_SAID), ["Documents/Never there: not recovered"])])
+mac = os.path.join(fixtures, "mac")
+if not os.path.exists(os.path.join(mac, "manifest.tsv")):
+    print("  NOTE  no disk a Macintosh made is here yet: tools/make-mac-fixtures.sh makes them, on a Macintosh, for douglas/fixtures/mac/")
+else:
+    for name, agree, wrong in held_to_a_macintosh(mac, lib_python if "lib_python" in dir() else ""):
+        check(f"{name}, made by a Macintosh: every file is what that Macintosh said it was ({agree} agree)", wrong, [])
+    retro.PYTHON = real_python
+    retro.LIBS.clear()
+
 print("== Amiga disks that amitools made, read")
 with open(os.path.join(fixtures, "amiga.json")) as f:
     AMIGA = json.load(f)["disks"]
