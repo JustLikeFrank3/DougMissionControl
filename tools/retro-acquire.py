@@ -49,6 +49,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -183,13 +184,39 @@ def read_map(path: str) -> tuple[int, int]:
     return good, bad
 
 
-def image(d: dict, dest: str, ddrescue: str) -> int:
+class Station:
+    """This machine, as Retro Lab is told of it while it works: how far the
+    reading or the sending is. Said every few seconds and no oftener; if the
+    deck does not hear, nothing is lost but the saying."""
+
+    def __init__(self, deck: "Deck | None", what: str = "") -> None:
+        self.deck, self.what, self.last = deck, what, 0.0
+        self.name = socket.gethostname().split(".")[0][:60] or "a station"
+
+    def tell(self, phase: str, done: int = 0, total: int = 0, bad: int = 0, drives: str = "", now: bool = False) -> None:
+        if not self.deck or (not now and time.time() - self.last < 5):
+            return
+        self.last = time.time()
+        try:
+            self.deck.ask({"op": "station", "name": self.name, "label": self.what, "state": phase, "done": int(done),
+                           "total": int(total), "bad": int(bad), "drives": drives}, timeout=5, tries=1)
+        except BaseException:      # noqa: BLE001 - the work goes on whether or not it was heard
+            pass
+
+
+def image(d: dict, dest: str, ddrescue: str, station: "Station | None" = None) -> int:
     """The drive read into `dest`. How many bytes could not be read."""
+    station = station or Station(None)
     if ddrescue:
         say(f"Reading {d['path']} ({amount(d['size'])}) with ddrescue. It can be interrupted and run again.")
-        ran = subprocess.run([ddrescue, "--idirect", "--retry-passes=1", d["path"], dest, dest + ".map"])
+        proc = subprocess.Popen([ddrescue, "--idirect", "--retry-passes=1", d["path"], dest, dest + ".map"])
+        while proc.poll() is None:                           # how far it is, from its own map, said as it goes
+            time.sleep(1)
+            good, bad = read_map(dest + ".map")
+            station.tell("reading", good, d["size"], bad)
         good, bad = read_map(dest + ".map")
-        if ran.returncode and not good:
+        if proc.returncode and not good:
+            station.tell("failed", 0, d["size"], now=True)
             sys.exit("ddrescue could not read the drive.")
         return d["size"] - good
     say(f"ddrescue is not installed here, so {d['path']} is read plainly: a part that cannot be read becomes zeros, and "
@@ -210,6 +237,7 @@ def image(d: dict, dest: str, ddrescue: str) -> int:
                 break
             out.write(block)
             done += len(block)
+            station.tell("reading", done, d["size"], lost)
             if time.time() - began > 5:
                 began = time.time()
                 say(f"  {amount(done)} of {amount(d['size'])}")
@@ -226,7 +254,7 @@ def checksum(path: str) -> str:
 
 # ── sending it ───────────────────────────────────────────────────────────────
 
-def send(deck: Deck, path: str, name: str, args: argparse.Namespace) -> str:
+def send(deck: Deck, path: str, name: str, args: argparse.Namespace, station: "Station | None" = None) -> str:
     """The image sent in pieces. What was begun before is gone on with: the
     upload's number is kept beside the image, and Retro Lab says how much of
     it has arrived. Returns the job that takes it into the archive."""
@@ -262,6 +290,8 @@ def send(deck: Deck, path: str, name: str, args: argparse.Namespace) -> str:
                              "run the same command again to go on.")
                 sys.exit("Retro Lab refused a piece: " + str(got.get("text")))
             at = int(got["received"])                          # taken, or had already: either way, where to go on from
+            if station:
+                station.tell("sending", at, size)
             if time.time() - last > 5:
                 last = time.time()
                 rate = at / max(1.0, time.time() - began)
@@ -303,23 +333,28 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status").add_argument("job")
     args = ap.parse_args(argv)
 
-    if args.do == "drives":
-        for d in drives():
-            say(f"{d['path']}: {d['model'] or 'a drive that gives no name'}, {amount(d['size'])}"
-                + (f", serial {d['serial']}" if d["serial"] else "")
-                + (" - the system's own disk: not imaged" if d["system"] else
-                   f" - mounted ({', '.join(d['mounted'][:2])}): unmount it first" if d["mounted"] else " - can be imaged"))
-        return 0
-
     token = os.environ.get("RETRO_DECK_TOKEN", "")
     if args.token_file:
         try:
             token = open(args.token_file).read().strip()
         except OSError as e:
             sys.exit(f"The token file could not be read ({e.strerror}).")
+    if args.do == "drives":
+        found = drives()
+        for d in found:
+            say(f"{d['path']}: {d['model'] or 'a drive that gives no name'}, {amount(d['size'])}"
+                + (f", serial {d['serial']}" if d["serial"] else "")
+                + (" - the system's own disk: not imaged" if d["system"] else
+                   f" - mounted ({', '.join(d['mounted'][:2])}): unmount it first" if d["mounted"] else " - can be imaged"))
+        if args.deck and token:                              # Retro Lab is told which drives are here, to be asked for
+            can = [f"{d['name']} ({d['model'] or 'no name'}, {amount(d['size'])})" for d in found if not d["system"]]
+            Station(Deck(args.deck, token)).tell("idle", drives="; ".join(can[:6]), now=True)
+            say("Retro Lab has been told which drives are connected here.")
+        return 0
     if not args.deck or not token:
         sys.exit("The deck's address (--deck or RETRO_DECK) and its token (--token-file or RETRO_DECK_TOKEN) are needed.")
     deck = Deck(args.deck, token)
+    station = Station(deck)
 
     if args.do == "status":
         got = deck.ask(query="op=job&id=" + args.job)
@@ -337,8 +372,9 @@ def main(argv: list[str] | None = None) -> int:
         path, name = os.path.join(args.buffer, slug + ".img"), slug + ".img"
         if shutil.disk_usage(args.buffer).free < d["size"] - (os.path.getsize(path) if os.path.exists(path) else 0) + (1 << 30):
             sys.exit(f"There is not the room in {args.buffer} for an image of {amount(d['size'])}. --buffer names another place.")
+        station.what = (d["model"] or d["name"])[:120]
         if not os.path.exists(path + ".read"):               # not yet read whole: read it, or go on reading it
-            lost = image(d, path, shutil.which("ddrescue") or "")
+            lost = image(d, path, shutil.which("ddrescue") or "", station)
             with open(path + ".read", "w") as f:
                 json.dump({"lost": lost}, f)
         else:
@@ -347,9 +383,11 @@ def main(argv: list[str] | None = None) -> int:
         if lost:
             say(f"{amount(lost)} of the drive could not be read, and is zeros in the image. That is the drive failing. "
                 "It is sent as it is; say so in its note in Mission Control.")
-    job = send(deck, path, name, args)
+    station.what = station.what or name
+    job = send(deck, path, name, args, station)
     say(f"It has arrived: Retro Lab's job {job} is taking it into the archive.")
     done = follow(deck, job)
+    station.tell("done" if done["state"] == "done" else "failed", now=True)
     if done["state"] != "done":
         say("The image is still in the buffer here: " + path)
         return 1

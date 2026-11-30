@@ -69,6 +69,8 @@ class Deck(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer the-deck-token":
             return self.reply(403, {"error": "forbidden"})
         DROP["asked"].append(req.get("op"))
+        if req.get("op") == "station":
+            DROP.setdefault("stations", []).append(dict(req))
         if req.get("op") == "upload_piece":
             DROP["seen"] += 1
             if DROP["after"] is not None and DROP["seen"] > DROP["after"]:
@@ -124,6 +126,11 @@ print("== the drives on the machine it runs on")
 code, out = run("drives")
 has("each drive, and which may be imaged", out, "QUANTUM FIREBALL", "serial QF77 - can be imaged", "the system's own disk: not imaged",
     "mounted (/media/frank/OLD): unmount it first")
+here_name = __import__("socket").gethostname().split(".")[0][:60]
+has("and Retro Lab is told which drives are connected here, so that they can be asked for there", out,
+    "Retro Lab has been told which drives are connected here")
+has("what stations there are can be asked", lab.call({"op": "stations"}, False)["text"], f"{here_name} is standing by, with sdx (QUANTUM FIREBALL")
+check("a station's word is taken at the owner's door only", lab.call({"op": "station", "name": "x", "state": "idle"}, False)["ok"], False)
 has("the system's disk is refused", run("send", "/dev/nvme0n1")[1], "is the disk this system is on: it is not imaged from here")
 has("a mounted one is refused, and not unmounted", run("send", "/dev/sdy")[1], "is mounted (/media/frank/OLD). Unmount it first")
 has("one that is not there", run("send", "/dev/sdz")[1], "is not a whole drive on this machine")
@@ -149,12 +156,36 @@ has("run again, it goes on from where it was, without reading the drive again or
     "The drive was read before", "Going on with the upload from 1.0 MB", "It has arrived", "It is done",
     "the copy in the buffer is deleted")
 check("only the pieces that were missing were sent", DROP["asked"][before:].count("upload_piece"), 2)
+told = [(x["state"], x["label"]) for x in DROP["stations"] if x["state"] != "idle"]
+check("as it worked it said how far it was, by the drive's own name: sending what it had read, and at the end that it was done",
+      (told[0], told[-1], {x["total"] for x in DROP["stations"] if x["state"] == "sending"} == {len(DATA)}),
+      (("sending", "QUANTUM FIREBALL"), ("done", "QUANTUM FIREBALL"), True))
+jobs_said = lab.call({"op": "jobs"}, False)
+has("and Retro Lab says so with its own jobs, and to Douglas", (jobs_said["text"], jobs_said["stations"][0]["phase"]),
+    f"On another machine: {here_name} has sent QUANTUM FIREBALL", "done")
+lab.stations[here_name]["at"] -= 700
+check("a station that has said nothing for ten minutes is forgotten", lab.call({"op": "stations"}, False)["stations"], [])
 img = lab.call({"op": "images"}, False)["images"]
 check("it is in the archive whole, by the checksum taken where it was read, under the name and computer given",
       [(i["sha256"], i["label"], i["machine"], i["source"]) for i in img],
       [(hashlib.sha256(DATA).hexdigest(), "Performa hard drive", "Performa 6400", "upload")])
 check("the drive is as it was, and the buffer is empty",
       (hashlib.sha256(open(drive, "rb").read()).hexdigest() == hashlib.sha256(DATA).hexdigest(), os.listdir(buf)), (True, []))
+
+with open(os.path.join(root, "lsblk.json")) as f:
+    blk = json.load(f)
+second = os.path.join(root, "sdw")
+with open(second, "wb") as f:
+    f.write(os.urandom(700000))
+blk["blockdevices"].append({"name": "sdw", "path": second, "type": "disk", "size": 700000, "model": "ST3491A", "serial": "W1",
+                            "mountpoints": [None]})
+with open(os.path.join(root, "lsblk.json"), "w") as f:
+    json.dump(blk, f)
+DROP["stations"] = []
+code, out = run("send", "/dev/sdw", timeout=300)
+check("a drive read from the start says first that it is being read, how much of it there is, and then that it is done",
+      (code, DROP["stations"][0]["state"], DROP["stations"][0]["total"], DROP["stations"][0]["label"], DROP["stations"][-1]["state"]),
+      (0, "reading", 700000, "ST3491A", "done"))
 
 print("== an image that exists already, and one that changes on the way")
 other = os.path.join(root, "Workbench.adf")
@@ -185,7 +216,7 @@ code, out = run("send-file", third)
 lab.call = real_call
 has("a byte changed on the way: Retro Lab does not take it into the archive, and the agent says the image is still here", (code, out),
     "1", "its checksum is not the one the sender gave", "The image is still in the buffer here")
-check("and it is not in the archive", len(lab.call({"op": "images"}, False)["images"]), 2)
+check("and it is not in the archive", len(lab.call({"op": "images"}, False)["images"]), 3)      # the two drives and the file sent before: not this one
 
 shutil.rmtree(root, ignore_errors=True)
 print("retro-acquire tests passed" if not FAILS else f"{FAILS} FAILED")

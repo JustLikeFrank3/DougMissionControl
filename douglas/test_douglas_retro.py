@@ -2465,6 +2465,22 @@ check("switched off, it does not wait", lab.talking(), False)
 retro.YIELD = True
 voice_says("idle")
 
+print("== drives on other machines, as those machines tell of them")
+lsblk_says(SYSTEM)
+ask(True, op="station", name="workstation", state="idle", drives="sdc (ST3491A, 428 MB)")
+has("a drive connected to another machine is said with the drives here, as one to be read there", ask(op="devices")["text"],
+    "No drive is connected to this machine besides the one its system is on.",
+    "Connected to workstation, to be read there and sent here: sdc (ST3491A, 428 MB).", never=("Connect one",))
+ask(True, op="station", name="workstation", label="ST3491A", state="reading", done=107 << 20, total=428 << 20, bad=4096)
+has("and how far the reading there has got is said with the jobs here", ask(op="jobs")["text"] + ask(op="stations")["text"],
+    "On another machine: workstation is reading ST3491A: 107 MB of 428 MB, 4.0 KB of it could not be read",
+    "workstation is reading ST3491A")
+has("a station says what it is doing in one of five words", ask(True, op="station", name="workstation", state="formatting")["text"],
+    "idle, reading, sending, done or has failed")
+check("the capability is there, shown against a stand-in", {x["id"]: (x["state"], x["proof"]) for x in ask(op="capabilities")["capabilities"]}["fleet_live"],
+      ("ready", "simulated"))
+lab.stations.clear()
+
 print("== a backup that restores by itself, and an export that can be carried away")
 retro.BACKUP_DIR = ""
 has("with nowhere to back up to: said, as a setting that is missing", ask(op="backup")["text"],

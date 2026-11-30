@@ -817,6 +817,10 @@ test('a machine played from this screen: its keyboard, a controller and the soun
     .map(rl.looksLikeRecoveryKey), [true, true, false, false, false], 'a recovery key is told from a password by its shape');
   assert.equal(rl.machineUse({ used: { cpu_s: 12.5, mb: 96 }, lent: 4 }), ' · 12.5 s of the processor, 96 MB held · lent the files of image 4');
   assert.equal(rl.machineUse({ used: {} }), '', 'what is not known is not said');
+  assert.equal(rl.stationLine({ what: 'ST3491A', phase: 'reading', done: 107 * 1048576, total: 428 * 1048576, bad: 4096 }, false),
+    'ST3491A · 107 MB of 428 MB · 4.0 KB could not be read');
+  assert.equal(rl.stationLine({ what: 'ST3491A', phase: 'done', done: 1, total: 1, bad: 0 }, false), 'ST3491A');
+  assert.equal(rl.stationLine({ drives: 'sdc (ST3491A, 428 MB)' }, true), 'sdc (ST3491A, 428 MB) · read there with tools/retro-acquire.py, and sent here');
   assert.equal(rl.proofWord('played'), 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
 });
 

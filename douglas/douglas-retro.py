@@ -2320,7 +2320,6 @@ PLANNED = (
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
      "greaseweazle or fluxengine, and the hardware", 3),
     ("write_back", "writing a save back to a cartridge", (), "", 5),
-    ("fleet_live", "watching a drive being read on another machine from here, as it is read", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
 LATER = {"write_back": "write_back"}
@@ -2338,7 +2337,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "hfsplus_more": "osx", "emulator_export": "lent", "files_apfs": "apfs", "filevault": "standin", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
+         "hfsplus_more": "osx", "fleet_live": "simulated", "emulator_export": "lent", "files_apfs": "apfs", "filevault": "standin", "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
          "emulate_classic": "untried", "emulate_os9": "untried", "fleet": "simulated", "download": "synthetic",
          "convert_media": "realtool", "ocr": "realtool"}
 # The four things a part can have been shown by, least to most: its own tests
@@ -2606,7 +2605,7 @@ class Lab:
            "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (),
            "import": ("name", "kind", "label", "machine"), "acquire": ("name", "kind", "label", "machine"),
            "inspect": ("id",), "jobs": ("state",), "job": ("id",), "cancel": ("id",), "verify": ("id",),
-           "history": ("limit",), "compatibility": (), "proof": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
+           "history": ("limit",), "compatibility": (), "proof": (), "stations": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
            "backup": (), "check_backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
@@ -2618,10 +2617,11 @@ class Lab:
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
-              "piece": ("what", "id", "offset"), "unlock": ("id", "password", "recovery"), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
+              "piece": ("what", "id", "offset"), "unlock": ("id", "password", "recovery"),
+              "station": ("name", "label", "state", "done", "total", "bad", "drives"), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
               "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
               "upload_status": ("id",), "upload_end": ("id", "kind", "label", "machine")}
-    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press")
+    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press", "station")
 
     def __init__(self, root: str = "") -> None:
         self.root = root or RETRO_DIR
@@ -2643,6 +2643,7 @@ class Lab:
         self.voice = (0.0, False)                     # when the voice pipeline's state was last read, and what it was
         self.sense = Sense(EMBED_SOCKET) if EMBED_SOCKET else None
         self.machines: dict[str, dict] = {}            # the machines that are running
+        self.stations: dict[str, dict] = {}            # the machines reading a drive elsewhere, by what they last said
         self.secrets: dict[int, dict] = {}             # what unlocks an image, from the owner giving it to the job using it
         self.x("UPDATE sessions SET ended = ?, why = 'the service was restarted' WHERE ended IS NULL", time.time())
         # What was running when the service stopped is picked up again.
@@ -5255,6 +5256,8 @@ class Lab:
         cap("hfsplus_more", "on HFS+ from Mac OS X: files it compressed given back as written (zlib here; LZVN and LZFSE "
             + ("through the lzfse program" if which("lzfse") else "once lzfse is installed: sudo apt install lzfse")
             + "), hard links followed, symbolic links written down, extended attributes kept", "ready")
+        cap("fleet_live", "watching a drive being read on another machine as it is read: how far it is, what could not be "
+            "read, and which drives that machine has connected (it says so itself, every few seconds)", "ready")
         have = libs()
         cap("files_apfs", "recovering the files on an APFS container (macOS 10.13 and later), every volume in it, with dates, "
             "extended attributes and resource forks, through libfsapfs",
@@ -5409,11 +5412,15 @@ class Lab:
     def op_devices(self):
         ds = devices()
         others = [d for d in ds if not d["system"]]
+        # What other machines have said is connected to them: read there, with tools/retro-acquire.py, and sent here.
+        away = [s for s in self.stations_now() if s["drives"]]
+        far = [f"Connected to {s['name']}, to be read there and sent here: {s['drives']}." for s in away[:6]]
         if not others:
-            return ("No drive is connected besides the one this system is on. Connect one (by USB, or through "
-                    "an IDE, SATA or SCSI adapter) and ask again."), {"devices": ds}
+            return ("\n".join(["No drive is connected to this machine besides the one its system is on."
+                               + ("" if far else " Connect one (by USB, or through an IDE, SATA or SCSI adapter) and ask again.")]
+                              + far), {"devices": ds, "stations": away})
         return ("\n".join([f"{count(len(others), 'drive')} connected besides the system's own:"]
-                          + [device_said(d) for d in others[:12]]), {"devices": ds})
+                          + [device_said(d) for d in others[:12]] + far), {"devices": ds, "stations": away})
 
     def device(self, name) -> dict:
         name = str(name or "").strip().removeprefix("/dev/")
@@ -5562,19 +5569,72 @@ class Lab:
                 "drive is only read. It goes on by itself and can be stopped and gone on with; the job says how "
                 "far it is, how fast, and whether anything could not be read."), {"job": job}
 
+    # ── drives being read on other machines ──
+    #
+    # tools/retro-acquire.py, run where a drive is, says every few seconds
+    # how far it has got. That is held here in memory and nowhere else: it
+    # is what is happening now, and when the station falls silent for ten
+    # minutes it is forgotten. The image itself arrives as an upload.
+    def stations_now(self) -> list[dict]:
+        now = time.time()
+        for name in [n for n, s in self.stations.items() if now - s["at"] > 600]:
+            del self.stations[name]
+        return sorted(self.stations.values(), key=lambda s: -s["at"])
+
+    @staticmethod
+    def station_said(s: dict) -> str:
+        if s["phase"] == "idle":
+            return f"{s['name']} is standing by" + (f", with {s['drives']} connected to it" if s["drives"] else "") + "."
+        how = {"reading": "is reading", "sending": "has read, and is sending,", "done": "has sent", "failed": "could not finish with"}[s["phase"]]
+        return (f"{s['name']} {how} {s['what'] or 'a drive'}"
+                + (f": {amount(s['done'])} of {amount(s['total'])}" if s["total"] and s["phase"] in ("reading", "sending") else "")
+                + (f", {amount(s['bad'])} of it could not be read" if s["bad"] else "")
+                + f" (heard from {span(time.time() - s['at'])} ago).")
+
+    def op_station(self, name="", label="", state="", done=0, total=0, bad=0, drives=""):
+        """What a machine that is reading a drive elsewhere says of how far it is."""
+        name = tidy(name, 60)
+        if not name or state not in ("idle", "reading", "sending", "done", "failed"):
+            raise Problem("A station says its name, and that it is idle, reading, sending, done or has failed.")
+
+        def number(v) -> int:
+            try:
+                return max(0, int(v))
+            except (TypeError, ValueError):
+                return 0
+        if len(self.stations) >= 32 and name not in self.stations:
+            raise Problem("Too many stations are reporting at once.")
+        was = self.stations.get(name, {})
+        self.stations[name] = {"name": name, "what": tidy(label, 120), "phase": state, "done": number(done), "total": number(total),
+                               "bad": number(bad), "drives": tidy(drives, 400) or was.get("drives", ""), "at": time.time()}
+        if state in ("done", "failed") and was.get("phase") != state:
+            self.note("service", f"a station {'finished sending a drive' if state == 'done' else 'could not finish with a drive'}",
+                      state == "done")
+        return "", {}
+
+    def op_stations(self):
+        ss = self.stations_now()
+        if not ss:
+            return ("No other machine is reading a drive for Retro Lab just now. A drive can be read where it is with "
+                    "tools/retro-acquire.py, run on that machine, and sent here."), {"stations": []}
+        return "\n".join(self.station_said(s) for s in ss), {"stations": ss}
+
     def op_jobs(self, state=""):
         if state and state not in JOB_STATES + ("active",):
             raise Problem("A job is one of: " + ", ".join(JOB_STATES) + ".")
         rows = self.q("SELECT * FROM jobs ORDER BY created DESC LIMIT 100")
         js = [self.job_view(r) for r in rows]
+        away = [s for s in self.stations_now() if s["phase"] != "idle"]
+        far = ["On another machine: " + self.station_said(s) for s in away[:4]]
         if state:
             js = [j for j in js if (j["state"] in ("queued", "running") if state == "active" else j["state"] == state)]
         if not js:
-            return ("There is no such job." if state else "No job has been run yet."), {"jobs": []}
+            return ("\n".join(far) if far else "There is no such job." if state else "No job has been run yet."), {
+                "jobs": [], "stations": away}
         live = [j for j in js if j["state"] in ("queued", "running")]
         return ("\n".join([f"{count(len(live), 'job')} under way or waiting"
-                           + (f", {len(js) - len(live)} over" if len(js) > len(live) else "") + "."]
-                          + [self.job_said(j) for j in (live + [j for j in js if j not in live])[:8]]), {"jobs": js})
+                           + (f", {len(js) - len(live)} over" if len(js) > len(live) else "") + "."] + far
+                          + [self.job_said(j) for j in (live + [j for j in js if j not in live])[:8]]), {"jobs": js, "stations": away})
 
     def op_job(self, id=""):                         # noqa: A002
         j = self.job_view(self.job(id))

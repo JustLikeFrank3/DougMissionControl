@@ -20,7 +20,7 @@ import { Image, Linking, Pressable, StyleSheet, TextInput, View } from 'react-na
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, looksLikeRecoveryKey, machineUse, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, looksLikeRecoveryKey, machineUse, stationLine, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
          NAMED_KEYS, padButtons, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
 import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
@@ -226,12 +226,30 @@ export function RetroCard() {
     );
   };
 
+  // The machines reading a drive elsewhere, as they last said: under JOBS what they are doing, under HARDWARE what they have.
+  const stations = (list: any[] | undefined, idle: boolean) => {
+    const ss = (list || []).filter((s) => (idle ? s.drives : s.phase !== 'idle'));
+    if (!ss.length) return null;
+    return (
+      <View>
+        <H>{idle ? 'CONNECTED TO OTHER MACHINES' : 'ON OTHER MACHINES'}</H>
+        {ss.map((s, i) => (
+          <Line key={s.name} first={i === 0} tag={idle ? 'TO BE READ THERE' : String(s.phase).toUpperCase()}
+                tone={s.phase === 'failed' ? 'bad' : ''} title={s.name} meta={stationLine(s, idle)}>
+            {!idle && s.phase !== 'done' && s.total > 0 ? <Bar pct={Math.min(100, Math.round((100 * s.done) / s.total))} /> : null}
+          </Line>
+        ))}
+      </View>
+    );
+  };
+
   const hardware = () => {
     const bad = unread(devices);
     if (bad) return bad;
     const ds: any[] = devices.devices || [];
     return (
       <View>
+        {stations(devices.stations, true)}
         {!ds.some((d) => !d.system) ? (
           <Empty text={'No drive is connected to Douglas besides his own. Connect one by USB, or through an IDE, ' +
                        'SATA or SCSI adapter, and it appears here.'} />
@@ -491,12 +509,14 @@ export function RetroCard() {
     const bad = unread(jobs);
     if (bad) return bad;
     const js: any[] = jobs.jobs || [];
+    if (!js.length && (jobs.stations || []).length) return <View>{stations(jobs.stations, false)}</View>;
     if (!js.length) {
       return <Empty text={'No job has been run yet. Imaging a drive, bringing an image in and checking the archive ' +
                           'each run as one, and go on by themselves.'} />;
     }
     return (
       <View>
+        {stations(jobs.stations, false)}
         {js.slice(0, 30).map((j, n) => {
           const pct = jobPct(j);
           return (

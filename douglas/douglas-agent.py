@@ -915,7 +915,7 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
 # the watch in this program asks, and nothing that comes in over the network.
 RETRO_LOOKS = {"capabilities": (), "storage": (), "devices": (), "device": ("name",), "machines": (),
                "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (), "jobs": ("state",),
-               "job": ("id",), "history": ("limit",), "upload_status": ("id",), "compatibility": (), "proof": (),
+               "job": ("id",), "history": ("limit",), "upload_status": ("id",), "compatibility": (), "proof": (), "stations": (),
                "files": ("id", "q"), "file": ("id",),
                "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
                "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "readers": (), "emulators": (),
@@ -931,6 +931,7 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "restart": ("id",), "snapshot": ("id", "name"), "revert": ("id", "name"),
                  "pointer": ("id", "x", "y", "click"), "play": ("id",), "press": ("id", "key", "down"),
                  "unlock": ("id", "password", "recovery"),
+                 "station": ("name", "label", "state", "done", "total", "bad", "drives"),
                  "bundle": ("ids", "image", "q", "machine", "kind", "before", "after")}
 RETRO_WATCH = {"watch": ()}
 RETRO_FILE = {"piece": ("what", "id", "offset")}      # asked only by the route that hands a file over

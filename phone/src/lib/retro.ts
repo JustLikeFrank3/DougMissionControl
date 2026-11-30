@@ -142,6 +142,15 @@ export function hitLine(h: any): string {
   return parts.join(' · ');
 }
 
+/** A machine reading a drive elsewhere, in a line: what it has connected, or how far it has got. */
+export function stationLine(s: any, idle: boolean): string {
+  if (idle) return (s.drives || '') + ' · read there with tools/retro-acquire.py, and sent here';
+  let out = s.what || 'a drive';
+  if (s.total > 0 && s.phase !== 'done') out += ' · ' + fmtBytes(s.done) + ' of ' + fmtBytes(s.total);
+  if (s.bad > 0) out += ' · ' + fmtBytes(s.bad) + ' could not be read';
+  return out;
+}
+
 /** What a running machine has used, and what it has been lent, in a few words. */
 export function machineUse(m: any): string {
   const u = (m && m.used) || {};

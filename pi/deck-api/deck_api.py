@@ -2051,14 +2051,14 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
 # these names travel, each as one plain value. A piece of an upload is the
 # one large thing that passes.
 RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
-               "jobs", "job", "history", "upload_status", "compatibility", "proof", "files", "file", "search",
+               "jobs", "job", "history", "upload_status", "compatibility", "proof", "stations", "files", "file", "search",
                "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
                  "upload_begin", "upload_piece", "upload_end", "recover", "backup", "check_backup", "export", "attest", "convert",
-                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock", "restart", "snapshot", "revert")
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock", "restart", "snapshot", "revert", "station")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
                 "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
-                "text", "x", "y", "click", "ids", "key", "down", "password", "recovery", "share")
+                "text", "x", "y", "click", "ids", "key", "down", "password", "recovery", "share", "done", "total", "bad", "drives")
 RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
 
 
@@ -3159,7 +3159,7 @@ class Handler(BaseHTTPRequestHandler):
             # a name: a drive's, a file's and a computer's are the owner's.
             # The pieces of an upload, and the keys typed on a running machine,
             # are not a line each: and what was typed is never in one.
-            if op not in ("upload_piece", "keys", "pointer", "press") or not out.get("ok"):
+            if op not in ("upload_piece", "keys", "pointer", "press", "station") or not out.get("ok"):
                 which = body.get("id")
                 known = isinstance(op, str) and op in RETRO_CHANGES
                 self._note("retro " + (op if known else "not a change")

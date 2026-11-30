@@ -263,6 +263,15 @@ export function pcmFloats(bytes, carry) {
   return { floats: out, carry: all.length & 1 ? all.slice(all.length - 1) : null };
 }
 
+/** A machine reading a drive elsewhere, in a line: what it has connected, or how far it has got. */
+export function stationLine(s, idle) {
+  if (idle) return (s.drives || '') + ' · read there with tools/retro-acquire.py, and sent here';
+  var out = s.what || 'a drive';
+  if (s.total > 0 && s.phase !== 'done') out += ' · ' + fmtBytes(s.done) + ' of ' + fmtBytes(s.total);
+  if (s.bad > 0) out += ' · ' + fmtBytes(s.bad) + ' could not be read';
+  return out;
+}
+
 /** What a running machine has used, and what it has been lent, in a few words. */
 export function machineUse(m) {
   var u = (m && m.used) || {}, out = '';
@@ -435,8 +444,26 @@ export function retroView(host, opts) {
     }
   }
 
+  /** The machines reading a drive elsewhere, as they last said: under JOBS what they are doing, under HARDWARE what they have. */
+  function paintStations(list, idle) {
+    var ss = (list || []).filter(function (s) { return idle ? s.drives : s.phase !== 'idle'; });
+    if (!ss.length) return;
+    heading(idle ? 'CONNECTED TO OTHER MACHINES' : 'ON OTHER MACHINES');
+    ss.forEach(function (s) {
+      var r = row(s.phase === 'failed' ? 'bad' : '', s.name, idle ? 'TO BE READ THERE' : s.phase.toUpperCase(), null, stationLine(s, idle));
+      if (!idle && s.phase !== 'done' && s.total > 0) {
+        var bar = el('div', 'rl-bar'), fill = el('span');
+        fill.style.width = Math.min(100, Math.round(100 * s.done / s.total)) + '%';
+        bar.appendChild(fill);
+        r.appendChild(bar);
+      }
+      body.appendChild(r);
+    });
+  }
+
   function paintHardware() {
     if (unread(st.devices)) return;
+    paintStations(st.devices.stations, true);
     var ds = st.devices.devices || [];
     var others = ds.filter(function (d) { return !d.system; });
     if (!others.length) {
@@ -995,7 +1022,8 @@ export function retroView(host, opts) {
   function paintJobs() {
     if (unread(st.jobs)) return;
     var now = Date.now() / 1000, js = st.jobs.jobs || [];
-    if (!js.length) {
+    paintStations(st.jobs.stations, false);
+    if (!js.length && !(st.jobs.stations || []).length) {
       body.appendChild(el('div', 'mem-empty', 'No job has been run yet. Imaging a drive, bringing an image in ' +
         'and checking the archive each run as one, and go on by themselves.'));
     }
