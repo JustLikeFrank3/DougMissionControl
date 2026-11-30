@@ -381,3 +381,16 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .cam-row .v { overflow-wrap: anywhere; }
 .cam-jh { font-size: 12px; font-weight: 400; color: var(--mut); margin: 8px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 12px; padding: 2px 0; }
+
+/* Retro Lab (js/retro.js). */
+.rlv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.rlv .mem-states { flex-wrap: wrap; }
+.rlv .ntc.tap { cursor: pointer; }
+.rl-h { margin-top: 8px; font-size: 10px; letter-spacing: .16em; color: var(--mut); }
+.rl-pre { white-space: pre-line; }
+.rl-bar { height: 4px; background: var(--ln); margin-top: 3px; border-radius: 2px; overflow: hidden; }
+.rl-bar i { display: block; height: 100%; background: var(--cy); }
+.rl-bar.warn i { background: var(--am); }
+.rl-pick { align-self: flex-start; display: inline-flex; align-items: center; cursor: pointer; }
+.rl-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.rlv .mem-acts button { flex: 1 1 130px; white-space: nowrap; }

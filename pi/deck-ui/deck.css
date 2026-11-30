@@ -1310,3 +1310,17 @@ html, body {
 .cam-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 13px; padding: 2px 0; }
+
+/* Retro Lab (js/retro.js): the rows are the notices' rows, without the room
+   they leave for a button at the side. */
+.rlv { gap: 12px; }
+.rlv .mem-states { flex: none; display: flex; gap: 8px; }
+.rlv .ntc { padding-right: 14px; }
+.rlv .ntc.tap { cursor: pointer; }
+.rl-h { flex: none; margin-top: 10px; font-size: 12px; letter-spacing: .18em; color: var(--mut); }
+.rl-pre { white-space: pre-line; }
+.rl-bar { height: 6px; background: var(--ln); margin-top: 4px; }
+.rl-bar i { display: block; height: 100%; background: var(--cy); }
+.rl-bar.warn i { background: var(--am); }
+.rl-pick { align-self: flex-start; display: inline-flex; align-items: center; cursor: pointer; }
+.rl-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }

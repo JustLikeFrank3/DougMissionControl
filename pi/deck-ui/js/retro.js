@@ -1,0 +1,484 @@
+/* retro.js — Retro Lab, for the owner's screens.
+
+   One view for the phone page and the panel, like memory.js and notices.js.
+   Retro Lab is the archive of old drives, floppies and cartridges that
+   douglas-retro keeps on Douglas: each read once into an image that is
+   never changed afterwards. Four things to look at:
+
+     OVERVIEW   how full the archive is, what Retro Lab can do right now and
+                what it cannot, and why (a program missing, hardware not
+                connected, a part not built yet: three different things)
+     HARDWARE   the drives connected to Douglas, and imaging one
+     ARCHIVE    what is waiting in the incoming directory, uploading an
+                image, and the images that are kept
+     JOBS       what is running, waiting and over
+
+   Nothing here remembers anything: every line is what the service said, and
+   what could not be read is said so, never shown as empty.
+
+   Imaging a drive only reads it, so it takes a tap. Removing a master and
+   keeping an acquisition that has holes in it cannot be taken back, so each
+   takes a hold, like everything else on this deck that cannot. Douglas can
+   do neither: both go through a door he has no key to. */
+
+import { wireHold } from './ui.js';
+import { fmtAgo } from './format.js';
+
+var ROUTE = '/api/douglas/retro';
+var TABS = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
+var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
+var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking' };
+var STATE = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE', failed: 'FAILED',
+              cancelled: 'STOPPED' };
+var STATE_CLS = { running: '', queued: '', done: 'over', partial: 'warn', failed: 'bad', cancelled: 'over' };
+var CAP_HEAD = { ready: 'WORKING', no_software: 'A PROGRAM IS MISSING', no_hardware: 'NOTHING CONNECTED',
+                 no_permission: 'NOT ALLOWED', not_built: 'NOT BUILT YET' };
+var CAP_ORDER = ['ready', 'no_software', 'no_hardware', 'no_permission', 'not_built'];
+
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+/** A number of bytes as a person says it. "—" for one that is not known. */
+export function fmtBytes(n) {
+  if (n == null || isNaN(n)) return '—';
+  var units = [['TB', 1099511627776], ['GB', 1073741824], ['MB', 1048576], ['KB', 1024]];
+  for (var i = 0; i < units.length; i++) {
+    if (n >= units[i][1]) {
+      var v = n / units[i][1];
+      return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + units[i][0];
+    }
+  }
+  return Math.round(n) + ' B';
+}
+
+/** How long, in the few characters a row has. */
+export function fmtSpan(s) {
+  if (s == null || isNaN(s) || s < 0) return '';
+  if (s < 90) return Math.round(s) + ' s';
+  if (s < 5400) return Math.round(s / 60) + ' min';
+  return (s / 3600).toFixed(1) + ' h';
+}
+
+/** How far a job is, 0 to 100, or null where it does not say. */
+export function jobPct(j) {
+  var p = (j && j.progress) || {};
+  if (j && j.state === 'done') return 100;
+  return p.total > 0 && p.done != null ? Math.max(0, Math.min(100, Math.floor(100 * p.done / p.total))) : null;
+}
+
+/** One line under a job's name: where it is, how fast, what could not be read. */
+export function jobLine(j, now) {
+  var p = j.progress || {}, parts = [];
+  if (j.state === 'running') {
+    if (p.phase) parts.push(p.phase);
+    if (p.total > 0 && p.done != null) parts.push(fmtBytes(p.done) + ' of ' + fmtBytes(p.total));
+    if (p.rate > 0) parts.push(fmtBytes(p.rate) + '/s');
+    if (p.eta > 0) parts.push(fmtSpan(p.eta) + ' to go');
+    if (p.bad > 0) parts.push(fmtBytes(p.bad) + ' unreadable in ' + (p.areas || 1) + (p.areas === 1 ? ' place' : ' places'));
+  } else if (j.state === 'queued') {
+    parts.push('waiting its turn');
+  } else {
+    if (j.state === 'failed' && j.error) parts.push(j.error);
+    if (j.state === 'partial' && j.result && j.result.bad) {
+      parts.push(fmtBytes(j.result.bad) + ' could not be read: the drive is failing there');
+    }
+    if (j.state === 'done' && j.image) parts.push('image ' + j.image);
+    if (j.state === 'done' && j.result && j.result.duplicate) parts.push('the archive already had it');
+    if (j.result && j.result.verified === false) parts.push('the drive did not read the same twice');
+    if (j.ended) parts.push(fmtAgo(j.ended, now) + ' ago');
+  }
+  return parts.join(' · ');
+}
+
+/** What can be done with a job, by its state: [op, words, how]. A hold for
+    what cannot be taken back. */
+export function jobActions(j) {
+  if (j.state === 'running' || j.state === 'queued') return [['cancel', 'STOP', 'tap']];
+  if (j.state === 'partial') return [['retry', 'TRY AGAIN', 'tap'], ['keep', 'HOLD TO KEEP', 'hold']];
+  if (j.state === 'failed' || j.state === 'cancelled') return [['retry', 'TRY AGAIN', 'tap']];
+  return [];
+}
+
+/** An image, in one line under its name. */
+export function imageLine(i, now) {
+  var parts = [fmtBytes(i.size), i.kind];
+  if (i.machine) parts.push(i.machine);
+  if (i.summary) parts.push(i.summary);
+  if (!i.complete) parts.push(fmtBytes(i.bad_bytes) + ' unread');
+  parts.push(i.sound === false ? 'NO LONGER MATCHES ITS CHECKSUM'
+    : i.verified ? 'checked ' + fmtAgo(i.verified, now) + ' ago' : 'not checked yet');
+  return parts.join(' · ');
+}
+
+/** A drive, in one line under its name. */
+export function deviceLine(d) {
+  var parts = [fmtBytes(d.size)];
+  if (d.interface) parts.push(d.interface.toUpperCase());
+  if (d.serial) parts.push('serial ' + d.serial);
+  if (d.type === 'rom') parts.push('optical');
+  if (d.parts && d.parts.length) parts.push(d.parts.length + (d.parts.length === 1 ? ' partition' : ' partitions'));
+  parts.push(d.system ? 'the system’s own disk' : d.can_image ? 'can be imaged' : 'cannot be imaged: ' + d.why_not);
+  return parts.join(' · ');
+}
+
+/** What Retro Lab can do, in the order it is read: what works, what is
+    missing now and why, what is not built. [[heading, [capability...]]...] */
+export function capGroups(caps) {
+  var out = [];
+  CAP_ORDER.forEach(function (state) {
+    var rows = (caps || []).filter(function (c) { return c.state === state; });
+    if (rows.length) out.push([CAP_HEAD[state], rows]);
+  });
+  return out;
+}
+
+/** For the card's pill: what is running, or how much is kept. "—" for
+    "could not be read", which is not "empty". */
+export function summary(storage, jobs) {
+  if (!storage || !storage.ok) return { text: storage && storage.absent ? 'NOT INSTALLED' : '—', cls: '' };
+  var s = storage.storage || {}, js = (jobs && jobs.jobs) || [];
+  var live = js.filter(function (j) { return j.state === 'running' || j.state === 'queued'; }).length;
+  var waits = js.filter(function (j) { return j.state === 'partial'; }).length;
+  if (s.unsound) return { text: s.unsound + ' DAMAGED', cls: 'bad' };
+  if (waits) return { text: waits + ' WAITING FOR YOU', cls: 'busy' };
+  if (live) return { text: live + ' RUNNING', cls: 'busy' };
+  if (s.low) return { text: 'NEARLY FULL', cls: 'busy' };
+  return { text: (s.images || 0) + (s.images === 1 ? ' IMAGE' : ' IMAGES'), cls: 'ok' };
+}
+
+/** A piece of a file as base64, without holding more than the piece. */
+function pieceOf(file, at) {
+  return file.slice(at, at + PIECE).arrayBuffer().then(function (buf) {
+    var bytes = new Uint8Array(buf), s = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  });
+}
+
+/**
+ * Retro Lab, in `host`.
+ *   opts.get(path)        -> Promise of deck-api's JSON, or null for no answer
+ *   opts.post(path, body) -> the same
+ *   opts.count            an element that says how it stands, in a few words
+ *   opts.countClass       its class, where it is not a pill
+ *   opts.upload           false: no file to choose on this screen (the panel)
+ * Returns { refresh(), glance() }: look again at the tab that is up; or only
+ * at how it stands, for a card that is closed.
+ */
+export function retroView(host, opts) {
+  var st = { tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
+             jobs: null, history: null, open: 0, detail: null, sending: null };
+  var tabs = el('div', 'mem-states'), body = el('div', 'ntc-list rl-body'), note = el('div', 'mem-note');
+  host.classList.add('rlv');
+  host.innerHTML = '';
+  [tabs, body, note].forEach(function (e) { host.appendChild(e); });
+  note.setAttribute('role', 'status');
+
+  function say(text, bad) {
+    note.textContent = text || '';
+    note.classList.toggle('bad', !!bad);
+    st.saidAt = text ? Date.now() : 0;
+  }
+
+  function chip(text, on, fire) {
+    var b = el('button', 'mem-chip' + (on ? ' on' : ''), text);
+    b.type = 'button';
+    b.addEventListener('click', fire);
+    return b;
+  }
+
+  function act(words, cls, how, fire) {
+    var b = el('button', cls || '');
+    b.type = 'button';
+    b.appendChild(el('span', '', words));
+    if (how === 'hold') {
+      b.appendChild(el('i', 'hold'));
+      wireHold(b, fire);
+    } else {
+      b.addEventListener('click', fire);
+    }
+    return b;
+  }
+
+  /** Ask for a change, say what came of it, and look again. */
+  function change(ask, then) {
+    say('…');
+    return opts.post(ROUTE, ask).then(function (r) {
+      if (!r || !r.ok) say((r && r.text) || 'node1 did not answer', true);
+      else say(r.text || '');
+      if (then) then(r);
+      return refresh(true);
+    });
+  }
+
+  function row(cls, top, strong, text, meta) {
+    var r = el('div', 'ntc ' + (cls || ''));
+    if (strong) {
+      var head = el('div', 'ntc-top');
+      head.appendChild(el('b', 'ntc-s', strong));
+      r.appendChild(head);
+    }
+    r.appendChild(el('div', 'ntc-t', top));
+    if (text) r.appendChild(el('div', 'ntc-m rl-pre', text));
+    if (meta) r.appendChild(el('div', 'ntc-m', meta));
+    return r;
+  }
+
+  function heading(text) { body.appendChild(el('div', 'rl-h', text)); }
+
+  /** What could not be read, said: never an empty list in its place. */
+  function unread(got, what) {
+    if (got && got.ok) return false;
+    body.appendChild(el('div', 'mem-empty', (got && got.text) || 'node1 did not answer' + (what ? ' (' + what + ')' : '')));
+    return true;
+  }
+
+  function paintOverview() {
+    if (unread(st.storage)) return;
+    var s = st.storage.storage || {};
+    var used = s.total ? Math.round(100 * (s.total - s.free) / s.total) : null;
+    heading('THE ARCHIVE');
+    var r = row(s.unsound ? 'bad' : s.low ? 'warn' : '', (s.images || 0) + (s.images === 1 ? ' image' : ' images') +
+      ' · ' + fmtBytes(s.held), null, st.storage.text,
+      'room for ' + fmtBytes(s.left) + ' more' + (used != null ? ' · its disk is ' + used + '% full' : ''));
+    if (used != null) {
+      var bar = el('div', 'rl-bar' + (s.low ? ' warn' : ''));
+      bar.appendChild(el('i'));
+      bar.firstChild.style.width = used + '%';
+      r.appendChild(bar);
+    }
+    body.appendChild(r);
+    var acts = el('div', 'mem-acts');
+    acts.appendChild(act('CHECK THE ARCHIVE', '', 'tap', function () { change({ op: 'verify' }); }));
+    body.appendChild(acts);
+    if (st.caps && st.caps.ok) {
+      capGroups(st.caps.capabilities).forEach(function (g) {
+        heading(g[0]);
+        g[1].forEach(function (c) {
+          body.appendChild(row(c.state === 'ready' ? '' : c.state === 'not_built' ? 'over' : 'warn', c.what, null, null,
+            c.state === 'ready' ? '' : c.why + (c.installed && c.installed.length
+              ? ' · already installed: ' + c.installed.join(', ') : '')));
+        });
+      });
+    }
+    if (st.history && st.history.ok && (st.history.events || []).length) {
+      heading('LATELY');
+      var now = Date.now() / 1000;
+      st.history.events.slice(0, 8).forEach(function (e) {
+        body.appendChild(row(e.ok ? 'over' : 'bad', e.what, null, null,
+          fmtAgo(e.ts, now) + ' ago' + (e.ok ? '' : ' · failed' + (e.detail ? ': ' + e.detail : ''))));
+      });
+    }
+  }
+
+  function paintHardware() {
+    if (unread(st.devices)) return;
+    var ds = st.devices.devices || [];
+    var others = ds.filter(function (d) { return !d.system; });
+    if (!others.length) {
+      body.appendChild(el('div', 'mem-empty', 'No drive is connected to Douglas besides his own. Connect one by ' +
+        'USB, or through an IDE, SATA or SCSI adapter, and it appears here.'));
+    }
+    ds.forEach(function (d) {
+      var name = [d.vendor, d.model].filter(Boolean).join(' ') || 'a drive that gives no name';
+      var r = row(d.system ? 'over' : d.can_image ? '' : 'warn', name, d.name.toUpperCase(), null, deviceLine(d));
+      if (d.can_image) {
+        var acts = el('div', 'mem-acts');
+        acts.appendChild(act('IMAGE THIS DRIVE', 'go', 'tap', function () {
+          change({ op: 'acquire', name: d.name }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+        }));
+        r.appendChild(acts);
+        r.appendChild(el('div', 'ntc-m', 'The drive is only read. The image goes into the archive; it can be ' +
+          'stopped and gone on with.'));
+      }
+      body.appendChild(r);
+    });
+  }
+
+  function send(file) {
+    var up = { name: file.name, size: file.size, id: '', at: 0, tries: 0 };
+    st.sending = up;
+    function fail(text) { st.sending = null; say(text, true); paint(); }
+    function step() {
+      if (up.at >= up.size) {
+        return opts.post(ROUTE, { op: 'upload_end', id: up.id }).then(function (r) {
+          st.sending = null;
+          if (!r || !r.ok) return fail((r && r.text) || 'node1 did not answer');
+          say(r.text);
+          st.tab = 'jobs';
+          return refresh(true);
+        });
+      }
+      say('sending ' + up.name + ' · ' + fmtBytes(up.at) + ' of ' + fmtBytes(up.size));
+      return pieceOf(file, up.at).then(function (data) {
+        return opts.post(ROUTE, { op: 'upload_piece', id: up.id, offset: up.at, data: data });
+      }).then(function (r) {
+        if (r && r.ok) {                       // taken, or already had: either way, where to go on from
+          up.at = r.received;
+          up.tries = 0;
+          return step();
+        }
+        if (r && r.text && up.tries >= 1) return fail(r.text);
+        if (++up.tries > 5) return fail('The upload stopped: node1 did not answer. What arrived is kept for a week.');
+        // A piece that did not get through is sent again from where the service says it is.
+        return new Promise(function (go) { setTimeout(go, 1500 * up.tries); }).then(function () {
+          return opts.get(ROUTE + '?op=upload_status&id=' + up.id);
+        }).then(function (s) {
+          if (s && s.ok) up.at = s.received;
+          return step();
+        });
+      });
+    }
+    opts.post(ROUTE, { op: 'upload_begin', name: up.name, size: up.size }).then(function (r) {
+      if (!r || !r.ok) return fail((r && r.text) || 'node1 did not answer');
+      up.id = r.upload;
+      return step();
+    });
+    paint();
+  }
+
+  function paintArchive() {
+    var now = Date.now() / 1000;
+    if (opts.upload !== false && typeof File !== 'undefined') {
+      heading('BRING ONE IN FROM THIS DEVICE');
+      var pick = el('label', 'mem-chip rl-pick', st.sending ? 'SENDING…' : 'CHOOSE AN IMAGE FILE');
+      var input = el('input');
+      input.type = 'file';
+      input.disabled = !!st.sending;
+      input.addEventListener('change', function () { if (input.files && input.files[0]) send(input.files[0]); });
+      pick.appendChild(input);
+      body.appendChild(pick);
+    }
+    if (st.incoming && st.incoming.ok && (st.incoming.incoming || []).length) {
+      heading('WAITING IN INCOMING');
+      st.incoming.incoming.forEach(function (f) {
+        var r = row(f.image ? 'over' : '', f.name, null, null, fmtBytes(f.size) + ' · put there ' +
+          fmtAgo(f.modified, now) + ' ago' + (f.image ? ' · already in the archive as #' + f.image +
+          ': the file can be deleted' : ''));
+        if (f.image) { body.appendChild(r); return; }
+        var acts = el('div', 'mem-acts');
+        acts.appendChild(act('BRING IT IN', 'go', 'tap', function () {
+          change({ op: 'import', name: f.name }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+        }));
+        r.appendChild(acts);
+        body.appendChild(r);
+      });
+    }
+    heading('IN THE ARCHIVE');
+    if (unread(st.images)) return;
+    var imgs = st.images.images || [];
+    if (!imgs.length) {
+      body.appendChild(el('div', 'mem-empty', 'Nothing kept yet. An image arrives by imaging a drive under ' +
+        'HARDWARE, by a file copied into the incoming directory on Douglas, or by choosing one here.'));
+    }
+    imgs.forEach(function (i) {
+      var r = row(i.sound === false ? 'bad' : i.complete ? '' : 'warn', i.label, '#' + i.id, null, imageLine(i, now));
+      r.classList.add('tap');
+      r.addEventListener('click', function (e) {
+        if (e.target.closest('button')) return;
+        st.open = st.open === i.id ? 0 : i.id;
+        st.detail = null;
+        if (st.open) {
+          opts.get(ROUTE + '?op=image&id=' + i.id).then(function (d) { st.detail = d || { ok: false }; paint(); });
+        }
+        paint();
+      });
+      if (st.open === i.id) {
+        var d = st.detail;
+        r.appendChild(el('div', 'ntc-m rl-pre', !d ? '…' : d.ok ? d.text : (d.text || 'node1 did not answer')));
+        var acts = el('div', 'mem-acts');
+        acts.appendChild(act('CHECK IT', '', 'tap', function () { change({ op: 'verify', id: i.id }); }));
+        acts.appendChild(act('LOOK AGAIN', '', 'tap', function () {
+          change({ op: 'inspect', id: i.id }, function (a) { if (a && a.ok) st.detail = a; });
+        }));
+        acts.appendChild(act('HOLD TO REMOVE', 'bad', 'hold', function () {
+          change({ op: 'remove', id: i.id, sure: true }, function () { st.open = 0; });
+        }));
+        r.appendChild(acts);
+      }
+      body.appendChild(r);
+    });
+  }
+
+  function paintJobs() {
+    if (unread(st.jobs)) return;
+    var now = Date.now() / 1000, js = st.jobs.jobs || [];
+    if (!js.length) {
+      body.appendChild(el('div', 'mem-empty', 'No job has been run yet. Imaging a drive, bringing an image in ' +
+        'and checking the archive each run as one, and go on by themselves.'));
+    }
+    js.slice(0, 30).forEach(function (j) {
+      var r = row(STATE_CLS[j.state] || '', (VERB[j.kind] || j.kind) + ' ' + j.what, STATE[j.state] || j.state,
+                  null, jobLine(j, now));
+      var pct = jobPct(j);
+      if (j.state === 'running' && pct != null) {
+        var bar = el('div', 'rl-bar');
+        bar.appendChild(el('i'));
+        bar.firstChild.style.width = pct + '%';
+        r.appendChild(bar);
+      }
+      var todo = jobActions(j);
+      if (todo.length) {
+        var acts = el('div', 'mem-acts');
+        todo.forEach(function (a) {
+          acts.appendChild(act(a[1], a[0] === 'keep' ? 'warn' : '', a[2], function () { change({ op: a[0], id: j.id }); }));
+        });
+        r.appendChild(acts);
+      }
+      if (j.state === 'partial') {
+        r.appendChild(el('div', 'ntc-m', 'Trying again reads only what is missing. Kept as it is, the unread ' +
+          'parts are zeros in the image, and it is marked as not whole.'));
+      }
+      body.appendChild(r);
+    });
+  }
+
+  function paint() {
+    if (opts.count) {
+      var s = summary(st.storage, st.jobs);
+      opts.count.textContent = s.text;
+      opts.count.className = (opts.countClass || 'pill') + (s.cls ? ' ' + s.cls : '');
+    }
+    tabs.innerHTML = '';
+    TABS.forEach(function (t) {
+      tabs.appendChild(chip(t[1], st.tab === t[0], function () { st.tab = t[0]; paint(); refresh(); }));
+    });
+    body.innerHTML = '';
+    if (st.storage && st.storage.absent) {
+      body.appendChild(el('div', 'mem-empty', 'Retro Lab is not installed on Douglas yet. On Douglas, from a ' +
+        'checkout: sudo ./douglas/retro-setup.sh'));
+      return;
+    }
+    ({ overview: paintOverview, hardware: paintHardware, archive: paintArchive, jobs: paintJobs })[st.tab]();
+  }
+
+  function get(op, key) {
+    return opts.get(ROUTE + '?op=' + op).then(function (r) { st[key] = r || { ok: false }; });
+  }
+
+  /** How it stands, for a card that is closed: two questions, not six. */
+  function glance() {
+    return Promise.all([get('storage', 'storage'), get('jobs', 'jobs')]).then(paint);
+  }
+
+  function refresh(quiet) {
+    var asks = [get('storage', 'storage'), get('jobs', 'jobs')];
+    if (st.tab === 'overview') { asks.push(get('capabilities', 'caps')); asks.push(get('history&limit=8', 'history')); }
+    if (st.tab === 'hardware') asks.push(get('devices', 'devices'));
+    if (st.tab === 'archive') { asks.push(get('images', 'images')); asks.push(get('incoming', 'incoming')); }
+    return Promise.all(asks).then(function () {
+      // What a change came to stays long enough to be read.
+      if (!quiet && st.storage && st.storage.ok && !st.sending && Date.now() - (st.saidAt || 0) > 20000) say('');
+      paint();
+    });
+  }
+
+  paint();
+  return { refresh: refresh, glance: glance };
+}

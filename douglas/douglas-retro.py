@@ -1230,14 +1230,14 @@ class Lab:
 
     def op_storage(self):
         r = self.room()
-        kinds = {k: 0 for k in KINDS}
+        kinds = {k: {"count": 0, "bytes": 0} for k in KINDS}
         for row in self.q("SELECT kind, COUNT(*) AS n, SUM(size) AS b FROM images WHERE removed IS NULL GROUP BY kind"):
             kinds[row["kind"]] = {"count": row["n"], "bytes": row["b"]}
-        n = sum(k["count"] for k in kinds.values() if k)
+        n = sum(k["count"] for k in kinds.values())
         unsound = self.q("SELECT COUNT(*) AS n FROM images WHERE removed IS NULL AND sound = 0")[0]["n"]
         oldest = self.q("SELECT MIN(verified) AS t FROM images WHERE removed IS NULL")[0]["t"]
         text = (f"The archive holds {count(n, 'image')}, {amount(r['held'])} in all"
-                + ("".join(f"; {k['count']} of {name}" for name, k in kinds.items() if k) if n else "")
+                + ("".join(f"; {k['count']} of {name}" for name, k in kinds.items() if k["count"]) if n else "")
                 + f". Its disk has {amount(r['free'])} free of {amount(r['total'])}; {amount(RESERVE)} is always "
                 "left free" + (f", and the archive may hold {amount(QUOTA)}" if QUOTA else "")
                 + f", so there is room for {amount(r['left'])} more."
@@ -1345,7 +1345,11 @@ class Lab:
                 if e.name.startswith(".") or not e.is_file(follow_symlinks=False):
                     continue
                 st = e.stat(follow_symlinks=False)
-                out.append({"name": e.name, "size": st.st_size, "modified": st.st_mtime})
+                # One that was brought in already, by its name and size: said, so it is not brought in twice.
+                was = self.q("SELECT id FROM images WHERE origin = ? AND size = ? AND source = 'import' "
+                             "AND removed IS NULL", e.name, st.st_size)
+                out.append({"name": e.name, "size": st.st_size, "modified": st.st_mtime,
+                            "image": was[0]["id"] if was else None})
         return sorted(out, key=lambda f: f["name"].lower())[:500]
 
     def op_incoming(self):
@@ -1354,7 +1358,9 @@ class Lab:
             return (f"Nothing is waiting in the incoming directory ({self.path('incoming')}). Images are put "
                     "there by SFTP or a copy, or uploaded in Mission Control."), {"incoming": []}
         return ("\n".join([f"{count(len(files), 'file')} waiting in the incoming directory:"]
-                          + [f"{tidy(f['name'], 100)}, {amount(f['size'])}" for f in files[:40]]), {"incoming": files})
+                          + [f"{tidy(f['name'], 100)}, {amount(f['size'])}"
+                             + (f" (already in the archive as image {f['image']})" if f["image"] else "")
+                             for f in files[:40]]), {"incoming": files})
 
     def op_import(self, name="", kind="", label="", machine=""):
         files = {f["name"]: f for f in self.incoming()}

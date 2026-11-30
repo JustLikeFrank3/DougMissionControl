@@ -606,6 +606,8 @@ check("it is on the floppies shelf, known for what it is, with its checksum",
       ("floppies", 'Amiga FFS volume "Workbench3.1" (Amiga FFS)', hashlib.sha256(bytes(amiga(1, b"Workbench3.1"))).hexdigest(), "Amiga 1200"))
 check("a cartridge and a CD go on theirs", [ask(op="image", id=wait(ask(op="import", name=n)["job"])["image"])["image"]["kind"]
                                            for n in ("Super Mario World.sfc", "mac-os-8.iso")], ["cartridges", "optical"])
+has("a file that was brought in is said to be in the archive already", ask(op="incoming")["text"],
+    "mac-os-8.iso, 80.0 KB (already in the archive as image")
 has("the same file again is not kept twice", wait(ask(op="import", name="mac-os-8.iso")["job"])["result"]["said"],
     "The archive already had it")
 has("a link is not followed", ask(op="import", name="passwd.img")["text"], "no file called")

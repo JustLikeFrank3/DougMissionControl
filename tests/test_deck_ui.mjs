@@ -25,6 +25,7 @@ const mem = await import(pathToFileURL(path.join(UI, 'memory.js')));
 const fleet = await import(pathToFileURL(path.join(UI, 'fleet.js')));
 const ntc = await import(pathToFileURL(path.join(UI, 'notices.js')));
 const own = await import(pathToFileURL(path.join(UI, 'owner.js')));
+const rl = await import(pathToFileURL(path.join(UI, 'retro.js')));
 const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
 
 let passed = 0;
@@ -678,6 +679,82 @@ test('a line ChatGPT said is named CHATGPT, not YOU', () => {
   assert.equal(convo.whoLabel({ who: 'user', via: 'phone' }), 'YOU');
   assert.equal(convo.whoLabel({ who: 'douglas', via: 'chatgpt' }), 'DOUGLAS', 'his reply to it is still his');
   assert.equal(convo.whoLabel(null), 'DOUGLAS');
+});
+
+/* ── retro ──────────────────────────────────────────────────────────────── */
+
+test('bytes as a person says them, and a dash for a number that is not known', () => {
+  assert.equal(rl.fmtBytes(0), '0 B');
+  assert.equal(rl.fmtBytes(901120), '880 KB');
+  assert.equal(rl.fmtBytes(4 * 1048576), '4.0 MB');
+  assert.equal(rl.fmtBytes(1.5 * 1099511627776), '1.5 TB');
+  assert.equal(rl.fmtBytes(null), '—');
+  assert.equal(rl.fmtBytes(undefined), '—', 'not known is not nothing');
+});
+
+test('a job says how far it is, how fast, how long, and what could not be read', () => {
+  const j = { state: 'running', progress: { phase: 'reading the drive', done: 1073741824, total: 4294967296,
+                                            rate: 20971520, eta: 153, bad: 4096, areas: 2 } };
+  assert.equal(rl.jobPct(j), 25);
+  assert.equal(rl.jobLine(j, 0),
+    'reading the drive · 1.0 GB of 4.0 GB · 20.0 MB/s · 3 min to go · 4.0 KB unreadable in 2 places');
+  assert.equal(rl.jobPct({ state: 'running', progress: {} }), null, 'no figure is no bar, not an empty one');
+  assert.equal(rl.jobPct({ state: 'done', progress: {} }), 100);
+  assert.equal(rl.jobLine({ state: 'queued' }, 0), 'waiting its turn');
+  assert.equal(rl.jobLine({ state: 'failed', error: 'ddrescue could not read the drive', ended: 100 }, 160),
+    'ddrescue could not read the drive · ' + fmt.fmtAgo(100, 160) + ' ago');
+  assert.equal(rl.jobLine({ state: 'partial', result: { bad: 8192 } }, 0),
+    '8.0 KB could not be read: the drive is failing there');
+  assert.equal(rl.jobLine({ state: 'done', image: 7, result: { verified: false } }, 0),
+    'image 7 · the drive did not read the same twice');
+});
+
+test('what can be done with a job: what cannot be taken back is a hold, and a finished job has nothing', () => {
+  assert.deepEqual(rl.jobActions({ state: 'running' }), [['cancel', 'STOP', 'tap']]);
+  assert.deepEqual(rl.jobActions({ state: 'queued' }), [['cancel', 'STOP', 'tap']]);
+  assert.deepEqual(rl.jobActions({ state: 'partial' }).map(a => [a[0], a[2]]), [['retry', 'tap'], ['keep', 'hold']]);
+  assert.deepEqual(rl.jobActions({ state: 'failed' }).map(a => a[0]), ['retry']);
+  assert.deepEqual(rl.jobActions({ state: 'done' }), []);
+});
+
+test('an image and a drive, each in a line', () => {
+  assert.equal(rl.imageLine({ size: 4194304, kind: 'computers', machine: 'Performa 6400', complete: true,
+                              summary: 'Apple Partition Map: HFS "Performa HD"', sound: true, verified: 100 }, 160),
+    '4.0 MB · computers · Performa 6400 · Apple Partition Map: HFS "Performa HD" · checked ' + fmt.fmtAgo(100, 160) + ' ago');
+  assert.match(rl.imageLine({ size: 1, kind: 'floppies', complete: false, bad_bytes: 8192, sound: false }, 0),
+    /8\.0 KB unread · NO LONGER MATCHES ITS CHECKSUM$/);
+  assert.equal(rl.deviceLine({ size: 4194304, interface: 'usb', serial: 'QF1', type: 'disk', parts: [{}], can_image: true }),
+    '4.0 MB · USB · serial QF1 · 1 partition · can be imaged');
+  assert.match(rl.deviceLine({ size: 1, type: 'disk', can_image: false, why_not: 'it is mounted (/media/x)' }),
+    /cannot be imaged: it is mounted/);
+  assert.match(rl.deviceLine({ size: 1, type: 'disk', system: true, can_image: false, why_not: 'x' }), /the system’s own disk$/);
+});
+
+test('what Retro Lab can do is read in order: what works, what is missing now, what is not built', () => {
+  const caps = [{ id: 'games', state: 'not_built' }, { id: 'archive', state: 'ready' },
+                { id: 'acquire', state: 'no_software' }, { id: 'import', state: 'ready' }];
+  assert.deepEqual(rl.capGroups(caps).map(g => [g[0], g[1].map(c => c.id)]),
+    [['WORKING', ['archive', 'import']], ['A PROGRAM IS MISSING', ['acquire']], ['NOT BUILT YET', ['games']]]);
+  assert.deepEqual(rl.capGroups(null), []);
+});
+
+test('the card says how it stands in a few words; not read is not empty, and not installed is neither', () => {
+  const st = (s) => ({ ok: true, storage: s });
+  assert.deepEqual(rl.summary(st({ images: 3 }), { jobs: [] }), { text: '3 IMAGES', cls: 'ok' });
+  assert.deepEqual(rl.summary(st({ images: 1 }), null), { text: '1 IMAGE', cls: 'ok' });
+  assert.deepEqual(rl.summary(st({ images: 3 }), { jobs: [{ state: 'running' }, { state: 'queued' }, { state: 'done' }] }),
+    { text: '2 RUNNING', cls: 'busy' });
+  assert.deepEqual(rl.summary(st({ images: 3 }), { jobs: [{ state: 'running' }, { state: 'partial' }] }),
+    { text: '1 WAITING FOR YOU', cls: 'busy' }, 'what waits for the owner is said before what is merely running');
+  assert.deepEqual(rl.summary(st({ images: 3, unsound: 1 }), { jobs: [{ state: 'running' }] }), { text: '1 DAMAGED', cls: 'bad' });
+  assert.deepEqual(rl.summary(st({ images: 3, low: true }), { jobs: [] }), { text: 'NEARLY FULL', cls: 'busy' });
+  assert.deepEqual(rl.summary({ ok: false, absent: true }, null), { text: 'NOT INSTALLED', cls: '' });
+  assert.deepEqual(rl.summary(null, null), { text: '—', cls: '' });
+  assert.deepEqual(rl.summary({ ok: false, text: 'did not answer' }, null), { text: '—', cls: '' });
+});
+
+test('Retro Lab is among the tools the owner can switch', () => {
+  assert.ok(own.TOOLS.some(t => t[0] === 'retro'));
 });
 
 if (failures.length) {
