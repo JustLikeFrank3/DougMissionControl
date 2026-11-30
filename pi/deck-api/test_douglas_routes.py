@@ -447,6 +447,66 @@ check("what is not a switch is not passed on: no tool, a name that is not one, a
       ([post("/api/douglas/switch", b)[0] for b in ({}, {"tool": "search"}, {"tool": "search", "on": "off"},
                                                      {"tool": "../etc", "on": True}, {"tool": "Search Engine", "on": True},
                                                      {"tool": ["search"], "on": True})], len(ASKED) - n), ([400] * 6, 0))
+print("-- Retro Lab, for the owner --")
+class Retro(Memory):
+    """Douglas's agent, as far as its /retro goes."""
+    def answer(self, got):
+        u = d.urlparse(self.path); q = {k: v[0] for k, v in d.parse_qs(u.query).items()}
+        ASKED.append((self.command, u.path, q.pop("token", ""), got if got is not None else q))
+        op = (got if got is not None else q).get("op")
+        out = {"images": {"ok": True, "text": "1 image", "images": [{"id": 1, "label": "Performa hard drive"}]},
+               "acquire": {"ok": True, "text": "sdb is being imaged", "job": "0a1b2c3d"},
+               "upload_piece": {"ok": True, "received": 4, "taken": True},
+               "remove": {"ok": True, "text": "Image 1 is removed."}}.get(op, {"ok": False, "text": "There is no job like that."})
+        body = json.dumps(out).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+lab = d.ThreadingHTTPServer(("127.0.0.1", 0), Retro)
+threading.Thread(target=lab.serve_forever, daemon=True).start()
+was_port, d.DOUGLAS_AGENT_PORT = d.DOUGLAS_AGENT_PORT, lab.server_address[1]
+def rlook(query, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/retro?{query}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+code, out = rlook("op=images&kind=computers&q=performa&token=whatever&junk=1&data=x")
+check("the images, as Retro Lab gave them", (code, out["images"][0]["label"]), (200, "Performa hard drive"))
+check("asked of the agent's /retro with the agent's token, and only with what a question may carry",
+      ASKED[-1], ("GET", "/retro", d.DOUGLAS_AGENT_TOKEN, {"op": "images", "kind": "computers", "q": "performa", "data": "x"}))
+n = len(ASKED)
+check("a GET that asks for a change is not passed on at all",
+      ([rlook(f"op={op}&id=1&sure=true")[0] for op in ("remove", "acquire", "import", "keep", "retry", "upload_piece", "watch", "")],
+       len(ASKED) - n), ([400] * 8, 0))
+code, out, log = post("/api/douglas/retro", {"op": "acquire", "name": "sdb", "machine": "Performa 6400", "junk": [1]})
+check("an acquisition is passed on, and the journal has that it was asked and not which drive or computer",
+      (code, out["job"], ASKED[-1][3], log.strip()),
+      (200, "0a1b2c3d", {"op": "acquire", "name": "sdb", "machine": "Performa 6400"},
+       "http: /api/douglas/retro from 127.0.0.1: retro acquire"))
+code, out, log = post("/api/douglas/retro", {"op": "remove", "id": 1, "sure": True})
+check("removing a master is passed on with that it is meant, and the journal has which", (ASKED[-1][3], log.strip()),
+      ({"op": "remove", "id": 1, "sure": True}, "http: /api/douglas/retro from 127.0.0.1: retro remove 1"))
+code, out, log = post("/api/douglas/retro", {"op": "cancel", "id": "ffffffff"})
+check("a refusal comes back as Retro Lab worded it", (code, out, log.strip()),
+      (200, {"ok": False, "text": "There is no job like that."}, "http: /api/douglas/retro from 127.0.0.1: retro cancel ffffffff refused"))
+code, out, log = post("/api/douglas/retro", {"op": "upload_piece", "id": "0a1b2c3d", "offset": 0, "data": "YWJjZA=="})
+check("a piece of an upload passes, and is not a line in the journal each", (out["received"], ASKED[-1][3]["data"], log.strip()),
+      (4, "YWJjZA==", ""))
+n = len(ASKED)
+code, out, log = post("/api/douglas/retro", {"op": "upload_piece", "id": "0a1b2c3d", "offset": 0, "data": "A" * 1_600_000})
+check("one that is larger than a piece may be travels without what it carried", "data" in ASKED[-1][3], False)
+n = len(ASKED)
+code, out, log = post("/api/douglas/retro", {"op": "images\nhttp: forged line", "id": "1\nhttp: forged"})
+check("a POST cannot look, what only the watch asks is not asked, and what was sent cannot forge a line",
+      (code, post("/api/douglas/retro", {"op": "watch"})[0], len(ASKED) - n, log.strip()),
+      (400, 400, 0, "http: /api/douglas/retro from 127.0.0.1: retro not a change refused"))
+d.DECK_TOKEN = "deck-token"
+check("from anywhere but the panel itself, Retro Lab wants the deck token",
+      [rlook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=images", "op=images&token=deck-token", "op=images&token=wrong")],
+      [403, 200, 403])
+d.DECK_TOKEN = ""
+d.DOUGLAS_AGENT_PORT = was_port
+
 d.DECK_TOKEN = "deck-token"
 away = {"X-Forwarded-For": "100.64.0.9"}
 check("from anywhere but the panel itself, his memory wants the deck token",

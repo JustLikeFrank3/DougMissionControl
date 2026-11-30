@@ -32,6 +32,11 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/memory     ?op=list|get|events|stats: what he remembers,
                                  and the record of what he did
     POST /api/douglas/memory     {"op":"correct|add|delete|restore|purge", ...}
+    GET  /api/douglas/retro      ?op=capabilities|storage|devices|images|jobs|...:
+                                 Retro Lab on Douglas, for the owner to read
+    POST /api/douglas/retro      {"op":"acquire|import|cancel|retry|keep|remove|upload_piece|...", ...}
+                                 the owner has a drive imaged, an image brought in
+                                 or uploaded in pieces, a job stopped, a master removed
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
                                  the owner puts a memory right or takes it away
@@ -1103,7 +1108,7 @@ def sim_state() -> dict:
         return {"link": False, "session": False, "reason": "no link to the workstation"}
 
 
-def _ws_json(url: str, payload: dict | None = None, timeout: float = 3) -> dict | None:
+def _ws_json(url: str, payload: dict | None = None, timeout: float = 3, most: int = 256_000) -> dict | None:
     """One JSON round-trip to the workstation; None on any failure."""
     try:
         req = urllib.request.Request(
@@ -1111,7 +1116,7 @@ def _ws_json(url: str, payload: dict | None = None, timeout: float = 3) -> dict 
             headers={"Content-Type": "application/json"} if payload is not None else {},
             method="POST" if payload is not None else "GET")
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read(256_000).decode("utf-8", "replace"))
+            return json.loads(r.read(most).decode("utf-8", "replace"))
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
@@ -2035,6 +2040,38 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     return 200, got
 
 
+# Retro Lab is kept on Douglas too, and his agent has the owner's door to
+# it. The same shape as the memory's route: looking and changing are
+# separate lists, so that a GET changes nothing whatever it asks, and only
+# these names travel, each as one plain value. A piece of an upload is the
+# one large thing that passes.
+RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
+               "jobs", "job", "history", "upload_status")
+RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
+                 "upload_begin", "upload_piece", "upload_end")
+RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
+                "sha256", "offset", "data")
+RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
+
+
+def douglas_retro(op: object, fields: dict, change: bool) -> tuple[int, dict]:
+    """One question about Retro Lab, from the owner's screen: to read it
+    (change=False) or to have something done (change=True)."""
+    if not isinstance(op, str) or op not in (RETRO_CHANGES if change else RETRO_LOOKS):
+        return 400, {"ok": False, "text": "That is not something to ask of Retro Lab this way."}
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
+    ask = {k: fields[k] for k in RETRO_FIELDS if isinstance(fields.get(k), (str, int, float))
+           and (not isinstance(fields[k], str) or len(fields[k]) <= (RETRO_PIECE_MAX if k == "data" else 500))}
+    ask["op"] = op
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro?token={DOUGLAS_AGENT_TOKEN}"
+    got = (_ws_json(url, ask, timeout=25, most=700_000) if change
+           else _ws_json(url + "&" + urlencode(ask), timeout=25, most=700_000))
+    if not isinstance(got, dict):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}
+    return 200, got
+
+
 def douglas_transcript(before: object, limit: object, chat: object = "") -> tuple[int, dict]:
     """Older lines of his conversation, for a screen scrolled up past what
     /api/douglas carries. Only numbers are passed on to the agent."""
@@ -2858,6 +2895,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_memory(fields.get("op"), fields, change=False)
             return self._json(code, out)
 
+        # Retro Lab: the archive, the drives, the jobs, for the owner to read.
+        if path == "/api/douglas/retro":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            fields = {k: v[0] for k, v in query.items()}
+            code, out = douglas_retro(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
         # Older lines of his conversation, for a screen scrolled up. The
         # owner's token, never the read token: his words are not fleet state.
         if path == "/api/douglas/transcript":
@@ -3020,6 +3065,21 @@ class Handler(BaseHTTPRequestHandler):
                        + (f" of {'notice' if known and op.startswith('notice') else 'memory'} {which}"
                           if isinstance(which, int) else "")
                        + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/retro":
+            op = body.get("op")
+            code, out = douglas_retro(op, body, change=True)
+            # Which thing, to which image or job, and whether it took. Never
+            # a name: a drive's, a file's and a computer's are the owner's.
+            # The pieces of an upload are not a line each.
+            if op != "upload_piece" or not out.get("ok"):
+                which = body.get("id")
+                known = isinstance(op, str) and op in RETRO_CHANGES
+                self._note("retro " + (op if known else "not a change")
+                           + (f" {which}" if known and (isinstance(which, int) or isinstance(which, str)
+                                                         and re.fullmatch(r"[0-9a-f]{1,8}", which)) else "")
+                           + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
         if path == "/api/douglas/approval":
