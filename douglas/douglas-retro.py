@@ -1859,6 +1859,11 @@ PLAIN = {"TEXT", "ttro", "utxt"}
 KIND_TYPES = {"pictures": ("PICT", "JPEG", "GIFf", "TIFF", "PNGf", "BMPf", "PNTG", "8BPS", "EPSF", "ILBM"),
               "music": ("Midi", "AIFF", "AIFC", "WAVE", "sfil", "snd ", "MPG3", "MOD ", "8SVX"),
               "applications": ("APPL",), "movies": ("MooV", "MPEG"), "stacks": ("STAK",)}
+# Source code: how its name ends, and the editors and compilers a Macintosh programmer's files were made by
+# (CodeWarrior, THINK C and Pascal, MPW, BBEdit, Alpha).
+CODE_ENDS = (".c", ".h", ".cp", ".cpp", ".cc", ".hpp", ".p", ".pas", ".bas", ".asm", ".s", ".a", ".r", ".java", ".js", ".py",
+             ".pl", ".sh", ".php", ".html", ".htm", ".css", ".m", ".rb", ".lisp", ".scm", ".f", ".for", ".rexx", ".e", ".mod")
+CODE_MAKERS = ("CWIE", "KAHL", "PJMM", "MPS ", "R*ch", "ALFA", "MMCC")
 TEXT_MOST = 2 << 20             # of a file, the part its words are looked for in
 WORDS_KEPT = 200_000            # characters of a file kept to be searched
 RUN = re.compile(r"[A-Za-z0-9 ,.;:!?'\"()\-\u00c0-\u024f\u2018-\u201d\r\n\t]{6,}")
@@ -3350,13 +3355,23 @@ class Lab:
         if image:
             where.append("f.image = ?")
             args.append(self.image(image)["id"])
+        kind = str(kind or "").strip().lower()
+        if kind.startswith("duplicate"):                     # "duplicates", or "duplicate pictures": a file that is there more than once
+            where.append("f.data_len > 0 AND f.sha256 IN (SELECT sha256 FROM files WHERE data_len > 0 AND sha256 != '' "
+                         "GROUP BY sha256 HAVING COUNT(*) > 1)")
+            kind = kind.split(None, 1)[1] if " " in kind else ""
         if kind == "documents":
             where.append("f.words != 'none'")
+        elif kind == "code":                                 # by how its name ends, or by the programmer's editor that made it
+            where.append("(" + " OR ".join(["lower(f.name) LIKE ?"] * len(CODE_ENDS)) + " OR f.creator IN ("
+                         + ",".join("?" * len(CODE_MAKERS)) + "))")
+            args += ["%" + e for e in CODE_ENDS] + list(CODE_MAKERS)
         elif kind in KIND_TYPES:
             where.append("f.type IN (" + ",".join("?" * len(KIND_TYPES[kind])) + ")")
             args += [t.strip() for t in KIND_TYPES[kind]]         # a type is kept without the space that fills it out
         elif kind:
-            raise Problem("A kind is one of: documents, " + ", ".join(KIND_TYPES) + ".")
+            raise Problem("A kind is one of: documents, code, " + ", ".join(KIND_TYPES)
+                          + "; or duplicates, or duplicate with one of those after it.")
         if before:
             where.append("f.modified < ?")
             args.append(year(before, "before"))

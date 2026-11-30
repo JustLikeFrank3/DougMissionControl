@@ -777,7 +777,7 @@ check("by computer, and by one that has none", (len(ask(op="search", q="Huxley",
                                                  len(ask(op="search", q="Huxley", machine="Amiga 1200")["hits"])), (1, 0))
 has("nothing found is said, with what the search is by", ask(op="search", q="zeppelin")["text"], "Nothing among the 46 recovered files matches")
 has("what is not a year, a kind or an order", " | ".join(ask(op="search", **a)["text"] for a in (
-    {"before": "soon"}, {"kind": "poems"}, {"order": "random"})), "before is a year", "A kind is one of: documents, pictures",
+    {"before": "soon"}, {"kind": "poems"}, {"order": "random"})), "before is a year", "A kind is one of: documents, code, pictures",
     "The order is oldest or newest")
 check("words that are FTS's own syntax are words", [ask(op="search", q=q)["ok"] for q in ('"', "NEAR(", "a AND OR *", "col:x")], [True] * 4)
 fid = s1["hits"][0]["id"]
@@ -1031,6 +1031,24 @@ comp_id = wait(ask(op="import", name="macintosh-hd-compressed.img")["job"])["ima
 j = wait(ask(op="recover", id=comp_id)["job"])
 check("a file marked as compressed that has nothing saying how is read as it lies: all 81 are recovered",
       (lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", comp_id)[0]["n"], "not read" in j["result"]["said"]), (81, False))
+
+src_before = len(ask(op="search", kind="code", limit=50)["hits"])
+put(lab.path("recovered", str(plus_id)), "hello.c", b"int main(void) { return 0; }\n")
+lab.x("INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, sha256, state, words) VALUES (?,0,'Macintosh HD',"
+      "'Macintosh HD:Projects:hello.c','hello.c',?,'TEXT','CWIE',29,'c0de','recovered','plain')", plus_id,
+      os.path.join("recovered", str(plus_id), "hello.c"))
+check("source code is a kind of its own, known by how a name ends and by the programmer's editor that made it",
+      (len(ask(op="search", kind="code", limit=50)["hits"]) - src_before, "hello.c" in [h["name"] for h in ask(op="search", kind="code", limit=50)["hits"]],
+       [h["name"] for h in ask(op="search", kind="applications", image=plus_id)["hits"]]), (1, True, ["SimpleText"]))
+dup = ask(op="search", kind="duplicates", limit=50)
+check("files that are there more than once, byte for byte, can be asked for: every one of them has a twin, and none is empty",
+      (len(dup["hits"]) > 0, all(lab.q("SELECT COUNT(*) AS n FROM files WHERE sha256 = ?", h["sha256"])[0]["n"] > 1 for h in dup["hits"]),
+       [h for h in dup["hits"] if not h["size"]]), (True, True, []))
+check("and so can duplicates of one kind, across images; what is not a kind is said",
+      (all(h["type"].strip() in [t.strip() for t in retro.KIND_TYPES["music"]] for h in ask(op="search", kind="duplicate music", limit=50)["hits"]),
+       ask(op="search", kind="duplicate nonsense")["text"][:40]), (True, "A kind is one of: documents, code, pictu"))
+lab.x("DELETE FROM files WHERE sha256 = 'c0de'")
+os.unlink(lab.path("recovered", str(plus_id), "hello.c"))
 
 print("== an HFS+ volume of the Mac OS X kind: what it compressed, its links, its extended attributes")
 with gzip.open(os.path.join(fixtures, "macosx.hfsplus.gz")) as f:

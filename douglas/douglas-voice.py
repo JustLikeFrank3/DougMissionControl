@@ -5937,7 +5937,9 @@ def offer_tools() -> None:
             "click": {"type": "string", "enum": ["left", "right", "double"], "description": "For pointer."},
             "kind": {"type": "string", "description": "For images, import and acquire: the shelf "
                      "(computers, cartridges, optical or floppies). For search: documents, pictures, music, "
-                     "applications, movies or stacks."},
+                     "applications, movies, stacks or code; or duplicates (files that are there more "
+                     "than once), alone or before one of those (duplicate pictures). For start: the "
+                     "kind of machine. For games: favorites, recent, saves, regions or duplicates."},
             "label": {"type": "string", "description": "For import and acquire: what the person calls it."},
             "machine": {"type": "string", "description": "For import, acquire and images: the computer it "
                         "came from, as the person names it (Performa 6400)."},
