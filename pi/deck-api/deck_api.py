@@ -1103,7 +1103,7 @@ def sim_state() -> dict:
         return {"link": False, "session": False, "reason": "no link to the workstation"}
 
 
-def _ws_json(url: str, payload: dict | None = None, timeout: float = 3) -> dict | None:
+def _ws_json(url: str, payload: dict | None = None, timeout: float = 3, most: int = 256_000) -> dict | None:
     """One JSON round-trip to the workstation; None on any failure."""
     try:
         req = urllib.request.Request(
@@ -1111,7 +1111,7 @@ def _ws_json(url: str, payload: dict | None = None, timeout: float = 3) -> dict 
             headers={"Content-Type": "application/json"} if payload is not None else {},
             method="POST" if payload is not None else "GET")
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read(256_000).decode("utf-8", "replace"))
+            return json.loads(r.read(most).decode("utf-8", "replace"))
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
@@ -1786,7 +1786,9 @@ def douglas_status() -> dict:
         return {"agent": False, "why": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
     url = (f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/status"
            f"?token={DOUGLAS_AGENT_TOKEN}")
-    got = _ws_json(url, timeout=3)
+    # Room for the lines of his record that come with it: read short, it is
+    # no JSON at all, and the surface shows no reading where he has plenty.
+    got = _ws_json(url, timeout=3, most=2_000_000)
     if not isinstance(got, dict):
         return {"agent": False, "why": "douglas-agent did not answer"}
     got["agent"] = True

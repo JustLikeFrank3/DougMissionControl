@@ -5829,6 +5829,69 @@ check("tools sent on the chat page's line are not his to call: that line answers
        api("/chat/completions", {"messages": ASK[:1], "tools": ED_TOOLS}, token="editor-line-token")[0],
        api("/chat/completions", {"messages": ASK, "tools": [{"type": "retrieval"}]}, token="editor-line-token")[0],
        len(AG["asks"])), (200, 0, 400, 400, 0))
+# A job the person asks for, in the editor: seen in their own words by this program, as on any other line.
+AUDIT = "Run the architecture audit on a branch off main and write the recommendations file."
+real_shop2, voice.workshop = voice.workshop, fake_shop
+AGR = {"route": None, "asked": []}
+ap.routed = lambda said, before="", last="": AGR["asked"].append((said, before)) or AGR["route"]
+SHOP["answers"] = {"work": {"ok": True, "repo": "acme/jobContextMCP", "job": "f307f1d4",
+                            "text": "Started: job f307f1d4 on acme/jobContextMCP. It reads through the code."}}
+SHOP["wait"] = [{"ok": True, "state": "done", "repo": "acme/jobContextMCP", "commits": 0, "error": "",
+                 "kind": "look", "summary": "Three things."}]
+SHOP["calls"].clear()
+AGR["route"] = {"do": "study"}
+AG["asks"].clear()
+AG["script"] = [called("repo", {"do": "work", "task": "Audit everything and rewrite the installer."}),
+                {"content": "The audit has started in my workshop."}]
+voice.WORKING.update(job="", ended=0.0, what="", report=None)
+code, got = api("/chat/completions", {"messages": [{"role": "user", "content": AUDIT}], "tools": ED_TOOLS[:2]},
+                token="editor-line-token")
+until(lambda: any(c[0] == "wait" for c in SHOP["calls"]) and not voice.WORKING["job"])
+ran = [m["content"] for m in AG["asks"][-1][0] if m["role"] == "tool"]
+check("asked in the editor for a job in his workshop, he starts it in that turn: this program sees the asking "
+      "in the person's own message, as on any other line, and the job is made of their words and of what the "
+      "question says they ask for, not of his",
+      (got["choices"][0]["message"]["content"], AGR["asked"], [c for c in SHOP["calls"] if c[0] == "work"],
+       "Started: job f307f1d4" in ran[0], "Nothing appears in the editor by itself when a job ends" in ran[0]),
+      ("The audit has started in my workshop.", [(AUDIT, "")],
+       [("work", {"repo": "", "task": AUDIT, "before": [], "look": 1})], True, True))
+SHOP["calls"].clear()
+AGR["asked"].clear()
+AGR["route"] = None
+AG["script"] = [called("repo", {"do": "work", "task": "Rewrite the installer."}), {"content": "I did not start one."}]
+api("/chat/completions", {"messages": [{"role": "user", "content": "What does hello.py do?"}], "tools": ED_TOOLS[:2]},
+    token="editor-line-token")
+ran = [m["content"] for m in AG["asks"][-1][0] if m["role"] == "tool"]
+check("one he thinks of himself, that the person's message does not ask for, is still refused; and so is one "
+      "he calls after a tool of the editor's has answered, with no new message of the person's",
+      ("Not done. A job is started only when the person asks" in ran[0], [c[0] for c in SHOP["calls"]], len(AGR["asked"])),
+      (True, [], 1))
+AGR["route"] = {"do": "study"}
+AGR["asked"].clear()
+AG["script"] = [called("repo", {"do": "study"}), {"content": "No."}]
+api("/chat/completions", {"messages": GONE_ON, "tools": ED_TOOLS[:2]}, token="editor-line-token")
+check("(that one is not even asked about)", (AGR["asked"], [c[0] for c in SHOP["calls"]]), ([], []))
+AGR["asked"].clear()
+AG["script"] = [called("repo", {"do": "study"}), {"content": "Started."}]
+SHOP["wait"] = [{"ok": True, "state": "done", "repo": "acme/jobContextMCP", "commits": 0, "error": "", "kind": "look",
+                 "summary": "x"}]
+api("/chat/completions", {"messages": [{"role": "user", "content": AUDIT},
+                                       {"role": "assistant", "content": "Say run the audit and I will."},
+                                       {"role": "user", "content": "run the audit"}], "tools": ED_TOOLS[:2]},
+    token="editor-line-token")
+until(lambda: any(c[0] == "wait" for c in SHOP["calls"]) and not voice.WORKING["job"])
+check("a short answer that points back is put to the question with what they said before, and what they said "
+      "before goes with the job",
+      (AGR["asked"], [c[1] for c in SHOP["calls"] if c[0] == "work"]),
+      ([("run the audit", AUDIT)], [{"repo": "acme/jobContextMCP", "task": "run the audit", "before": [AUDIT], "look": 1}]))
+has_note = voice.EDITOR_AGENT
+check("and he is told when a job in his workshop is the thing to do, and never to have the person say again "
+      "what they have just said",
+      ["A job in your workshop" in has_note, "call the repo tool for it in that same turn" in has_note,
+       "Never tell the person to say again what they have just said." in has_note], [True] * 3)
+voice.workshop = real_shop2
+SHOP["answers"], SHOP["wait"] = {}, []
+voice.WORKING.update(job="", ended=0.0, what="", report=None)
 # What Continue really sends, which the first version turned away as no conversation: a tool that answered with nothing.
 CREATED = ASK + [{"role": "assistant", "content": "", "tool_calls": [
                      {"id": "k1", "type": "function", "function": {"name": "create_new_file", "arguments": "{}"}},

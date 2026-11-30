@@ -785,6 +785,27 @@ check("a long answer of his is given to a screen whole, up to what a line may be
       (len(got[-1]["text"]), got[-1]["text"][:3], sum(len(x["text"]) for x in got) <= agent.STATUS_TEXT_MAX,
        1 < len(got) < 12, len(agent.transcript_before(None, 12)["lines"])),
       (agent.LINE_MAX, "11 ", True, True, 12))
+with open(transcript_file, "w") as f:
+    for i in range(30):
+        f.write(json.dumps({"ts": 4000 + i, "who": "douglas", "text": f"{i} " + "it\u2019s \u201cfine\u201d " * 1200,
+                            "via": "phone"}) + "\n")
+with open(voice_file, "w") as f:
+    json.dump({"state": "idle", "ts": time.time(), "pending": {"id": "a1b2c3d4", "kind": "job", "text": "y" * 9000},
+               "job": {"running": False, "what": "x", "report": {"id": "875c0c1f", "summary": "s" * 9000,
+                       "context": [{"from": "a", "text": "c" * 9000}] * 3,
+                       "needs": [{"n": 1, "text": "t" * 900, "accept": "a" * 900, "note": "n" * 900}] * 12}}}, f)
+check("the whole of what the deck is sent stays inside what it reads at once, counted as it goes over the wire "
+      "(a curly quote is six bytes of it) and with everything else that rides along: a status it cannot read "
+      "whole is a panel with no readings on it",
+      (len(json.dumps(agent.status())) < 256_000, len(json.dumps(agent.transcript())) <= agent.STATUS_TEXT_MAX + 10,
+       len(agent.transcript()) > 1), (True, True, True))
+with open(transcript_file, "w") as f:
+    f.write(json.dumps({"ts": 5000, "who": "douglas", "text": "\u2019" * 60000, "via": "phone"}) + "\n")
+check("and one line that is too much by itself is cut, not sent whole and not left out",
+      (len(agent.transcript()), 200 < len(agent.transcript()[0]["text"]) < agent.LINE_MAX,
+       len(json.dumps(agent.transcript())) <= agent.STATUS_TEXT_MAX + 10), (1, True, True))
+with open(voice_file, "w") as f:
+    json.dump({"state": "idle", "ts": time.time()}, f)
 agent.TRANSCRIPT_TURNS = was_turns
 agent.TRANSCRIPT_CHUNK = real_chunk
 real_cap = agent.TRANSCRIPT_READ_MAX

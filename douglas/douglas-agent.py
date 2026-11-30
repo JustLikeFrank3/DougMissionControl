@@ -105,7 +105,7 @@ SAY_MAX = 60000                          # characters of one typed turn: what th
 # reads no more than a quarter megabyte of it: the newest lines that fit,
 # and the earlier ones are asked for as the screen scrolls up.
 LINE_MAX = 20000
-STATUS_TEXT_MAX = 150000
+STATUS_TEXT_MAX = 120000                 # bytes, as it goes over the wire: a curly quote is six of them
 HEAR_BODY_MAX = 6 * 1024 * 1024          # a recording from a phone, as base64
 SPEECH_MAX = 8 * 1024 * 1024             # a reply's audio on its way back
 PICTURE_MAX = 16 * 1024 * 1024           # a picture he drew, on its way to a screen
@@ -631,7 +631,7 @@ def transcript(chat: str = "") -> list[dict]:
     has grown for a year costs the same as one from this morning. With
     `chat`, the last N of that conversation: looked for further back, since
     other conversations' lines lie between."""
-    span = (512 if chat else 64) * 1024
+    span = 512 * 1024             # a line may be a long message, whole: more than the old 64 KB held
     try:
         with open(TRANSCRIPT_FILE, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -651,9 +651,17 @@ def transcript(chat: str = "") -> list[dict]:
             turns.append(turn)
     turns, size = turns[-TRANSCRIPT_TURNS:], 0
     for i in range(len(turns) - 1, -1, -1):
-        size += len(turns[i]["text"])
-        if size > STATUS_TEXT_MAX and i < len(turns) - 1:
-            return turns[i + 1:]
+        size += len(json.dumps(turns[i]))
+        if size > STATUS_TEXT_MAX:
+            # Past what fits: the newest lines whole, and if the newest alone
+            # is too much, that one cut. A status the deck cannot read whole
+            # is a panel with no readings on it at all.
+            if i < len(turns) - 1:
+                return turns[i + 1:]
+            last = dict(turns[i])
+            while len(json.dumps(last)) > STATUS_TEXT_MAX and len(last["text"]) > 200:
+                last["text"] = last["text"][:len(last["text"]) * 2 // 3]
+            return [last]
     return turns
 
 
