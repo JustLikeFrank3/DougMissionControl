@@ -391,7 +391,7 @@ export function RetroCard() {
                   // FileVault may have locked it: what unlocks it is typed here, sent once, and kept nowhere.
                   <>
                     <TextInput value={secret} onChangeText={setSecret} secureTextEntry autoCorrect={false} autoCapitalize="none"
-                               maxLength={400} placeholder="If FileVault locked it: its password or recovery key"
+                               maxLength={400} placeholder="FileVault password or recovery key"
                                placeholderTextColor={C.mut} returnKeyType="send" style={st.find}
                                accessibilityLabel={'what unlocks ' + i.label}
                                onSubmitEditing={() => {

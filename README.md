@@ -2315,9 +2315,16 @@ page, where the screen is live and there is a controller under it:
 
 <img src="docs/img/retro-lab-phone.png" alt="RETRO LAB, MACHINES, on the phone page" width="398">
 
-Both pictures are of the real pages against a real `douglas-retro` with the
-reference images in it and a real FS-UAE: the Workbench screen is the one the
-Kickstart FS-UAE has built in comes up to.
+And under an image that FileVault may have locked, in ARCHIVE, the place
+where what unlocks it is typed:
+
+<img src="docs/img/retro-lab-unlock.png" alt="RETRO LAB, ARCHIVE: an APFS image, and the field for its FileVault password" width="398">
+
+All three pictures are of the real pages against a real `douglas-retro` with
+the reference images in it and a real FS-UAE: the Workbench screen is the one
+the Kickstart FS-UAE has built in comes up to, and the MacBook's image is a
+megabyte with an APFS container's first block and nothing behind it, which
+is enough to be offered the field and not enough to unlock.
 
 ```
 sudo ./douglas/retro-setup.sh          # on Douglas; `off` takes it away again, and leaves the archive

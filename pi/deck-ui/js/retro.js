@@ -706,7 +706,7 @@ export function retroView(host, opts) {
           } else {
             var lock = el('form', 'mem-find'), key = el('input');
             key.type = 'password';
-            key.placeholder = 'If FileVault locked it: its password or recovery key';
+            key.placeholder = 'FileVault password or recovery key';
             key.autocomplete = 'off';
             key.maxLength = 400;
             lock.appendChild(key);
