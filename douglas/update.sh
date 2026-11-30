@@ -14,7 +14,7 @@
 #
 #   * the voice pipeline and his voice: douglas-voice.py and douglas-tts.py
 #     into /opt/douglas, and douglas-voice's unit
-#   * the workshop, the agent, his memory and the switches, each by its own
+#   * the workshop, the agent, his memory, the switches and Retro Lab, each by its own
 #     installer, and only those that are installed here already
 #   * settings in /etc/douglas/voice.env that an older version wrote and a
 #     newer one reads differently (see settings_up below): only a value that
@@ -131,6 +131,9 @@ part "douglas-work" /opt/douglas/douglas-work.py work-setup.sh
 part "douglas-agent" /opt/douglas/douglas-agent.py setup.sh
 part "douglas-memory" /opt/douglas/douglas-memory.py memory-setup.sh
 part "douglas-switch" /opt/douglas/douglas-switch.py switch-setup.sh
+# After the agent, which it restarts. A job that is under way in Retro Lab is
+# picked up again when its service starts: an acquisition goes on from its map.
+part "douglas-retro" /opt/douglas/douglas-retro.py retro-setup.sh
 
 step "restarting douglas-voice"
 systemctl restart douglas-voice || { warn "douglas-voice did not start - journalctl -u douglas-voice"; failed="$failed douglas-voice"; }
@@ -139,7 +142,7 @@ systemctl is-active --quiet douglas-tts 2>/dev/null && { systemctl restart dougl
 step "status"
 sleep 3
 port="$(envval "$voice" VOICE_PTT_PORT)"; port="${port:-10800}"
-for u in douglas-voice douglas-work douglas-job douglas-agent douglas-memory douglas-switch; do
+for u in douglas-voice douglas-work douglas-job douglas-agent douglas-memory douglas-switch douglas-retro; do
     systemctl cat "$u" >/dev/null 2>&1 || continue
     if systemctl is-active --quiet "$u"; then
         printf '  up    %s\n' "$u"

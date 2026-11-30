@@ -1,0 +1,56 @@
+[Unit]
+Description=douglas-retro - Retro Lab: old drives read once into an archive, and what is known of them
+Requires=douglas-retro-assistant.socket douglas-retro-owner.socket
+After=douglas-retro-assistant.socket douglas-retro-owner.socket
+
+[Service]
+User=douglas-retro
+Group=douglas-retro
+# The group that may open a drive. That group may write to one as well, so
+# the kernel is told what this unit may do with devices: read block devices,
+# and nothing else. A write to a drive from here fails whatever the program
+# asks for, and whatever ddrescue is told.
+SupplementaryGroups=disk
+DevicePolicy=closed
+DeviceAllow=block-* r
+EnvironmentFile=-/etc/douglas/retro.env
+ExecStart=/usr/bin/python3 -I /opt/douglas/douglas-retro.py serve
+UMask=0027
+# Behind everything else on this machine: the model answers first. Reading a
+# 500 GB drive is hours of I/O, and it is done when the disk has nothing
+# better to do, on a little of the processor, in a little of the memory.
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+IOWeight=10
+MemoryHigh=1G
+MemoryMax=2G
+# No network at all: its doors are sockets systemd makes and hands it, and
+# who may open which is decided by their groups (see the .socket units).
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+# The archive is all it may write. What Douglas's other services keep is none
+# of its business.
+ProtectSystem=strict
+ReadWritePaths=/srv/retro-lab
+InaccessiblePaths=/etc/douglas/voice.env /etc/douglas/agent.env -/etc/douglas/work.env -/etc/douglas/memory.env -/var/lib/douglas -/var/lib/douglas-memory -/var/lib/douglas-work -/var/lib/douglas-spool -/srv/models
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

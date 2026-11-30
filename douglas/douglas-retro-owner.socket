@@ -1,0 +1,19 @@
+[Unit]
+Description=douglas-retro - the owner's door: all of that, and removing a master, keeping a damaged acquisition, uploading
+
+[Socket]
+ListenStream=/run/douglas-retro/owner.sock
+SocketUser=douglas-retro
+# Mission Control's hands on Douglas (douglas-agent) and nobody else. The
+# voice pipeline is not in this group, so nothing said to Douglas, and
+# nothing he reads on an old disk, can reach what only the owner may do.
+SocketGroup=douglas-retro-owner
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=owner
+Service=douglas-retro.service
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

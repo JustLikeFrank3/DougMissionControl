@@ -73,7 +73,7 @@ elif [ ! -f /etc/douglas/voice.env ]; then
 fi
 
 # It installs each file it names from the checkout, and runs only installers that are there.
-for f in douglas-voice.py douglas-tts.py douglas-voice.service work-setup.sh setup.sh memory-setup.sh switch-setup.sh; do
+for f in douglas-voice.py douglas-tts.py douglas-voice.service work-setup.sh setup.sh memory-setup.sh switch-setup.sh retro-setup.sh; do
     [ -f "$repo_dir/douglas/$f" ] || fail "update.sh names douglas/$f, which is not in the checkout"
     grep -q "$f" "$up" || fail "update.sh no longer names $f"
 done

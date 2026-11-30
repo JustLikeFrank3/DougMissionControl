@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# douglas/retro-setup.sh — install Retro Lab on Douglas: the archive of old
+# drives, floppies and cartridges, and the service that keeps it.
+#
+# Run ON DOUGLAS, from a checkout:   sudo ./douglas/retro-setup.sh
+#                                    sudo ./douglas/retro-setup.sh off
+#
+# What it leaves behind:
+#   user     douglas-retro (the service: no network; it may read drives and
+#            write the archive, and the kernel holds it to reading drives)
+#   groups   douglas-retro-assistant (who may open Douglas's own door: the
+#            voice pipeline's unit) and douglas-retro-owner (who may open the
+#            owner's: douglas-agent's unit, for Mission Control)
+#   code     /opt/douglas/douglas-retro.py
+#   units    douglas-retro.service and its two doors, and a drop-in each for
+#            douglas-voice and douglas-agent that gives the unit its group
+#   config   /etc/douglas/retro.env (written only if missing)
+#   archive  /srv/retro-lab (RETRO_DIR in retro.env, if it is to be elsewhere:
+#            then the unit's ReadWritePaths wants a drop-in too)
+#   and      RETRO_SOCKET in /etc/douglas/voice.env and RETRO_OWNER_SOCKET in
+#            /etc/douglas/agent.env, where they have none
+# GNU ddrescue is installed if apt can reach it; without it everything works
+# but imaging a drive, and he says that it is not installed.
+#
+# Whoever ran sudo is put in the group douglas-retro, so that they can copy
+# images into /srv/retro-lab/incoming (after logging in again).
+#
+# It restarts douglas-agent (which holds nothing) and does not restart
+# douglas-voice, which is how he learns of the tool: do that when nobody is
+# talking to him (sudo systemctl restart douglas-voice). A job that is under
+# way is picked up again by the service when it starts. Idempotent. `off`
+# stops and disables it all and takes the tool away from him; the archive
+# stays where it is.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+[ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)"; exit 1; }
+units="douglas-retro-assistant.socket douglas-retro-owner.socket douglas-retro.service"
+voice=/etc/douglas/voice.env
+agent=/etc/douglas/agent.env
+envval() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n1 | sed 's/^"\(.*\)"$/\1/'; }
+dropin() { echo "/etc/systemd/system/$1.service.d/retro.conf"; }
+
+if [ "${1:-on}" = off ]; then
+    systemctl disable --now $units 2>/dev/null || true
+    rm -f "$(dropin douglas-voice)" "$(dropin douglas-agent)"
+    rmdir /etc/systemd/system/douglas-voice.service.d /etc/systemd/system/douglas-agent.service.d 2>/dev/null || true
+    if [ -f "$agent" ] && grep -q '^RETRO_OWNER_SOCKET=' "$agent"; then
+        sed -i '/^# Retro Lab (douglas-retro)/d; /^RETRO_OWNER_SOCKET=/d' "$agent"
+    fi
+    systemctl daemon-reload
+    systemctl try-restart douglas-agent 2>/dev/null || true
+    if [ -f "$voice" ] && grep -q '^RETRO_SOCKET=' "$voice"; then
+        sed -i '/^# Retro Lab (douglas-retro)/d; /^RETRO_SOCKET=/d' "$voice"
+        echo "RETRO_SOCKET is out of $voice: restart douglas-voice when nobody is talking to him."
+    fi
+    echo "Retro Lab is off. The archive is still where it was."
+    exit 0
+fi
+
+id douglas >/dev/null 2>&1 || { echo "there is no douglas user yet: run provision.sh first"; exit 1; }
+command -v lsblk >/dev/null || { echo "lsblk is not installed (apt install util-linux)"; exit 1; }
+if ! command -v ddrescue >/dev/null; then
+    apt-get install -y gddrescue >/dev/null 2>&1 \
+        && echo "GNU ddrescue is installed now" \
+        || echo "GNU ddrescue could not be installed (apt install gddrescue): drives cannot be imaged until it is"
+fi
+
+for g in douglas-retro-assistant douglas-retro-owner; do
+    getent group "$g" >/dev/null || groupadd --system "$g"
+done
+id douglas-retro >/dev/null 2>&1 \
+    || useradd --system --user-group --home-dir /srv/retro-lab --shell /usr/sbin/nologin douglas-retro
+install -d -m 755 /opt/douglas /etc/douglas
+install -m 755 "$here/douglas-retro.py" /opt/douglas/douglas-retro.py
+
+env=/etc/douglas/retro.env
+if [ ! -f "$env" ]; then
+    cat > "$env" <<'CONF'
+# douglas-retro: Retro Lab's archive and the service that keeps it.
+# Restart after editing:  sudo systemctl restart douglas-retro
+#
+# Room always left free on the archive's disk, in GB: the model files and
+# everything else on this machine live there too.
+RETRO_RESERVE_GB=20
+# The most the archive may hold, in GB. 0 for no limit but the disk.
+#RETRO_QUOTA_GB=0
+# A master is checked against its checksum again after this many days,
+# one at a time, when nothing else is running. 0 for never.
+#RETRO_VERIFY_DAYS=30
+# After a drive is imaged without an error it is read a second time and
+# compared. 0 to spare an old drive the second pass.
+#RETRO_VERIFY_SOURCE=1
+# The most megabytes a second a copy may move. 0: as fast as idle I/O
+# priority lets it, which is already behind everything else.
+#RETRO_MBPS=0
+# Jobs at once.
+#RETRO_WORKERS=1
+# What ddrescue is run with, besides the drive, the image and the map.
+#RETRO_DDRESCUE_ARGS=--idirect --retry-passes=1 --mapfile-interval=5
+CONF
+fi
+chown root:douglas-retro "$env" && chmod 640 "$env"
+
+# The archive. The service's own, and its group's to read; incoming is the
+# one place the group may write, and what is put there keeps the group.
+dir="$(envval "$env" RETRO_DIR)"; dir="${dir:-/srv/retro-lab}"
+install -d -o douglas-retro -g douglas-retro -m 750 "$dir"
+install -d -o douglas-retro -g douglas-retro -m 2770 "$dir/incoming"
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && ! id -nG "$SUDO_USER" | grep -qw douglas-retro; then
+    usermod -aG douglas-retro "$SUDO_USER"
+    echo "$SUDO_USER is in the group douglas-retro now: after logging in again, images can be copied to $dir/incoming"
+fi
+
+for u in $units; do
+    install -m 644 "$here/$u" "/etc/systemd/system/$u"
+done
+if [ "$dir" != /srv/retro-lab ]; then
+    install -d -m 755 /etc/systemd/system/douglas-retro.service.d
+    printf '# Written by retro-setup.sh: the archive is not where the unit expects it.\n[Service]\nReadWritePaths=%s\n' \
+        "$dir" > /etc/systemd/system/douglas-retro.service.d/archive.conf
+fi
+# Each of the two callers is given its group, and only its group.
+for pair in douglas-voice:douglas-retro-assistant douglas-agent:douglas-retro-owner; do
+    install -d -m 755 "$(dirname "$(dropin "${pair%%:*}")")"
+    printf '# Written by retro-setup.sh: this unit may open its door to douglas-retro.\n[Service]\nSupplementaryGroups=%s\n' \
+        "${pair##*:}" > "$(dropin "${pair%%:*}")"
+done
+systemctl daemon-reload
+systemctl enable $units >/dev/null 2>&1
+# A door cannot be remade while the service behind it is up.
+systemctl stop douglas-retro.service 2>/dev/null || true
+systemctl restart douglas-retro-assistant.socket douglas-retro-owner.socket
+systemctl start douglas-retro.service
+
+if [ -f "$agent" ] && ! grep -q '^RETRO_OWNER_SOCKET=' "$agent"; then
+    printf "\n# Retro Lab (douglas-retro): the owner's door, for Mission Control.\nRETRO_OWNER_SOCKET=/run/douglas-retro/owner.sock\n" >> "$agent"
+fi
+systemctl try-restart douglas-agent 2>/dev/null || true
+if [ -f "$voice" ] && ! grep -q '^RETRO_SOCKET=' "$voice"; then
+    printf "\n# Retro Lab (douglas-retro): the archive of old drives, and what is on them.\nRETRO_SOCKET=/run/douglas-retro/assistant.sock\n" >> "$voice"
+    echo "RETRO_SOCKET is in $voice now: restart douglas-voice when nobody is talking to him."
+fi
+
+sleep 1
+systemctl is-active --quiet douglas-retro || { echo "douglas-retro is not running - journalctl -u douglas-retro"; exit 1; }
+# Asked the way each caller asks, and the way neither may.
+ask='
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(10)
+try:
+    s.connect(sys.argv[1])
+except PermissionError:
+    print("refused"); raise SystemExit
+s.sendall(b"{\"op\": \"storage\"}\n"); r = json.loads(s.makefile().readline())
+print(r["text"] if r.get("ok") else "said no")'
+vu="$(systemctl show douglas-voice -p User --value 2>/dev/null)"; vu="${vu:-douglas}"; vg="$(id -gn "$vu")"
+mine="$(runuser -u "$vu" -g "$vg" -G douglas-retro-assistant -- python3 -I -c "$ask" /run/douglas-retro/assistant.sock 2>&1 || true)"
+plain="$(runuser -u "$vu" -- python3 -I -c "$ask" /run/douglas-retro/assistant.sock 2>&1 || true)"
+theirs="$(runuser -u "$vu" -g "$vg" -G douglas-retro-assistant -- python3 -I -c "$ask" /run/douglas-retro/owner.sock 2>&1 || true)"
+case "$mine" in "The archive holds"*) ;; *) echo "douglas-retro did not answer the voice pipeline ($mine) - journalctl -u douglas-retro"; exit 1 ;; esac
+[ "$plain" = refused ] || { echo "Douglas's door opens to the pipeline's user without its group ($plain): not right"; exit 1; }
+[ "$theirs" = refused ] || { echo "the owner's door opens to the voice pipeline ($theirs): not right"; exit 1; }
+echo "douglas-retro is up. $mine"
+echo "Douglas's door opens to the voice pipeline only, the owner's to douglas-agent only."

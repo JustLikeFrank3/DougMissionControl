@@ -1,0 +1,17 @@
+[Unit]
+Description=douglas-retro - the door Douglas himself uses: look, bring an image in, have a drive imaged, check, stop
+
+[Socket]
+ListenStream=/run/douglas-retro/assistant.sock
+SocketUser=douglas-retro
+# A group of its own, which only the voice pipeline's unit is given.
+SocketGroup=douglas-retro-assistant
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=assistant
+Service=douglas-retro.service
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
