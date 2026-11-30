@@ -82,6 +82,12 @@ Settings (environment; /etc/douglas/retro.env):
                         while someone is talking to Douglas
                                                    /run/douglas/voice.json
     RETRO_YIELD         0: it does not                                  1
+    RETRO_SOFFICE       LibreOffice, to convert old documents with
+                                                      (soffice, on PATH)
+    RETRO_FENCE         the workshop's program, whose fence a converter is
+                        run in             /opt/douglas/douglas-work.py
+    RETRO_CONVERT_S     seconds one document may take                 120
+    RETRO_CONVERT_MB    the largest file a converter is handed         64
     RETRO_CLIENTS, RETRO_OWNERS   users who may ask at each door, when the
                         doors are made by this program and not by systemd
 """
@@ -135,6 +141,13 @@ BACKUP_DIR = E("RETRO_BACKUP_DIR")
 VOICE_STATE = E("RETRO_VOICE_STATE", "/run/douglas/voice.json")
 YIELD = E("RETRO_YIELD", "1") != "0"
 YIELD_MOST = float(E("RETRO_YIELD_MOST", "180"))
+# Converting old documents: LibreOffice (which reads Word, RTF, WordPerfect,
+# and through libmwaw the Macintosh word processors), run on a copy, inside
+# the workshop's fence where that is installed and this kernel has it.
+SOFFICE = E("RETRO_SOFFICE")
+FENCE = E("RETRO_FENCE", "/opt/douglas/douglas-work.py")
+CONVERT_S = int(E("RETRO_CONVERT_S", "120"))            # one document, at most
+CONVERT_MOST = int(float(E("RETRO_CONVERT_MB", "64")) * (1 << 20))   # the largest file a converter is handed
 CLIENTS = E("RETRO_CLIENTS", "douglas").split()
 OWNERS = E("RETRO_OWNERS", "douglas").split()
 
@@ -825,6 +838,65 @@ class HFSPlus:
 
 READERS = {"HFS": HFS, "HFS+": HFSPlus, "HFSX": HFSPlus}
 
+# ── an old document, made into one that opens today ─────────────────────────
+#
+# A converter reads a file somebody made thirty years ago with a program that
+# trusted its own files. So it is never handed the file: it is handed a copy,
+# in a directory of its own, and where the workshop's fence is to be had
+# (douglas-work.py fence: Landlock) it can write nowhere else, read nothing of
+# the archive, and reach no network. Without the fence it is still a copy, a
+# time limit, a size limit and no network (the unit has none); and which of
+# the two it was is said.
+
+DOC_TYPES = {"W6BN", "W8BN", "WDBN", "WORD", "MW2D", "MWPd", "CWWP", "CWSS", "CWDB", "CWGR", "CWPR", "nX^d", "nX^2",
+             "WPD0", "WPD1", "WPD2", "WPD3", ".WP5", ".WP6", "RTF ", "XLS ", "XLS3", "XLS4", "XLS5", "XLS8", "XLW8",
+             "SLD3", "SLD8", "PPT3", "AWWP", "AWSS", "AWDB", "TEXT"}
+DOC_CREATORS = {"MSWD", "BOBO", "MACA", "MWII", "MWPR", "nX^n", "WPC2", "SSIW", "XCEL", "PPT3", "FWRT", "MMBB", "PSI2"}
+DOC_EXTS = {".doc", ".dot", ".rtf", ".xls", ".ppt", ".wpd", ".wp", ".wp5", ".cwk", ".cws", ".mcw", ".wps", ".wri",
+            ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".sxw", ".wk1", ".wks", ".lwp", ".sdw", ".pages", ".abw"}
+DOC_MAGIC = (b"\xd0\xcf\x11\xe0", b"{\\rtf", b"\xffWPC", b"PK\x03\x04", b"\xdb\xa5", b"\xfe7\x00#", b"\x31\xbe\x00\x00")
+
+
+def soffice() -> str:
+    return SOFFICE if SOFFICE and os.path.isfile(SOFFICE) else "" if SOFFICE else which("soffice", "libreoffice")
+
+
+FENCED: dict = {}
+
+
+def fence_for(work: str) -> list[str]:
+    """What a converter is started through, to be shut in to `work`: the
+    workshop's fence, where its program is here and this kernel can. Not
+    where the work is under /tmp: the fence would close that, and LibreOffice
+    keeps a socket there."""
+    if "ok" not in FENCED:
+        ok = os.path.isfile(FENCE)
+        if ok:
+            try:
+                import ctypes
+                ok = ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1) >= 6
+            except (OSError, AttributeError):
+                ok = False
+        FENCED["ok"] = ok
+    if not FENCED["ok"] or os.path.realpath(work).startswith(("/tmp/", "/dev/shm/")):
+        return []
+    return [sys.executable, "-I", FENCE, "fence", work, "--"]
+
+
+def wants_converting(f, head: bytes) -> bool:
+    """Is this a document a converter might read: by the type a Macintosh
+    gave it, the program that made it, its name's ending, or how it begins.
+    Not a plain text (it is read as it is), unless it is RTF."""
+    if f["state"] != "recovered" or not 0 < f["data_len"] <= CONVERT_MOST:
+        return False
+    if head.startswith(b"{\\rtf"):
+        return True
+    if f["words"] == "plain":
+        return False
+    return (f["type"] in DOC_TYPES - {"TEXT"} or f["creator"] in DOC_CREATORS
+            or os.path.splitext(f["name"])[1].lower() in DOC_EXTS or head.startswith(DOC_MAGIC))
+
+
 
 def mac_time(secs: int) -> float | None:
     """A Macintosh date as seconds since 1970, or None for one it never set."""
@@ -939,8 +1011,6 @@ PLANNED = (
      ("fvdemount", "fsapfsmount"), "libfvde-utils and libfsapfs-utils", 2),
     ("files_pc", "listing and recovering files from FAT, NTFS and ext volumes", ("fls",), "sleuthkit", 2),
     ("files_apfs", "reading APFS volumes", ("fsapfsinfo",), "libfsapfs-utils", 2),
-    ("convert", "converting old documents (Word, ClarisWorks, MacWrite and the like)",
-     ("soffice", "libreoffice"), "libreoffice", 2),
     ("convert_media", "converting pictures, sound and video", ("ffmpeg",), "ffmpeg", 2),
     ("ocr", "reading the words in a picture of a page", ("tesseract",), "tesseract-ocr", 2),
     ("search_sense", "finding recovered files by their sense as well as their words", (), "", 2),
@@ -957,8 +1027,7 @@ PLANNED = (
     ("fleet", "imaging a drive that is connected to another machine", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
-LATER = {"convert": "convert",
-         "readers": "games", "cartridge": "games", "games": "games", "game": "games", "saves": "games",
+LATER = {"readers": "games", "cartridge": "games", "games": "games", "game": "games", "saves": "games",
          "save": "games", "emulators": "emulate_mac", "emulator": "emulate_mac", "start": "emulate_mac",
          "stop": "emulate_mac", "screenshot": "emulate_mac", "keys": "emulate_mac", "pointer": "emulate_mac",
          "unlock": "filevault"}
@@ -975,10 +1044,12 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 # (`attest`). None of the first three is the fourth.
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "search": "reference",
-         "backup": "synthetic"}
+         "backup": "synthetic", "convert": "partly"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on a volume made by another implementation (hfsutils)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
+              "partly": "tested with LibreOffice on Word and RTF files LibreOffice made; no file from a Macintosh "
+                        "word processor (ClarisWorks, MacWrite, Word 5) has been through it yet",
               "simulated": "tested against a stand-in, not the real hardware",
               "physical": "verified on real hardware"}
 # The filesystems, and for each: is it identified, can its files be listed
@@ -1148,7 +1219,7 @@ CREATE TABLE IF NOT EXISTS files (
     path TEXT NOT NULL, name TEXT NOT NULL, rel TEXT NOT NULL, type TEXT NOT NULL DEFAULT '',
     creator TEXT NOT NULL DEFAULT '', data_len INTEGER NOT NULL DEFAULT 0, rsrc_len INTEGER NOT NULL DEFAULT 0,
     created REAL, modified REAL, sha256 TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, words TEXT NOT NULL,
-    why TEXT NOT NULL DEFAULT '');
+    why TEXT NOT NULL DEFAULT '', converted TEXT NOT NULL DEFAULT '', convert_why TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS files_image ON files (image, path);
 CREATE INDEX IF NOT EXISTS files_sha ON files (sha256);
 CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(name, path, body, tokenize='porter unicode61');
@@ -1169,7 +1240,7 @@ class Lab:
            "inspect": ("id",), "jobs": ("state",), "job": ("id",), "cancel": ("id",), "verify": ("id",),
            "history": ("limit",), "compatibility": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
-           "backup": (), "export": ("id",)}
+           "backup": (), "export": ("id",), "convert": ("id",)}
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
@@ -1186,6 +1257,10 @@ class Lab:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(files)")}
+        for col in ("converted", "convert_why"):          # a catalogue from before documents were converted
+            if col not in have:
+                self.db.execute(f"ALTER TABLE files ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.lock = threading.RLock()
         self.wake = threading.Condition(self.lock)
         self.stops: dict[str, threading.Event] = {}
@@ -1320,7 +1395,7 @@ class Lab:
     def job_said(self, j: dict) -> str:
         p, verb = j["progress"], {"import": "Bringing in", "acquire": "Imaging", "verify": "Checking",
                                   "recover": "Recovering the files of", "backup": "Backing up",
-                                  "export": "Exporting"}[j["kind"]]
+                                  "export": "Exporting", "convert": "Converting the documents of"}[j["kind"]]
         s = f"Job {j['id']}: {verb.lower()} {j['what']}. "
         if j["state"] == "queued":
             return s + "It is waiting its turn."
@@ -1753,7 +1828,7 @@ class Lab:
         return {"id": f["id"], "image": f["image"], "name": f["name"], "path": f["path"], "type": f["type"],
                 "creator": f["creator"], "size": f["data_len"], "resource": f["rsrc_len"], "created": f["created"],
                 "modified": f["modified"], "sha256": f["sha256"], "state": f["state"], "words": f["words"],
-                "where": f["rel"]}
+                "where": f["rel"], "converted": f["converted"], "convert_why": f["convert_why"]}
 
     def op_files(self, id=0, q=""):                  # noqa: A002
         r = self.image(id)
@@ -1798,6 +1873,11 @@ class Lab:
             + (f" It is damaged: {f['why']}." if f["state"] == "damaged" else "")]
         if f["state"] == "unread":
             lines[-1] = f"It was not recovered: {f['why']}. That is a part of Retro Lab still to come; the image has it."
+        if f["converted"]:
+            lines.append(f"It was converted to a PDF that opens today: {self.path(f['converted'])}. The original is beside "
+                         "it in the archive, unchanged.")
+        elif f["convert_why"]:
+            lines.append(f"A conversion was tried and did not work: {f['convert_why']}.")
         if same:
             lines.append("The same file, byte for byte, is also: " + "; ".join(f"{x['path']} ({x['label']})" for x in same) + ".")
         if f["words"] == "none":
@@ -1805,6 +1885,7 @@ class Lab:
                          "first, which Retro Lab does not do yet.")
         else:
             lines.append(("Its text, as written:" if f["words"] == "plain" else
+                          "Its text, as the converter read it:" if f["words"] == "converted" else
                           "Words salvaged from among the file's own bytes (not a conversion: the layout is lost and "
                           "a stray letter may be among them):") + "\n" + text[:1500]
                          + ("\n(There is more: this is the beginning.)" if len(text) > 1500 else ""))
@@ -1887,6 +1968,143 @@ class Lab:
             + (f". It says: {h['snippet']}" if h["snippet"] else
                ". Its words were salvaged, not converted" if h["words"] == "salvaged" and not words else "") + "."
             for h in hits]), {"hits": hits, "total": total})
+
+    # ── documents converted ──
+    def run_converter(self, cmd: list[str], work: str) -> str:
+        """One run of a converter, shut in and timed. What went wrong, or nothing."""
+        import resource
+
+        def limits() -> None:
+            os.setsid()
+            os.nice(5)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (512 << 20, 512 << 20))
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        env = {"PATH": "/usr/bin:/bin", "HOME": work, "TMPDIR": os.path.join(work, "tmp"), "LANG": "C.UTF-8"}
+        try:
+            proc = subprocess.Popen(fence_for(work) + cmd, env=env, cwd=work, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=limits)
+        except OSError as e:
+            return f"the converter could not be started ({type(e).__name__})"
+        try:
+            proc.wait(CONVERT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+            return f"the converter was still at it after {CONVERT_S} seconds, and was stopped"
+        return ""
+
+    def convert_one(self, f: sqlite3.Row, work: str, office: str) -> tuple[str, str, str]:
+        """One recovered file through the converter: (where the PDF is, its
+        text, what went wrong). The file itself is not touched: a copy is."""
+        from urllib.parse import quote
+        for d in ("in", "out", "tmp", "shared"):
+            shutil.rmtree(os.path.join(work, d), ignore_errors=True)
+            os.makedirs(os.path.join(work, d))
+        src = self.path(f["rel"])
+        name = re.sub(r"[^A-Za-z0-9._ -]", "_", os.path.basename(src))[:80] or "document"
+        copy = os.path.join(work, "in", name)
+        shutil.copyfile(src, copy)
+        side = os.path.join(os.path.dirname(src), "._" + os.path.basename(src))
+        if os.path.exists(side):                      # the type and creator a Macintosh gave it: a converter may go by them
+            shutil.copyfile(side, os.path.join(work, "in", "._" + name))
+        base = [office, "-env:UserInstallation=file://" + quote(os.path.join(work, "profile")),
+                "-env:UNO_SHARED_PACKAGES_CACHE=file://" + quote(os.path.join(work, "shared")),
+                "--headless", "--norestore", "--nolockcheck", "--nodefault"]
+        out = ["--outdir", os.path.join(work, "out"), copy]         # after --convert-to: before it, LibreOffice does nothing, and says nothing
+        got = {}
+        for ext, to in (("pdf", "pdf"), ("txt", "txt:Text (encoded):UTF8")):
+            why = self.run_converter(base + ["--convert-to", to] + out, work)
+            found = [n for n in os.listdir(os.path.join(work, "out")) if n.lower().endswith("." + ext)]
+            if found:
+                got[ext] = os.path.join(work, "out", found[0])
+            elif ext == "pdf":
+                return "", "", why or "no converter here could read it"
+        text = ""
+        if "txt" in got:
+            with open(got["txt"], "rb") as t:
+                text = HIDDEN.sub(lambda m: "\n" if "\n" in m.group() else " ",
+                                  t.read(4 * WORDS_KEPT).decode("utf-8-sig", "replace"))[:WORDS_KEPT].strip()
+        # LibreOffice will open anything, as text if as nothing else, and make a PDF of the noise. What it
+        # read has to be writing: mostly letters, digits, spaces and the marks between them. A PDF with no text
+        # to go by (a drawing, a chart) is kept; one whose text is noise is not a conversion.
+        if "txt" in got and text:
+            plain = sum(c.isascii() and (c.isalnum() or c in " \n\t.,;:!?'\"()-/&%$@#*+=") for c in text)
+            if plain < 0.75 * len(text) or not re.search(r"[A-Za-z]{3,}\s+[A-Za-z]{2,}", text):
+                return "", "", "a converter opened it, and what it read was not writing: it is not a document it knows"
+        dest = self.path("converted", str(f["image"]), f"{f['id']}-{name}.pdf")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.move(got["pdf"], dest)
+        if text:
+            with open(dest[:-4] + ".txt", "w", encoding="utf-8") as t:
+                t.write(text)
+        return os.path.relpath(dest, self.root), text, ""
+
+    def do_convert(self, ident: str, args: dict, stop: threading.Event) -> dict:
+        r = self.image(args["id"])
+        office = soffice()
+        if not office:
+            raise Problem("LibreOffice is not installed on this machine, so there is nothing to convert documents "
+                          "with (sudo apt install libreoffice-writer-nogui libreoffice-calc-nogui).")
+        todo = []
+        for f in self.q("SELECT * FROM files WHERE image = ? AND converted = '' ORDER BY id", r["id"]):
+            try:
+                with open(self.path(f["rel"]), "rb") as h:
+                    head = h.read(16)
+            except OSError:
+                continue
+            if wants_converting(f, head):
+                todo.append(f)
+        work = self.path("working", "convert-" + ident)
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        fenced = bool(fence_for(work))
+        done = failed = worded = 0
+        self.progress(ident, phase="converting", done=0, total=len(todo), unit="documents")
+        try:
+            for n, f in enumerate(todo):
+                self.stand_aside(stop)
+                where, text, why = self.convert_one(f, work, office)
+                with self.lock:
+                    if where:
+                        done += 1
+                        self.db.execute("UPDATE files SET converted = ?, convert_why = '' WHERE id = ?", (where, f["id"]))
+                        if text:                      # its real text takes the place of what was salvaged
+                            worded += 1
+                            self.db.execute("UPDATE files SET words = 'converted' WHERE id = ?", (f["id"],))
+                            self.db.execute("UPDATE files_fts SET body = ? WHERE rowid = ?", (text, f["id"]))
+                    else:
+                        failed += 1
+                        self.db.execute("UPDATE files SET convert_why = ? WHERE id = ?", (why, f["id"]))
+                self.progress(ident, done=n + 1, total=len(todo))
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return {"image": r["id"], "converted": done, "failed": failed, "fenced": fenced, "said": (
+            (f"Of the {count(len(todo), 'document')} on image {r['id']} ({r['label']}) that a converter might read, "
+             f"{done} {'was' if done == 1 else 'were'} converted to PDF, beside the original and never in its place"
+             + (f"; the text of {worded} is now what a search finds" if worded else "")
+             + (f". {failed} could not be read by any converter here, and stay as they were" if failed else "") + ". "
+             if todo else f"Nothing on image {r['id']} ({r['label']}) is left that a converter might read. ")
+            + ("Each was converted as a copy, shut in where it could reach nothing else."
+               if fenced else "Each was converted as a copy, with a time and a size limit; the workshop's fence was "
+                              "not to be had here, so the converter was not shut in by the kernel."))}
+
+    def op_convert(self, id=0):                      # noqa: A002
+        r = self.image(id)
+        if not soffice():
+            raise Problem("LibreOffice is not installed on this machine, so documents cannot be converted yet "
+                          "(sudo apt install libreoffice-writer-nogui libreoffice-calc-nogui). That is a program "
+                          "that is missing, not something that cannot be done.")
+        if not self.q("SELECT 1 FROM files WHERE image = ? LIMIT 1", r["id"]):
+            raise Problem(f"The files of image {r['id']} have not been recovered yet: recover them first.")
+        if self.q("SELECT 1 FROM jobs WHERE kind = 'convert' AND state IN ('queued', 'running') AND image = ?", r["id"]):
+            raise Problem(f"The documents of image {r['id']} are being converted already.")
+        job = self.queue("convert", f"image {r['id']} ({r['label']})", {"id": r["id"]})
+        self.x("UPDATE jobs SET image = ? WHERE id = ?", r["id"], job)
+        return (f"The documents of image {r['id']} ({r['label']}) are being converted: job {job}. Each original stays "
+                "as it is; a PDF is put beside it under converted, and its text is what a search finds from then on."), {"job": job}
 
     # ── what is known to work ──
     def proof(self, key: str, default: str = "synthetic") -> str:
@@ -2110,6 +2328,14 @@ class Lab:
             "without an HFS wrapper, the same way", "ready")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
             "and date", "ready")
+        if soffice():
+            cap("convert", "converting old documents (Word, RTF, WordPerfect, and the Macintosh word processors "
+                "LibreOffice reads) to PDF and to text that can be searched, each as a copy"
+                + (", shut in by the workshop's fence" if fence_for(self.path("working")) else
+                   ", with limits but not shut in by the kernel (the workshop's fence is not installed here)"), "ready")
+        else:
+            cap("convert", "converting old documents to PDF and to text that can be searched", "no_software",
+                "LibreOffice is not installed: sudo apt install libreoffice-writer-nogui libreoffice-calc-nogui")
         if BACKUP_DIR and os.path.isdir(BACKUP_DIR):
             cap("backup", "backing the archive up to a place it can be restored from by itself, and exporting an "
                 "image with its files, checksums and where they came from", "ready")

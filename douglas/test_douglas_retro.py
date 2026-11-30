@@ -45,7 +45,9 @@ def has(name, text, *parts, never=()):
         f"missing {missing!r} in {str(text)[:900]!r}" if missing else f"got {str(text)[:110]!r}"))
 
 
-root = tempfile.mkdtemp(prefix="douglas-retro-test-")
+# Not under /tmp where that can be helped: a converter is shut in to its own directory there, and the fence
+# closes /tmp to a program whose directory is inside it.
+root = tempfile.mkdtemp(prefix="douglas-retro-test-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
 here = os.path.dirname(os.path.abspath(__file__))
 drives = os.path.join(root, "drives")
 os.makedirs(drives)
@@ -441,7 +443,7 @@ if os.getuid():
     check("a drive the service may not read is a permission", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
           "no_permission")
 os.chmod(performa["path"], 0o644)
-for op, stone in (("convert", "2"), ("unlock", "2"), ("start", "4"), ("games", "5")):
+for op, stone in (("unlock", "2"), ("pointer", "4"), ("start", "4"), ("games", "5")):
     r = ask(op=op)
     has(f"{op}: not built yet, and said to be that", (r.get("not_built"), r["text"]), "True", f"milestone {stone}",
         "not a limit of this machine or of you")
@@ -826,12 +828,12 @@ put(inc, "macintosh-hd.img", PLUS)
 has("it is HFS+ inside an HFS wrapper, as Mac OS 8.1 to 9 made them", said(PLUS), 'HFS+ volume "Macintosh HD"', "inside an HFS wrapper")
 plus_id = wait(ask(op="import", name="macintosh-hd.img", machine="Power Mac G3")["job"])["image"]
 j = wait(ask(op="recover", id=plus_id)["job"])
-has("recovered", (j["state"], j["result"]["said"]), "done", "78 files in 6 folders recovered", never=("damaged", "not read"))
+has("recovered", (j["state"], j["result"]["said"]), "done", "81 files in 6 folders recovered", never=("damaged", "not read"))
 rows2 = {r["path"].split(":", 1)[1].replace("/", "\x00").replace(":", "/").replace("\x00", ":"): r
          for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}
 stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t))      # noqa: E731
 check("the same files The Sleuth Kit lists, each with the type, creator, sizes, dates and data fork it reads",
-      {p: (r["type"], r["creator"], r["data_len"], r["rsrc_len"], r["sha256"], stamp(r["created"]), stamp(r["modified"]))
+      {p: (r["type"].strip(), r["creator"], r["data_len"], r["rsrc_len"], r["sha256"], stamp(r["created"]), stamp(r["modified"]))
        for p, r in rows2.items()},
       {p: (w["type"], w["creator"], w["data"], w["rsrc"], w["data_sha256"], w["created"], w["modified"]) for p, w in WANT2.items()})
 e2 = rows2["Documents/School/1984 essay"]
@@ -848,14 +850,14 @@ check("a file in twenty pieces, past the eight a catalog record holds, is whole"
       hashlib.sha256(open(lab.path(rows2["Big Fragmented File"]["rel"]), "rb").read()).hexdigest(),
       WANT2["Big Fragmented File"]["data_sha256"])
 check("found by its words, by a name inside a Word file, and by an accented word",
-      ([h["name"] for h in ask(op="search", q="Newspeak")["hits"]], [h["name"] for h in ask(op="search", q="Finkel", image=plus_id)["hits"]],
+      ([h["name"] for h in ask(op="search", q="Newspeak")["hits"]], sorted(h["name"] for h in ask(op="search", q="Finkel", image=plus_id)["hits"]),
        [h["name"] for h in ask(op="search", q="résumé lab assistant")["hits"]][:1]),
-      (["1984 essay"], ["College essay"], ["Café résumé.txt"]))
+      (["1984 essay"], ["College essay", "Lighthouse story.rtf"], ["Café résumé.txt"]))
 inner = PLUS[PLUS_SAID["inner_offset"]:PLUS_SAID["inner_offset"] + PLUS_SAID["inner_size"]]
 put(inc, "macintosh-hd-bare.img", inner)
 bare_id = wait(ask(op="import", name="macintosh-hd-bare.img")["job"])["image"]
 has("without its wrapper, as Mac OS X made them, it is read the same", wait(ask(op="recover", id=bare_id)["job"])["result"]["said"],
-    "78 files in 6 folders recovered")
+    "81 files in 6 folders recovered")
 at = inner.find(b"TEXTttxt" + bytes(8) + bytes(16) + bytes(8) + struct.pack(">Q", 244))
 marked = bytearray(inner)
 marked[at - 7] |= 0x20                               # the owner's flags of that file: compressed by Mac OS X
@@ -882,14 +884,126 @@ check("cut short, what is there is recovered and the rest is marked damaged",
       (j["state"], lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'damaged'", sid)[0]["n"] > 0,
        lab.q("SELECT COUNT(*) AS n FROM files WHERE image = ? AND state = 'recovered'", sid)[0]["n"] > 0), ("done", True, True))
 
+print("== old documents converted: the mechanics, with a stand-in for the converter")
+fake_office = os.path.join(root, "soffice")
+with open(fake_office, "w") as f:
+    f.write(f'''#!{sys.executable}
+import os, sys, time
+a = sys.argv[1:]
+src, out, to = a[-1], a[a.index("--outdir") + 1], a[a.index("--convert-to") + 1]
+with open({os.path.join(root, "office.calls")!r}, "a") as f: f.write(repr((to, src, sorted(os.listdir(os.path.dirname(src))), os.environ.get("HOME"))) + "\\n")
+name = os.path.basename(src)
+if name.startswith("Not a"): sys.exit(0)
+if name.startswith("College"): time.sleep(30)
+ext = "pdf" if to == "pdf" else "txt"
+with open(os.path.join(out, os.path.splitext(name)[0] + "." + ext), "wb") as f:
+    f.write(b"%PDF-1.4 stand-in" if ext == "pdf" else ("\\ufeffAs converted: the stand-in read " + name + " [and a note]\\n").encode())
+''')
+os.chmod(fake_office, 0o755)
+retro.SOFFICE = os.path.join(root, "no-office")
+has("with no LibreOffice: said, as a program that is missing", ask(op="convert", id=plus_id)["text"],
+    "LibreOffice is not installed", "a program that is missing, not something that cannot be done")
+check("and the capability says the same", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["convert"], "no_software")
+retro.SOFFICE, real_fence, retro.FENCE = fake_office, retro.FENCE, os.path.join(root, "no-fence")
+retro.FENCED.clear()
+retro.CONVERT_S = 2
+has("an image whose files are not recovered has nothing to convert", ask(op="convert", id=1 if False else 2)["text"], "have not been recovered yet")
+before = {r["id"]: (r["sha256"], hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest())
+          for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}
+r = ask(op="convert", id=plus_id)
+has("conversion is started, and says each original stays", r["text"], "are being converted: job", "Each original stays as it is")
+j = wait(r["job"], limit=60)
+has("what was converted, what no converter read, and that the converter was not shut in here", (j["state"], j["result"]["said"]),
+    "done", "Of the 4 documents on image", "2 were converted to PDF, beside the original and never in its place",
+    "the text of 2 is now what a search finds", "2 could not be read by any converter here, and stay as they were",
+    "the workshop's fence was not to be had here")
+conv = {r["name"]: r for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}
+check("which: the Word file and the RTF; the one that is not a document says no converter read it; the one that hung says so",
+      (sorted(n for n, r in conv.items() if r["converted"]), conv["Not a document"]["convert_why"], conv["College essay"]["convert_why"],
+       conv["1984 essay"]["converted"], conv["Tenth Grade Song.mid"]["convert_why"]),
+      (["Lighthouse story", "Lighthouse story.rtf"], "no converter here could read it",
+       "the converter was still at it after 2 seconds, and was stopped", "", ""))
+check("the PDF and the text are under converted, by the image and the file",
+      (open(lab.path(conv["Lighthouse story"]["converted"]), "rb").read(), conv["Lighthouse story"]["converted"].startswith(f"converted/{plus_id}/"),
+       os.path.exists(lab.path(conv["Lighthouse story"]["converted"])[:-4] + ".txt")), (b"%PDF-1.4 stand-in", True, True))
+check("every original is as it was, in the catalogue and on the disk",
+      {r["id"]: (r["sha256"], hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest())
+       for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}, before)
+with open(os.path.join(root, "office.calls")) as f:
+    calls = [eval(line) for line in f]      # noqa: S307 - the test's own lines
+check("the converter was handed a copy in a directory of its own, with the file's Finder information beside it where it had any, "
+      "and a home that is that directory",
+      (all(c[1].startswith(os.path.join(lab.root, "working", "convert-")) and "/originals/" not in c[1] and "/recovered/" not in c[1]
+           for c in calls),
+       [c[2] for c in calls if c[1].endswith("/Lighthouse story") and c[0] == "pdf"], all(c[3].startswith(lab.root) for c in calls)),
+      (True, [["._Lighthouse story", "Lighthouse story"]], True))
+check("and nothing of its work is left behind", [n for n in os.listdir(os.path.join(lab.root, "working")) if n.startswith("convert-")], [])
+hit = ask(op="search", q="stand-in read", image=plus_id)
+has("a search finds the converted text, which cannot pass for a note either", hit["text"], "Lighthouse story", "(and a note)", never=("[and",))
+has("the file says it was converted, where the PDF is, and shows its text as the converter read it",
+    ask(op="file", id=conv["Lighthouse story"]["id"])["text"], "It was converted to a PDF that opens today:",
+    "The original is beside it in the archive, unchanged", "Its text, as the converter read it:")
+has("one that could not be converted says a conversion was tried", ask(op="file", id=conv["Not a document"]["id"])["text"],
+    "A conversion was tried and did not work: no converter here could read it")
+j = wait(ask(op="convert", id=plus_id)["job"], limit=60)
+has("converted again, only what is left is tried", j["result"]["said"], "Of the 2 documents", "0 were converted")
+has("an export carries the conversions' record", json.dumps(lab.manifest([lab.image(plus_id)])), '"converted": "converted/')
+retro.CONVERT_S = 120
+
+print("== old documents converted: for real, with LibreOffice, where it is installed")
+retro.SOFFICE, retro.FENCE = "", os.path.join(here, "douglas-work.py")
+retro.FENCED.clear()
+if not retro.soffice():
+    print("  SKIP  LibreOffice is not installed here: the real conversion was not run")
+else:
+    fenced = bool(retro.fence_for(os.path.join(lab.root, "working")))
+    print(f"  (LibreOffice at {retro.soffice()}; the converter is {'shut in by the fence' if fenced else 'NOT fenced on this kernel or under /tmp'})")
+    check("before: the Word file keeps its text sixteen bits a letter, so nothing was salvaged from it; only the RTF is found",
+          sorted(h["name"] for h in ask(op="search", q="lighthouse keeper spiral", image=bare_id)["hits"]), ["Lighthouse story.rtf"])
+    j = wait(ask(op="convert", id=bare_id)["job"], limit=300)
+    has("converted", (j["state"], j["result"]["fenced"], j["result"]["said"]), "done", str(fenced), "were converted to PDF")
+    real = {r["name"]: r for r in lab.q("SELECT * FROM files WHERE image = ?", bare_id)}
+    check("the Word file and the RTF are PDFs now, and the file that only claims to be Word is not",
+          ([open(lab.path(real[n]["converted"]), "rb").read(5) for n in ("Lighthouse story", "Lighthouse story.rtf")],
+           real["Not a document"]["converted"], real["Not a document"]["convert_why"]),
+          ([b"%PDF-", b"%PDF-"], "", "a converter opened it, and what it read was not writing: it is not a document it knows"))
+    check("after: both are found by what the story says, accents and all, and say their text was converted",
+          (sorted((h["name"], h["words"]) for h in ask(op="search", q="naïve spiral café", image=bare_id)["hits"]),
+           "Jonathan Finkel said the ending was too sad" in ask(op="file", id=real["Lighthouse story"]["id"])["text"]),
+          ([("Lighthouse story", "converted"), ("Lighthouse story.rtf", "converted")], True))
+    check("the RTF's text is the story, with none of RTF's own words in it",
+          [w in ask(op="file", id=real["Lighthouse story.rtf"]["id"])["file"]["text"] for w in ("The Lighthouse Keeper", "\\rtf", "\\par")],
+          [True, False, False])
+    if fenced:
+        # Whatever is started the way a converter is started, in a directory as a converter's is.
+        den = lab.path("working", "convert-probe")
+        os.makedirs(os.path.join(den, "tmp"))
+        probe = (f"{{ cat {lab.path(lab.image(bare_id)['path'])!r} >/dev/null 2>&1 && echo 'READ THE MASTER' || echo 'master: no'; "
+                 f"cat {lab.path('catalog', 'retro.db')!r} >/dev/null 2>&1 && echo 'READ THE CATALOGUE' || echo 'catalogue: no'; "
+                 f"cat {lab.path(real['Lighthouse story']['rel'])!r} >/dev/null 2>&1 && echo 'READ A RECOVERED FILE' || echo 'recovered: no'; "
+                 f"echo x > {lab.path('catalog', 'planted')!r} 2>/dev/null && echo 'WROTE OUTSIDE' || echo 'outside: no'; "
+                 f"echo x > {den}/mine && echo 'its own directory: yes'; }} > {den}/said 2>/dev/null")
+        why = lab.run_converter(["/bin/sh", "-c", probe], den)
+        with open(os.path.join(den, "said")) as f:
+            check("a program started as a converter is: it cannot read a master, the catalogue or a recovered file, cannot write "
+                  "outside its own directory, and can inside it",
+                  (why, f.read().split("\n")[:5]),
+                  ("", ["master: no", "catalogue: no", "recovered: no", "outside: no", "its own directory: yes"]))
+        shutil.rmtree(den)
+    else:
+        print("  SKIP  no fence here (Landlock 6, Linux 6.12, and a directory outside /tmp): what a converter cannot reach was not tried")
+retro.SOFFICE, retro.FENCE = fake_office, real_fence
+retro.FENCED.clear()
+
 print("== what is known to work, and on what evidence")
 c = ask(op="capabilities")
 proofs = {x["id"]: x["proof"] for x in c["capabilities"] if x["state"] == "ready"}
 check("each working part says how far it is proven, and nothing is called verified that is not",
-      (proofs["recover_hfs"], proofs["archive"], proofs["acquire"], "physical" in proofs.values()),
-      ("reference", "synthetic", "simulated", False))
+      (proofs["recover_hfs"], proofs["recover_hfsplus"], proofs["convert"], proofs["archive"], proofs["acquire"],
+       "physical" in proofs.values()), ("reference", "checked", "partly", "synthetic", "simulated", False))
 has("in words", c["text"], "tested on a volume made by another implementation (hfsutils): recover_hfs, search",
     "tested against a stand-in, not the real hardware: devices, acquire", "Nothing has been verified on real hardware yet",
+    "no file from a Macintosh word processor (ClarisWorks, MacWrite, Word 5) has been through it yet: convert",
     "wait while someone is talking to you", "a setting is missing: backing the archive up")
 m = ask(op="compatibility")
 row = {x["fs"]: x for x in m["matrix"]}

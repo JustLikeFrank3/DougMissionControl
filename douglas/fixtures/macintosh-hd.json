@@ -51,6 +51,36 @@
    "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
    "type": "W8BN"
   },
+  "Documents/Lighthouse story": {
+   "created": "1999-09-12 16:53:20",
+   "creator": "MSWD",
+   "data": 9216,
+   "data_sha256": "80a32f0aaa83bdecc5f728e7a7e32e91b4e33967df8d35b7b931426e63dd63a3",
+   "modified": "1999-09-12 17:08:20",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "W8BN"
+  },
+  "Documents/Lighthouse story.rtf": {
+   "created": "1999-09-12 17:10:00",
+   "creator": "MSWD",
+   "data": 2809,
+   "data_sha256": "2a2f24e26ee8994a6ec74f0991ef6b8a3862a93301ecec87a53a6eaf07c0d4c2",
+   "modified": "1999-09-12 17:10:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "RTF"
+  },
+  "Documents/Not a document": {
+   "created": "1999-01-24 05:20:00",
+   "creator": "MSWD",
+   "data": 2304,
+   "data_sha256": "a8b2beedb2cb53792d92eb492452bf399e8ba7fa5659c1c916b0ec7410e06cc5",
+   "modified": "1999-01-24 05:20:00",
+   "rsrc": 0,
+   "rsrc_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "type": "W8BN"
+  },
   "Documents/School/1984 essay": {
    "created": "1999-01-24 05:36:40",
    "creator": "ttxt",

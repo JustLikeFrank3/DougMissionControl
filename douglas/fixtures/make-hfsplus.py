@@ -77,8 +77,12 @@ def tree(records: list[bytes], max_key: int, attributes: int, compare: int, node
 
     def level(recs: list[bytes], kind: int, height: int) -> list[list[bytes]]:
         out, cur, used = [], [], 14
+        # A leaf is left 600 bytes short of full. The volume is as sound either way; but The Sleuth Kit (4.12)
+        # takes a thread record to be as long as the longest there could be, and refuses one that sits in the
+        # last 520 bytes of its node. It is the reader this volume is held to, so its leaves are packed for it.
+        room = NODE - (600 if kind == -1 else 0)
         for r in recs:
-            if used + len(r) + 2 * (len(cur) + 2) > NODE:
+            if used + len(r) + 2 * (len(cur) + 2) > room:
                 out.append(cur)
                 cur, used = [], 14
             cur.append(r)
@@ -215,6 +219,13 @@ def build() -> bytes:
     file(docs, "Café résumé.txt", b"TEXT", b"ttxt", "Résumé: lab assistant, 1999 to 2001.\r".encode("mac_roman"),
          made=T0 + 9_000_000, changed=T0 + 9_000_500)
     file(docs, "Budget 9/99", b"TEXT", b"R*ch", b"Rent 400\rFloppies 12\r", made=T0 + 100, changed=T0 + 200)
+    # Two real documents, written by LibreOffice (Word 97, and RTF) from the same story. In the Word file the
+    # text is kept sixteen bits a letter, so no run of words is to be found among its bytes: it has to be converted.
+    with open(os.path.join(HERE, "lighthouse-story.doc"), "rb") as f:
+        file(docs, "Lighthouse story", b"W8BN", b"MSWD", f.read(), made=T0 + 20_000_000, changed=T0 + 20_000_900)
+    with open(os.path.join(HERE, "lighthouse-story.rtf"), "rb") as f:
+        file(docs, "Lighthouse story.rtf", b"RTF ", b"MSWD", f.read(), made=T0 + 20_001_000, changed=T0 + 20_001_000)
+    file(docs, "Not a document", b"W8BN", b"MSWD", bytes(range(256)) * 9, made=T0, changed=T0)
     file(music, "Tenth Grade Song.mid", b"Midi", b"TVOD", b"MThd" + bytes([0, 0, 0, 6, 0, 1, 0, 3, 1, 224]) + b"MTrk" + bytes(900))
     file(apps, "SimpleText", b"APPL", b"ttxt", b"", b"CODE" + bytes(range(256)) * 40, made=T0 - 50_000_000, changed=T0 - 50_000_000)
     file(root, "Big Fragmented File", b"BINA", b"????", b"".join(struct.pack(">I", i * 7) for i in range(45000)), pieces=20)

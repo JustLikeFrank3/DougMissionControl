@@ -15,6 +15,8 @@
 #   units    douglas-retro.service and its two doors, and a drop-in each for
 #            douglas-voice and douglas-agent that gives the unit its group
 #   config   /etc/douglas/retro.env (written only if missing)
+#   and      LibreOffice (headless), for converting old documents, if apt can
+#            reach it; RETRO_NO_OFFICE=1 leaves it out
 #   archive  /srv/retro-lab (RETRO_DIR in retro.env, if it is to be elsewhere:
 #            then the unit's ReadWritePaths wants a drop-in too)
 #   and      RETRO_SOCKET in /etc/douglas/voice.env and RETRO_OWNER_SOCKET in
@@ -65,6 +67,19 @@ if ! command -v ddrescue >/dev/null; then
         && echo "GNU ddrescue is installed now" \
         || echo "GNU ddrescue could not be installed (apt install gddrescue): drives cannot be imaged until it is"
 fi
+
+# LibreOffice, without its windows: what old documents are converted with
+# (Word, RTF, WordPerfect, and through libmwaw the Macintosh word processors).
+# Some hundreds of megabytes. Without it everything works but conversion, and
+# he says that it is not installed. RETRO_NO_OFFICE=1 leaves it out.
+if ! command -v soffice >/dev/null && [ "${RETRO_NO_OFFICE:-0}" != 1 ]; then
+    apt-get install -y --no-install-recommends libreoffice-writer-nogui libreoffice-calc-nogui \
+        libreoffice-impress-nogui >/dev/null 2>&1 \
+        && echo "LibreOffice is installed now, for converting old documents" \
+        || echo "LibreOffice could not be installed: old documents cannot be converted until it is"
+fi
+[ -f /opt/douglas/douglas-work.py ] \
+    || echo "The workshop is not installed (work-setup.sh): a converter runs with limits, and is not shut in by the kernel"
 
 for g in douglas-retro-assistant douglas-retro-owner; do
     getent group "$g" >/dev/null || groupadd --system "$g"

@@ -28,9 +28,10 @@ var ROUTE = '/api/douglas/retro';
 var TABS = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
 var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
 var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
-             backup: 'backing up', export: 'exporting' };
+             backup: 'backing up', export: 'exporting', convert: 'converting the documents of' };
 var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
               checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
+              partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
               simulated: 'tested against a stand-in, not real hardware', physical: 'verified on real hardware' };
 var CELL = { ready: 'yes', not_built: 'not built', na: 'n/a' };
 var STATE = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE', failed: 'FAILED',
@@ -150,6 +151,7 @@ export function hitLine(h, now) {
   parts.push('on ' + h.label + (h.machine ? ' (' + h.machine + ')' : ''));
   if (h.state === 'damaged') parts.push('DAMAGED');
   if (h.words === 'salvaged') parts.push('words salvaged, not converted');
+  if (h.converted) parts.push('converted to PDF');
   return parts.join(' · ');
 }
 
@@ -488,6 +490,9 @@ export function retroView(host, opts) {
         }));
         acts.appendChild(act('RECOVER ITS FILES', 'go', 'tap', function () {
           change({ op: 'recover', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+        }));
+        acts.appendChild(act('CONVERT ITS DOCUMENTS', '', 'tap', function () {
+          change({ op: 'convert', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
         }));
         acts.appendChild(act('EXPORT', '', 'tap', function () {
           change({ op: 'export', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });

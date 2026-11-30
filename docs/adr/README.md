@@ -16,3 +16,5 @@ that is changed gets a new record that names the one it replaces.
 | [0009](0009-what-is-proven.md) | Every working part says how far it has been proven |
 | [0010](0010-backups-and-exports.md) | A backup restores by itself; an export stands by itself |
 | [0011](0011-passwords-for-encrypted-volumes.md) | A password is given on the owner's screens, used once, kept nowhere |
+| [0012](0012-hfsplus-is-read-here-too.md) | HFS+ is read here too, and The Sleuth Kit is the witness |
+| [0013](0013-a-converter-is-handed-a-copy.md) | A converter is handed a copy, in the workshop's fence |

@@ -9,9 +9,11 @@ export const RETRO_ROUTE = '/api/douglas/retro';
 export const RETRO_TABS: [string, string][] = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'],
                                                ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
 export const VERB: Record<string, string> = { import: 'bringing in', acquire: 'imaging', verify: 'checking',
-                                              recover: 'recovering the files of', backup: 'backing up', export: 'exporting' };
+                                              recover: 'recovering the files of', backup: 'backing up', export: 'exporting',
+                                              convert: 'converting the documents of' };
 const PROOF: Record<string, string> = { synthetic: 'tested on images the tests make', reference: 'tested on a volume hfsutils made',
                                         checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
+                                        partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
                                         simulated: 'tested against a stand-in, not real hardware',
                                         physical: 'verified on real hardware' };
 const CELL: Record<string, string> = { ready: 'yes', not_built: 'not built', na: 'n/a' };
@@ -126,6 +128,7 @@ export function hitLine(h: any): string {
   parts.push('on ' + h.label + (h.machine ? ' (' + h.machine + ')' : ''));
   if (h.state === 'damaged') parts.push('DAMAGED');
   if (h.words === 'salvaged') parts.push('words salvaged, not converted');
+  if (h.converted) parts.push('converted to PDF');
   return parts.join(' · ');
 }
 

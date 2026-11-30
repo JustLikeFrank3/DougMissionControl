@@ -104,6 +104,16 @@ Built:
   its data fork, and its resource fork, Finder information, type, creator
   and dates beside it as AppleDouble (`._name`). Held to a volume hfsutils
   made (`douglas/fixtures`), fork for fork. See ADR 0008.
+- HFS+ and HFSX the same way, with or without the HFS wrapper Mac OS 8.1 to
+  9 put round them. Held to The Sleuth Kit's reading of a volume that
+  Apple's own `fsck_hfs` passes. Not read yet, and said so file by file:
+  what Mac OS X compressed, links, extended attributes. See ADR 0012.
+- Old documents converted with LibreOffice (Word, RTF, WordPerfect, and
+  through libmwaw the Macintosh word processors) to a PDF under
+  `converted/` and to text, which then takes the place of the salvaged
+  words in the index. Each on a copy, inside the workshop's fence where
+  that is installed; what a converter reads as noise is not kept. See
+  ADR 0013.
 - `recovered/<image>/<partition>-<volume>/...`, a row for every file with
   where it was, and damaged files marked with why.
 - Words indexed (FTS5): a text file as the Macintosh wrote it, and for a
@@ -117,21 +127,22 @@ Built:
 
 Still to build, in this order:
 
-1. HFS+ and HFSX (Mac OS 8.1 onward, all of Mac OS X): The Sleuth Kit, with
-   a reference volume to hold it to, as HFS has.
-2. Conversion of old documents (LibreOffice, libmwaw, Pandoc, ImageMagick,
-   FFmpeg, Tesseract) in the workshop's fence, into `converted/`, each
-   beside its original and never instead of it. A file converted replaces
-   its salvaged words in the index with its real text.
+1. Conversion held to real files from Macintosh word processors
+   (ClarisWorks, MacWrite, Word 5): none has been through it. The first
+   drive recovered supplies them; what LibreOffice cannot read goes to the
+   emulator (milestone 4, `emulator_export`).
+2. Pictures, sound and video (ImageMagick, FFmpeg) and the words in a
+   scanned page (Tesseract), the same way.
 3. Search by sense (`douglas-embed`), beside search by words.
-4. FAT, NTFS and ext (The Sleuth Kit); APFS (libfsapfs).
-5. FileVault, with what the owner supplies: FileVault 2 on Core Storage
+4. On HFS+: what Mac OS X compressed, links, extended attributes.
+5. FAT, NTFS and ext (The Sleuth Kit); APFS (libfsapfs).
+6. FileVault, with what the owner supplies: FileVault 2 on Core Storage
    (libfvde, with the password or the recovery key), APFS volumes
    (libfsapfs, with the password), and the sparse bundles of the first
    FileVault. Where a tool cannot open a volume, the table says so. A
    password is the owner's to give on the owner's screens, is handed to the
    one job that needs it, and is never written down: ADR 0011.
-6. Downloading a recovered file, and a gallery of recovered pictures, on
+7. Downloading a recovered file or its PDF, and a gallery of recovered pictures, on
    the owner's screens.
 
 ### 3. Amiga
@@ -211,19 +222,21 @@ to end with the old documents recovered, kept, and found by asking Douglas.
    WHOLE, and TRY AGAIN reads only what is missing. Let the drive cool
    between tries. Keep it as it is only when trying again reads no more.
 4. Put the drive away. Everything from here is done on the image.
-5. "What is on it?" Apple Partition Map and an HFS volume are expected. If
-   it is HFS+ (a later system was installed), recovery waits for the next
-   part of this milestone, and the table says so.
-6. "Recover its files." Then "find my paper on ..." with two or three
-   words of it.
+5. "What is on it?" Apple Partition Map and an HFS volume are expected, or
+   HFS+ if a later system was installed. Both are read.
+6. "Recover its files." Then "convert its documents." Then "find my paper
+   on ..." with two or three words of it.
 7. In Mission Control, under RETRO LAB: back the archive up, and export the
    image.
 8. Tell Retro Lab what was seen, so that it stops saying "simulated":
-   `attest` for `devices`, `acquire` and `fs:HFS` (on the owner's door).
+   `attest` for `devices`, `acquire`, `recover_hfs` and `fs:HFS` (on the
+   owner's door), and `convert` once a ClarisWorks or MacWrite file has
+   come out right.
 
 What to write down for the next change: the drive's partition map as
-`image` prints it, any file that came out damaged, and any document whose
-words were not found (those are the first for conversion).
+`image` prints it, any file that came out damaged, and for each kind of
+document (by the type and creator `file` prints) whether the PDF is right,
+wrong, or was not made. Those last are the first for the emulator.
 
 ## How it is tested
 
@@ -257,11 +270,13 @@ four, and the last only on the owner's word (`attest`).
 | Device discovery; the system's, the archive's and the backup's drives kept out | simulated (stand-in `lsblk`) |
 | Imaging with ddrescue | simulated (stand-in ddrescue) |
 | HFS recovery with resource forks and Finder information | reference (hfsutils) |
+| HFS+ recovery, wrapped and bare | checked (Apple's fsck passes the volume; The Sleuth Kit reads it the same) |
+| Document conversion | partly: real LibreOffice, in the fence, on Word 97 and RTF files LibreOffice made; no Macintosh word processor's file yet |
 | Text indexing and search | reference |
 | Backup, restore, export | synthetic |
 | Standing aside for a conversation | synthetic |
 | Douglas's tool, relays, notices, web view, app page | implemented |
-| HFS+, conversion, search by sense, other filesystems, FileVault | not built |
+| Search by sense, other filesystems, FileVault, pictures and sound | not built |
 | Milestones 3 to 7 | not built; reported as such by `capabilities` |
 | Anything at all on real hardware | not yet |
 

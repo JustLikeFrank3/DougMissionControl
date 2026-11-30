@@ -759,6 +759,8 @@ test('a file that was found says what it is, when, and where it came from; a tab
     'TEXT · 289 B · last changed 1995-09-14 · Performa HD:School:English:Fahrenheit 451 essay · on Performa hard drive (Performa 6400)');
   assert.match(rl.hitLine({ type: '', size: 1, path: 'x', label: 'y', state: 'damaged', words: 'salvaged' }, 0),
     /^no type · 1 B · x · on y · DAMAGED · words salvaged, not converted$/);
+  assert.match(rl.hitLine({ type: 'W8BN', size: 1, path: 'x', label: 'y', words: 'converted', converted: 'converted/1/2-x.pdf' }, 0),
+    /on y · converted to PDF$/);
   assert.equal(rl.matrixLine({ identify: 'ready', extract: 'ready', metadata: 'ready', encrypted: 'na' }),
     'identified yes · files yes · metadata yes · encrypted n/a');
   assert.equal(rl.matrixLine({ identify: 'ready', extract: 'not_built', metadata: 'not_built', encrypted: 'not_built',

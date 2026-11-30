@@ -1172,8 +1172,9 @@ def system_prompt() -> str:
             "you can see which drives are connected to this machine, have one read into the "
             "archive as an image (the drive is only ever read, never written to), bring in an "
             "image file that was put in the incoming directory, say which partitions and "
-            "filesystems an image holds, recover the files from an image's Macintosh volume "
-            "and search them by the words in them, follow a job and stop it, and have the "
+            "filesystems an image holds, recover the files from an image's Macintosh volume, "
+            "have its old documents converted so that they open today, and search them by the "
+            "words in them, follow a job and stop it, and have the "
             "archive checked against its checksums. When the person asks for something they "
             "wrote or kept on an old computer, search for it with a few of its words and say "
             "what you found, with the file's name, its date, and which disk and computer it "
@@ -5544,9 +5545,9 @@ def work_line(got: dict) -> str:
 
 RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
             "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility",
-            "recover", "files", "file", "search", "backup", "export",
+            "recover", "files", "file", "search", "convert", "backup", "export",
             # Not built yet: asked for, the service says which milestone brings each.
-            "convert", "unlock", "readers", "cartridge", "games", "game", "saves", "save", "emulators",
+            "unlock", "readers", "cartridge", "games", "game", "saves", "save", "emulators",
             "emulator", "start", "stop", "screenshot", "keys", "pointer")
 # What comes back from these is the owner's own old files: once it is in a
 # conversation, that conversation is private, as with their records.
@@ -5558,7 +5559,7 @@ RETRO_ARGS = {"device": (("name", "name"),), "images": (("kind", "kind"), ("mach
               "import": (("name", "name"), ("kind", "kind"), ("label", "label"), ("machine", "machine")),
               "acquire": (("name", "name"), ("kind", "kind"), ("label", "label"), ("machine", "machine")),
               "recover": (("id", "id"),), "files": (("id", "id"), ("words", "q")), "file": (("id", "id"),),
-              "export": (("id", "id"),),
+              "export": (("id", "id"),), "convert": (("id", "id"),),
               "search": (("words", "q"), ("machine", "machine"), ("kind", "kind"), ("before", "before"),
                          ("after", "after"), ("order", "order"))}
 RETRO_TOOL = (
@@ -5579,8 +5580,11 @@ RETRO_TOOL = (
     "their words), files (the files recovered from one image), file (one recovered file: what "
     "it is, where it came from, and its text), search (find recovered files by words in them "
     "or in their names, by computer, kind and year; with no words and order oldest, the "
-    "oldest there is), backup (copy the archive to its backup place), export (one image with "
-    "its files, checksums and where they came from, to carry away). The rest (convert, "
+    "oldest there is), convert (make PDFs, and text that can be searched, of the old "
+    "documents recovered from an image: Word, RTF, WordPerfect and the Macintosh word "
+    "processors; the originals stay as they are), backup (copy the archive to its backup "
+    "place), export (one image with its files, checksums and where they came from, to carry "
+    "away). The rest ("
     "unlock, readers, cartridge, games, game, saves, save, emulators, emulator, start, stop, "
     "screenshot, keys, pointer) are asked the same way, and the answer says whether that "
     "part is built yet.")
@@ -5777,7 +5781,7 @@ def offer_tools() -> None:
             "do": {"type": "string", "enum": list(RETRO_DO)},
             "name": {"type": "string", "description": "For device and acquire: the drive's name, as devices "
                      "gives it (sdb). For import: the file's name, as incoming gives it."},
-            "id": {"type": "string", "description": "For image, inspect, verify, recover, files and export: "
+            "id": {"type": "string", "description": "For image, inspect, verify, recover, files, convert and export: "
                    "the image's number. For file: the file's number. For job and cancel: the job's id."},
             "kind": {"type": "string", "description": "For images, import and acquire: the shelf "
                      "(computers, cartridges, optical or floppies). For search: documents, pictures, music, "

@@ -234,6 +234,8 @@ export function RetroCard() {
                        onPress={() => change({ op: 'inspect', id: i.id }, (a) => { if (a && a.ok) setDetail(a); })} />
                   <Btn label="RECOVER ITS FILES" tone="acc" style={st.act}
                        onPress={() => change({ op: 'recover', id: i.id }, toJobs)} />
+                  <Btn label="CONVERT ITS DOCUMENTS" style={st.act}
+                       onPress={() => change({ op: 'convert', id: i.id }, toJobs)} />
                   <Btn label="EXPORT" style={st.act} onPress={() => change({ op: 'export', id: i.id }, toJobs)} />
                   <Hold tone="bad" aria={'hold to remove ' + i.label + ' from the archive for good'}
                         style={[st.act, { borderColor: C.rd }]}

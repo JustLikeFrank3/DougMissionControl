@@ -912,7 +912,7 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "remove": ("id", "sure"), "rename": ("id", "label", "machine", "note", "kind"),
                  "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
                  "upload_end": ("id", "kind", "label", "machine"), "recover": ("id",), "backup": (),
-                 "export": ("id",), "attest": ("what", "note")}
+                 "export": ("id",), "attest": ("what", "note"), "convert": ("id",)}
 RETRO_WATCH = {"watch": ()}
 
 
@@ -966,7 +966,8 @@ def retro_findings(r: dict, find) -> None:
     for j in r.get("finished") or []:
         find(f"retro:done:{j.get('id')}", "retro", "Retro Lab", "information",
              "Retro Lab has finished " + {"acquire": "imaging", "import": "bringing in", "backup": "backing up",
-                                          "recover": "recovering the files of", "export": "exporting"}.get(
+                                          "recover": "recovering the files of", "export": "exporting",
+                                          "convert": "converting the documents of"}.get(
                  j.get("kind"), "with") + f" {str(j.get('what'))[:120]}"
              + (f": it is image {j['image']} in the archive." if j.get("image") and j.get("kind") in ("acquire", "import")
                 else ": they can be searched now." if j.get("kind") == "recover" else "."),
