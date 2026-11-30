@@ -30,6 +30,13 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              he did, for the owner to read
     POST /memory?token=<t>   {"op":"correct|add|delete|restore|purge", ...}
                              the owner puts a memory right or takes it away
+    GET  /retro?token=<t>&op=capabilities|storage|devices|images|jobs|...
+                             Retro Lab, for the owner to read: the archive,
+                             the drives that are connected, the jobs
+    POST /retro?token=<t>    {"op":"acquire|import|cancel|retry|keep|remove|...", ...}
+                             the owner has a drive imaged, an image brought
+                             in or uploaded in pieces, a job stopped, a
+                             master removed
     GET  /health             200 "ok" — liveness, no token, no data
 
 Everything it reports is read at request time from where it already lives:
@@ -110,6 +117,10 @@ MEMORY_OWNER_SOCKET = os.environ.get("MEMORY_OWNER_SOCKET", "")
 # The door of douglas-switch: where the owner's screens switch his tools on and off.
 SWITCH_SOCKET = os.environ.get("SWITCH_SOCKET", "")
 MEMORY_BODY_MAX = 64 * 1024              # a correction is a sentence or two
+# The owner's door of douglas-retro: Retro Lab, for Mission Control.
+RETRO_OWNER_SOCKET = os.environ.get("RETRO_OWNER_SOCKET", "")
+RETRO_BODY_MAX = 2 * 1024 * 1024         # a megabyte of an upload, as base64, and its envelope
+RETRO_ANSWER_MAX = 600_000
 MEMORY_ANSWER_MAX = 240_000              # what the panel's relay will carry on
 # What this machine is asked about itself, beyond the meters: the services
 # worth knowing the health of, the file systems worth knowing the room on,
@@ -887,6 +898,80 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
     return 200, out
 
 
+# Retro Lab is kept by douglas-retro, which has two doors like the memory:
+# this has the key to the owner's. Looking and changing are separate lists
+# here too, so that a GET changes nothing. `watch` is on neither: it is what
+# the watch in this program asks, and nothing that comes in over the network.
+RETRO_LOOKS = {"capabilities": (), "storage": (), "devices": (), "device": ("name",), "machines": (),
+               "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (), "jobs": ("state",),
+               "job": ("id",), "history": ("limit",), "upload_status": ("id",)}
+RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("name", "kind", "label", "machine"),
+                 "inspect": ("id",), "cancel": ("id",), "verify": ("id",), "retry": ("id",), "keep": ("id",),
+                 "remove": ("id", "sure"), "rename": ("id", "label", "machine", "note", "kind"),
+                 "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
+                 "upload_end": ("id", "kind", "label", "machine")}
+RETRO_WATCH = {"watch": ()}
+
+
+def retro(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
+    """One question to Retro Lab through the owner's door, and its answer as
+    the service gave it. `allowed` is which questions this request may ask."""
+    if not isinstance(op, str) or op not in allowed:
+        return 400, {"ok": False, "text": "That is not something to ask of Retro Lab this way."}
+    if not RETRO_OWNER_SOCKET:
+        return 200, {"ok": False, "absent": True, "text": "Retro Lab is not installed on Douglas."}
+    ask: dict = {"op": op}
+    for name in allowed[op]:
+        v = fields.get(name)
+        if isinstance(v, (bool, int)):
+            ask[name] = v
+        elif isinstance(v, str):
+            ask[name] = v if name == "data" else v[:500]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(20)
+            s.connect(RETRO_OWNER_SOCKET)
+            s.sendall(json.dumps(ask).encode() + b"\n")
+            with s.makefile("rb") as f:
+                line = f.readline(RETRO_ANSWER_MAX + 1)
+        if len(line) > RETRO_ANSWER_MAX:
+            return 200, {"ok": False, "text": "That is more than can be shown at once: ask for less."}
+        out = json.loads(line)
+        if not isinstance(out, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return 200, {"ok": False, "text": "Retro Lab on Douglas did not answer."}
+    return 200, out
+
+
+def retro_findings(r: dict, find) -> None:
+    """What Retro Lab says holds now, each as the notice it would be. One
+    notice a thing, like the rest: a job by its id, an image by its number."""
+    for i in r.get("unsound") or []:
+        find(f"retro:unsound:{i.get('id')}", "retro", "Retro Lab", "critical",
+             f"An image in Retro Lab's archive no longer matches its checksum: image {i.get('id')}, "
+             f"{str(i.get('label'))[:120]}. The file has changed on the disk since it was archived.", 0, 0)
+    for j in r.get("failed") or []:
+        find(f"retro:failed:{j.get('id')}", "retro", "Retro Lab", "warning",
+             f"A Retro Lab job failed ({j.get('kind')} of {str(j.get('what'))[:120]}): "
+             f"{str(j.get('error'))[:200] or 'no reason was given'}", 0, 0)
+    for j in r.get("partial") or []:
+        find(f"retro:partial:{j.get('id')}", "retro", "Retro Lab", "warning",
+             f"A drive could not be read whole ({str(j.get('what'))[:120]}): {_bytes(j.get('bad') or 0)} in "
+             f"{j.get('areas') or 1} place{'' if (j.get('areas') or 1) == 1 else 's'} is missing. It waits for you "
+             "in Mission Control: try again, or keep it as it is.", 0, 0)
+    for j in r.get("finished") or []:
+        find(f"retro:done:{j.get('id')}", "retro", "Retro Lab", "information",
+             f"Retro Lab has finished {'imaging' if j.get('kind') == 'acquire' else 'bringing in'} "
+             f"{str(j.get('what'))[:120]}" + (f": it is image {j['image']} in the archive." if j.get("image") else "."),
+             0, 0)
+    room = r.get("storage") if isinstance(r.get("storage"), dict) else {}
+    if room.get("low"):
+        find("retro:room", "retro", "Retro Lab", "warning",
+             f"Retro Lab's archive is nearly full: room for {_bytes(room.get('left') or 0)} more when this was "
+             "raised.", 60, 600)
+
+
 # ── the watch ────────────────────────────────────────────────────────────
 
 def _bytes(b) -> str:
@@ -993,6 +1078,9 @@ def findings(v: dict | None, fleet: dict | None, tasks: list, now: float, memo: 
                          f"{unit} on {name} keeps being started again: {n - was[0][1]} times in ten minutes "
                          "when this was raised.", 0, 600)
 
+    if isinstance(memo.get("retro"), dict):
+        retro_findings(memo["retro"], find)
+
     for t in tasks:
         if not isinstance(t, dict) or t.get("done") or t.get("kind") != "task":
             continue
@@ -1083,6 +1171,9 @@ def look(watch: Watch, memo: dict, now: float | None = None) -> tuple[int, int]:
     if now - memo["tasks"][0] > 600:              # his open tasks: asked for every ten minutes, not every look
         got = memory("list", {"kind": "task", "status": "active", "limit": 50}, WATCH_ASKS)[1]
         memo["tasks"] = (now, got.get("memories") or [] if got.get("ok") else memo["tasks"][1])
+    if RETRO_OWNER_SOCKET:                        # what Retro Lab would have the owner told; none when it is away
+        got = retro("watch", {}, RETRO_WATCH)[1]
+        memo["retro"] = got if got.get("ok") else None
     found = findings(vitals(), fleet_seen() if FLEET_URL else None, memo["tasks"][1], now, memo)
     to_raise, to_clear = watch.see(found, now)
     raised = cleared = 0
@@ -1221,24 +1312,34 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             code, out = memory(q.get("op"), q, MEMORY_LOOKS)
             return self._send(code, out)
+        if path == "/retro":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            code, out = retro(q.get("op"), q, RETRO_LOOKS)
+            return self._send(code, out)
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/switch", "/chat"):
+        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/switch", "/chat", "/retro"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
         try:
             n = min(int(self.headers.get("Content-Length") or 0),
                     {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX,
-                     "/memory": MEMORY_BODY_MAX}.get(path, 16384))
+                     "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX}.get(path, 16384))
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
         if path == "/memory":
             body = body if isinstance(body, dict) else {}
             code, out = memory(body.get("op"), body, MEMORY_CHANGES)
+            return self._send(code, out)
+        if path == "/retro":
+            body = body if isinstance(body, dict) else {}
+            code, out = retro(body.get("op"), body, RETRO_CHANGES)
             return self._send(code, out)
         relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval,
                  "/switch": relay_switch, "/chat": relay_chat}.get(path, relay_ptt)

@@ -730,6 +730,87 @@ doors["owner"].server_close()
 check("the memory gone quiet is said, and is no error of the agent's",
       call("/memory?token=t&op=stats"), (200, {"ok": False, "text": "Douglas's memory did not answer."}))
 
+print("-- Retro Lab, for the owner, and what the watch makes of it --")
+os.environ.update(RETRO_DIR=os.path.join(tmp, "retro"), RETRO_RESERVE_GB="0",
+                  RETRO_LSBLK=os.path.join(tmp, "no-lsblk"), RETRO_DDRESCUE=os.path.join(tmp, "no-ddrescue"))
+spec = importlib.util.spec_from_file_location("retrosvc", os.path.join(here, "douglas-retro.py"))
+retrosvc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(retrosvc)
+retrosvc.log = lambda msg: None
+rlab = retrosvc.Lab()
+threading.Thread(target=rlab.work, daemon=True).start()
+rdoor = retrosvc.Server(os.path.join(tmp, "retro-owner.sock"), retrosvc.Door)
+rdoor.role, rdoor.lab, rdoor.may = "owner", rlab, {os.getuid()}
+threading.Thread(target=rdoor.serve_forever, daemon=True).start()
+check("not installed is said, and is not an error",
+      agent.retro("storage", {}, agent.RETRO_LOOKS), (200, {"ok": False, "absent": True, "text": "Retro Lab is not installed on Douglas."}))
+agent.RETRO_OWNER_SOCKET = os.path.join(tmp, "retro-owner.sock")
+code, got = agent.retro("storage", {"junk": "x"}, agent.RETRO_LOOKS)
+check("the archive, through the owner's door", (code, got["ok"], got["storage"]["images"]), (200, True, 0))
+check("a change is not a look, the watch's question is not the network's, and a question is a word",
+      [agent.retro(op, {"id": 1, "sure": True}, allowed)[0] for op, allowed in (
+          ("remove", agent.RETRO_LOOKS), ("watch", agent.RETRO_LOOKS), ("watch", agent.RETRO_CHANGES),
+          (["images"], agent.RETRO_LOOKS))], [400] * 4)
+check("every look is one the service answers, and every change one it knows",
+      ([op for op in agent.RETRO_LOOKS if op not in dict(rlab.OPS, **rlab.OWNERS)],
+       [op for op in agent.RETRO_CHANGES if op not in dict(rlab.OPS, **rlab.OWNERS)]), ([], []))
+import base64      # noqa: E402
+adf = b"DOS\x00" + bytes(901116)
+up = agent.retro("upload_begin", {"name": "Deluxe Paint.adf", "size": len(adf)}, agent.RETRO_CHANGES)[1]["upload"]
+at = 0
+while at < len(adf):
+    at = agent.retro("upload_piece", {"id": up, "offset": at, "data": base64.b64encode(adf[at:at + 400000]).decode()},
+                     agent.RETRO_CHANGES)[1]["received"]
+job = agent.retro("upload_end", {"id": up, "machine": "Amiga 500"}, agent.RETRO_CHANGES)[1]["job"]
+for _ in range(200):
+    if agent.retro("job", {"id": job}, agent.RETRO_LOOKS)[1]["job"]["state"] in retrosvc.OVER:
+        break
+    time.sleep(0.05)
+check("an image uploaded in pieces through it is in the archive",
+      [(i["label"], i["kind"], i["machine"]) for i in agent.retro("images", {}, agent.RETRO_LOOKS)[1]["images"]],
+      [("Deluxe Paint.adf", "floppies", "Amiga 500")])
+R = {"storage": {"low": True, "left": 3 << 30}, "unsound": [{"id": 4, "label": "Performa hard drive"}],
+     "failed": [{"id": "aa11bb22", "kind": "acquire", "what": "QUANTUM FIREBALL", "error": "ddrescue could not read the drive"}],
+     "partial": [{"id": "cc33dd44", "kind": "acquire", "what": "Seagate ST3491A", "bad": 4096, "areas": 2}],
+     "finished": [{"id": "ee55ff66", "kind": "acquire", "what": "IBM DORS", "image": 7},
+                  {"id": "0a0b0c0d", "kind": "import", "what": "Workbench.adf", "image": 8}]}
+got = {f["key"]: f for f in agent.findings(None, None, [], NOWW, dict(memo(), retro=R))}
+check("what Retro Lab says holds, each as a notice of its own and how bad",
+      {k: (f["severity"], f["subject"]) for k, f in got.items() if k.startswith("retro")},
+      {"retro:unsound:4": ("critical", "Retro Lab"), "retro:failed:aa11bb22": ("warning", "Retro Lab"),
+       "retro:partial:cc33dd44": ("warning", "Retro Lab"), "retro:done:ee55ff66": ("information", "Retro Lab"),
+       "retro:done:0a0b0c0d": ("information", "Retro Lab"), "retro:room": ("warning", "Retro Lab")})
+check("in sentences that say what to do about it",
+      [got["retro:unsound:4"]["text"], got["retro:partial:cc33dd44"]["text"], got["retro:done:ee55ff66"]["text"],
+       got["retro:done:0a0b0c0d"]["text"], got["retro:room"]["text"]],
+      ["An image in Retro Lab's archive no longer matches its checksum: image 4, Performa hard drive. The file has "
+       "changed on the disk since it was archived.",
+       "A drive could not be read whole (Seagate ST3491A): 4 KB in 2 places is missing. It waits for you in Mission "
+       "Control: try again, or keep it as it is.",
+       "Retro Lab has finished imaging IBM DORS: it is image 7 in the archive.",
+       "Retro Lab has finished bringing in Workbench.adf: it is image 8 in the archive.",
+       "Retro Lab's archive is nearly full: room for 3.0 GB more when this was raised."])
+check("with Retro Lab away, or not installed, the watch finds nothing of it and nothing falls over",
+      [[f for f in agent.findings(None, None, [], NOWW, dict(memo(), **m)) if f["key"].startswith("retro")]
+       for m in ({}, {"retro": None})], [[], []])
+agent.vitals, agent.fleet_seen = lambda: None, lambda: None
+was_fleet, agent.FLEET_URL = agent.FLEET_URL, ""
+RAISED = []
+real_memory = agent.memory
+agent.memory = lambda op, fields, allowed: (200, (RAISED.append((op, fields.get("key"), fields.get("text"))) or
+                                                 {"ok": True, "what": "raised"}) if op == "notice_raise" else {"ok": True})
+w3, m3 = agent.Watch(), memo()
+with contextlib.redirect_stdout(io.StringIO()) as said3:
+    looked = [agent.look(w3, m3, NOWW + 9000 + t) for t in (0, 20)]
+check("looked at for real: the upload that just finished is raised as information, once, on the path every notice takes",
+      (looked, [(op, text) for op, _key, text in RAISED], "Deluxe" in said3.getvalue()),
+      ([(1, 0), (0, 0)], [("notice_raise", "Retro Lab has finished bringing in Deluxe Paint.adf: it is image 1 in the "
+                                           "archive.")], False))
+agent.memory = real_memory
+agent.FLEET_URL = was_fleet
+agent.vitals, agent.fleet_seen = real_vitals, real_fleet
+rdoor.shutdown()
+
 print("-- older lines of the conversation, for a screen scrolled up --")
 with open(transcript_file, "w") as f:
     for i in range(250):
