@@ -322,6 +322,7 @@ def flat(text, limit: int) -> str:
 # person, and sent here on their yes; here they are cut to size and kept with
 # the job, so that what the job was asked can be read back afterwards and
 # what became of each requirement can be said.
+TASK_MAX = 20000                # characters of the person's own words that a job is made of
 NEEDS_MAX = 12
 REST_WORDS = re.compile(r"\b(rest|remaining|remainder|outstanding|unfinished|undone|left (out|over|undone|to do)|"
                         r"missing|finish|complete|the others?)\b", re.I)
@@ -2061,7 +2062,7 @@ class Manager:
         words point back at, where they do ("implement those improvements"),
         and `context` the text those were taken from: both were read back to
         the person, who said yes, and both are kept with the job."""
-        said = " ".join(str(task or "").split())[:2000]
+        said = " ".join(str(task or "").split())[:TASK_MAX]
         needs, context = needs_of(needs), context_of(context)
         agreed = str(agreed or "")[:120]
         before = [" ".join(str(b).split())[:600] for b in (before if isinstance(before, list) else [])][-3:]
@@ -2316,7 +2317,7 @@ class Manager:
         """What a job was handed, for whoever asks after it: the person's
         words, what they pointed back at, and where the work goes. The
         manager's own record of it, not the worker's."""
-        return {"task": clip(str(job.get("task") or ""), 2000),
+        return {"task": clip(str(job.get("task") or ""), TASK_MAX),
                 "before": [clip(b, 600) for b in job.get("before") or [] if isinstance(b, str)][:3],
                 "context": [{"from": clip(c.get("from"), 80), "text": clip(c.get("text"), CONTEXT_CHARS)}
                             for c in job.get("sources") or [] if isinstance(c, dict)][:3],
@@ -2996,7 +2997,7 @@ class Door(socketserver.StreamRequestHandler):
             if uid not in self.server.may:
                 reply = {"ok": False, "text": "The workshop does not answer that caller."}
             else:
-                reply = self.server.manager.call(json.loads(self.rfile.readline(65537) or b"null"))
+                reply = self.server.manager.call(json.loads(self.rfile.readline(524289) or b"null"))
         except Exception as e:                   # noqa: BLE001 - one bad question, not the service
             log(f"a question tripped the workshop: {type(e).__name__}: {e}")
             reply = {"ok": False, "text": f"The workshop tripped over that ({type(e).__name__})."}

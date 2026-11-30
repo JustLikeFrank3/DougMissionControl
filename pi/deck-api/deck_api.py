@@ -1796,7 +1796,9 @@ def douglas_status() -> dict:
         return {"agent": False, "why": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
     url = (f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/status"
            f"?token={DOUGLAS_AGENT_TOKEN}")
-    got = _ws_json(url, timeout=3)
+    # Room for the lines of his record that come with it: read short, it is
+    # no JSON at all, and the surface shows no reading where he has plenty.
+    got = _ws_json(url, timeout=3, most=2_000_000)
     if not isinstance(got, dict):
         return {"agent": False, "why": "douglas-agent did not answer"}
     got["agent"] = True
@@ -1901,7 +1903,9 @@ def douglas_say(text: str, via: str, image: object = None,
         return False, "DOUGLAS_AGENT_TOKEN unset in boot.env"
     url = (f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/say"
            f"?token={DOUGLAS_AGENT_TOKEN}")
-    payload = {"text": text[:2000], "via": via if via in ("deck", "phone") else "deck"}
+    # Whole: it used to be cut at 2,000 characters here, without a word.
+    # What is too long is Douglas's to say, and he says so.
+    payload = {"text": text[:60000], "via": via if via in ("deck", "phone") else "deck"}
     if image:
         payload["image"] = image
 

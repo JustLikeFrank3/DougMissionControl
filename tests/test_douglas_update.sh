@@ -23,7 +23,7 @@ CONF
 out="$("$up" --settings "$tmpdir/old.env")"
 want='# douglas-voice
 VOICE_PTT_TOKEN=not-a-real-token
-LLM_MAX_TOKENS=1500
+LLM_MAX_TOKENS=4096
 VOICE_MAX_LISTEN_S=20
 VOICE_HISTORY_CHARS=24000
 VOICE_HISTORY_IDLE_S=0
@@ -97,5 +97,14 @@ for tool in sed dpkg; do ln -s "$(command -v "$tool")" "$tmpdir/bin/$tool"; done
 [ "$( ( PATH="$tmpdir/bin"; eval "$(sed -n '/^GH_WANT=/p; /^gh_version()/p; /^gh_old()/p' "$setup")"
         if gh_old; then echo old; else echo new; fi ) )" = old ] || fail "no gh at all was not taken as one to install"
 grep -q 'cli.github.com/packages' "$setup" || fail "work-setup.sh no longer gets gh from GitHub's own source"
+
+# editor-line.sh: it parses, is root's, gives the editor a token of its own, and prints none.
+line="$repo_dir/douglas/editor-line.sh"
+bash -n "$line" || fail "editor-line.sh does not parse"
+grep -q 'DOUGLAS_EDITOR_TOKEN' "$line" || fail "editor-line.sh no longer sets the editor's token"
+grep -Eq 'echo .*\$token|printf .*%s.*\$token" *$' "$line" && fail "editor-line.sh prints the token"
+if [ "$(id -u)" -eq 0 ] && [ ! -f /etc/douglas/voice.env ]; then
+    "$line" >/dev/null 2>&1 && fail "editor-line.sh ran on a machine Douglas is not set up on"
+fi
 
 echo "douglas update tests passed"

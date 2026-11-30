@@ -19,7 +19,7 @@ var ROWS = [
   ['CLOSE', 'SPACE', 'SEND'],
 ];
 var LABEL = { BKSP: '⌫', SHIFT: '⇧', SPACE: 'space', CLOSE: 'CLOSE', SEND: 'SEND' };
-var MAX = 2000;
+var MAX = 60000;       // what Douglas takes at once
 
 var root = null, text = '', shift = false, onSend = null, busy = false;
 var draft = null;       // the question set aside while something else is typed
