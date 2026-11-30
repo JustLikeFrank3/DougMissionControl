@@ -37,6 +37,20 @@ def check(name, got, want):
     print(f"  {'PASS' if ok else 'FAIL'}  {name}: got {got!r}" + ("" if ok else f", want {want!r}"))
 
 
+SKIPS = []
+
+
+def skipped(why):
+    """A part that wants a real program that is not here. Where the real
+    programs are meant to be here (RETRO_TEST_REAL=1, as in CI) that is a
+    failure, so that a real-tool test cannot go missing without a word."""
+    global FAILS
+    SKIPS.append(why)
+    must = os.environ.get("RETRO_TEST_REAL") == "1"
+    FAILS += must
+    print(f"  {'FAIL' if must else 'SKIP'}  {why}")
+
+
 def has(name, text, *parts, never=()):
     missing = [p for p in parts if p not in str(text)] + [f"(unwanted) {p}" for p in never if p in str(text)]
     global FAILS
@@ -443,7 +457,7 @@ if os.getuid():
     check("a drive the service may not read is a permission", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["acquire"],
           "no_permission")
 os.chmod(performa["path"], 0o644)
-for op, stone in (("unlock", "2"), ("play", "5"), ("write_back", "5")):
+for op, stone in (("unlock", "2"), ("write_back", "5")):
     r = ask(op=op)
     has(f"{op}: not built yet, and said to be that", (r.get("not_built"), r["text"]), "True", f"milestone {stone}",
         "not a limit of this machine or of you")
@@ -1098,7 +1112,7 @@ with open(os.path.join(fixtures, "pc.json")) as f:
     PC = json.load(f)["files"]
 import shutil as _sh      # noqa: E402
 if not (_sh.which("fls") and _sh.which("icat")):
-    print("  SKIP  The Sleuth Kit is not installed here: these volumes were not read")
+    skipped("The Sleuth Kit is not installed here: these volumes were not read")
     put(inc, "dos-floppy.img", gzip.open(os.path.join(fixtures, "dos-floppy.img.gz")).read())
     has("and Retro Lab says so, as a program that is missing",
         ask(op="recover", id=wait(ask(op="import", name="dos-floppy.img")["job"])["image"])["text"], "The Sleuth Kit is not installed")
@@ -1249,11 +1263,10 @@ check("both versions are on the disk, read-only, each what it was",
 has("a favourite", (ask(op="favorite", id=gids["tetris.gb"])["text"], [v["title"] for v in ask(op="games", kind="favorites")["games"]],
                     ask(op="favorite", id=gids["tetris.gb"], on=False)["text"]), "is a favourite now", "Test Tetris", "no longer a favourite")
 check("the games with saves", [v["title"] for v in ask(op="games", kind="saves")["games"]], ["Frank's Test Quest"])
-has("to play one is said to be a part that is not built", ask(op="play")["text"], "milestone 5", "not a limit of this machine")
 
 print("== a cartridge in a reader, with a stand-in for the reader")
 if not (_sh.which("fls") and _sh.which("icat")):
-    print("  SKIP  The Sleuth Kit is not installed here: the reader was not read")
+    skipped("The Sleuth Kit is not installed here: the reader was not read")
 else:
     cart = put(drives, "sdk", gzip.open(os.path.join(fixtures, "retrode.img.gz")).read())
     lsblk_says(SYSTEM, {"name": "sdk", "path": cart, "size": os.path.getsize(cart), "vendor": "Retrode", "model": "Retrode 2",
@@ -1335,20 +1348,25 @@ while True:
 ''')
     os.chmod(os.path.join(fakes, name), 0o755)
 real_which = retro.which
+# Every emulator is stood in for, or absent, in this part: what is installed here is for the part after.
+STOOD_IN = {"qemu-system-i386", "qemu-system-ppc", "qemu-system-m68k", "qemu-img", "fs-uae", "BasiliskII", "SheepShaver", "retroarch",
+            "Xvfb", "xdotool", "ffmpeg", "pulseaudio"}
 retro.which = lambda *names: next((os.path.join(fakes, n) for n in names if os.path.exists(os.path.join(fakes, n))), "") \
-    if set(names) & {"qemu-system-i386", "qemu-system-ppc", "qemu-system-m68k", "qemu-img"} else real_which(*names)
+    if set(names) & STOOD_IN else real_which(*names)
 e = ask(op="emulators")
 check("which machines there are, and of each whether it can be started and if not why: a program, a ROM, a part not built",
       {k["kind"]: (not k["why_not"], k["why_not"][:34]) for k in e["kinds"]},
       {"pc": (True, ""), "mac-ppc": (True, ""), "mac-68k": (False, "qemu-system-m68k is not installed "),
-       "amiga": (False, "an Amiga is run by FS-UAE, which n")})
+       "amiga": (False, "fs-uae is not installed (sudo apt "), "mac-classic": (False, "BasiliskII is not installed (sudo "),
+       "mac-os9": (False, "SheepShaver is not packaged for Ub"), "console": (False, "retroarch is not installed (sudo a")})
 has("and that booting is not promised", e["text"], "Whether an old system really boots in one is not known until it is tried",
     "0 machines running", "the image itself is never written to", "no network")
 check("which machine an image looks like a disk for is worked out from what is on it",
       [lab.machine_for(lab.image(i)) for i in (boot_id, vol_id, plus_id, ami["work.hdf"])], ["pc", "mac-68k", "mac-ppc", "amiga"])
 has("a Macintosh of the Performa's time needs its ROM, and that is said as a file that is missing", ask(op="start", id=vol_id)["text"],
     "looks like a disk for a Macintosh Quadra 800", "cannot be started")
-has("an Amiga is a part not built", ask(op="start", id=ami["work.hdf"])["text"], "FS-UAE", "not built yet. Not a limit of this machine")
+has("an Amiga with no FS-UAE here is a program that is missing", ask(op="start", id=ami["work.hdf"])["text"],
+    "looks like a disk for an Amiga (FS-UAE)", "fs-uae is not installed")
 r = ask(op="start", id=boot_id)
 has("started, and what it is told: the image is not touched, it has no network, booting is not known yet", r["text"],
     "is running: a DOS or Windows PC", "the image is not touched", "It has no network", "Whether the old system boots is not known yet")
@@ -1385,11 +1403,251 @@ open(os.path.join(root, "qemu.fail"), "w").close()
 has("a machine that does not start says what the emulator said, and none is left running",
     (ask(op="start", id=boot_id)["text"], len(lab.machines)), "The machine did not start: qemu: could not open the disk", "0")
 os.unlink(os.path.join(root, "qemu.fail"))
+
+print("== machines that draw in a window, and a game played: the mechanics, with stand-ins for the emulators and their stage")
+for name in ("fs-uae", "retroarch", "BasiliskII", "Xvfb", "xdotool", "ffmpeg"):
+    with open(os.path.join(fakes, name), "w") as f:
+        f.write(f'''#!{sys.executable}
+import json, os, signal, sys, time
+a = sys.argv[1:]
+with open({os.path.join(root, "stage.calls")!r}, "a") as f: f.write(json.dumps([os.path.basename(sys.argv[0])] + a) + "\\n")
+if os.path.exists({os.path.join(root, "stage.fail")!r}): sys.stderr.write("the emulator: no such core\\n"); sys.exit(1)
+def over(*_):
+    if "--appendconfig" in a and os.path.exists({os.path.join(root, "stage.saves")!r}):      # a game that saves as it is switched off
+        cfg = dict(l.strip().split(" = ") for l in open(a[a.index("--appendconfig") + 1]))
+        with open(os.path.join(cfg["savefile_directory"].strip('"'), os.path.splitext(os.path.basename(a[-1]))[0] + ".srm"), "wb") as f:
+            f.write(open({os.path.join(root, "stage.saves")!r}, "rb").read())
+    sys.exit(0)
+signal.signal(signal.SIGTERM, over)
+if os.path.exists({os.path.join(root, "stage.dies")!r}): time.sleep(0.6); sys.exit(3)
+time.sleep(600)
+''')
+    os.chmod(os.path.join(fakes, name), 0o755)
+
+
+class StandInStage(retro.Stage):
+    """The stage with nothing behind it: the emulator is started, and what
+    is asked of the screen, the sound card and the keyboard is written down."""
+    did = []
+
+    def open(self):
+        self.display, self.env = ":0", {"PATH": os.environ["PATH"], "HOME": self.home, "PULSE_SERVER": "unix:nowhere"}
+
+    def watch(self):
+        self.jpeg, self.n, self.sound = b"\xff\xd8 a picture \xff\xd9", 7, bytearray(b"\x01\x00" * 30000)
+
+    def xdo(self, *args):
+        StandInStage.did.append(args)
+
+
+real_stage, retro.Stage, retro.STAGE_SETTLE = retro.Stage, StandInStage, 0.3
+real_core, retro.core_file = retro.core_file, lambda platform: "/cores/nestopia_libretro.so" if platform == "NES" else ""
+
+
+def stage_calls():
+    with open(os.path.join(root, "stage.calls")) as f:
+        return [json.loads(line) for line in f]
+
+
+check("with the programs here: an Amiga and a console can be started; a Macintosh of the Performa's kind wants its ROM; SheepShaver is not here",
+      {k["kind"]: (not k["why_not"], k["why_not"][:30]) for k in ask(op="emulators")["kinds"] if k["kind"] in ("amiga", "console", "mac-classic", "mac-os9")},
+      {"amiga": (True, ""), "console": (True, ""), "mac-classic": (False, "it needs that Macintosh's own "),
+       "mac-os9": (False, "SheepShaver is not packaged fo")})
+has("a console is not started from an image: a game is played", ask(op="start", id=lab.game(gids["mapper1.nes"])["image"], kind="console")["text"],
+    "A console is started by playing one of its games")
+has("a game for a console with no core here is said as a program that is missing", ask(op="play", id=gids["tetris.gb"])["text"],
+    "cannot be played yet", "no RetroArch core here for the Game Boy", "A program that is missing")
+nes_master = lab.path(lab.image(lab.game(gids["mapper1.nes"])["image"])["path"])
+nes_sha = hashlib.sha256(open(nes_master, "rb").read()).hexdigest()
+r = ask(op="play", id=gids["mapper1.nes"])
+has("a game is played: its console, that it has no save yet, and that the cartridge image is not touched", r["text"],
+    "mapper1 is running on its NES: machine", "It has no save yet", "the cartridge image is not touched")
+mid, ghome = r["machine"]["id"], lab.path("snapshots", f"game-{gids['mapper1.nes']}")
+check("what a screen is told of it: it is live, it has sound, it takes a controller, and which game it is",
+      {k: r["machine"][k] for k in ("kind", "live", "sound", "pad", "game", "width", "height")},
+      {"kind": "console", "live": True, "sound": True, "pad": True, "game": gids["mapper1.nes"], "width": 640, "height": 480})
+call = stage_calls()[-1]
+cfg = dict(line.strip().split(" = ") for line in open(os.path.join(ghome, "retroarch.cfg")))
+check("RetroArch is given the core for that console and the master to read, and told where saves go, to stay off the network and "
+      "to ask nothing", (call[:2], call[3:], cfg["savefile_directory"], cfg["network_cmd_enable"], cfg["menu_driver"], cfg["pause_nonactive"]),
+      (["retroarch", "--appendconfig"], ["-L", "/cores/nestopia_libretro.so", nes_master], f'"{ghome}"', '"false"', '"null"', '"false"'))
+StandInStage.did.clear()
+check("a controller's button put down and let go, a key by name, a letter: each as the key the emulator takes for it",
+      ([ask(owner=True, op="press", id=mid, key=k, down=d)["ok"] for k, d in (("pad:a", True), ("pad:a", False), ("pad:start", True), ("enter", False), ("Q", True))],
+       StandInStage.did), ([True] * 5, [("keydown", "x"), ("keyup", "x"), ("keydown", "Return"), ("keyup", "Return"), ("keydown", "q")]))
+has("what is not a button or a key is said", ask(owner=True, op="press", id=mid, key="pad:turbo")["text"] + ask(owner=True, op="press", id=mid, key="<hyper>")["text"],
+    "A controller's buttons are: up, down, left, right, a, b, x, y, start, select, l, r", "There is no key called")
+f = ask(owner=True, op="frame", id=mid, after=0)
+check("its newest picture, for the owner's screens; and nothing where the asker has the newest already",
+      (f["n"], f["mime"], base64.b64decode(f["data"]), ask(owner=True, op="frame", id=mid, after=7)["data"]),
+      (7, "image/jpeg", b"\xff\xd8 a picture \xff\xd9", ""))
+s1 = ask(owner=True, op="sound", id=mid)
+s2 = ask(owner=True, op="sound", id=mid, offset=s1["offset"] - 400)
+check("what it plays: a newcomer is given the last moment and not the last ten seconds, and from then on what is new since",
+      (s1["rate"], len(base64.b64decode(s1["data"])), s1["offset"], len(base64.b64decode(s2["data"]))), (22050, 22050 // 2 + 1, 60000, 400))
+check("a picture, a sound and a button held are asked for at the owner's door only: a game is played by a person",
+      [ask(op=o, id=mid, key="pad:a")["ok"] for o in ("frame", "sound", "press")], [False, False, False])
+StandInStage.did.clear()
+shot = ask(op="screenshot", id=mid)
+has("Douglas looks at it and types on it and points at it as at any machine", shot["text"] + ask(op="keys", id=mid, text="ab<enter>")["text"]
+    + ask(op="pointer", id=mid, x=10, y=20, click="double")["text"], "640 by 480", "3 keys typed", "is at 10, 20, with a double click")
+check("as a JPEG, and what reached the stage", (shot["mime"], StandInStage.did),
+      ("image/jpeg", [("type", "--delay", "40", "--", "ab"), ("keydown", "Return"), ("keyup", "Return"), ("mousemove", "10", "20"), ("click", "--repeat", "2", "1")]))
+has("only so many at once", ask(op="play", id=gids["mapper1.nes"])["text"], "A machine is running already")
+put(root, "stage.saves", b"SAVE-ONE" * 1024)
+has("stopped, and what the game saved is kept as a version of its saves", ask(op="stop", id=mid)["text"], "is stopped", "kept as version 1 of its saves")
+r = ask(op="play", id=gids["mapper1.nes"])
+has("played again, it has that save: as a copy", r["text"], "It has its save, version 1, as a copy")
+check("the copy is the save, and may be written to; the kept one may not",
+      (open(os.path.join(ghome, os.path.splitext(os.path.basename(nes_master))[0] + ".srm"), "rb").read() == b"SAVE-ONE" * 1024,
+       stat.S_IMODE(os.stat(lab.path(lab.q("SELECT path FROM saves WHERE game = ?", gids["mapper1.nes"])[0]["path"])).st_mode)), (True, 0o440))
+has("stopped with nothing new saved, nothing new is kept", ask(op="stop")["text"], "The game saved nothing new")
+put(root, "stage.saves", b"SAVE-TWO" * 1024)
+ask(op="play", id=gids["mapper1.nes"])
+has("and a later save is a later version: the first is still there", ask(op="stop")["text"] + ask(op="saves", id=gids["mapper1.nes"])["text"],
+    "kept as version 2", "2 saves kept", "version 1")
+has("the game says it was played, and when", ask(op="game", id=gids["mapper1.nes"])["text"], "Played 3 times, last on")
+check("and the cartridge image is as it was", hashlib.sha256(open(nes_master, "rb").read()).hexdigest(), nes_sha)
+os.unlink(os.path.join(root, "stage.saves"))
+adf_master = lab.path(lab.image(ami["workbench.adf"])["path"])
+adf_sha = hashlib.sha256(open(adf_master, "rb").read()).hexdigest()
+r = ask(op="start", id=ami["workbench.adf"])
+has("an Amiga's floppy is started in FS-UAE", r["text"], "is running: an Amiga (FS-UAE)", "working copy of the image", "It has no network")
+ahome = lab.path("snapshots", f"machine-{ami['workbench.adf']}-amiga")
+call = stage_calls()[-1]
+check("as an A500 with the floppy in its drive: a working copy, never the master; a joystick on the keyboard; no network asked for",
+      ([a for a in call if a.startswith(("--amiga_model", "--floppy_drive_0", "--joystick_port_1"))], adf_master in " ".join(call),
+       open(os.path.join(ahome, "disk.img"), "rb").read() == open(adf_master, "rb").read(), any("net" in a or "bsdsocket" in a for a in call)),
+      (["--joystick_port_1=keyboard", "--amiga_model=A500", f"--floppy_drive_0={ahome}/disk.img"], False, True, False))
+StandInStage.did.clear()
+ask(owner=True, op="press", key="pad:a", down=True)
+check("its joystick's button is the key FS-UAE takes for it", StandInStage.did, [("keydown", "Control_R")])
+with open(os.path.join(ahome, "disk.img"), "r+b") as f:
+    f.write(b"written by the Amiga")
+ask(op="stop")
+ask(op="start", id=ami["workbench.adf"])
+check("what it wrote is on its own disk when it is started again", open(os.path.join(ahome, "disk.img"), "rb").read(20), b"written by the Amiga")
+ask(op="stop")
+ask(op="start", id=ami["workbench.adf"], fresh=True)
+check("started fresh, it is the image again; and the master was never written to",
+      (open(os.path.join(ahome, "disk.img"), "rb").read() == open(adf_master, "rb").read(),
+       hashlib.sha256(open(adf_master, "rb").read()).hexdigest()), (True, adf_sha))
+ask(op="stop")
+r = ask(op="start", id=ami["work.hdf"])
+check("an Amiga's hard drive is an A1200's", [a.split("=")[0] for a in stage_calls()[-1] if a.startswith(("--amiga_model=A1200", "--hard_drive_0"))],
+      ["--amiga_model", "--hard_drive_0"])
+ask(op="stop")
+put(lab.path("firmware"), "Macintosh.rom", b"ROM" * 1000)
+r = ask(op="start", id=vol_id, kind="mac-classic")
+has("with its ROM in the firmware directory, the Performa's disk is started in Basilisk II", r["text"], "is running: a 68k Macintosh of the Performa's kind")
+prefs = open(lab.path("snapshots", f"machine-{vol_id}-mac-classic", "prefs")).read().split("\n")
+check("which is told the ROM, a working copy of the disk, and no network card",
+      ([p for p in prefs if p.startswith(("rom ", "disk ", "ether"))], stage_calls()[-1][0]),
+      ([f"rom {lab.path('firmware', 'Macintosh.rom')}", f"disk {lab.path('snapshots', f'machine-{vol_id}-mac-classic', 'disk.img')}", "ether"], "BasiliskII"))
+ask(op="stop")
+os.unlink(lab.path("firmware", "Macintosh.rom"))
+open(os.path.join(root, "stage.fail"), "w").close()
+has("an emulator that does not start says what it said, and none is left running",
+    (ask(op="play", id=gids["mapper1.nes"])["text"], len(lab.machines)), "The emulator did not start: the emulator: no such core", "0")
+os.unlink(os.path.join(root, "stage.fail"))
+open(os.path.join(root, "stage.dies"), "w").close()
+ask(op="play", id=gids["mapper1.nes"])
+time.sleep(1.0)
+has("one that falls over while it runs is found gone, and written down", (ask(op="emulators")["text"], ask(op="emulators")["history"][0]["why"]),
+    "0 machines running", "it ended with status 3")
+os.unlink(os.path.join(root, "stage.dies"))
+check("the capabilities say what can be done with what is here",
+      {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"] if x["id"] in ("emulate_amiga", "play", "emulate_classic", "emulate_os9")},
+      {"emulate_amiga": "ready", "play": "ready", "emulate_classic": "no_setting", "emulate_os9": "no_software"})
+retro.Stage, retro.core_file, retro.STAGE_SETTLE = real_stage, real_core, 1.5
 retro.which = real_which
+
+print("== a game played and an Amiga started: for real, with RetroArch and FS-UAE on a screen nobody sits at, where they are installed")
+
+
+def nes_rom():
+    """A NES cartridge, assembled by hand: a blue screen that is red while A is held, a steady tone,
+    and a byte written to its battery memory when A is pressed."""
+    code = bytes.fromhex("78d8a2ff9a2c02202c022010fb2c022010fb"            # reset: wait for the picture chip, twice
+                         "a9018d1640a9008d1640ad16402901"                    # the loop, at $C012: read the first button of pad one
+                         "f0038d0060"                                        # pressed: into battery memory
+                         "f004a916d002a91248"                                # red if pressed, blue if not
+                         "2c022010fba93f8d0620a9008d0620688d0720a93f8d0620a9008d0620") + b"\x4c\x12\xc0"
+    rti = 0xC000 + len(code)
+    prg = bytearray(16384)
+    prg[:len(code) + 1] = code + b"\x40"
+    tone = bytes.fromhex("a9018d1540a9bf8d0040a9fd8d0240a9008d03404c00c0")   # at $D000: a square wave, then on to the loop
+    prg[0x1000:0x1000 + len(tone)] = tone
+    prg[-6:] = rti.to_bytes(2, "little") + (0xD000).to_bytes(2, "little") + rti.to_bytes(2, "little")
+    return b"NES\x1a\x01\x00\x02\x00" + bytes(8) + bytes(prg)
+
+
+def middle(jpeg):
+    """The colour in the middle of a picture."""
+    raw = subprocess.run(["ffmpeg", "-loglevel", "quiet", "-i", "pipe:0", "-vf", "crop=2:2", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                         input=jpeg, capture_output=True).stdout
+    return tuple(raw[:3])
+
+
+def colour_until(want, limit=6.0):
+    end, n = time.time() + limit, 0
+    while time.time() < end:
+        f = ask(owner=True, op="frame", after=n)
+        n = f["n"]
+        got = middle(base64.b64decode(f["data"])) if f["data"] else (0, 0, 0)
+        if want(got):
+            return got
+    return got
+
+
+stage_tools = [t for t in ("Xvfb", "xdotool", "ffmpeg") if not _sh.which(t)]
+if stage_tools or not _sh.which("retroarch") or not retro.core_file("NES"):
+    skipped("Xvfb, xdotool, FFmpeg, RetroArch or its NES core is not installed here: no game was really played")
+else:
+    put(inc, "Stage Test (World).nes", nes_rom())
+    stage_img = wait(ask(op="import", name="Stage Test (World).nes")["job"])["image"]
+    stage_game = lab.q("SELECT id FROM games WHERE image = ?", stage_img)[0]["id"]
+    r = ask(op="play", id=stage_game)
+    has("a real game is started in the real RetroArch", r["text"], "Stage Test (World) is running on its NES")
+    blue = colour_until(lambda c: c[2] > 200 and c[0] < 80, 20)
+    t0 = time.time()
+    ask(owner=True, op="press", key="pad:a", down=True)
+    red = colour_until(lambda c: c[0] > 180 and c[2] < 80)
+    lag = time.time() - t0
+    ask(owner=True, op="press", key="pad:a", down=False)
+    again = colour_until(lambda c: c[2] > 200 and c[0] < 80)
+    check("its screen is seen, live; it turns red while the controller's A is held, and blue again when it is let go: the game is played",
+          (blue[2] > 200, red[0] > 180, again[2] > 200), (True, True, True))
+    print(f"  NOTE  from the button going down to a picture that shows it, here: {lag * 1000:.0f} ms")
+    check("and that is soon enough to play by", lag < 1.0, True)
+    if r["machine"]["sound"]:
+        time.sleep(0.6)
+        pcm = base64.b64decode(ask(owner=True, op="sound")["data"])
+        peak = max(abs(v) for v in struct.unpack(f"<{len(pcm) // 2}h", pcm[:len(pcm) // 2 * 2]))
+        check("and it is heard: the tone the game plays is in what its sound card played", (len(pcm) > 8000, peak > 1000), (True, True))
+    else:
+        skipped("PulseAudio is not installed here: the game was not heard")
+    has("stopped, the byte it wrote to its battery memory is kept as its first save", ask(op="stop")["text"], "kept as version 1 of its saves")
+    saved = open(lab.path(lab.q("SELECT path FROM saves WHERE game = ?", stage_game)[0]["path"]), "rb").read()
+    check("which is the cartridge's battery memory with that byte in it", (len(saved), saved[0]), (8192, 1))
+    proofs_now = {x["id"]: (x["state"], x["proof"]) for x in ask(op="capabilities")["capabilities"]}
+    check("the capability says how far this goes", proofs_now["play"], ("ready", "played"))
+
+if stage_tools or not _sh.which("fs-uae"):
+    skipped("Xvfb, xdotool, FFmpeg or FS-UAE is not installed here: no Amiga was really started")
+else:
+    r = ask(op="start", id=ami["workbench.adf"], fresh=True)
+    has("a real Amiga is started in the real FS-UAE", r["text"], "is running: an Amiga (FS-UAE)")
+    lit = colour_until(lambda c: min(c) > 120, 45)
+    check("and it comes up: the Kickstart FS-UAE has built in gets as far as its Workbench screen, which is seen", min(lit) > 120, True)
+    has("it is typed on and pointed at", ask(op="keys", text="dir\n")["text"] + ask(op="pointer", x=100, y=100, click="left")["text"],
+        "4 keys typed", "is at 100, 100")
+    ask(op="stop")
+    check("and whatever it did, the master is byte for byte what it was", hashlib.sha256(open(adf_master, "rb").read()).hexdigest(), adf_sha)
 
 print("== a machine run again: for real, with QEMU, where it is installed")
 if not (_sh.which("qemu-system-i386") and _sh.which("qemu-img")):
-    print("  SKIP  QEMU is not installed here: no machine was really started")
+    skipped("QEMU is not installed here: no machine was really started")
 else:
     r = ask(op="start", id=boot_id, fresh=True)
     has("a real PC is started from the disk", r["text"], "is running: a DOS or Windows PC")
@@ -1487,7 +1745,7 @@ print("== old documents converted: for real, with LibreOffice, where it is insta
 retro.SOFFICE, retro.FENCE = "", os.path.join(here, "douglas-work.py")
 retro.FENCED.clear()
 if not retro.soffice():
-    print("  SKIP  LibreOffice is not installed here: the real conversion was not run")
+    skipped("LibreOffice is not installed here: the real conversion was not run")
 else:
     fenced = bool(retro.fence_for(os.path.join(lab.root, "working")))
     print(f"  (LibreOffice at {retro.soffice()}; the converter is {'shut in by the fence' if fenced else 'NOT fenced on this kernel or under /tmp'})")
@@ -1531,7 +1789,7 @@ retro.FENCED.clear()
 print("== pictures, sound and film converted, and a scanned page read: for real, where the programs are installed")
 retro.MEDIA, retro.SOFFICE = True, os.path.join(root, "no-office")
 if not (_sh.which("convert") and _sh.which("ffmpeg") and _sh.which("tesseract") and _sh.which("fls")):
-    print("  SKIP  ImageMagick, FFmpeg, Tesseract or The Sleuth Kit is not installed here: no picture, sound or film was converted")
+    skipped("ImageMagick, FFmpeg, Tesseract or The Sleuth Kit is not installed here: no picture, sound or film was converted")
 else:
     mid_img = pc_ids["win95.img"]
     before_m = {r["id"]: hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest() for r in lab.q("SELECT * FROM files WHERE image = ?", mid_img)}
@@ -1581,7 +1839,7 @@ check("and the whole account fits in what one lookup carries to Douglas", len(c[
 has("in words", c["text"], "tested on volumes made by other programs (hfsutils, mkfs and the like): recover_hfs",
     "tested against a stand-in, not the real hardware: devices, acquire", "Nothing has been verified on real hardware yet",
     "no file from a Macintosh word processor (ClarisWorks, MacWrite, Word 5) has been through it yet: convert",
-    "wait while someone is talking to you", "a setting is missing: backing the archive up")
+    "wait while someone is talking to you", "backing the archive up, and exporting an image (no place is set for it")
 m = ask(op="compatibility")
 row = {x["fs"]: x for x in m["matrix"]}
 check("the filesystems, each with what is done with it: identified, recovered, metadata, encrypted",

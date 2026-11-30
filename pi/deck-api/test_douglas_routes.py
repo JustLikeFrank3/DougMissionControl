@@ -539,6 +539,59 @@ check("and from another machine it wants the deck's token, which the read token 
       [rfile(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("what=file&id=1", "what=file&id=1&token=deck-token", "what=file&id=1&token=wrong")],
       [403, 200, 403])
 d.DECK_TOKEN = ""
+
+
+class RetroLive(d.BaseHTTPRequestHandler):
+    """Douglas's agent, as far as a running machine's screen and sound go: three pieces, a moment apart, and then no more."""
+    def log_message(self, *a): pass
+    def do_GET(self):
+        u = d.urlparse(self.path); q = {k: v[0] for k, v in d.parse_qs(u.query).items()}
+        ASKED.append(("GET", u.path, q.pop("token", ""), q))
+        if q.get("id") == "404":
+            body = json.dumps({"ok": False, "text": "There is no running machine 404."}).encode()
+            self.send_response(404); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=retroframe" if u.path.endswith("screen") else "application/octet-stream")
+        self.send_header("X-Sound-Rate", "22050"); self.end_headers()
+        for n in range(3):
+            self.wfile.write(b"piece %d;" % n); self.wfile.flush(); time.sleep(0.15)
+    def do_POST(self):
+        ASKED.append(("POST", self.path.split("?")[0], "", json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        body = b'{"ok": true, "text": ""}'
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+livesrv = d.ThreadingHTTPServer(("127.0.0.1", 0), RetroLive)
+threading.Thread(target=livesrv.serve_forever, daemon=True).start()
+d.DOUGLAS_AGENT_PORT = livesrv.server_address[1]
+def live(what, query, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/retro/{what}?{query}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            t0 = time.time(); first = r.read1(64); early = time.time() - t0
+            return r.status, first + r.read(), dict(r.headers), first, early
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), {}, b"", 0
+real_err3, sys.stderr = sys.stderr, io.StringIO()
+code, body, heads, first, early = live("screen", "id=0badc0de")
+journal_said = sys.stderr.getvalue(); sys.stderr = real_err3
+check("a running machine's screen is passed on as it comes: the first picture at once and not when the last has come",
+      (code, body, heads.get("Content-Type"), first, early < 0.1, ASKED[-1][1:]),
+      (200, b"piece 0;piece 1;piece 2;", "multipart/x-mixed-replace; boundary=retroframe", b"piece 0;", True,
+       ("/retro/screen", d.DOUGLAS_AGENT_TOKEN, {"id": "0badc0de"})))
+check("the journal has that a machine was watched, once", journal_said.count("retro screen of a machine watched"), 1)
+code, body, heads, _, _ = live("sound", "id=0badc0de&wav=1")
+check("and so is what it plays, with its rate", (code, body, heads.get("X-Sound-Rate"), ASKED[-1][3]),
+      (200, b"piece 0;piece 1;piece 2;", "22050", {"id": "0badc0de", "wav": "1"}))
+n = len(ASKED)
+d.DECK_TOKEN = "deck-token"
+check("what is not a machine is not passed on; one that is not running comes back as that; from another machine it wants the token",
+      ([live("screen", "id=..%2Fx")[0], live("sound", "id=404")[0], live("screen", "id=1", {"X-Forwarded-For": "100.64.0.9"})[0]], len(ASKED) - n),
+      ([400, 404, 403], 1))
+d.DECK_TOKEN = ""
+code, out, log = post("/api/douglas/retro", {"op": "press", "id": "0badc0de", "key": "pad:a", "down": True})
+check("a button put down is passed on as a change, and is not a line in the journal",
+      (ASKED[-1][3], "press" in log), ({"op": "press", "id": "0badc0de", "key": "pad:a", "down": True}, False))
+d.DECK_TOKEN = "deck-token"
+d.DECK_TOKEN = ""
 d.DOUGLAS_AGENT_PORT = lab.server_address[1]
 d.DECK_TOKEN = "deck-token"
 check("from anywhere but the panel itself, Retro Lab wants the deck token",

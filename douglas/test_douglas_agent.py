@@ -793,6 +793,61 @@ check("without the token, what is not a thing Retro Lab hands over, what is not 
                              "token=agent-token&what=file&id=999")], [403, 400, 400, 404])
 check("a piece is asked for by that route and by nothing that comes in as a question",
       [agent.retro("piece", {"what": "master", "id": rimg["id"]}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 400])
+
+
+# A machine that is running, as far as its screen and sound go: a stand-in for the stage an emulator is on.
+class OnStage:
+    env = {"PULSE_SERVER": "unix:nowhere"}
+    def __init__(self): self.n, self.pressed = 0, []
+    def frame(self, after, wait):
+        self.n += 1
+        return self.n, b"\xff\xd8 picture %d \xff\xd9" % self.n
+    def heard(self, offset):
+        return offset + 4, b"\x01\x00\x02\x00"
+    def xdo(self, *a): self.pressed.append(a)
+    def close(self): pass
+
+
+class Running:
+    returncode = None
+    def poll(self): return None
+
+
+stage = OnStage()
+rlab.machines["0badc0de"] = {"proc": Running(), "stage": stage, "home": tmp, "kind": "console", "image": rimg["id"], "label": "a game",
+                             "started": time.time(), "mb": 64, "w": 640, "h": 480, "game": None}
+
+
+def alive(what, query, take):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{asrv.server_address[1]}/retro/{what}?{query}", timeout=10) as r:
+            got = r.read(take)
+            rlab.machines.pop("0badc0de", None) if "stop" in query else None
+            return r.status, got, r.headers.get("Content-Type"), r.headers.get("X-Sound-Rate"), (r.read() if "stop" in query else b"")[-2:]
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), "", "", b""
+
+
+code, got, kind, _, _ = alive("screen", "token=agent-token&id=0badc0de", 170)
+check("a running machine's screen comes as one picture after another, each a part of one long answer",
+      (code, kind, got[:75], got.count(b"--retroframe")),
+      (200, "multipart/x-mixed-replace; boundary=retroframe",
+       b"--retroframe\r\nContent-Type: image/jpeg\r\nContent-Length: 15\r\n\r\n\xff\xd8 picture 1 ", 3))
+code, got, kind, rate, _ = alive("sound", "token=agent-token&id=0badc0de", 12)
+check("what it plays comes as plain samples, and at what rate is said", (code, kind, rate, got), (200, "application/octet-stream", "22050", b"\x01\x00\x02\x00" * 3))
+code, got, kind, _, _ = alive("sound", "token=agent-token&id=0badc0de&wav=1", 48)
+check("or as a WAV with no end, for a player that wants a file", (kind, got[:4], got[8:16], got[24:28], got[44:]),
+      ("audio/wav", b"RIFF", b"WAVEfmt ", (22050).to_bytes(4, "little"), b"\x01\x00\x02\x00"))
+check("a button put down and let go reaches the machine in that order, through the list of changes and not the list of looks",
+      ([agent.retro("press", {"id": "0badc0de", "key": "pad:a", "down": d}, agent.RETRO_CHANGES)[1]["ok"] for d in (True, False)],
+       stage.pressed, agent.retro("press", {"id": "0badc0de", "key": "pad:a"}, agent.RETRO_LOOKS)[0]),
+      ([True, True], [("keydown", "x"), ("keyup", "x")], 400))
+check("without the token, what is not a machine, and a machine that is not running",
+      [alive("screen", q, 10)[0] for q in ("id=0badc0de", "token=agent-token&id=../x", "token=agent-token&id=ffffffff")], [403, 400, 404])
+check("a picture is asked for by that route and by nothing that comes in as a question",
+      [agent.retro("frame", {"id": "0badc0de"}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 400])
+code, got, _, _, end = alive("screen", "token=agent-token&id=0badc0de&stop", 40)
+check("and when the machine is stopped the answer ends, with its last picture whole", (code, end), (200, b"\r\n"))
 agent.TOKEN = was_token
 asrv.shutdown()
 R = {"storage": {"low": True, "left": 3 << 30}, "unsound": [{"id": 4, "label": "Performa hard drive"}],

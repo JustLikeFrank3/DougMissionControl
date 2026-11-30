@@ -5552,9 +5552,9 @@ RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images"
             "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility",
             "recover", "files", "file", "search", "convert", "backup", "export", "bundle",
             "games", "game", "saves", "save", "favorite", "known", "readers", "cartridge",
-            "emulators", "emulator", "start", "stop", "screenshot", "keys", "pointer",
+            "emulators", "emulator", "start", "play", "stop", "screenshot", "keys", "pointer",
             # Not built yet: asked for, the service says which milestone brings each.
-            "unlock", "play", "write_back")
+            "unlock", "write_back")
 # What comes back from these is the owner's own old files: once it is in a
 # conversation, that conversation is private, as with their records.
 RETRO_PRIVATE = ("search", "file", "files", "screenshot")
@@ -5572,6 +5572,7 @@ RETRO_ARGS = {"device": (("name", "name"),), "images": (("kind", "kind"), ("mach
               "saves": (("id", "id"),), "save": (("id", "id"), ("name", "name")), "favorite": (("id", "id"), ("state", "on")),
               "known": (("name", "name"),), "cartridge": (("name", "name"), ("machine", "machine")),
               "emulator": (("id", "id"),), "start": (("id", "id"), ("kind", "kind"), ("state", "fresh")),
+              "play": (("id", "id"),),
               "stop": (("id", "id"),), "screenshot": (("id", "id"),), "keys": (("id", "id"), ("text", "text")),
               "pointer": (("id", "id"), ("x", "x"), ("y", "y"), ("click", "click")),
               "search": (("words", "q"), ("machine", "machine"), ("kind", "kind"), ("before", "before"),
@@ -5606,11 +5607,13 @@ RETRO_TOOL = (
     "known cartridges), readers (cartridge readers that are connected), cartridge (read the "
     "cartridge in a reader: the game and its save). Old machines: emulators (which machines "
     "an image can be run in, and which are running), start (run an image in an emulator: id "
-    "is the image), stop, emulator (how a running machine is), screenshot (what is on a "
+    "is the image), play (start a game from the library on its console, with its newest "
+    "save: id is the game; it is played by a person, on the owner's screens), stop, "
+    "emulator (how a running machine is), screenshot (what is on a "
     "running machine's screen: you are told what your eyes see of it, and for a PC in text "
     "mode the words letter for letter), keys (type on it: text as it is, a key by name as "
     "<enter>, <esc>, <f1>, <ctrl+alt+delete>), pointer (move its pointer to x, y in the "
-    "screenshot's pixels, with click left, right or double). The rest (unlock, play, "
+    "screenshot's pixels, with click left, right or double). The rest (unlock, "
     "write_back) are asked the same way, and the answer says that part is not built yet.")
 
 
@@ -5827,7 +5830,7 @@ def offer_tools() -> None:
                      "gives it (sdb). For import: the file's name, as incoming gives it."},
             "id": {"type": "string", "description": "For image, inspect, verify, recover, files, convert, export "
                    "and start: the image's number. For file: the file's number. For job and cancel: the job's id. "
-                   "For game, saves, save and favorite: the game's number. For stop, emulator, screenshot, keys "
+                   "For game, play, saves, save and favorite: the game's number. For stop, emulator, screenshot, keys "
                    "and pointer: the running machine's id (left out when only one is running)."},
             "text": {"type": "string", "description": "For keys: what to type."},
             "x": {"type": "string", "description": "For pointer: pixels across, in the last screenshot."},

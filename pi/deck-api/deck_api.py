@@ -37,6 +37,8 @@ following its journald output. flightsim-boot.sh is unmodified.
     POST /api/douglas/retro      {"op":"acquire|import|cancel|retry|keep|remove|upload_piece|...", ...}
                                  the owner has a drive imaged, an image brought in
                                  or uploaded in pieces, a job stopped, a master removed
+    GET  /api/douglas/retro/screen ?id=<machine>   its screen, live, picture after picture
+    GET  /api/douglas/retro/sound  ?id=<machine>   what it plays, live, as plain samples
     GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle&id=<n>:
                                  a recovered file, its PDF, an image or a zip of
                                  several, for the owner to keep
@@ -2053,10 +2055,10 @@ RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "imag
                "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
                  "upload_begin", "upload_piece", "upload_end", "recover", "backup", "export", "attest", "convert",
-                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle")
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
                 "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
-                "text", "x", "y", "click", "ids")
+                "text", "x", "y", "click", "ids", "key", "down")
 RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
 
 
@@ -2909,6 +2911,45 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_retro(fields.get("op"), fields, change=False)
             return self._json(code, out)
 
+        # A running machine's screen or sound, passed on as it comes, for as
+        # long as it runs and this screen is there to take it.
+        if path in ("/api/douglas/retro/screen", "/api/douglas/retro/sound"):
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            ident = (query.get("id") or [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{1,12}", ident):
+                return self._json(400, {"ok": False, "text": "That is not a machine."})
+            if not DOUGLAS_AGENT_TOKEN:
+                return self._json(502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"})
+            what = path.rsplit("/", 1)[1]
+            try:
+                with urllib.request.urlopen(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro/{what}?token={DOUGLAS_AGENT_TOKEN}"
+                                            f"&id={ident}" + ("&wav=1" if (query.get("wav") or [""])[0] == "1" else ""), timeout=30) as r:
+                    self.send_response(200)
+                    for h in ("Content-Type", "X-Sound-Rate"):
+                        if r.headers.get(h):
+                            self.send_header(h, r.headers[h])
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    self._note(f"retro {what} of a machine watched")
+                    while True:
+                        block = r.read1(65536)                 # whatever has come, at once: a picture waits for nothing
+                        if not block:
+                            break
+                        self.wfile.write(block)
+                        self.wfile.flush()
+                return None
+            except urllib.error.HTTPError as e:
+                try:
+                    return self._json(e.code, json.loads(e.read(65536)))
+                except ValueError:
+                    return self._json(502, {"ok": False, "text": "douglas-agent did not hand it over"})
+            except (urllib.error.URLError, OSError):
+                self.close_connection = True
+                return None
+
         # A recovered file, its PDF, an image or a zip of several, passed on
         # as it comes: never held here whole. The owner's token only.
         if path == "/api/douglas/retro/file":
@@ -3116,7 +3157,7 @@ class Handler(BaseHTTPRequestHandler):
             # a name: a drive's, a file's and a computer's are the owner's.
             # The pieces of an upload, and the keys typed on a running machine,
             # are not a line each: and what was typed is never in one.
-            if op not in ("upload_piece", "keys", "pointer") or not out.get("ok"):
+            if op not in ("upload_piece", "keys", "pointer", "press") or not out.get("ok"):
                 which = body.get("id")
                 known = isinstance(op, str) and op in RETRO_CHANGES
                 self._note("retro " + (op if known else "not a change")

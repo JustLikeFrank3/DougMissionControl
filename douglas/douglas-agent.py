@@ -38,6 +38,11 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              in or uploaded in pieces, a job stopped, a
                              master removed
     GET  /retro/file?token=<t>&what=file|pdf|preview|media|master|bundle&id=<n>
+    GET  /retro/screen?token=<t>&id=<machine>
+        The screen of a running machine, live: one picture after another
+        (multipart/x-mixed-replace), for as long as it runs and is watched.
+    GET  /retro/sound?token=<t>&id=<machine>[&wav=1]
+        What it plays, live: plain samples, 16 bits, one channel.
                              one recovered file, its PDF, an image or a zip
                              of several, as it is, for the owner to keep
     GET  /health             200 "ok" — liveness, no token, no data
@@ -95,6 +100,7 @@ import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -920,11 +926,13 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "export": ("id",), "attest": ("what", "note"), "convert": ("id",),
                  "save": ("id", "name"), "favorite": ("id", "on"), "known": ("name",), "cartridge": ("name", "machine"),
                  "start": ("id", "kind", "fresh"), "stop": ("id",), "keys": ("id", "text"),
-                 "pointer": ("id", "x", "y", "click"),
+                 "pointer": ("id", "x", "y", "click"), "play": ("id",), "press": ("id", "key", "down"),
                  "bundle": ("ids", "image", "q", "machine", "kind", "before", "after")}
 RETRO_WATCH = {"watch": ()}
 RETRO_FILE = {"piece": ("what", "id", "offset")}      # asked only by the route that hands a file over
 RETRO_WHATS = ("file", "pdf", "preview", "media", "master", "bundle")
+RETRO_LIVE = {"frame": ("id", "after"), "sound": ("id", "offset")}   # asked only by the routes that show a machine live
+RETRO_WATCHERS = threading.Semaphore(6)               # so many live pictures and sounds at once, and no more
 
 
 def retro(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
@@ -1342,7 +1350,62 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "forbidden"})
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             return self._retro_file(q.get("what"), q.get("id"))
+        if path in ("/retro/screen", "/retro/sound"):
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            return self._retro_live(path == "/retro/sound", q.get("id"), q.get("wav") == "1")
         return self._send(404, {"error": "not found"})
+
+    def _retro_live(self, sound: bool, ident, wav: bool) -> None:
+        """A running machine's screen, or what it plays, for as long as it
+        runs and somebody is there to take it. Each picture is asked for at
+        the owner's door once there is a newer one than the last; nothing
+        is kept here."""
+        if not re.fullmatch(r"[0-9a-f]{1,12}", str(ident or "")):
+            return self._send(400, {"ok": False, "text": "That is not a machine."})
+        if not RETRO_WATCHERS.acquire(blocking=False):
+            return self._send(429, {"ok": False, "text": "Too many screens are watching machines at once."})
+        import base64
+        try:
+            mark = "offset" if sound else "after"
+            code, got = retro("sound" if sound else "frame", {"id": ident, mark: 0}, RETRO_LIVE)
+            if code != 200 or not got.get("ok"):
+                return self._send(404 if code == 200 else code, got)
+            self.send_response(200)
+            self.send_header("Content-Type", ("audio/wav" if wav else "application/octet-stream") if sound
+                             else "multipart/x-mixed-replace; boundary=retroframe")
+            if sound:
+                self.send_header("X-Sound-Rate", str(int(got.get("rate") or 22050)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            if sound and wav:                                # a WAV with no end: for a player that wants a file
+                rate = int(got.get("rate") or 22050)
+                self.wfile.write(b"RIFF" + b"\xff\xff\xff\xff" + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+                                 + b"data" + b"\xff\xff\xff\xff")
+            while True:
+                block = base64.b64decode(got.get("data") or "")
+                if sound:
+                    at = int(got.get("offset") or 0)
+                    if block:
+                        self.wfile.write(block)
+                    else:
+                        time.sleep(0.02)
+                else:
+                    at = int(got.get("n") or 0)
+                    if block:
+                        self.wfile.write(b"--retroframe\r\nContent-Type: " + str(got.get("mime") or "image/jpeg").encode()
+                                         + b"\r\nContent-Length: " + str(len(block)).encode() + b"\r\n\r\n" + block + b"\r\n")
+                self.wfile.flush()
+                code, got = retro("sound" if sound else "frame", {"id": ident, mark: at}, RETRO_LIVE)
+                if code != 200 or not got.get("ok"):         # the machine was stopped: so is this
+                    return None
+        except OSError:
+            return None                                       # nobody is watching any more
+        finally:
+            RETRO_WATCHERS.release()
 
     def _retro_file(self, what, ident) -> None:
         """One file from Retro Lab, sent as it is read: a piece at a time

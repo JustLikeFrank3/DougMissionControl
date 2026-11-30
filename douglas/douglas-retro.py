@@ -1379,7 +1379,184 @@ MACHINES = {
                 "args": ["-M", "mac99,via=pmu", "-device", "usb-tablet"]},
     "mac-68k": {"what": "a Macintosh Quadra 800 (System 7.1 to Mac OS 8.1)", "bin": "qemu-system-m68k", "mb": 128,
                 "rom": "Quadra800.rom", "args": ["-M", "q800"]},
+    # These draw in a window: each is given a stage.
+    "amiga": {"what": "an Amiga (FS-UAE)", "bin": "fs-uae", "mb": 64, "rom": "", "stage": (720, 540)},
+    "mac-classic": {"what": "a 68k Macintosh of the Performa's kind (Basilisk II: System 7 to Mac OS 8.1)", "bin": "BasiliskII",
+                    "mb": 64, "rom": "Macintosh.rom", "stage": (640, 480)},
+    "mac-os9": {"what": "a Power Macintosh for Mac OS 8.5 to 9.0.4 (SheepShaver)", "bin": "SheepShaver", "mb": 256,
+                "rom": "PowerMac.rom", "stage": (800, 600)},
+    "console": {"what": "a game console (RetroArch)", "bin": "retroarch", "mb": 128, "rom": "", "stage": (640, 480)},
 }
+# ── a stage: a screen nobody sits at, for an emulator that wants one ─────────
+#
+# FS-UAE, RetroArch, Basilisk II and SheepShaver each draw in a window and
+# listen to a keyboard. Here each gets a screen of its own that exists only in
+# memory (Xvfb), a sound card of its own that plays to nobody (a PulseAudio
+# null sink), and a keyboard and mouse that are worked by xdotool. What the
+# screen shows is read off it by FFmpeg as a run of JPEGs, and what the sound
+# card plays as plain samples: the newest of each is kept here in memory, and
+# handed to whoever asks at the owner's door. Nothing listens on a network.
+
+STAGE_FPS = int(E("RETRO_STAGE_FPS", "15"))
+STAGE_SETTLE = 1.5                                   # how long an emulator is given to fall over before it is called started
+SOUND_RATE = 22050
+XKEYS = {"enter": "Return", "return": "Return", "esc": "Escape", "escape": "Escape", "tab": "Tab", "space": "space",
+         "backspace": "BackSpace", "delete": "Delete", "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+         "home": "Home", "end": "End", "pageup": "Prior", "pagedown": "Next", "ctrl": "Control_L", "alt": "Alt_L",
+         "shift": "Shift_L", "cmd": "Super_L", "command": "Super_L", "option": "Alt_L", "rctrl": "Control_R", "ralt": "Alt_R",
+         "rshift": "Shift_R", **{f"f{n}": f"F{n}" for n in range(1, 13)},
+         "-": "minus", "=": "equal", "[": "bracketleft", "]": "bracketright", ";": "semicolon", "'": "apostrophe",
+         "`": "grave", "\\": "backslash", ",": "comma", ".": "period", "/": "slash"}
+# A game controller's buttons, as the keys RetroArch takes for the first player's.
+PAD = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "a": "x", "b": "z", "x": "s", "y": "a",
+       "start": "Return", "select": "Shift_R", "l": "q", "r": "w"}
+# And as the keys FS-UAE takes for a joystick in the second port: the cursor keys, and right Ctrl to fire.
+PAD_AMIGA = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "a": "Control_R", "b": "Alt_R"}
+CORES = {"NES": "nestopia", "Super Nintendo": "snes9x", "Game Boy": "gambatte", "Game Boy Color": "gambatte",
+         "Game Boy Advance": "mgba", "Sega Genesis": "genesis_plus_gx", "Sega Master System": "genesis_plus_gx",
+         "Nintendo 64": "mupen64plus_next"}
+
+
+def core_file(platform: str) -> str:
+    name = CORES.get(platform, "")
+    for d in filter(None, (E("RETRO_CORES"), "/usr/lib/x86_64-linux-gnu/libretro", "/usr/lib/aarch64-linux-gnu/libretro",
+                           "/usr/lib/libretro")):
+        if name and os.path.isfile(os.path.join(d, name + "_libretro.so")):
+            return os.path.join(d, name + "_libretro.so")
+    return ""
+
+
+def xkey(name: str) -> str:
+    """The X server's name for a key: one of the named ones, or a letter or digit as it is."""
+    name = str(name or "").strip()
+    low = name.lower()
+    if low in XKEYS:
+        return XKEYS[low]
+    return low if len(low) == 1 and low.isascii() and low.isalnum() else ""
+
+
+class Stage:
+    def __init__(self, home: str, width: int, height: int) -> None:
+        self.home, self.w, self.h = home, width, height
+        self.procs: list[subprocess.Popen] = []
+        self.jpeg, self.n = b"", 0
+        self.news = threading.Condition()
+        self.sound, self.sound_at = bytearray(), 0           # the last seconds of sound, and where they begin
+        self.env: dict = {}
+        self.display = ""
+
+    def spawn(self, cmd: list[str], out=None, **more) -> subprocess.Popen:
+        proc = subprocess.Popen(cmd, env=self.env, cwd=self.home, stdin=subprocess.DEVNULL,
+                                stdout=out or subprocess.DEVNULL, stderr=more.pop("err", subprocess.DEVNULL),
+                                preexec_fn=lambda: os.nice(5), **more)
+        self.procs.append(proc)
+        return proc
+
+    def open(self) -> None:
+        """The screen, and the sound card if there is one to be had."""
+        n = next((n for n in range(90, 130) if not os.path.exists(f"/tmp/.X11-unix/X{n}") and not os.path.exists(f"/tmp/.X{n}-lock")), 0)
+        if not n:
+            raise Problem("There is no screen left to give an emulator: too many are in use.")
+        self.display = f":{n}"
+        run = os.path.join(self.home, "run")
+        os.makedirs(run, exist_ok=True)
+        self.env = {"PATH": "/usr/bin:/bin:/usr/games", "HOME": self.home, "XDG_RUNTIME_DIR": run, "DISPLAY": self.display,
+                    "LANG": "C.UTF-8", "SDL_AUDIODRIVER": "pulse", "LIBGL_ALWAYS_SOFTWARE": "1"}
+        self.spawn([which("Xvfb"), self.display, "-screen", "0", f"{self.w}x{self.h}x24", "-nolisten", "tcp", "-nocursor"])
+        for _ in range(100):
+            if os.path.exists(f"/tmp/.X11-unix/X{n}"):
+                break
+            time.sleep(0.05)
+        else:
+            raise Problem("The screen for the emulator did not come up.")
+        if which("pulseaudio"):
+            sock = os.path.join(run, "pulse.sock")
+            self.spawn([which("pulseaudio"), "-n", "--daemonize=no", "--exit-idle-time=-1", "--disallow-exit",
+                        "-L", "module-null-sink sink_name=retro", "-L", f"module-native-protocol-unix socket={sock} auth-anonymous=1"])
+            for _ in range(60):
+                if os.path.exists(sock):
+                    self.env["PULSE_SERVER"] = "unix:" + sock
+                    break
+                time.sleep(0.05)
+
+    def watch(self) -> None:
+        """What the screen shows and the sound card plays, read off them from here on."""
+        ff = which("ffmpeg")
+        shown = self.spawn([ff, "-loglevel", "quiet", "-f", "x11grab", "-framerate", str(STAGE_FPS), "-video_size",
+                            f"{self.w}x{self.h}", "-i", self.display, "-f", "mjpeg", "-q:v", "7", "pipe:1"], out=subprocess.PIPE)
+        threading.Thread(target=self.frames, args=(shown,), daemon=True).start()
+        if "PULSE_SERVER" in self.env:
+            heard = self.spawn([ff, "-loglevel", "quiet", "-f", "pulse", "-i", "retro.monitor", "-ac", "1", "-ar", str(SOUND_RATE),
+                                "-f", "s16le", "pipe:1"], out=subprocess.PIPE)
+            threading.Thread(target=self.samples, args=(heard,), daemon=True).start()
+
+    def frames(self, proc: subprocess.Popen) -> None:
+        buf = b""
+        while True:
+            block = proc.stdout.read1(65536)
+            if not block:
+                return
+            buf += block
+            while True:
+                a = buf.find(b"\xff\xd8")
+                z = buf.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                if z < 0:
+                    break
+                with self.news:
+                    self.jpeg, self.n = buf[a:z + 2], self.n + 1
+                    self.news.notify_all()
+                buf = buf[z + 2:]
+            if len(buf) > 8 << 20:
+                buf = b""
+
+    def samples(self, proc: subprocess.Popen) -> None:
+        while True:
+            block = proc.stdout.read1(8192)
+            if not block:
+                return
+            with self.news:
+                self.sound += block
+                over = len(self.sound) - 10 * 2 * SOUND_RATE          # ten seconds are kept
+                if over > 0:
+                    del self.sound[:over]
+                    self.sound_at += over
+
+    def frame(self, after: int = 0, wait: float = 1.0) -> tuple[int, bytes]:
+        with self.news:
+            if self.n <= after:
+                self.news.wait(wait)
+            return self.n, self.jpeg
+
+    def heard(self, offset: int) -> tuple[int, bytes]:
+        with self.news:
+            end = self.sound_at + len(self.sound)
+            if offset <= 0 or offset < self.sound_at or offset > end:
+                offset = max(self.sound_at, end - SOUND_RATE // 2)   # a newcomer starts a quarter of a second back
+            offset -= (offset - self.sound_at) % 2
+            return end, bytes(self.sound[offset - self.sound_at:])
+
+    def xdo(self, *args: str) -> None:
+        got = subprocess.run([which("xdotool"), *args], env=self.env, capture_output=True, timeout=10)
+        if got.returncode:
+            raise OSError(tidy(got.stderr.decode("utf-8", "replace"), 120) or "xdotool refused")
+
+    def close(self) -> None:
+        for proc in reversed(self.procs):                     # the newest first: the emulator while it still has a screen,
+            if proc.poll() is None:                           # so that it can write what it has to save
+                proc.terminate()
+                try:
+                    proc.wait(4)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        for n in (self.display[1:],):
+            for path in (f"/tmp/.X11-unix/X{n}", f"/tmp/.X{n}-lock"):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
+
 KEYS = {"enter": "ret", "return": "ret", "esc": "esc", "escape": "esc", "tab": "tab", "space": "spc", "backspace": "backspace",
         "delete": "delete", "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end",
         "pageup": "pgup", "pagedown": "pgdn", "ctrl": "ctrl", "alt": "alt", "shift": "shift", "cmd": "meta_l",
@@ -1495,14 +1672,11 @@ PLANNED = (
      "and saving it out again", (), "", 4),
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
      "greaseweazle or fluxengine, and the hardware", 3),
-    ("emulate_sound", "the sound of a running machine, and a game controller for it, on the owner's screens", (), "", 4),
-    ("play", "playing a game from the library in an emulator, with its save and a controller", ("retroarch", "mame"),
-     "retroarch", 5),
     ("write_back", "writing a save back to a cartridge", (), "", 5),
     ("fleet_live", "watching a drive being read on another machine from here, as it is read", (), "", 6),
 )
 # What Douglas may be asked to do that belongs to one of those.
-LATER = {"play": "play", "write_back": "write_back", "unlock": "filevault"}
+LATER = {"write_back": "write_back", "unlock": "filevault"}
 RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partition tables; HFS, HFS+, HFSX, MFS, "
               "APFS, FAT12, FAT16, FAT32, exFAT, NTFS, ext2, ext3, ext4, XFS, Btrfs, Amiga OFS and FFS and their "
               "kin, ISO 9660; Disk Copy 4.2 and ADF images; NES, Nintendo 64, Game Boy, Game Boy Advance, "
@@ -1517,18 +1691,20 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "emulate_pc": "booted", "emulate_mac": "untried", "fleet": "simulated", "download": "synthetic",
+         "emulate_pc": "booted", "emulate_mac": "untried", "emulate_amiga": "started", "play": "played",
+         "emulate_classic": "untried", "emulate_os9": "untried", "fleet": "simulated", "download": "synthetic",
          "convert_media": "realtool", "ocr": "realtool"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
               "partly": "tested with LibreOffice on Word and RTF files LibreOffice made; no file from a Macintosh "
                         "word processor (ClarisWorks, MacWrite, Word 5) has been through it yet",
-              "booted": "run here with the real QEMU on a boot disk the test makes, which it booted, typed on and read "
-                        "the screen of; no old system has been started in it yet",
-              "untried": "the emulator starts, and no Macintosh system has been booted in it: whether one does is not known",
-              "realtool": "run here with the real programs on pictures, a sound and a film those programs made; "
-                          "nothing an old machine made has been through them yet",
+              "booted": "run in the real QEMU on a boot disk the test makes; no old system has been started in it yet",
+              "untried": "the emulator starts; no Macintosh system has been booted in it",
+              "started": "run in the real FS-UAE as far as its built-in Kickstart's Workbench screen; no Commodore "
+                         "system has been booted in it",
+              "played": "played in the real RetroArch on a game the test makes; no cartridge from the shelf yet",
+              "realtool": "run with the real programs on files those programs made; nothing from an old machine yet",
               "simulated": "tested against a stand-in, not the real hardware",
               "physical": "verified on real hardware"}
 # The filesystems, and for each: is it identified, can its files be listed
@@ -1572,17 +1748,18 @@ SHORT = {"archive": "keeping images in the archive, each with its checksum", "im
          "recover_hfsplus": "recovering HFS+ files", "recover_amiga": "recovering Amiga files",
          "recover_pc": "recovering DOS, Windows, Linux and CD files", "games": "the game library and saves",
          "cartridge": "reading a cartridge in a reader", "emulate_pc": "running a PC's image in an emulator",
-         "emulate_mac": "running a Macintosh's image in an emulator", "emulate_amiga": "running an Amiga's image",
+         "emulate_mac": "running a Macintosh's image in an emulator", "emulate_amiga": "running an Amiga's image in FS-UAE",
+         "emulate_classic": "a 68k Macintosh in Basilisk II", "emulate_os9": "Mac OS 9 in SheepShaver",
          "search": "searching recovered files by their words", "search_sense": "finding recovered files by what they are about",
          "convert": "converting old documents to PDF and searchable text",
          "backup": "backing the archive up, and exporting an image", "hfsplus_more": "compressed files, links and "
          "extended attributes on HFS+", "filevault": "opening a FileVault volume with a password", "files_apfs": "reading APFS",
          "convert_media": "converting pictures, sound and video", "ocr": "reading the words in a scanned page",
-         "floppy": "reading floppies at the flux level", "emulate_sound": "a running machine's sound, and a controller",
+         "floppy": "reading floppies at the flux level",
          "emulator_export": "exporting a document through the program that made it, in an emulator",
-         "play": "playing a game in an emulator", "write_back": "writing a save back to a cartridge",
-         "download": "downloads of recovered files, one or many, in Mission Control",
-         "fleet": "taking in a drive imaged on another machine (tools/retro-acquire.py, run there)",
+         "play": "playing a game in RetroArch, live", "write_back": "writing a save back to a cartridge",
+         "download": "downloads of recovered files in Mission Control",
+         "fleet": "taking in a drive imaged on another machine (tools/retro-acquire.py)",
          "fleet_live": "watching a drive being read on another machine, as it is read"}
 
 
@@ -1766,14 +1943,14 @@ class Lab:
            "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine"),
            "bundle": ("ids", "image", "q", "machine", "kind", "before", "after"),
            "emulators": (), "emulator": ("id",), "start": ("id", "kind", "fresh"), "stop": ("id",),
-           "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click")}
+           "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click"), "play": ("id",)}
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
-              "piece": ("what", "id", "offset"),
+              "piece": ("what", "id", "offset"), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
               "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
               "upload_status": ("id",), "upload_end": ("id", "kind", "label", "machine")}
-    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece")
+    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press")
 
     def __init__(self, root: str = "") -> None:
         self.root = root or RETRO_DIR
@@ -2886,16 +3063,23 @@ class Lab:
 
     def machine_ready(self, kind: str) -> str:
         """Why a kind of machine cannot be started here, or nothing."""
-        if kind == "amiga":
-            return ("an Amiga is run by FS-UAE, which needs a screen of its own to draw on: that part of Retro Lab is not "
-                    "built yet. Not a limit of this machine")
         m = MACHINES.get(kind)
         if not m:
             return "the kinds of machine are: " + ", ".join(MACHINES)
-        if not which(m["bin"]):
-            return f"{m['bin']} is not installed (sudo apt install qemu-system-x86 qemu-system-ppc qemu-system-misc)"
-        if not which(QEMU_IMG):
-            return "qemu-img is not installed (sudo apt install qemu-utils)"
+        if m.get("stage"):
+            if not which(m["bin"]):
+                return ("SheepShaver is not packaged for Ubuntu: it has to be built from its source and put on the PATH"
+                        if kind == "mac-os9" else
+                        f"{m['bin']} is not installed (sudo apt install fs-uae basilisk2 retroarch)")
+            missing = [b for b in ("Xvfb", "xdotool", "ffmpeg") if not which(b)]
+            if missing:
+                return (", ".join(missing) + " is not installed, and an emulator that draws in a window needs it "
+                        "(sudo apt install xvfb xdotool ffmpeg)")
+        else:
+            if not which(m["bin"]):
+                return f"{m['bin']} is not installed (sudo apt install qemu-system-x86 qemu-system-ppc qemu-system-misc)"
+            if not which(QEMU_IMG):
+                return "qemu-img is not installed (sudo apt install qemu-utils)"
         if m["rom"] and not os.path.isfile(self.path("firmware", m["rom"])):
             return (f"it needs that Macintosh's own ROM, which is not here: put it in {self.path('firmware')} as {m['rom']}. "
                     "That is a file that is missing, not something that cannot be done")
@@ -2905,6 +3089,9 @@ class Lab:
         for sid, m in list(self.machines.items()):
             if m["proc"].poll() is not None:
                 self.machines.pop(sid, None)
+                if m.get("stage"):
+                    m["stage"].close()
+                    self.saved(m)
                 self.x("UPDATE sessions SET ended = ?, why = ? WHERE id = ?", time.time(),
                        "it switched itself off" if m["proc"].returncode == 0 else f"it ended with status {m['proc'].returncode}", sid)
 
@@ -2920,12 +3107,66 @@ class Lab:
 
     def machine_view(self, sid: str, m: dict) -> dict:
         return {"id": sid, "image": m["image"], "label": m["label"], "kind": m["kind"], "what": MACHINES[m["kind"]]["what"],
-                "started": m["started"], "mb": m["mb"], "width": m.get("w"), "height": m.get("h")}
+                "started": m["started"], "mb": m["mb"], "width": m.get("w"), "height": m.get("h"),
+                "live": bool(m.get("stage")), "sound": bool(m.get("stage") and "PULSE_SERVER" in m["stage"].env),
+                "game": m.get("game"), "pad": m["kind"] in ("console", "amiga")}
+
+    def on_stage(self, r: sqlite3.Row, kind: str, sid: str, home: str, game: sqlite3.Row | None = None) -> dict:
+        """An emulator that draws in a window, started on a stage of its own,
+        with a working copy of the image for its disk: never the master."""
+        m = MACHINES[kind]
+        w, h = m["stage"]
+        stage = Stage(home, w, h)
+        master = self.path(r["path"])
+        disk = os.path.join(home, "disk.img")
+        if kind != "console" and not os.path.exists(disk):       # a console's cartridge cannot be written to: it is read as it is
+            self.room_for(r["size"], "a machine's working copy of its disk")
+            shutil.copyfile(master, disk)
+            os.chmod(disk, 0o640)
+        if kind == "amiga":
+            fmt = json.loads(r["format"] or "{}")
+            floppy = r["size"] <= 2 << 20 and not fmt.get("scheme")
+            kick = next((self.path("firmware", n) for n in sorted(os.listdir(self.path("firmware")))
+                         if n.lower().startswith("kick") and n.lower().endswith(".rom")), "")
+            cmd = [which("fs-uae"), f"--base_dir={home}", "--fullscreen=1", f"--window_width={w}", f"--window_height={h}",
+                   "--automatic_input_grab=0", "--floppy_drive_volume=0", "--video_sync=0", "--joystick_port_1=keyboard",
+                   "--amiga_model=" + ("A500" if floppy else "A1200"),
+                   ("--floppy_drive_0=" if floppy else "--hard_drive_0=") + disk] + ([f"--kickstart_file={kick}"] if kick else [])
+        elif kind == "console":
+            cfg = os.path.join(home, "retroarch.cfg")
+            with open(cfg, "w") as f:
+                f.write("".join(f'{k} = "{v}"\n' for k, v in (
+                    ("video_driver", "gl"), ("audio_driver", "pulse" if which("pulseaudio") else "null"), ("video_fullscreen", "true"),
+                    ("video_windowed_fullscreen", "true"), ("pause_nonactive", "false"), ("menu_driver", "null"),
+                    ("config_save_on_exit", "false"), ("video_vsync", "false"), ("savefile_directory", home),
+                    ("savestate_directory", home), ("system_directory", self.path("firmware")), ("network_cmd_enable", "false"),
+                    ("input_autodetect_enable", "false"), ("autosave_interval", "5"), ("sort_savefiles_enable", "false"),
+                    ("sort_savefiles_by_content_enable", "false"), ("sort_savestates_enable", "false"))))
+            cmd = [which("retroarch"), "--appendconfig", cfg, "-L", core_file(game["platform"]), master]
+        else:                                                   # Basilisk II and SheepShaver: one prefs file each
+            prefs = os.path.join(home, "prefs")
+            with open(prefs, "w") as f:
+                f.write(f"rom {self.path('firmware', m['rom'])}\ndisk {disk}\nramsize {min(m['mb'], EMU_MB) << 20}\n"
+                        f"screen win/{w}/{h}\nnogui true\nether\nnosound false\nnocdrom true\nmodelid 14\ncpu 4\nfpu true\n"
+                        "frameskip 0\nkeyboardtype 5\n")
+            cmd = [which(m["bin"]), "--config", prefs]
+        stage.open()
+        try:
+            with open(self.path("logs", f"machine-{sid}.log"), "ab") as logf:
+                proc = stage.spawn(cmd, out=logf, err=logf)
+            time.sleep(STAGE_SETTLE)
+            if proc.poll() is not None:
+                raise Problem("The emulator did not start: " + (tail(self.path("logs", f"machine-{sid}.log")) or "it said nothing") + ".")
+            stage.watch()
+        except BaseException:
+            stage.close()
+            raise
+        return {"proc": proc, "stage": stage, "home": home, "kind": kind, "image": r["id"], "label": r["label"],
+                "started": time.time(), "mb": min(m["mb"], EMU_MB), "w": w, "h": h, "game": game["id"] if game else None}
 
     def op_emulators(self):
         self.reap()
         kinds = [{"kind": k, "what": m["what"], "why_not": self.machine_ready(k)} for k, m in MACHINES.items()]
-        kinds.append({"kind": "amiga", "what": "an Amiga", "why_not": self.machine_ready("amiga")})
         running = [self.machine_view(sid, m) for sid, m in self.machines.items()]
         past = [dict(r) for r in self.q("SELECT s.id, s.image, s.kind, s.started, s.ended, s.why, i.label FROM sessions s "
                                         "JOIN images i ON i.id = s.image WHERE s.ended IS NOT NULL ORDER BY s.started DESC LIMIT 10")]
@@ -2958,6 +3199,20 @@ class Lab:
         sid = secrets.token_hex(4)
         home = self.path("snapshots", f"machine-{r['id']}-{kind}")
         os.makedirs(home, exist_ok=True)
+        if m.get("stage"):
+            if kind == "console":
+                raise Problem("A console is started by playing one of its games: ask for the games, and to play one.")
+            if fresh is True or str(fresh).lower() in ("1", "true", "yes"):
+                try:
+                    os.unlink(os.path.join(home, "disk.img"))
+                except FileNotFoundError:
+                    pass
+            self.machines[sid] = self.on_stage(r, kind, sid, home)
+            self.x("INSERT INTO sessions (id, image, kind, started) VALUES (?,?,?,?)", sid, r["id"], kind, time.time())
+            self.note("request", f"machine {sid} started ({kind}, image {r['id']})")
+            return (f"Machine {sid} is running: {m['what']}, started from image {r['id']} ({r['label']}). It has a working "
+                    "copy of the image for its disk; the image is not touched. It has no network. Whether the old system "
+                    "boots is not known yet: look at its screen."), {"machine": self.machine_view(sid, self.machines[sid])}
         disk, sock = os.path.join(home, "disk.qcow2"), os.path.join(home, "control.sock")
         if fresh is True or str(fresh).lower() in ("1", "true", "yes") or not os.path.exists(disk):
             self.room_for(1 << 30, "a machine's disk")
@@ -3009,27 +3264,81 @@ class Lab:
                 "it writes goes to a disk of its own laid over the image; the image is not touched. It has no network. "
                 "Whether the old system boots is not known yet: look at its screen."), {"machine": self.machine_view(sid, self.machines[sid])}
 
+    def op_play(self, id=0):                         # noqa: A002
+        """A game from the library, played: its console in RetroArch, with
+        the newest of its saves where it has one."""
+        self.reap()
+        g = self.game(id)
+        why = self.machine_ready("console")
+        if not why and not core_file(g["platform"]):
+            why = (f"there is no RetroArch core here for the {g['platform']} (sudo apt install libretro-nestopia libretro-snes9x "
+                   "libretro-gambatte libretro-mgba libretro-genesisplusgx). A program that is missing")
+        if why:
+            raise Problem(f"{g['title']} cannot be played yet: {why}.")
+        if len(self.machines) >= EMU_MOST:
+            raise Problem(f"A machine is running already ({', '.join(self.machines)}), and that is the most that may at once. Stop it first.")
+        r = self.image(g["image"])
+        sid = secrets.token_hex(4)
+        home = self.path("snapshots", f"game-{g['id']}")
+        os.makedirs(home, exist_ok=True)
+        stem = os.path.splitext(os.path.basename(r["path"]))[0]
+        last = self.q("SELECT * FROM saves WHERE game = ? ORDER BY version DESC LIMIT 1", g["id"])
+        save = os.path.join(home, stem + ".srm")
+        if last:                                               # the newest save, as a copy the emulator may write to
+            shutil.copyfile(self.path(last[0]["path"]), save)
+            os.chmod(save, 0o640)
+        elif os.path.exists(save):
+            os.unlink(save)
+        self.machines[sid] = dict(self.on_stage(r, "console", sid, home, g), save=save,
+                                  save_was=last[0]["sha256"] if last else "")
+        self.x("INSERT INTO sessions (id, image, kind, started) VALUES (?,?,?,?)", sid, r["id"], "console", time.time())
+        self.x("UPDATE games SET last_played = ?, plays = plays + 1 WHERE id = ?", time.time(), g["id"])
+        self.note("request", f"game {g['id']} started (machine {sid})")
+        return (f"{g['title']} is running on its {g['platform']}: machine {sid}. "
+                + (f"It has its save, version {last[0]['version']}, as a copy; " if last else "It has no save yet; ")
+                + "what it saves is kept as a new version when it is stopped, and the cartridge image is not touched. It is "
+                "played on the owner's screens, with the keyboard, a controller, or the buttons on the phone."), {"machine": self.machine_view(sid, self.machines[sid])}
+
+    def saved(self, m: dict) -> str:
+        """What a game saved while it was played: kept as a new version, if
+        it is not the one it began with."""
+        if not (m.get("save") and os.path.exists(m["save"]) and os.path.getsize(m["save"])):
+            return ""
+        try:
+            with open(m["save"], "rb") as f:
+                version, same = self.keep_save(m["game"], f, os.path.getsize(m["save"]), "played", os.path.basename(m["save"]))
+        except (OSError, Problem):
+            return " What the game saved could not be kept: it is still in the game's own folder."
+        return "" if same else f" What the game saved is kept as version {version} of its saves."
+
     def op_stop(self, id=""):                        # noqa: A002
         sid, m = self.machine(id)
-        try:
-            qmp(m["sock"], "quit", timeout=3)
-        except (OSError, ValueError):
-            pass
-        try:
-            m["proc"].wait(5)
-        except subprocess.TimeoutExpired:
-            m["proc"].kill()
-            m["proc"].wait()
+        kept = ""
+        if m.get("stage"):
+            m["stage"].close()
+            kept = self.saved(m)
+        else:
+            try:
+                qmp(m["sock"], "quit", timeout=3)
+            except (OSError, ValueError):
+                pass
+            try:
+                m["proc"].wait(5)
+            except subprocess.TimeoutExpired:
+                m["proc"].kill()
+                m["proc"].wait()
         self.machines.pop(sid, None)
         self.x("UPDATE sessions SET ended = ?, why = 'stopped' WHERE id = ?", time.time(), sid)
         self.note("request", f"machine {sid} stopped")
-        return (f"Machine {sid} is stopped. What it wrote is kept on its own disk, and it starts from there next time; "
-                "started fresh, it starts from the image again."), {}
+        if m["kind"] == "console":
+            return f"Machine {sid} is stopped." + (kept or " The game saved nothing new."), {}
+        return (f"Machine {sid} is stopped." + (kept or " What it wrote is kept on its own disk, and it starts from there "
+                                                "next time; started fresh, it starts from the image again.")), {}
 
     def op_emulator(self, id=""):                    # noqa: A002
         sid, m = self.machine(id)
         try:
-            state = qmp(m["sock"], "query-status")["return"].get("status", "unknown")
+            state = "running" if m.get("stage") else qmp(m["sock"], "query-status")["return"].get("status", "unknown")
         except (OSError, ValueError):
             state = "not answering"
         v = self.machine_view(sid, m)
@@ -3037,6 +3346,11 @@ class Lab:
                 f"{span(time.time() - m['started'])} ago, with {m['mb']} MB. It is {state}."), {"machine": dict(v, state=state)}
 
     def screen(self, m: dict) -> tuple[bytes, int, int]:
+        if m.get("stage"):
+            n, jpeg = m["stage"].frame(0, 3.0)
+            if not jpeg:
+                raise Problem("The machine's screen has shown nothing yet.")
+            return jpeg, m["w"], m["h"]
         shot = os.path.join(m["home"], "screen.ppm")
         qmp(m["sock"], "screendump", {"filename": shot})
         for _ in range(40):                                  # it is written a moment after the answer
@@ -3073,13 +3387,13 @@ class Lab:
             raise Problem(f"The machine's screen could not be read ({tidy(e, 80)}).") from None
         m["w"], m["h"] = w, h
         text = self.screen_text(m)
-        keep = self.path("snapshots", f"machine-{m['image']}-{m['kind']}", f"screen-{time.strftime('%Y%m%d-%H%M%S')}.png")
-        with open(keep, "wb") as f:
+        with open(os.path.join(m["home"], f"screen-{time.strftime('%Y%m%d-%H%M%S')}" + (".jpg" if m.get("stage") else ".png")), "wb") as f:
             f.write(png)
         return (f"The screen of machine {sid} just now, {w} by {h}."
                 + (" It is in text mode, and says, letter for letter:\n" + text if text else
                    " It is a picture: what is on it has to be looked at."),
-                {"machine": sid, "png": base64.b64encode(png).decode(), "width": w, "height": h, "screen": text})
+                {"machine": sid, "png": base64.b64encode(png).decode(), "mime": "image/jpeg" if m.get("stage") else "image/png",
+                 "width": w, "height": h, "screen": text})
 
     def op_keys(self, id="", text=""):               # noqa: A002
         sid, m = self.machine(id)
@@ -3087,6 +3401,27 @@ class Lab:
         if not text:
             raise Problem("What is to be typed? Text as it is, or one key by its name in angle brackets: <enter>, <esc>, "
                           "<up>, <f1>, <ctrl+alt+delete>.")
+        if m.get("stage"):
+            try:
+                n = 0
+                for part in re.split(r"(<[a-z0-9+ ]{1,24}>)", text, flags=re.I):
+                    if re.fullmatch(r"<[a-z0-9+ ]{1,24}>", part, flags=re.I):
+                        names = [xkey(x) for x in part[1:-1].split("+")]
+                        if not all(names):
+                            raise Problem(f"There is no key called {tidy(part, 30)}. The named keys are: " + ", ".join(sorted(KEYS)) + ".")
+                        m["stage"].xdo("keydown", "+".join(names))    # held for a moment: a game looks at its buttons
+                        time.sleep(0.07)                              # once a picture, and a tap shorter than that is missed
+                        m["stage"].xdo("keyup", "+".join(names))
+                        n += 1
+                    elif part:
+                        if not part.isascii():
+                            raise Problem("Only what is on a US keyboard can be typed. Nothing was typed.")
+                        m["stage"].xdo("type", "--delay", "40", "--", part.replace("\n", "\r"))
+                        n += len(part)
+            except OSError as e:
+                raise Problem(f"The machine did not take the keys ({tidy(e, 80)}).") from None
+            self.note("request", f"{n} keys typed on machine {sid}")
+            return f"{count(n, 'key')} typed on machine {sid}. Look at its screen to see what came of it.", {"machine": sid}
         presses = []
         for part in re.split(r"(<[a-z0-9+ ]{1,24}>)", text, flags=re.I):
             if re.fullmatch(r"<[a-z0-9+ ]{1,24}>", part, flags=re.I):
@@ -3123,6 +3458,15 @@ class Lab:
         click = str(click or "").lower()
         if click not in ("", "left", "right", "double"):
             raise Problem("A click is left, right or double; left out, the pointer is only moved.")
+        if m.get("stage"):
+            try:
+                m["stage"].xdo("mousemove", str(x), str(y))
+                if click:
+                    m["stage"].xdo("click", *(["--repeat", "2"] if click == "double" else []), "3" if click == "right" else "1")
+            except OSError as e:
+                raise Problem(f"The machine did not take that ({tidy(e, 80)}).") from None
+            return (f"The pointer of machine {sid} is at {x}, {y}" + (f", with a {click} click" if click else "")
+                    + ". Look at its screen to see what came of it."), {"machine": sid}
         move = [{"type": "abs", "data": {"axis": "x", "value": x * 32767 // max(1, m["w"] - 1)}},
                 {"type": "abs", "data": {"axis": "y", "value": y * 32767 // max(1, m["h"] - 1)}}]
         try:
@@ -3136,6 +3480,65 @@ class Lab:
             raise Problem(f"The machine did not take that ({tidy(e, 80)}).") from None
         return (f"The pointer of machine {sid} is at {x}, {y}" + (f", with a {click} click" if click else "")
                 + ". Look at its screen to see what came of it."), {"machine": sid}
+
+    def op_press(self, id="", key="", down=True):     # noqa: A002
+        """One key, or one button of a controller ("pad:a"), put down or let
+        go: what a game is played with, where typing a line is not enough."""
+        sid, m = self.machine(id)
+        down = down is True or str(down).lower() in ("1", "true", "down")
+        key = str(key or "").strip().lower()
+        if key.startswith("pad:"):
+            name = (PAD_AMIGA if m["kind"] == "amiga" else PAD).get(key[4:], "")
+            if not name:
+                raise Problem("A controller's buttons are: " + ", ".join(PAD) + ".")
+        else:
+            name = xkey(key)
+            if not name:
+                raise Problem(f"There is no key called {tidy(key, 20)!r}.")
+        try:
+            if m.get("stage"):
+                m["stage"].xdo("keydown" if down else "keyup", name)
+            else:                                              # QEMU has its own names for the same keys
+                if key.startswith("pad:"):
+                    key = {"Return": "enter", "Shift_R": "rshift"}.get(name, name.lower())
+                code = KEYS.get(key) or (key if len(key) == 1 and key.isalnum() else "")
+                if not code:
+                    raise Problem(f"That machine has no key called {tidy(key, 20)!r}.")
+                qmp(m["sock"], "input-send-event", {"events": [{"type": "key", "data": {
+                    "down": down, "key": {"type": "qcode", "data": code}}}]})
+        except (OSError, ValueError) as e:
+            raise Problem(f"The machine did not take that ({tidy(e, 80)}).") from None
+        return "", {"machine": sid}
+
+    def op_frame(self, id="", after=0):              # noqa: A002
+        """The newest picture of a running machine's screen, once there is one
+        newer than the caller has: for the stream the owner's screens show."""
+        sid, m = self.machine(id)
+        try:
+            after = int(after)
+        except (TypeError, ValueError):
+            after = 0
+        if m.get("stage"):
+            n, jpeg = m["stage"].frame(after, 1.0)
+            return "", {"n": n, "mime": "image/jpeg", "data": base64.b64encode(jpeg).decode() if n > after else ""}
+        time.sleep(0.4)                                       # a machine with no stage is asked for a picture, not sent one
+        png, w, h = self.screen(m)
+        m["w"], m["h"] = w, h
+        return "", {"n": int(time.time() * 1000), "mime": "image/png", "data": base64.b64encode(png).decode()}
+
+    def op_sound(self, id="", offset=0):             # noqa: A002
+        """What a running machine has played since `offset`: plain samples, 16 bits, one channel."""
+        sid, m = self.machine(id)
+        if not m.get("stage") or "PULSE_SERVER" not in m["stage"].env:
+            raise Problem("That machine has no sound to hand over.")
+        try:
+            offset = int(offset)
+        except (TypeError, ValueError):
+            offset = 0
+        end, data = m["stage"].heard(offset)
+        if not data:
+            time.sleep(0.05)
+        return "", {"offset": end, "rate": SOUND_RATE, "data": base64.b64encode(data).decode()}
 
     # ── documents converted ──
     def run_converter(self, cmd: list[str], work: str) -> str:
@@ -3813,8 +4216,16 @@ class Lab:
                 "ready")
         else:
             cap("emulate_mac", "running a Macintosh's image in an emulator", "no_software", whys["mac-ppc"])
-        cap("emulate_amiga", "running an Amiga's image", "not_built", "milestone 4 of the plan: FS-UAE needs a screen of its "
-            "own to draw on", milestone=4, installed=[x for x in ("fs-uae",) if which(x)], package="fs-uae")
+        for key, kind, what in (("emulate_amiga", "amiga", "running an Amiga's image in FS-UAE, on a screen of its own, seen "
+                                 "and heard live and played with a keyboard or a controller"),
+                                ("play", "console", "playing a game from the library in RetroArch, with its newest save, seen and "
+                                 "heard live; what it saves kept as a new version"),
+                                ("emulate_classic", "mac-classic", "running a 68k Macintosh's image in Basilisk II"),
+                                ("emulate_os9", "mac-os9", "running a Mac OS 9 image in SheepShaver")):
+            why = self.machine_ready(kind)
+            if key == "play" and not why and not any(core_file(c) for c in CORES):
+                why = "no RetroArch core is installed (sudo apt install libretro-nestopia libretro-snes9x libretro-gambatte)"
+            cap(key, what, ("no_setting" if "ROM" in why else "no_software") if why else "ready", why)
         cap("download", "handing a recovered file, its PDF, or a zip of several to the owner's screens to keep", "ready")
         cap("fleet", "taking in a drive that was imaged on another machine: tools/retro-acquire.py, run there, reads it and "
             "sends it here in pieces, checked by the checksum taken where it was read", "ready")
@@ -3879,8 +4290,10 @@ class Lab:
         lines += [f"While it works it stands behind you: jobs run at idle priority, {WORKERS} at a time, "
                   + ("and wait while someone is talking to you" if YIELD else "and do not wait for a conversation")
                   + (f", moving at most {MBPS:g} MB a second" if MBPS else "") + "."]
-        lines += [f"Not possible right now, because {why[c['state']]}: {SHORT.get(c['id'], c['what'])} ({c['why']})."
-                  for c in blocked]
+        for state, because in why.items():                    # each reason once, and of each part its first sentence
+            rows = [f"{SHORT.get(c['id'], c['what'])} ({c['why'].split('. ')[0]})" for c in blocked if c["state"] == state]
+            if rows:
+                lines += [f"Not possible right now, because {because}: " + "; ".join(rows) + "."]
         lines += ["Not built yet (parts of Retro Lab that are still to come, not limits of this machine): "
                   + "; ".join(f"{SHORT.get(c['id'], c['what'])} (milestone {c['milestone']})" for c in later) + "."]
         lines += ["Removing an image from the archive, and deciding what becomes of a drive that could not be "
