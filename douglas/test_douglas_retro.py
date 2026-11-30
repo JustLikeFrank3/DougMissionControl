@@ -2231,7 +2231,8 @@ else:
           hashlib.sha256(open(boot_master, "rb").read()).hexdigest(), boot_sha)
     proofs_now = {x["id"]: (x["state"], x["proof"]) for x in ask(op="capabilities")["capabilities"]}
     check("the capability says how far this goes: a PC was booted, no Macintosh has been",
-          (proofs_now["emulate_pc"], proofs_now.get("emulate_mac", ("", ""))[1]), (("ready", "booted"), "untried"))
+          (proofs_now["emulate_pc"], proofs_now.get("emulate_mac", ("", ""))[1]),
+          (("ready", "booted"), "untried" if _sh.which("qemu-system-ppc") else None))      # with no Power Macintosh to start, nothing is said of one
 
 print("== old documents converted: the mechanics, with a stand-in for the converter")
 fake_office = os.path.join(root, "soffice")
