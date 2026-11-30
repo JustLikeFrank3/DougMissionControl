@@ -776,6 +776,21 @@ test('how far a part is proven is said as it is: a stand-in is never called hard
   assert.deepEqual(rl.capGroups([{ id: 'backup', state: 'no_setting' }]).map(g => g[0]), ['A SETTING IS MISSING']);
 });
 
+test('a game in a line, the games a console at a time, and where a touch on a machine\u2019s screen lands', () => {
+  assert.equal(rl.gameLine({ platform: 'Super Nintendo', region: 'USA', revision: '1', size: 262144, known: 'x', saves: 2 }, 0),
+    'Super Nintendo · USA · revision 1 · 256 KB · a known good copy · 2 saves');
+  assert.equal(rl.gameLine({ platform: 'NES', size: 40976, known: '' }, 0), 'NES · 40.0 KB · not in any catalogue brought in');
+  assert.deepEqual(rl.byConsole([{ platform: 'NES', id: 1 }, { platform: 'Game Boy', id: 2 }, { platform: 'NES', id: 3 }])
+    .map(g => [g[0], g[1].map(x => x.id)]), [['Game Boy', [2]], ['NES', [1, 3]]]);
+  assert.deepEqual(rl.byConsole(null), []);
+  assert.deepEqual(rl.screenPoint(180, 100, 360, 200, 720, 400), { x: 360, y: 200 }, 'shown at half size, a touch is twice as far in');
+  assert.deepEqual(rl.screenPoint(0, 0, 360, 200, 720, 400), { x: 0, y: 0 });
+  assert.deepEqual(rl.screenPoint(359.9, 199.9, 360, 200, 720, 400), { x: 719, y: 399 });
+  assert.equal(rl.screenPoint(360, 10, 360, 200, 720, 400), null, 'off the picture is nowhere on the screen');
+  assert.equal(rl.screenPoint(10, 10, 0, 0, 720, 400), null, 'a picture not laid out yet takes no touch');
+  assert.equal(rl.proofWord('booted'), 'run with the real QEMU on a test boot disk; no old system started in it yet');
+});
+
 test('Retro Lab is among the tools the owner can switch', () => {
   assert.ok(own.TOOLS.some(t => t[0] === 'retro'));
 });

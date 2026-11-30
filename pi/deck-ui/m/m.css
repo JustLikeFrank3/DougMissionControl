@@ -394,3 +394,7 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .rl-pick { align-self: flex-start; display: inline-flex; align-items: center; cursor: pointer; }
 .rl-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .rlv .mem-acts button { flex: 1 1 130px; white-space: nowrap; }
+
+.rl-screen { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--ln); background: #000;
+  image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+.rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }

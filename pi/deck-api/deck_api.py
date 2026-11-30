@@ -2046,11 +2046,14 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
 # these names travel, each as one plain value. A piece of an upload is the
 # one large thing that passes.
 RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
-               "jobs", "job", "history", "upload_status", "compatibility", "files", "file", "search")
+               "jobs", "job", "history", "upload_status", "compatibility", "files", "file", "search",
+               "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
-                 "upload_begin", "upload_piece", "upload_end", "recover", "backup", "export", "attest", "convert")
+                 "upload_begin", "upload_piece", "upload_end", "recover", "backup", "export", "attest", "convert",
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
-                "sha256", "offset", "data", "image", "before", "after", "order", "what")
+                "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
+                "text", "x", "y", "click")
 RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
 
 
@@ -2065,8 +2068,8 @@ def douglas_retro(op: object, fields: dict, change: bool) -> tuple[int, dict]:
            and (not isinstance(fields[k], str) or len(fields[k]) <= (RETRO_PIECE_MAX if k == "data" else 500))}
     ask["op"] = op
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro?token={DOUGLAS_AGENT_TOKEN}"
-    got = (_ws_json(url, ask, timeout=25, most=700_000) if change
-           else _ws_json(url + "&" + urlencode(ask), timeout=25, most=700_000))
+    got = (_ws_json(url, ask, timeout=25, most=700_000) if change       # a picture of a machine's screen is the one large answer
+           else _ws_json(url + "&" + urlencode(ask), timeout=25, most=9_000_000 if op == "screenshot" else 700_000))
     if not isinstance(got, dict):
         return 502, {"ok": False, "text": "douglas-agent did not answer"}
     return 200, got
@@ -3072,8 +3075,9 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_retro(op, body, change=True)
             # Which thing, to which image or job, and whether it took. Never
             # a name: a drive's, a file's and a computer's are the owner's.
-            # The pieces of an upload are not a line each.
-            if op != "upload_piece" or not out.get("ok"):
+            # The pieces of an upload, and the keys typed on a running machine,
+            # are not a line each: and what was typed is never in one.
+            if op not in ("upload_piece", "keys", "pointer") or not out.get("ok"):
                 which = body.get("id")
                 known = isinstance(op, str) and op in RETRO_CHANGES
                 self._note("retro " + (op if known else "not a change")

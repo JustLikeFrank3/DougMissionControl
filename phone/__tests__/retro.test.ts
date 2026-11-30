@@ -2,8 +2,8 @@
    words as pi/deck-ui/js/retro.js, which tests/test_deck_ui.mjs holds to. */
 
 import { fmtAgo } from '../src/lib/format';
-import { capGroups, deviceLine, fmtBytes, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine, proofWord,
-         summary } from '../src/lib/retro';
+import { byConsole, capGroups, deviceLine, fmtBytes, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+         proofWord, screenPoint, summary } from '../src/lib/retro';
 
 describe('Retro Lab', () => {
   test('bytes as a person says them, and a dash for a number that is not known', () => {
@@ -64,6 +64,17 @@ describe('Retro Lab', () => {
     expect([proofWord('simulated'), proofWord('physical'), proofWord(undefined)])
       .toEqual(['tested against a stand-in, not real hardware', 'verified on real hardware', '']);
     expect(capGroups([{ id: 'backup', state: 'no_setting' }]).map(([h]) => h)).toEqual(['A SETTING IS MISSING']);
+  });
+
+  test('a game in a line, the games a console at a time, and where a touch on a machine’s screen lands', () => {
+    expect(gameLine({ platform: 'Super Nintendo', region: 'USA', revision: '1', size: 262144, known: 'x', saves: 2 }, 0))
+      .toBe('Super Nintendo · USA · revision 1 · 256 KB · a known good copy · 2 saves');
+    expect(byConsole([{ platform: 'NES', id: 1 }, { platform: 'Game Boy', id: 2 }, { platform: 'NES', id: 3 }])
+      .map(([c, list]) => [c, list.map((x) => x.id)])).toEqual([['Game Boy', [2]], ['NES', [1, 3]]]);
+    expect(screenPoint(180, 100, 360, 200, 720, 400)).toEqual({ x: 360, y: 200 });
+    expect(screenPoint(359.9, 199.9, 360, 200, 720, 400)).toEqual({ x: 719, y: 399 });
+    expect(screenPoint(360, 10, 360, 200, 720, 400)).toBeNull();
+    expect(screenPoint(10, 10, 0, 0, 720, 400)).toBeNull();
   });
 
   test('the pill: not read is not empty, and not installed is neither', () => {

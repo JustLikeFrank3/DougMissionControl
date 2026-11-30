@@ -25,13 +25,18 @@ import { wireHold } from './ui.js';
 import { fmtAgo } from './format.js';
 
 var ROUTE = '/api/douglas/retro';
-var TABS = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
+var TABS = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARCHIVE'], ['games', 'GAMES'],
+            ['machines', 'MACHINES'], ['jobs', 'JOBS']];
+var NAMED_KEYS = ['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'backspace', 'f1', 'ctrl+alt+delete'];
 var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
 var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
+             cartridge: 'reading the cartridge in',
              backup: 'backing up', export: 'exporting', convert: 'converting the documents of' };
 var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
               checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
               partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
+              booted: 'run with the real QEMU on a test boot disk; no old system started in it yet',
+              untried: 'the emulator starts; no Macintosh system has been booted in it',
               simulated: 'tested against a stand-in, not real hardware', physical: 'verified on real hardware' };
 var CELL = { ready: 'yes', not_built: 'not built', na: 'n/a' };
 var STATE = { queued: 'WAITING', running: 'RUNNING', done: 'DONE', partial: 'NOT WHOLE', failed: 'FAILED',
@@ -167,6 +172,33 @@ export function matrixLine(r) {
 
 /** For the card's pill: what is running, or how much is kept. "—" for
     "could not be read", which is not "empty". */
+/** A game, in one line under its title. */
+export function gameLine(g, now) {
+  var parts = [g.platform];
+  if (g.region) parts.push(g.region);
+  if (g.revision) parts.push('revision ' + g.revision);
+  parts.push(fmtBytes(g.size));
+  parts.push(g.known ? 'a known good copy' : 'not in any catalogue brought in');
+  if (g.saves) parts.push(g.saves + (g.saves === 1 ? ' save' : ' saves'));
+  if (g.last_played) parts.push('played ' + fmtAgo(g.last_played, now) + ' ago');
+  return parts.join(' · ');
+}
+
+/** The games, a console at a time: [[console, [game...]]...], consoles by name. */
+export function byConsole(games) {
+  var by = {};
+  (games || []).forEach(function (g) { (by[g.platform] = by[g.platform] || []).push(g); });
+  return Object.keys(by).sort().map(function (k) { return [k, by[k]]; });
+}
+
+/** Where on a machine's screen a touch on its picture lands: the picture's
+    own pixels, whatever size it is shown at. Null for a touch off it. */
+export function screenPoint(x, y, shownW, shownH, w, h) {
+  if (!(shownW > 0) || !(shownH > 0) || !(w > 0) || !(h > 0)) return null;
+  var px = Math.floor(x * w / shownW), py = Math.floor(y * h / shownH);
+  return px < 0 || py < 0 || px >= w || py >= h ? null : { x: px, y: py };
+}
+
 export function summary(storage, jobs) {
   if (!storage || !storage.ok) return { text: storage && storage.absent ? 'NOT INSTALLED' : '—', cls: '' };
   var s = storage.storage || {}, js = (jobs && jobs.jobs) || [];
@@ -201,7 +233,8 @@ function pieceOf(file, at) {
  * at how it stands, for a card that is closed.
  */
 export function retroView(host, opts) {
-  var st = { tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
+  var st = { games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
+             tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
              jobs: null, history: null, open: 0, detail: null, sending: null, matrix: null, q: '', hits: null,
              file: 0, fileDetail: null };
   var tabs = el('div', 'mem-states'), body = el('div', 'ntc-list rl-body'), note = el('div', 'mem-note');
@@ -488,6 +521,9 @@ export function retroView(host, opts) {
         acts.appendChild(act('LOOK AGAIN', '', 'tap', function () {
           change({ op: 'inspect', id: i.id }, function (a) { if (a && a.ok) st.detail = a; });
         }));
+        acts.appendChild(act('RUN IT', '', 'tap', function () {
+          change({ op: 'start', id: i.id }, function (a) { if (a && a.ok) st.tab = 'machines'; });
+        }));
         acts.appendChild(act('RECOVER ITS FILES', 'go', 'tap', function () {
           change({ op: 'recover', id: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
         }));
@@ -504,6 +540,138 @@ export function retroView(host, opts) {
       }
       body.appendChild(r);
     });
+  }
+
+  function paintGames() {
+    var now = Date.now() / 1000;
+    if (st.readers && st.readers.ok && (st.readers.readers || []).length) {
+      heading('A CARTRIDGE IN A READER');
+      st.readers.readers.forEach(function (d) {
+        var r = row(d.readable ? '' : 'warn', [d.vendor, d.model].filter(Boolean).join(' ') || 'a small removable drive',
+                    d.name.toUpperCase(), null, fmtBytes(d.size) + (d.readable ? '' : ' · cannot be read'));
+        if (d.readable) {
+          var acts = el('div', 'mem-acts');
+          acts.appendChild(act('READ THE CARTRIDGE', 'go', 'tap', function () {
+            change({ op: 'cartridge', name: d.name }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+          }));
+          r.appendChild(acts);
+          r.appendChild(el('div', 'ntc-m', 'The game is read twice and compared; its save is kept as a new version. ' +
+            'The cartridge is only read.'));
+        }
+        body.appendChild(r);
+      });
+    }
+    if (unread(st.games)) return;
+    var games = st.games.games || [];
+    if (!games.length) body.appendChild(el('div', 'mem-empty', st.games.text));
+    byConsole(games).forEach(function (group) {
+      heading(group[0].toUpperCase() + ' · ' + group[1].length);
+      group[1].forEach(function (g) {
+        var r = row(g.known ? '' : 'over', (g.favorite ? '★ ' : '') + g.title, 'GAME ' + g.id, null, gameLine(g, now));
+        r.classList.add('tap');
+        r.addEventListener('click', function (e) {
+          if (e.target.closest('button')) return;
+          st.game = st.game === g.id ? 0 : g.id;
+          st.gameDetail = null;
+          if (st.game) opts.get(ROUTE + '?op=game&id=' + g.id).then(function (d) { st.gameDetail = d || { ok: false }; paint(); });
+          paint();
+        });
+        if (st.game === g.id) {
+          var d = st.gameDetail;
+          r.appendChild(el('div', 'ntc-m rl-pre', !d ? '…' : d.text || 'node1 did not answer'));
+          var acts = el('div', 'mem-acts');
+          acts.appendChild(act(g.favorite ? 'NOT A FAVOURITE' : 'FAVOURITE', '', 'tap', function () {
+            change({ op: 'favorite', id: g.id, on: !g.favorite });
+          }));
+          r.appendChild(acts);
+        }
+        body.appendChild(r);
+      });
+    });
+  }
+
+  function look(id) {
+    return opts.get(ROUTE + '?op=screenshot&id=' + id).then(function (s) {
+      st.shot = s || { ok: false };
+      st.shotFor = id;
+      paint();
+    });
+  }
+
+  function paintMachines() {
+    if (unread(st.emus)) return;
+    var running = st.emus.running || [];
+    running.forEach(function (m) {
+      heading('RUNNING · ' + m.id.toUpperCase());
+      var r = row('', m.label, m.kind.toUpperCase(), null, m.what + ' · ' + m.mb + ' MB · started ' +
+                  fmtAgo(m.started, Date.now() / 1000) + ' ago · no network · its disk is its own, the image is not touched');
+      var s = st.shotFor === m.id ? st.shot : null;
+      if (s && s.ok && s.png) {
+        var pic = el('img', 'rl-screen');
+        pic.src = 'data:image/png;base64,' + s.png;
+        pic.alt = 'the screen of machine ' + m.id;
+        pic.addEventListener('click', function (e) {     // a touch on the picture is a click where it lands
+          var box = pic.getBoundingClientRect();
+          var at = screenPoint(e.clientX - box.left, e.clientY - box.top, box.width, box.height, s.width, s.height);
+          if (at) opts.post(ROUTE, { op: 'pointer', id: m.id, x: at.x, y: at.y, click: 'left' }).then(function () { look(m.id); });
+        });
+        r.appendChild(pic);
+        if (s.screen) r.appendChild(el('div', 'ntc-m rl-pre rl-mono', s.screen));
+      } else {
+        r.appendChild(el('div', 'ntc-m', s && !s.ok ? (s.text || 'node1 did not answer') : 'Looking at its screen…'));
+      }
+      var type = el('form', 'mem-find'), box = el('input');
+      box.type = 'text';
+      box.placeholder = 'Type on it…';
+      box.autocomplete = 'off';
+      box.autocapitalize = 'off';
+      box.maxLength = 200;
+      type.appendChild(box);
+      type.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var text = box.value;
+        if (!text) return;
+        box.value = '';
+        opts.post(ROUTE, { op: 'keys', id: m.id, text: text }).then(function (a) {
+          if (!a || !a.ok) say((a && a.text) || 'node1 did not answer', true);
+          look(m.id);
+        });
+      });
+      if (!opts.type) r.appendChild(type);
+      var keys = el('div', 'mem-states');
+      if (opts.type) {
+        keys.appendChild(chip('TYPE', false, function () {
+          opts.type('TYPE ON MACHINE ' + m.id.toUpperCase(), '', function (text) {
+            if (text) opts.post(ROUTE, { op: 'keys', id: m.id, text: text }).then(function () { look(m.id); });
+            return null;
+          });
+        }));
+      }
+      NAMED_KEYS.forEach(function (k) {
+        keys.appendChild(chip(k.toUpperCase(), false, function () {
+          opts.post(ROUTE, { op: 'keys', id: m.id, text: '<' + k + '>' }).then(function () { look(m.id); });
+        }));
+      });
+      r.appendChild(keys);
+      var acts = el('div', 'mem-acts');
+      acts.appendChild(act('LOOK AGAIN', '', 'tap', function () { look(m.id); }));
+      acts.appendChild(act('STOP IT', 'warn', 'tap', function () { change({ op: 'stop', id: m.id }); }));
+      r.appendChild(acts);
+      body.appendChild(r);
+    });
+    heading('WHAT AN IMAGE CAN BE RUN IN');
+    (st.emus.kinds || []).forEach(function (k) {
+      body.appendChild(row(k.why_not ? 'over' : '', k.what, k.kind.toUpperCase(), null,
+        k.why_not ? 'cannot be started: ' + k.why_not : 'can be started: RUN IT on an image, under ARCHIVE'));
+    });
+    body.appendChild(el('div', 'ntc-m', 'Whether an old system really boots in one is not known until it is tried.'));
+    if ((st.emus.history || []).length) {
+      heading('BEFORE');
+      st.emus.history.slice(0, 6).forEach(function (h) {
+        body.appendChild(row('over', h.label, h.kind.toUpperCase(), null,
+          fmtAgo(h.started, Date.now() / 1000) + ' ago · ' + (h.why || 'ended')));
+      });
+    }
   }
 
   function paintJobs() {
@@ -555,7 +723,8 @@ export function retroView(host, opts) {
         'checkout: sudo ./douglas/retro-setup.sh'));
       return;
     }
-    ({ overview: paintOverview, hardware: paintHardware, archive: paintArchive, jobs: paintJobs })[st.tab]();
+    ({ overview: paintOverview, hardware: paintHardware, archive: paintArchive, games: paintGames,
+       machines: paintMachines, jobs: paintJobs })[st.tab]();
   }
 
   function get(op, key) {
@@ -576,6 +745,15 @@ export function retroView(host, opts) {
     }
     if (st.tab === 'hardware') asks.push(get('devices', 'devices'));
     if (st.tab === 'archive') { asks.push(get('images', 'images')); asks.push(get('incoming', 'incoming')); }
+    if (st.tab === 'games') { asks.push(get('games', 'games')); asks.push(get('readers', 'readers')); }
+    if (st.tab === 'machines') {
+      asks.push(get('emulators', 'emus').then(function () {
+        var running = (st.emus && st.emus.running) || [];
+        if (running.length) return look(running[0].id);       // its screen, as often as the tab is looked at
+        st.shot = null;
+        return null;
+      }));
+    }
     return Promise.all(asks).then(function () {
       // Something is being typed: what was read is kept, and painted at the next look.
       if (document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;

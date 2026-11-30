@@ -1324,3 +1324,8 @@ html, body {
 .rl-bar.warn i { background: var(--am); }
 .rl-pick { align-self: flex-start; display: inline-flex; align-items: center; cursor: pointer; }
 .rl-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+.rl-screen { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--ln); background: #000;
+  image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+.rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
+.rlv .rl-screen { max-height: 420px; width: auto; }

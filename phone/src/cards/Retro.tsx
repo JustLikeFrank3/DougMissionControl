@@ -13,12 +13,12 @@
    page, or by copying it into the incoming directory on Douglas. */
 
 import { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { capGroups, deviceLine, fmtBytes, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine, proofWord,
-         RETRO_ROUTE, RETRO_TABS, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
+import { byConsole, capGroups, deviceLine, fmtBytes, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+         NAMED_KEYS, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
 import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
 function Line({ tone, dim, tag, title, text, meta, first, children, onPress }:
@@ -61,6 +61,15 @@ export function RetroCard() {
   const [caps] = usePoll(RETRO_ROUTE + '?op=capabilities', 60000, tab === 'overview');
   const [history] = usePoll(RETRO_ROUTE + '?op=history&limit=8', 30000, tab === 'overview');
   const [matrix] = usePoll(RETRO_ROUTE + '?op=compatibility', 120000, tab === 'overview');
+  const [games, reGames] = usePoll(RETRO_ROUTE + '?op=games', 30000, tab === 'games');
+  const [readers] = usePoll(RETRO_ROUTE + '?op=readers', 10000, tab === 'games');
+  const [emus, reEmus] = usePoll(RETRO_ROUTE + '?op=emulators', 5000, tab === 'machines');
+  const running: any[] = emus && emus.ok ? emus.running || [] : [];
+  // A running machine's screen, as often as the page is looked at.
+  const [shot, reShot] = usePoll(RETRO_ROUTE + '?op=screenshot' + (running[0] ? '&id=' + running[0].id : ''), 2500,
+                                 tab === 'machines' && running.length > 0);
+  const [typed, setTyped] = useState('');
+  const [shown, setShown] = useState({ w: 0, h: 0 });
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<any>(null);
   const [file, setFile] = useState(0);
@@ -82,7 +91,7 @@ export function RetroCard() {
     deck.post(RETRO_ROUTE, body).then((a) => {
       setNote(!a || !a.ok ? { text: (a && a.text) || 'node1 did not answer', bad: true } : { text: a.text || '', bad: false });
       if (then) then(a);
-      [reStorage, reJobs, reDevices, reImages, reIncoming].forEach((f) => f());
+      [reStorage, reJobs, reDevices, reImages, reIncoming, reGames, reEmus].forEach((f) => f());
     });
   };
   const toJobs = (a: any) => { if (a && a.ok) setTab('jobs'); };
@@ -232,6 +241,8 @@ export function RetroCard() {
                   <Btn label="CHECK IT" style={st.act} onPress={() => change({ op: 'verify', id: i.id })} />
                   <Btn label="LOOK AGAIN" style={st.act}
                        onPress={() => change({ op: 'inspect', id: i.id }, (a) => { if (a && a.ok) setDetail(a); })} />
+                  <Btn label="RUN IT" style={st.act}
+                       onPress={() => change({ op: 'start', id: i.id }, (a) => { if (a && a.ok) setTab('machines'); })} />
                   <Btn label="RECOVER ITS FILES" tone="acc" style={st.act}
                        onPress={() => change({ op: 'recover', id: i.id }, toJobs)} />
                   <Btn label="CONVERT ITS DOCUMENTS" style={st.act}
@@ -247,6 +258,98 @@ export function RetroCard() {
             ) : null}
           </Line>
         ))}
+      </View>
+    );
+  };
+
+  const gamesList = () => {
+    const bad = unread(games);
+    const rs: any[] = readers && readers.ok ? readers.readers || [] : [];
+    return (
+      <View>
+        {rs.length ? <H>A CARTRIDGE IN A READER</H> : null}
+        {rs.map((d, i) => (
+          <Line key={d.name} first={i === 0} tag={String(d.name).toUpperCase()} tone={d.readable ? '' : 'warn'}
+                title={[d.vendor, d.model].filter(Boolean).join(' ') || 'a small removable drive'}
+                meta={fmtBytes(d.size) + (d.readable ? '' : ' · cannot be read')}>
+            {d.readable ? (
+              <>
+                <View style={st.acts}>
+                  <Btn label="READ THE CARTRIDGE" tone="acc" style={st.act} onPress={() => change({ op: 'cartridge', name: d.name }, toJobs)} />
+                </View>
+                <T size={11} tone="mut">
+                  The game is read twice and compared; its save is kept as a new version. The cartridge is only read.
+                </T>
+              </>
+            ) : null}
+          </Line>
+        ))}
+        {bad || (!(games.games || []).length ? <Empty text={games.text} /> : null)}
+        {!bad ? byConsole(games.games).map(([name, list]) => (
+          <View key={name}>
+            <H>{name.toUpperCase() + ' · ' + list.length}</H>
+            {list.map((g: any, i: number) => (
+              <Line key={g.id} first={i === 0} tag={'GAME ' + g.id} dim={!g.known} title={(g.favorite ? '★ ' : '') + g.title}
+                    meta={gameLine(g, now)}>
+                <View style={st.acts}>
+                  <Btn label={g.favorite ? 'NOT A FAVOURITE' : 'FAVOURITE'} small style={st.act}
+                       onPress={() => change({ op: 'favorite', id: g.id, on: !g.favorite })} />
+                </View>
+              </Line>
+            ))}
+          </View>
+        )) : null}
+      </View>
+    );
+  };
+
+  const machines = () => {
+    const bad = unread(emus);
+    if (bad) return bad;
+    const keys = (id: string, text: string) => deck.post(RETRO_ROUTE, { op: 'keys', id, text }).then((a) => {
+      if (!a || !a.ok) setNote({ text: (a && a.text) || 'node1 did not answer', bad: true });
+      reShot();
+    });
+    return (
+      <View>
+        {running.map((m) => (
+          <View key={m.id}>
+            <H>{'RUNNING · ' + String(m.id).toUpperCase()}</H>
+            <Line first tag={String(m.kind).toUpperCase()} title={m.label}
+                  meta={m.what + ' · ' + m.mb + ' MB · no network · its disk is its own, the image is not touched'}>
+              {shot && shot.ok && shot.png ? (
+                // A touch on the picture is a click where it lands on the machine's own screen.
+                <Pressable accessibilityLabel={'the screen of machine ' + m.id}
+                           onLayout={(e) => setShown({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+                           onPress={(e) => {
+                             const at = screenPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, shown.w, shown.h, shot.width, shot.height);
+                             if (at) deck.post(RETRO_ROUTE, { op: 'pointer', id: m.id, x: at.x, y: at.y, click: 'left' }).then(reShot);
+                           }}>
+                  <Image source={{ uri: 'data:image/png;base64,' + shot.png }} resizeMode="stretch"
+                         style={{ width: '100%', aspectRatio: shot.width / shot.height, backgroundColor: '#000', marginTop: 6 }} />
+                </Pressable>
+              ) : <T size={11} tone="mut">{shot && !shot.ok ? shot.text || 'node1 did not answer' : 'Looking at its screen…'}</T>}
+              {shot && shot.screen ? <T size={10} tone="mut">{shot.screen}</T> : null}
+              <TextInput value={typed} onChangeText={setTyped} autoCorrect={false} autoCapitalize="none" maxLength={200}
+                         placeholder="Type on it…" placeholderTextColor={C.mut} returnKeyType="send" style={st.find}
+                         accessibilityLabel={'type on machine ' + m.id}
+                         onSubmitEditing={() => { if (typed) { keys(m.id, typed); setTyped(''); } }} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {NAMED_KEYS.map((k) => <Chip key={k} label={k.toUpperCase()} onPress={() => { keys(m.id, '<' + k + '>'); }} />)}
+              </View>
+              <View style={st.acts}>
+                <Btn label="LOOK AGAIN" style={st.act} onPress={reShot} />
+                <Btn label="STOP IT" tone="warn" style={st.act} onPress={() => change({ op: 'stop', id: m.id })} />
+              </View>
+            </Line>
+          </View>
+        ))}
+        <H>WHAT AN IMAGE CAN BE RUN IN</H>
+        {(emus.kinds || []).map((k: any, i: number) => (
+          <Line key={k.kind} first={i === 0} tag={String(k.kind).toUpperCase()} dim={!!k.why_not} title={k.what}
+                meta={k.why_not ? 'cannot be started: ' + k.why_not : 'can be started: RUN IT on an image, under ARCHIVE'} />
+        ))}
+        <T size={11} tone="mut">Whether an old system really boots in one is not known until it is tried.</T>
       </View>
     );
   };
@@ -301,7 +404,8 @@ export function RetroCard() {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {RETRO_TABS.map(([id, word]) => <Chip key={id} label={word} on={tab === id} onPress={() => setTab(id)} />)}
           </View>
-          {tab === 'overview' ? overview() : tab === 'hardware' ? hardware() : tab === 'archive' ? archive() : jobList()}
+          {tab === 'overview' ? overview() : tab === 'hardware' ? hardware() : tab === 'archive' ? archive()
+            : tab === 'games' ? gamesList() : tab === 'machines' ? machines() : jobList()}
         </>
       )}
       <Note text={note.text} bad={note.bad} />

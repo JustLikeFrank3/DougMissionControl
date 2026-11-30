@@ -120,7 +120,7 @@ MEMORY_BODY_MAX = 64 * 1024              # a correction is a sentence or two
 # The owner's door of douglas-retro: Retro Lab, for Mission Control.
 RETRO_OWNER_SOCKET = os.environ.get("RETRO_OWNER_SOCKET", "")
 RETRO_BODY_MAX = 2 * 1024 * 1024         # a megabyte of an upload, as base64, and its envelope
-RETRO_ANSWER_MAX = 600_000
+RETRO_ANSWER_MAX = 8_000_000             # a picture of a running machine's screen comes this way
 MEMORY_ANSWER_MAX = 240_000              # what the panel's relay will carry on
 # What this machine is asked about itself, beyond the meters: the services
 # worth knowing the health of, the file systems worth knowing the room on,
@@ -906,13 +906,18 @@ RETRO_LOOKS = {"capabilities": (), "storage": (), "devices": (), "device": ("nam
                "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (), "jobs": ("state",),
                "job": ("id",), "history": ("limit",), "upload_status": ("id",), "compatibility": (),
                "files": ("id", "q"), "file": ("id",),
-               "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit")}
+               "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
+               "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "readers": (), "emulators": (),
+               "emulator": ("id",), "screenshot": ("id",)}
 RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("name", "kind", "label", "machine"),
                  "inspect": ("id",), "cancel": ("id",), "verify": ("id",), "retry": ("id",), "keep": ("id",),
                  "remove": ("id", "sure"), "rename": ("id", "label", "machine", "note", "kind"),
                  "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
                  "upload_end": ("id", "kind", "label", "machine"), "recover": ("id",), "backup": (),
-                 "export": ("id",), "attest": ("what", "note"), "convert": ("id",)}
+                 "export": ("id",), "attest": ("what", "note"), "convert": ("id",),
+                 "save": ("id", "name"), "favorite": ("id", "on"), "known": ("name",), "cartridge": ("name", "machine"),
+                 "start": ("id", "kind", "fresh"), "stop": ("id",), "keys": ("id", "text"),
+                 "pointer": ("id", "x", "y", "click")}
 RETRO_WATCH = {"watch": ()}
 
 
@@ -967,7 +972,8 @@ def retro_findings(r: dict, find) -> None:
         find(f"retro:done:{j.get('id')}", "retro", "Retro Lab", "information",
              "Retro Lab has finished " + {"acquire": "imaging", "import": "bringing in", "backup": "backing up",
                                           "recover": "recovering the files of", "export": "exporting",
-                                          "convert": "converting the documents of"}.get(
+                                          "convert": "converting the documents of",
+                                          "cartridge": "reading the cartridge in"}.get(
                  j.get("kind"), "with") + f" {str(j.get('what'))[:120]}"
              + (f": it is image {j['image']} in the archive." if j.get("image") and j.get("kind") in ("acquire", "import")
                 else ": they can be searched now." if j.get("kind") == "recover" else "."),

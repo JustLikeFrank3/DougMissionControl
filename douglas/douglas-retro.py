@@ -1533,6 +1533,25 @@ MATRIX_PROOF = {"HFS": "reference", "HFS+ / HFSX": "checked", "FAT12 / FAT16 / F
                 "Amiga OFS / FFS": "reference"}
 
 
+# Each part in a few words, for the account Douglas is handed.
+SHORT = {"archive": "keeping images in the archive, each with its checksum", "import": "bringing an image in",
+         "identify": "saying what is on an image", "devices": "seeing which drives are connected",
+         "acquire": "imaging a drive", "recover_hfs": "recovering Macintosh HFS files, with their resource forks",
+         "recover_hfsplus": "recovering HFS+ files", "recover_amiga": "recovering Amiga files",
+         "recover_pc": "recovering DOS, Windows, Linux and CD files", "games": "the game library and saves",
+         "cartridge": "reading a cartridge in a reader", "emulate_pc": "running a PC's image in an emulator",
+         "emulate_mac": "running a Macintosh's image in an emulator", "emulate_amiga": "running an Amiga's image",
+         "search": "searching recovered files by their words", "search_sense": "finding recovered files by what they are about",
+         "convert": "converting old documents to PDF and searchable text",
+         "backup": "backing the archive up, and exporting an image", "hfsplus_more": "compressed files, links and "
+         "extended attributes on HFS+", "filevault": "opening a FileVault volume with a password", "files_apfs": "reading APFS",
+         "convert_media": "converting pictures, sound and video", "ocr": "reading the words in a scanned page",
+         "floppy": "reading floppies at the flux level", "emulate_sound": "a running machine's sound, and a controller",
+         "emulator_export": "exporting a document through the program that made it, in an emulator",
+         "play": "playing a game in an emulator", "write_back": "writing a save back to a cartridge",
+         "fleet": "imaging a drive connected to another machine"}
+
+
 # ── the drives that are connected ────────────────────────────────────────────
 
 LSBLK_COLS = "NAME,PATH,TYPE,SIZE,MODEL,SERIAL,VENDOR,TRAN,RO,RM,HOTPLUG,FSTYPE,LABEL,MOUNTPOINTS,LOG-SEC"
@@ -3016,7 +3035,7 @@ class Lab:
         return (f"The screen of machine {sid} just now, {w} by {h}."
                 + (" It is in text mode, and says, letter for letter:\n" + text if text else
                    " It is a picture: what is on it has to be looked at."),
-                {"machine": sid, "png": base64.b64encode(png).decode(), "width": w, "height": h, "text": text})
+                {"machine": sid, "png": base64.b64encode(png).decode(), "width": w, "height": h, "screen": text})
 
     def op_keys(self, id="", text=""):               # noqa: A002
         sid, m = self.machine(id)
@@ -3564,8 +3583,10 @@ class Lab:
         later = [c for c in caps if c["state"] == "not_built"]
         why = {"no_software": "a program is missing", "no_hardware": "the hardware is not connected", "no_setting": "a setting is missing",
                "no_permission": "this service is not allowed to"}
+        # In few words: one lookup carries four thousand characters to Douglas, and this has to fit whole. The
+        # long account of each part is in the fields beside it, for the screens.
         lines = ["What Retro Lab can do on this machine, as probed just now."]
-        lines += ["Working: " + "; ".join(c["what"] for c in ready) + "."]
+        lines += ["Working: " + "; ".join(SHORT.get(c["id"], c["what"]) for c in ready) + "."]
         by = {}
         for c in ready:
             by.setdefault(c["proof"], []).append(c["id"])
@@ -3576,11 +3597,10 @@ class Lab:
         lines += [f"While it works it stands behind you: jobs run at idle priority, {WORKERS} at a time, "
                   + ("and wait while someone is talking to you" if YIELD else "and do not wait for a conversation")
                   + (f", moving at most {MBPS:g} MB a second" if MBPS else "") + "."]
-        lines += [f"Not possible right now, because {why[c['state']]}: {c['what']} ({c['why']})." for c in blocked]
+        lines += [f"Not possible right now, because {why[c['state']]}: {SHORT.get(c['id'], c['what'])} ({c['why']})."
+                  for c in blocked]
         lines += ["Not built yet (parts of Retro Lab that are still to come, not limits of this machine): "
-                  + "; ".join(f"{c['what']} (milestone {c['milestone']}"
-                              + (f"; {', '.join(c['installed'])} already installed" if c["installed"] else "") + ")"
-                              for c in later) + "."]
+                  + "; ".join(f"{SHORT.get(c['id'], c['what'])} (milestone {c['milestone']})" for c in later) + "."]
         lines += ["Removing an image from the archive, and deciding what becomes of a drive that could not be "
                   "read whole, are the owner's, in Mission Control. Nothing here formats, repairs or writes to a "
                   "drive."]

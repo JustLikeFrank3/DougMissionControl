@@ -1481,6 +1481,7 @@ proofs = {x["id"]: x["proof"] for x in c["capabilities"] if x["state"] == "ready
 check("each working part says how far it is proven, and nothing is called verified that is not",
       (proofs["recover_hfs"], proofs["recover_hfsplus"], proofs["convert"], proofs["archive"], proofs["acquire"],
        "physical" in proofs.values()), ("reference", "checked", "partly", "synthetic", "simulated", False))
+check("and the whole account fits in what one lookup carries to Douglas", len(c["text"]) < 3700, True)
 has("in words", c["text"], "tested on volumes made by other programs (hfsutils, mkfs and the like): recover_hfs",
     "tested against a stand-in, not the real hardware: devices, acquire", "Nothing has been verified on real hardware yet",
     "no file from a Macintosh word processor (ClarisWorks, MacWrite, Word 5) has been through it yet: convert",

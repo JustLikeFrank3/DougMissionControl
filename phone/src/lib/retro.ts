@@ -6,14 +6,18 @@ import { fmtAgo } from './format';
 import type { Tone } from './workstation';
 
 export const RETRO_ROUTE = '/api/douglas/retro';
-export const RETRO_TABS: [string, string][] = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'],
-                                               ['archive', 'ARCHIVE'], ['jobs', 'JOBS']];
+export const RETRO_TABS: [string, string][] = [['overview', 'OVERVIEW'], ['hardware', 'HARDWARE'], ['archive', 'ARCHIVE'],
+                                               ['games', 'GAMES'], ['machines', 'MACHINES'], ['jobs', 'JOBS']];
+export const NAMED_KEYS = ['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'backspace', 'f1', 'ctrl+alt+delete'];
 export const VERB: Record<string, string> = { import: 'bringing in', acquire: 'imaging', verify: 'checking',
                                               recover: 'recovering the files of', backup: 'backing up', export: 'exporting',
+                                              cartridge: 'reading the cartridge in',
                                               convert: 'converting the documents of' };
 const PROOF: Record<string, string> = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
                                         checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
                                         partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
+                                        booted: 'run with the real QEMU on a test boot disk; no old system started in it yet',
+                                        untried: 'the emulator starts; no Macintosh system has been booted in it',
                                         simulated: 'tested against a stand-in, not real hardware',
                                         physical: 'verified on real hardware' };
 const CELL: Record<string, string> = { ready: 'yes', not_built: 'not built', na: 'n/a' };
@@ -139,6 +143,33 @@ export function proofWord(p: unknown): string { return (typeof p === 'string' &&
 export function matrixLine(r: any): string {
   return 'identified ' + CELL[r.identify] + ' · files ' + CELL[r.extract] + ' · metadata ' + CELL[r.metadata] +
     ' · encrypted ' + CELL[r.encrypted] + (r.encrypted === 'not_built' ? ' (' + r.encrypted_how + ')' : '');
+}
+
+/** A game, in one line under its title. */
+export function gameLine(g: any, now: number): string {
+  const parts = [g.platform];
+  if (g.region) parts.push(g.region);
+  if (g.revision) parts.push('revision ' + g.revision);
+  parts.push(fmtBytes(g.size));
+  parts.push(g.known ? 'a known good copy' : 'not in any catalogue brought in');
+  if (g.saves) parts.push(g.saves + (g.saves === 1 ? ' save' : ' saves'));
+  if (g.last_played) parts.push('played ' + fmtAgo(g.last_played, now) + ' ago');
+  return parts.join(' · ');
+}
+
+/** The games, a console at a time, consoles by name. */
+export function byConsole(games: any[] | null | undefined): [string, any[]][] {
+  const by: Record<string, any[]> = {};
+  for (const g of games || []) (by[g.platform] = by[g.platform] || []).push(g);
+  return Object.keys(by).sort().map((k) => [k, by[k]]);
+}
+
+/** Where on a machine's screen a touch on its picture lands: the picture's
+    own pixels, whatever size it is shown at. Null for a touch off it. */
+export function screenPoint(x: number, y: number, shownW: number, shownH: number, w: number, h: number): { x: number; y: number } | null {
+  if (!(shownW > 0) || !(shownH > 0) || !(w > 0) || !(h > 0)) return null;
+  const px = Math.floor((x * w) / shownW), py = Math.floor((y * h) / shownH);
+  return px < 0 || py < 0 || px >= w || py >= h ? null : { x: px, y: py };
 }
 
 /** For the card's pill: what wants looking at, or how much is kept. "—" for
