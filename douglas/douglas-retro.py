@@ -154,6 +154,7 @@ YIELD_MOST = float(E("RETRO_YIELD_MOST", "180"))
 # the workshop's fence where that is installed and this kernel has it.
 SOFFICE = E("RETRO_SOFFICE")
 FENCE = E("RETRO_FENCE", "/opt/douglas/douglas-work.py")
+MEDIA = E("RETRO_MEDIA", "1") != "0"                    # pictures, sound and video are converted too
 CONVERT_S = int(E("RETRO_CONVERT_S", "120"))            # one document, at most
 # Finding a recovered file by its sense as well as its words: the small
 # embedding model the memory uses (douglas-embed), at its Unix socket. Empty:
@@ -964,6 +965,11 @@ MAGIC = ((b"FORM", 8, b"ILBM", "ILBM"), (b"FORM", 8, b"8SVX", "8SVX"), (b"FORM",
          (b"RIFF", 8, b"WAVE", "WAVE"), (b"II*\x00", 0, b"", "TIFF"), (b"MM\x00*", 0, b"", "TIFF"), (b"ID3", 0, b"", "MPG3"))
 
 
+EXT_TYPES = {".pct": "PICT", ".pict": "PICT", ".tif": "TIFF", ".tiff": "TIFF", ".mov": "MooV", ".qt": "MooV", ".avi": "MPEG",
+             ".mpg": "MPEG", ".aif": "AIFF", ".aiff": "AIFF", ".wav": "WAVE", ".mid": "Midi", ".mod": "MOD ", ".iff": "ILBM",
+             ".lbm": "ILBM", ".bmp": "BMPf", ".jpg": "JPEG", ".jpeg": "JPEG", ".gif": "GIFf", ".png": "PNGf", ".psd": "8BPS"}
+
+
 def sniff(head: bytes) -> str:
     for start, at, also, kind in MAGIC:
         if head.startswith(start) and head[at:at + len(also)] == also and (kind != "BMPf" or len(head) > 14 and head[6:10] == bytes(4)):
@@ -1171,6 +1177,31 @@ def fence_for(work: str) -> list[str]:
     if not FENCED["ok"] or os.path.realpath(work).startswith(("/tmp/", "/dev/shm/")):
         return []
     return [sys.executable, "-I", FENCE, "fence", work, "--"]
+
+
+PIC_TYPES = {"PICT", "ILBM", "TIFF", "BMPf", "PNTG", "8BPS", "GIFf", "JPEG", "PNGf", "EPSF"}
+PIC_EXTS = {".pct", ".pict", ".pic", ".tif", ".tiff", ".bmp", ".iff", ".lbm", ".ilbm", ".gif", ".jpg", ".jpeg", ".png", ".pcx",
+            ".tga", ".psd", ".mac", ".pnt"}
+SHOWN_AS_IS = {"JPEG", "PNGf", "GIFf"}                  # what a browser shows without help: a preview is all they want
+SOUND_TYPES = {"AIFF", "AIFC", "WAVE", "8SVX", "sfil", "snd ", "MOD ", "MPG3", "ULAW"}
+SOUND_EXTS = {".aif", ".aiff", ".aifc", ".wav", ".au", ".snd", ".8svx", ".mod", ".voc", ".s3m", ".xm", ".it"}
+VIDEO_TYPES = {"MooV", "MPEG"}
+VIDEO_EXTS = {".mov", ".avi", ".mpg", ".mpeg", ".flc", ".fli", ".qt"}
+
+
+def media_kind(f, head: bytes) -> str:
+    """Is this a picture, a sound or a film that a converter might read: by
+    the type a Macintosh gave it, how it begins, or its name's ending."""
+    if f["state"] != "recovered" or not 0 < f["data_len"] <= 8 * CONVERT_MOST:
+        return ""
+    kind, ext = (f["type"] or sniff(head)).ljust(4), os.path.splitext(f["name"])[1].lower()
+    if kind in PIC_TYPES or (not kind.strip() and ext in PIC_EXTS):
+        return "picture"
+    if kind in SOUND_TYPES or (not kind.strip() and ext in SOUND_EXTS):
+        return "sound"
+    if kind in VIDEO_TYPES or (not kind.strip() and ext in VIDEO_EXTS):
+        return "film"
+    return ""
 
 
 def wants_converting(f, head: bytes) -> bool:
@@ -1460,8 +1491,6 @@ PLANNED = (
     ("filevault", "opening a FileVault volume with a password or recovery key that is supplied",
      ("fvdemount", "fsapfsmount"), "libfvde-utils and libfsapfs-utils", 2),
     ("files_apfs", "reading APFS volumes", ("fsapfsinfo",), "libfsapfs-utils", 2),
-    ("convert_media", "converting pictures, sound and video", ("ffmpeg",), "ffmpeg", 2),
-    ("ocr", "reading the words in a picture of a page", ("tesseract",), "tesseract-ocr", 2),
     ("emulator_export", "opening a document no converter reads in the program that made it, in an emulator, "
      "and saving it out again", (), "", 4),
     ("floppy", "reading Amiga and other floppies at the flux level", ("gw", "fluxengine"),
@@ -1488,7 +1517,8 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "emulate_pc": "booted", "emulate_mac": "untried", "fleet": "simulated", "download": "synthetic"}
+         "emulate_pc": "booted", "emulate_mac": "untried", "fleet": "simulated", "download": "synthetic",
+         "convert_media": "realtool", "ocr": "realtool"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
@@ -1497,6 +1527,8 @@ PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "booted": "run here with the real QEMU on a boot disk the test makes, which it booted, typed on and read "
                         "the screen of; no old system has been started in it yet",
               "untried": "the emulator starts, and no Macintosh system has been booted in it: whether one does is not known",
+              "realtool": "run here with the real programs on pictures, a sound and a film those programs made; "
+                          "nothing an old machine made has been through them yet",
               "simulated": "tested against a stand-in, not the real hardware",
               "physical": "verified on real hardware"}
 # The filesystems, and for each: is it identified, can its files be listed
@@ -1690,7 +1722,8 @@ CREATE TABLE IF NOT EXISTS files (
     path TEXT NOT NULL, name TEXT NOT NULL, rel TEXT NOT NULL, type TEXT NOT NULL DEFAULT '',
     creator TEXT NOT NULL DEFAULT '', data_len INTEGER NOT NULL DEFAULT 0, rsrc_len INTEGER NOT NULL DEFAULT 0,
     created REAL, modified REAL, sha256 TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, words TEXT NOT NULL,
-    why TEXT NOT NULL DEFAULT '', converted TEXT NOT NULL DEFAULT '', convert_why TEXT NOT NULL DEFAULT '');
+    why TEXT NOT NULL DEFAULT '', converted TEXT NOT NULL DEFAULT '', convert_why TEXT NOT NULL DEFAULT '',
+    media TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS files_image ON files (image, path);
 CREATE INDEX IF NOT EXISTS files_sha ON files (sha256);
 CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(name, path, body, tokenize='porter unicode61');
@@ -1752,7 +1785,7 @@ class Lab:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(files)")}
-        for col in ("converted", "convert_why"):          # a catalogue from before documents were converted
+        for col in ("converted", "convert_why", "media", "preview"):    # a catalogue from before things were converted
             if col not in have:
                 self.db.execute(f"ALTER TABLE files ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.lock = threading.RLock()
@@ -2299,8 +2332,8 @@ class Lab:
                             os.utime(dest, (when, when))
                         except (OSError, OverflowError):
                             pass
-                    if not e["type"]:                       # no Macintosh said what it is: how it begins says
-                        e["type"] = sniff(head)
+                    if not e["type"]:                       # no Macintosh said what it is: how it begins says, or its name's ending
+                        e["type"] = sniff(head) or EXT_TYPES.get(os.path.splitext(e["name"])[1].lower(), "")
                     if e.get("amiga") and (e["amiga"]["comment"] or e["amiga"]["bits"] != "----rwed" or when):
                         with open(dest + ".uaem", "w", encoding="latin-1", errors="replace") as f:
                             f.write(f"{e['amiga']['bits']} {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(when or 0))}.00 "
@@ -2353,7 +2386,8 @@ class Lab:
         return {"id": f["id"], "image": f["image"], "name": f["name"], "path": f["path"], "type": f["type"],
                 "creator": f["creator"], "size": f["data_len"], "resource": f["rsrc_len"], "created": f["created"],
                 "modified": f["modified"], "sha256": f["sha256"], "state": f["state"], "words": f["words"],
-                "where": f["rel"], "converted": f["converted"], "convert_why": f["convert_why"]}
+                "where": f["rel"], "converted": f["converted"], "convert_why": f["convert_why"],
+                "media": f["media"], "preview": bool(f["preview"])}
 
     def op_files(self, id=0, q=""):                  # noqa: A002
         r = self.image(id)
@@ -2403,6 +2437,10 @@ class Lab:
                          "it in the archive, unchanged.")
         elif f["convert_why"]:
             lines.append(f"A conversion was tried and did not work: {f['convert_why']}.")
+        if f["media"]:
+            lines.append("It was made into " + {".png": "a PNG picture", ".flac": "FLAC sound, with nothing of it lost",
+                                                ".mp4": "an MP4 film"}.get(os.path.splitext(f["media"])[1], "a file")
+                         + f" that opens today: {self.path(f['media'])}. The original is unchanged.")
         if same:
             lines.append("The same file, byte for byte, is also: " + "; ".join(f"{x['path']} ({x['label']})" for x in same) + ".")
         if f["words"] == "none":
@@ -2411,6 +2449,8 @@ class Lab:
         else:
             lines.append(("Its text, as written:" if f["words"] == "plain" else
                           "Its text, as the converter read it:" if f["words"] == "converted" else
+                          "The words read off the picture by Tesseract (a machine's reading: expect a wrong letter here "
+                          "and there):" if f["words"] == "read" else
                           "Words salvaged from among the file's own bytes (not a conversion: the layout is lost and "
                           "a stray letter may be among them):") + "\n" + text[:1500]
                          + ("\n(There is more: this is the beginning.)" if len(text) > 1500 else ""))
@@ -3170,27 +3210,97 @@ class Lab:
                 t.write(text)
         return os.path.relpath(dest, self.root), text, ""
 
+    def convert_media(self, f: sqlite3.Row, kind: str, work: str) -> tuple[str, str, str, str]:
+        """A picture, a sound or a film through ImageMagick and FFmpeg, on a
+        copy: (what it was made into, its small picture, the words read off
+        it, what went wrong). A picture becomes a PNG, a sound FLAC (nothing
+        of it lost), a film MP4; a picture a browser shows as it is gets only
+        the small one. The words on a picture of a page are read by Tesseract."""
+        for d in ("in", "out", "tmp"):
+            shutil.rmtree(os.path.join(work, d), ignore_errors=True)
+            os.makedirs(os.path.join(work, d))
+        src = self.path(f["rel"])
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(src))[:80] or "file"
+        copy, out = os.path.join(work, "in", name), os.path.join(work, "out")
+        shutil.copyfile(src, copy)
+        magick, ff, ocr = which("convert", "magick"), which("ffmpeg"), which("tesseract")
+        base = self.path("converted", str(f["image"]), str(f["id"]))
+        os.makedirs(os.path.dirname(base), exist_ok=True)
+        made = small = text = why = ""
+
+        def ran(cmd: list[str], want: str) -> bool:
+            nonlocal why
+            why = self.run_converter(cmd, work) or why
+            return os.path.exists(want) and os.path.getsize(want) > 0
+
+        quiet = [ff, "-nostdin", "-loglevel", "error", "-y", "-protocol_whitelist", "file"] if ff else []
+        if kind == "picture":
+            png = os.path.join(out, "media.png")
+            how = ("pict:" if f["type"] == "PICT" else "") + copy + "[0]"
+            ok = bool(magick) and ran([magick, how, "-auto-orient", "-strip", png], png)
+            if not ok and ff:                               # what ImageMagick does not read (an Amiga's ILBM), FFmpeg may
+                ok = ran(quiet + ["-i", copy, "-frames:v", "1", png], png)
+            if not ok:
+                return "", "", "", why or "no converter here could read that picture"
+            jpg = os.path.join(out, "preview.jpg")
+            if magick and ran([magick, png, "-thumbnail", "320x320>", "-background", "white", "-flatten", "-quality", "80", jpg], jpg):
+                shutil.move(jpg, base + "-preview.jpg")
+                small = os.path.relpath(base + "-preview.jpg", self.root)
+            if ocr and ran([ocr, png, os.path.join(out, "page"), "--psm", "3"], os.path.join(out, "page.txt")):
+                with open(os.path.join(out, "page.txt"), encoding="utf-8", errors="replace") as t:
+                    read = HIDDEN.sub(lambda m: "\n" if "\n" in m.group() else " ", t.read(WORDS_KEPT)).strip()
+                # A photograph has no words, and Tesseract finds some anyway: only writing is kept.
+                plain = sum(c.isascii() and (c.isalnum() or c in " \n.,;:!?'\"()-") for c in read)
+                if len(read) >= 12 and plain >= 0.85 * len(read) and len(re.findall(r"[A-Za-z]{3,}", read)) >= 3:
+                    text = read
+            if f["type"].ljust(4) not in SHOWN_AS_IS:
+                shutil.move(png, base + "-media.png")
+                made = os.path.relpath(base + "-media.png", self.root)
+            return made, small, text, ""
+        if not ff:
+            return "", "", "", "FFmpeg is not installed, and that is what reads sound and film"
+        if kind == "sound":
+            flac = os.path.join(out, "media.flac")
+            if not ran(quiet + ["-i", copy, "-vn", "-c:a", "flac", flac], flac):
+                return "", "", "", why or "no converter here could read that sound"
+            shutil.move(flac, base + "-media.flac")
+            return os.path.relpath(base + "-media.flac", self.root), "", "", ""
+        mp4, jpg = os.path.join(out, "media.mp4"), os.path.join(out, "preview.jpg")
+        if not ran(quiet + ["-i", copy, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                            "-c:a", "aac", "-movflags", "+faststart", mp4], mp4):
+            return "", "", "", why or "no converter here could read that film"
+        if ran(quiet + ["-i", mp4, "-frames:v", "1", "-vf", "scale=320:-2", jpg], jpg):
+            shutil.move(jpg, base + "-preview.jpg")
+            small = os.path.relpath(base + "-preview.jpg", self.root)
+        shutil.move(mp4, base + "-media.mp4")
+        return os.path.relpath(base + "-media.mp4", self.root), small, "", ""
+
     def do_convert(self, ident: str, args: dict, stop: threading.Event) -> dict:
         r = self.image(args["id"])
         office = soffice()
-        if not office:
+        tools = MEDIA and bool(which("convert", "magick") or which("ffmpeg"))
+        if not office and not tools:
             raise Problem("LibreOffice is not installed on this machine, so there is nothing to convert documents "
                           "with (sudo apt install libreoffice-writer-nogui libreoffice-calc-nogui).")
-        todo = []
-        for f in self.q("SELECT * FROM files WHERE image = ? AND converted = '' ORDER BY id", r["id"]):
+        todo, media = [], []
+        for f in self.q("SELECT * FROM files WHERE image = ? ORDER BY id", r["id"]):
             try:
                 with open(self.path(f["rel"]), "rb") as h:
-                    head = h.read(16)
+                    head = h.read(1100)
             except OSError:
                 continue
-            if wants_converting(f, head):
+            kind = media_kind(f, head) if tools else ""
+            if kind and not f["media"] and not f["preview"] and not f["convert_why"]:
+                media.append((f, kind))
+            elif office and not kind and not f["converted"] and wants_converting(f, head[:16]):
                 todo.append(f)
         work = self.path("working", "convert-" + ident)
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
         fenced = bool(fence_for(work))
         done = failed = worded = 0
-        self.progress(ident, phase="converting", done=0, total=len(todo), unit="documents")
+        seen = {"picture": 0, "sound": 0, "film": 0, "read": 0, "failed": 0}
+        self.progress(ident, phase="converting", done=0, total=len(todo) + len(media), unit="files")
         try:
             for n, f in enumerate(todo):
                 self.stand_aside(stop)
@@ -3207,22 +3317,52 @@ class Lab:
                     else:
                         failed += 1
                         self.db.execute("UPDATE files SET convert_why = ? WHERE id = ?", (why, f["id"]))
-                self.progress(ident, done=n + 1, total=len(todo))
+                self.progress(ident, done=n + 1, total=len(todo) + len(media))
+            for n, (f, kind) in enumerate(media):
+                self.stand_aside(stop)
+                made, small, text, why = self.convert_media(f, kind, work)
+                with self.lock:
+                    if made or small:
+                        seen[kind] += 1
+                        self.db.execute("UPDATE files SET media = ?, preview = ? WHERE id = ?", (made, small, f["id"]))
+                        if text:                      # the words on a picture of a page: what a search finds of it
+                            seen["read"] += 1
+                            self.db.execute("UPDATE files SET words = 'read' WHERE id = ?", (f["id"],))
+                            self.db.execute("UPDATE files_fts SET body = ? WHERE rowid = ?", (text, f["id"]))
+                            self.db.execute("DELETE FROM file_vecs WHERE file = ?", (f["id"],))
+                    else:
+                        seen["failed"] += 1
+                        self.db.execute("UPDATE files SET convert_why = ? WHERE id = ?", (why, f["id"]))
+                self.progress(ident, done=len(todo) + n + 1, total=len(todo) + len(media))
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        return {"image": r["id"], "converted": done, "failed": failed, "fenced": fenced, "said": (
+        also = ""
+        if media:
+            parts = [count(seen[k], w) for k, w in (("picture", "picture"), ("sound", "sound"), ("film", "film")) if seen[k]]
+            also = ((", ".join(parts) + f" {'was' if sum(seen[k] for k in ('picture', 'sound', 'film')) == 1 else 'were'} made into "
+                     "something that opens today (PNG, FLAC, MP4), with a small picture to look through them by. "
+                     if parts else "")
+                    + (f"The words on {count(seen['read'], 'picture')} of a page were read and can be searched; reading a "
+                       "picture makes mistakes a person would not. " if seen["read"] else "")
+                    + (f"{count(seen['failed'], 'picture, sound or film', 'pictures, sounds or films')} could not be read by "
+                       "any converter here. " if seen["failed"] else ""))
+        elif not tools and MEDIA:
+            also = "ImageMagick and FFmpeg are not installed, so pictures, sound and film were not converted. "
+        if not office:
+            also += "LibreOffice is not installed, so documents were not converted. "
+        return {"image": r["id"], "converted": done, "failed": failed, "fenced": fenced, "media": seen, "said": also + (
             (f"Of the {count(len(todo), 'document')} on image {r['id']} ({r['label']}) that a converter might read, "
              f"{done} {'was' if done == 1 else 'were'} converted to PDF, beside the original and never in its place"
              + (f"; the text of {worded} is now what a search finds" if worded else "")
              + (f". {failed} could not be read by any converter here, and stay as they were" if failed else "") + ". "
-             if todo else f"Nothing on image {r['id']} ({r['label']}) is left that a converter might read. ")
+             if todo else "" if media else f"Nothing on image {r['id']} ({r['label']}) is left that a converter might read. ")
             + ("Each was converted as a copy, shut in where it could reach nothing else."
                if fenced else "Each was converted as a copy, with a time and a size limit; the workshop's fence was "
                               "not to be had here, so the converter was not shut in by the kernel."))}
 
     def op_convert(self, id=0):                      # noqa: A002
         r = self.image(id)
-        if not soffice():
+        if not soffice() and not (MEDIA and (which("convert", "magick") or which("ffmpeg"))):
             raise Problem("LibreOffice is not installed on this machine, so documents cannot be converted yet "
                           "(sudo apt install libreoffice-writer-nogui libreoffice-calc-nogui). That is a program "
                           "that is missing, not something that cannot be done.")
@@ -3698,6 +3838,18 @@ class Lab:
         else:
             cap("convert", "converting old documents to PDF and to text that can be searched", "no_software",
                 "LibreOffice is not installed: sudo apt install libreoffice-writer-nogui libreoffice-calc-nogui")
+        have = [n for n, b in (("ImageMagick", which("convert", "magick")), ("FFmpeg", which("ffmpeg"))) if b]
+        if MEDIA and have:
+            cap("convert_media", "making old pictures, sound and film into PNG, FLAC and MP4, each with a small picture, "
+                "with " + " and ".join(have), "ready")
+        else:
+            cap("convert_media", "making old pictures, sound and film into something that opens today", "no_software",
+                "ImageMagick and FFmpeg are not installed: sudo apt install imagemagick ffmpeg")
+        if which("tesseract"):
+            cap("ocr", "reading the words on a picture of a page, so that a scan can be searched", "ready")
+        else:
+            cap("ocr", "reading the words on a picture of a page", "no_software", "Tesseract is not installed: sudo apt "
+                "install tesseract-ocr")
         if BACKUP_DIR and os.path.isdir(BACKUP_DIR):
             cap("backup", "backing the archive up to a place it can be restored from by itself, and exporting an "
                 "image with its files, checksums and where they came from", "ready")

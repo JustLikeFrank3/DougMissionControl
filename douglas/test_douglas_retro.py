@@ -1433,7 +1433,7 @@ with open(os.path.join(out, os.path.splitext(name)[0] + "." + ext), "wb") as f:
     f.write(b"%PDF-1.4 stand-in" if ext == "pdf" else ("\\ufeffAs converted: the stand-in read " + name + " [and a note]\\n").encode())
 ''')
 os.chmod(fake_office, 0o755)
-retro.SOFFICE = os.path.join(root, "no-office")
+retro.SOFFICE, retro.MEDIA = os.path.join(root, "no-office"), False       # documents only, for now
 has("with no LibreOffice: said, as a program that is missing", ask(op="convert", id=plus_id)["text"],
     "LibreOffice is not installed", "a program that is missing, not something that cannot be done")
 check("and the capability says the same", {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"]}["convert"], "no_software")
@@ -1527,6 +1527,49 @@ else:
         print("  SKIP  no fence here (Landlock 6, Linux 6.12, and a directory outside /tmp): what a converter cannot reach was not tried")
 retro.SOFFICE, retro.FENCE = fake_office, real_fence
 retro.FENCED.clear()
+
+print("== pictures, sound and film converted, and a scanned page read: for real, where the programs are installed")
+retro.MEDIA, retro.SOFFICE = True, os.path.join(root, "no-office")
+if not (_sh.which("convert") and _sh.which("ffmpeg") and _sh.which("tesseract") and _sh.which("fls")):
+    print("  SKIP  ImageMagick, FFmpeg, Tesseract or The Sleuth Kit is not installed here: no picture, sound or film was converted")
+else:
+    mid_img = pc_ids["win95.img"]
+    before_m = {r["id"]: hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest() for r in lab.q("SELECT * FROM files WHERE image = ?", mid_img)}
+    check("before: a scanned page has no words to be found by", ask(op="search", q="Keeper", image=mid_img)["hits"], [])
+    j = wait(ask(op="convert", id=mid_img)["job"], limit=300)
+    has("converted, and said in kinds", (j["state"], j["result"]["said"]), "done", "3 pictures, 1 sound, 1 film were made into something that opens today",
+        "The words on 2 pictures of a page were read and can be searched", "LibreOffice is not installed, so documents were not converted")
+    m = {r["name"]: r for r in lab.q("SELECT * FROM files WHERE image = ?", mid_img)}
+    magic = lambda rel, n=8: open(lab.path(rel), "rb").read(n) if rel else b""      # noqa: E731
+    check("a TIFF and a Macintosh PICT are PNGs now, a sound is FLAC, a film is MP4; a JPEG, which opens as it is, is left alone",
+          (magic(m["SCAN.TIF"]["media"]), magic(m["PAGE.PCT"]["media"]), magic(m["TONE.AIF"]["media"], 4), magic(m["CLIP.MOV"]["media"], 12)[4:8],
+           m["PHOTO.JPG"]["media"]), (b"\x89PNG\r\n\x1a\n", b"\x89PNG\r\n\x1a\n", b"fLaC", b"ftyp", ""))
+    check("each picture and the film has a small picture to look through them by",
+          [magic(m[n]["preview"], 3) for n in ("SCAN.TIF", "PAGE.PCT", "PHOTO.JPG", "CLIP.MOV")] + [m["TONE.AIF"]["preview"]],
+          [b"\xff\xd8\xff"] * 4 + [""])
+    check("the scanned page and the PICT are found by the words on them, and say a machine read them; the photograph has none",
+          (sorted((h["name"], h["words"]) for h in ask(op="search", q="Keeper", image=mid_img)["hits"]),
+           m["PHOTO.JPG"]["words"]), ([("PAGE.PCT", "read"), ("SCAN.TIF", "read")], "none"))
+    has("the file says what it was made into and how its words were come by", ask(op="file", id=m["SCAN.TIF"]["id"])["text"],
+        "It was made into a PNG picture that opens today", "The original is unchanged",
+        "The words read off the picture by Tesseract (a machine's reading", "The Lighthouse Keeper")
+    check("every original is as it was", {r["id"]: hashlib.sha256(open(lab.path(r["rel"]), "rb").read()).hexdigest()
+                                          for r in lab.q("SELECT * FROM files WHERE image = ?", mid_img)}, before_m)
+    check("the small picture and the converted one are handed to the owner's screens like any file",
+          [(base64.b64decode(ask(True, op="piece", what=w, id=m[n]["id"])["data"])[:3], ask(True, op="piece", what=w, id=m[n]["id"])["mime"])
+           for w, n in (("preview", "SCAN.TIF"), ("media", "TONE.AIF"))], [(b"\xff\xd8\xff", "image/jpeg"), (b"fLa", "audio/flac")])
+    check("by kind, with which have a small picture", sorted((h["name"], h["preview"]) for h in ask(op="search", kind="pictures", image=mid_img)["hits"]),
+          [("PAGE.PCT", True), ("PHOTO.JPG", True), ("SCAN.TIF", True)])
+    has("converted again, nothing is done twice", wait(ask(op="convert", id=mid_img)["job"], limit=120)["result"]["said"],
+        "Nothing on image", "is left that a converter might read")
+    j = wait(ask(op="convert", id=ami["workbench.adf"])["job"], limit=120)
+    has("a file that only begins like a picture is said not to have been read, and stays as it was", (j["result"]["said"],
+        [r["convert_why"] for r in lab.q("SELECT * FROM files WHERE image = ? AND name = 'Castle.iff'", ami["workbench.adf"])]),
+        "could not be read by any converter here", "no converter here could read that picture")
+    caps_now = {x["id"]: (x["state"], x["proof"]) for x in ask(op="capabilities")["capabilities"]}
+    check("the capabilities say it was the real programs, on files those programs made", (caps_now["convert_media"], caps_now["ocr"]),
+          (("ready", "realtool"), ("ready", "realtool")))
+retro.SOFFICE = fake_office
 
 print("== what is known to work, and on what evidence")
 c = ask(op="capabilities")

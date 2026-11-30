@@ -761,6 +761,8 @@ test('a file that was found says what it is, when, and where it came from; a tab
     /^no type · 1 B · x · on y · DAMAGED · words salvaged, not converted$/);
   assert.match(rl.hitLine({ type: 'W8BN', size: 1, path: 'x', label: 'y', words: 'converted', converted: 'converted/1/2-x.pdf' }, 0),
     /on y · converted to PDF$/);
+  assert.match(rl.hitLine({ type: 'TIFF', size: 1, path: 'x', label: 'y', words: 'read', media: 'converted/1/2-media.png' }, 0),
+    /on y · words read off the picture · converted to PNG$/);
   assert.equal(rl.matrixLine({ identify: 'ready', extract: 'ready', metadata: 'ready', encrypted: 'na' }),
     'identified yes · files yes · metadata yes · encrypted n/a');
   assert.equal(rl.matrixLine({ identify: 'ready', extract: 'not_built', metadata: 'not_built', encrypted: 'not_built',

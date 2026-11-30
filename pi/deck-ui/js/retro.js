@@ -158,6 +158,8 @@ export function hitLine(h, now) {
   if (h.state === 'damaged') parts.push('DAMAGED');
   if (h.words === 'salvaged') parts.push('words salvaged, not converted');
   if (h.converted) parts.push('converted to PDF');
+  if (h.words === 'read') parts.push('words read off the picture');
+  if (h.media) parts.push('converted to ' + (h.media.split('.').pop() || '').toUpperCase());
   return parts.join(' · ');
 }
 
@@ -424,11 +426,12 @@ export function retroView(host, opts) {
     return a;
   }
 
-  function search(q) {
+  function search(q, kind) {
     st.q = q;
+    st.kind = kind || '';
     st.file = 0;
-    if (!q) { st.hits = null; paint(); return; }
-    opts.get(ROUTE + '?op=search&limit=20&q=' + encodeURIComponent(q)).then(function (r) {
+    if (!q && !kind) { st.hits = null; paint(); return; }
+    opts.get(ROUTE + '?op=search&limit=30&q=' + encodeURIComponent(q) + (kind ? '&kind=' + kind + '&order=newest' : '')).then(function (r) {
       st.hits = r || { ok: false };
       paint();
     });
@@ -452,6 +455,11 @@ export function retroView(host, opts) {
       form.addEventListener('submit', function (e) { e.preventDefault(); box.blur(); search(box.value.trim()); });
       body.appendChild(form);
     }
+    var kinds = el('div', 'mem-states');             // to look through, without a word to look for
+    [['pictures', 'PICTURES'], ['music', 'SOUND'], ['movies', 'FILM'], ['documents', 'DOCUMENTS']].forEach(function (k) {
+      kinds.appendChild(chip(k[1], st.kind === k[0], function () { search('', st.kind === k[0] ? '' : k[0]); }));
+    });
+    body.appendChild(kinds);
     if (!st.hits) return;
     if (!st.hits.ok || !(st.hits.hits || []).length) {
       body.appendChild(el('div', 'mem-empty', st.hits.text || 'node1 did not answer'));
@@ -459,12 +467,19 @@ export function retroView(host, opts) {
     }
     if (opts.href) {
       body.appendChild(chip('ALL OF THESE AS ONE ZIP', false, function () {
-        change({ op: 'bundle', q: st.q }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+        change({ op: 'bundle', q: st.q, kind: st.kind }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
       }));
     }
     st.hits.hits.forEach(function (h) {
       var r = row(h.state === 'damaged' ? 'warn' : '', h.name, 'FILE ' + h.id, h.snippet || null, hitLine(h, now));
       r.classList.add('tap');
+      if (h.preview && opts.href) {                    // its small picture, where it has one
+        var thumb = el('img', 'rl-thumb');
+        thumb.loading = 'lazy';
+        thumb.alt = '';
+        thumb.src = opts.href(ROUTE + '/file?what=preview&id=' + h.id);
+        r.insertBefore(thumb, r.firstChild);
+      }
       r.addEventListener('click', function () {
         st.file = st.file === h.id ? 0 : h.id;
         st.fileDetail = null;
@@ -480,6 +495,7 @@ export function retroView(host, opts) {
           var links = el('div', 'mem-states');
           links.appendChild(link('DOWNLOAD IT', 'file', h.id));
           if (h.converted) links.appendChild(link('ITS PDF', 'pdf', h.id));
+          if (h.media) links.appendChild(link(/\.png$/.test(h.media) ? 'AS A PNG' : /\.flac$/.test(h.media) ? 'AS FLAC' : 'AS MP4', 'media', h.id));
           r.appendChild(links);
         }
       }

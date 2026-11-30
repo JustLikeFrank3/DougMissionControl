@@ -194,6 +194,14 @@ export function RetroCard() {
         <TextInput value={q} onChangeText={setQ} onSubmitEditing={search} returnKeyType="search" autoCorrect={false}
                    placeholder="Words in it, or in its name…" placeholderTextColor={C.mut} maxLength={120}
                    accessibilityLabel="search the recovered files" style={st.find} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {([['pictures', 'PICTURES'], ['music', 'SOUND'], ['movies', 'FILM'], ['documents', 'DOCUMENTS']] as const).map(([k, word]) => (
+            <Chip key={k} label={word} onPress={() => {
+              setFile(0);
+              deck.get(RETRO_ROUTE + '?op=search&limit=30&order=newest&kind=' + k).then((r) => setHits(r || { ok: false }));
+            }} />
+          ))}
+        </View>
         {hits && (!hits.ok || !(hits.hits || []).length) ? <Empty text={hits.text || 'node1 did not answer'} /> : null}
         {hits && hits.ok && (hits.hits || []).length ? (
           <Btn label="ALL OF THESE AS ONE ZIP" small onPress={() => change({ op: 'bundle', q: q.trim() }, toJobs)} />
@@ -207,6 +215,10 @@ export function RetroCard() {
                   setFileDetail(null);
                   if (next) deck.get(RETRO_ROUTE + '?op=file&id=' + h.id).then((d) => setFileDetail(d || { ok: false }));
                 }}>
+            {h.preview ? (
+              <Image source={{ uri: deck.base + RETRO_ROUTE + '/file?what=preview&id=' + h.id, headers: deck.token ? { Authorization: 'Bearer ' + deck.token } : undefined }}
+                     style={{ width: 96, height: 72, backgroundColor: '#000' }} resizeMode="contain" accessibilityLabel={'a small picture of ' + h.name} />
+            ) : null}
             {file === h.id ? (
               <>
                 <T size={11} tone="mut">{!fileDetail ? '…' : fileDetail.text || 'node1 did not answer'}</T>
@@ -214,6 +226,7 @@ export function RetroCard() {
                   <View style={st.acts}>
                     <Btn label="DOWNLOAD IT" tone="cy" style={st.act} onPress={() => keep('file', h.id)} />
                     {h.converted ? <Btn label="ITS PDF" tone="cy" style={st.act} onPress={() => keep('pdf', h.id)} /> : null}
+                    {h.media ? <Btn label="CONVERTED" tone="cy" style={st.act} onPress={() => keep('media', h.id)} /> : null}
                   </View>
                 ) : null}
               </>

@@ -21,6 +21,12 @@ printf 'R\xe9sum\xe9 \x96 summer 1998\r\nLab assistant, caf\xe9 dishwasher.\r\n'
 python3 -c "import sys; sys.stdout.buffer.write(bytes(range(256)) * 40)" > "$tree/GAMES/DOOM/DOOMSAV0.DSG"
 printf 'The Great Gatsby and the Green Light\n\nFitzgerald keeps the light at the end of the dock just out of reach.\n' > "$tree/School Work/Gatsby essay, final draft.txt"
 cp "$here/lighthouse-story.doc" "$tree/School Work/Lighthouse story.doc"
+# A scanned page, a Macintosh picture, a photograph, a sound and a film: made by ImageMagick and FFmpeg
+# (douglas/fixtures/media, kept so that this script needs neither).
+mkdir -p "$tree/MEDIA"
+cp "$here/media/scan.tif" "$tree/MEDIA/SCAN.TIF"; cp "$here/media/page.pct" "$tree/MEDIA/PAGE.PCT"
+cp "$here/media/photo.jpg" "$tree/MEDIA/PHOTO.JPG"; cp "$here/media/tone.aif" "$tree/MEDIA/TONE.AIF"
+cp "$here/media/clip.mov" "$tree/MEDIA/CLIP.MOV"
 : > "$tree/EMPTY.TXT"
 export SOURCE_DATE_EPOCH=915148800 TZ=UTC
 find "$tree" -exec touch -d '1999-01-01 12:00:00' {} +

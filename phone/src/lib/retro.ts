@@ -133,6 +133,8 @@ export function hitLine(h: any): string {
   if (h.state === 'damaged') parts.push('DAMAGED');
   if (h.words === 'salvaged') parts.push('words salvaged, not converted');
   if (h.converted) parts.push('converted to PDF');
+  if (h.words === 'read') parts.push('words read off the picture');
+  if (h.media) parts.push('converted to ' + (String(h.media).split('.').pop() || '').toUpperCase());
   return parts.join(' · ');
 }
 

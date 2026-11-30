@@ -399,3 +399,4 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
   image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
 .rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
 .rl-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--cy); border-color: var(--cy); }
+.rl-thumb { float: right; max-width: 96px; max-height: 96px; margin: 0 0 4px 8px; border: 1px solid var(--ln); background: #000; }
