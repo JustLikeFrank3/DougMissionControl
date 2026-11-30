@@ -5550,7 +5550,7 @@ def work_line(got: dict) -> str:
 
 RETRO_DO = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
             "import", "acquire", "inspect", "jobs", "job", "cancel", "verify", "history", "compatibility",
-            "recover", "files", "file", "search", "convert", "backup", "export",
+            "recover", "files", "file", "search", "convert", "backup", "export", "bundle",
             "games", "game", "saves", "save", "favorite", "known", "readers", "cartridge",
             "emulators", "emulator", "start", "stop", "screenshot", "keys", "pointer",
             # Not built yet: asked for, the service says which milestone brings each.
@@ -5566,6 +5566,8 @@ RETRO_ARGS = {"device": (("name", "name"),), "images": (("kind", "kind"), ("mach
               "acquire": (("name", "name"), ("kind", "kind"), ("label", "label"), ("machine", "machine")),
               "recover": (("id", "id"),), "files": (("id", "id"), ("words", "q")), "file": (("id", "id"),),
               "export": (("id", "id"),), "convert": (("id", "id"),),
+              "bundle": (("id", "image"), ("words", "q"), ("machine", "machine"), ("kind", "kind"), ("before", "before"),
+                         ("after", "after")),
               "games": (("kind", "kind"), ("words", "q"), ("name", "platform")), "game": (("id", "id"),),
               "saves": (("id", "id"),), "save": (("id", "id"), ("name", "name")), "favorite": (("id", "id"), ("state", "on")),
               "known": (("name", "name"),), "cartridge": (("name", "name"), ("machine", "machine")),
@@ -5596,7 +5598,8 @@ RETRO_TOOL = (
     "documents recovered from an image: Word, RTF, WordPerfect and the Macintosh word "
     "processors; the originals stay as they are), backup (copy the archive to its backup "
     "place), export (one image with its files, checksums and where they came from, to carry "
-    "away). Games: games (the game library; kind favorites, recent, saves, regions or "
+    "away), bundle (put the files a search finds, or all of an image's, together as one zip "
+    "for the person to download in Mission Control). Games: games (the game library; kind favorites, recent, saves, regions or "
     "duplicates; name for one console; words for a title), game (one game: its checksums, "
     "whether a catalogue knows it, its saves), save (keep a save file from the incoming "
     "directory as a new version of a game's saves), favorite, known (bring in a catalogue of "

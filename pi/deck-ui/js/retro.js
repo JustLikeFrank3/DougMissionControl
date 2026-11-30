@@ -31,7 +31,8 @@ var NAMED_KEYS = ['enter', 'esc', 'tab', 'up', 'down', 'left', 'right', 'backspa
 var PIECE = 512 * 1024;                  // of an upload: well inside what the relays carry
 var VERB = { import: 'bringing in', acquire: 'imaging', verify: 'checking', recover: 'recovering the files of',
              cartridge: 'reading the cartridge in',
-             backup: 'backing up', export: 'exporting', convert: 'converting the documents of' };
+             backup: 'backing up', export: 'exporting', convert: 'converting the documents of',
+             bundle: 'putting together' };
 var PROOF = { synthetic: 'tested on images the tests make', reference: 'tested on volumes other programs made',
               checked: 'tested on a volume Apple\u2019s fsck passes, against The Sleuth Kit',
               partly: 'tested with LibreOffice on Word and RTF; no Macintosh word processor\u2019s file yet',
@@ -414,6 +415,15 @@ export function retroView(host, opts) {
     paint();
   }
 
+  /** A link that hands a file over to keep, where this screen can keep one. */
+  function link(words, what, id) {
+    var a = el('a', 'mem-chip rl-link', words);
+    a.href = opts.href(ROUTE + '/file?what=' + what + '&id=' + id);
+    a.setAttribute('download', '');
+    a.addEventListener('click', function (e) { e.stopPropagation(); });
+    return a;
+  }
+
   function search(q) {
     st.q = q;
     st.file = 0;
@@ -447,6 +457,11 @@ export function retroView(host, opts) {
       body.appendChild(el('div', 'mem-empty', st.hits.text || 'node1 did not answer'));
       return;
     }
+    if (opts.href) {
+      body.appendChild(chip('ALL OF THESE AS ONE ZIP', false, function () {
+        change({ op: 'bundle', q: st.q }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+      }));
+    }
     st.hits.hits.forEach(function (h) {
       var r = row(h.state === 'damaged' ? 'warn' : '', h.name, 'FILE ' + h.id, h.snippet || null, hitLine(h, now));
       r.classList.add('tap');
@@ -461,6 +476,12 @@ export function retroView(host, opts) {
       if (st.file === h.id) {
         var d = st.fileDetail;
         r.appendChild(el('div', 'ntc-m rl-pre', !d ? '…' : d.text || 'node1 did not answer'));
+        if (opts.href && h.state !== 'unread') {       // a screen that can keep a file: the file, and its PDF
+          var links = el('div', 'mem-states');
+          links.appendChild(link('DOWNLOAD IT', 'file', h.id));
+          if (h.converted) links.appendChild(link('ITS PDF', 'pdf', h.id));
+          r.appendChild(links);
+        }
       }
       body.appendChild(r);
     });
@@ -521,6 +542,14 @@ export function retroView(host, opts) {
         acts.appendChild(act('LOOK AGAIN', '', 'tap', function () {
           change({ op: 'inspect', id: i.id }, function (a) { if (a && a.ok) st.detail = a; });
         }));
+        if (opts.href) {
+          var keep = el('div', 'mem-states');
+          keep.appendChild(chip('ITS FILES AS ONE ZIP', false, function () {
+            change({ op: 'bundle', image: i.id }, function (a) { if (a && a.ok) st.tab = 'jobs'; });
+          }));
+          keep.appendChild(link('THE IMAGE ITSELF', 'master', i.id));
+          r.appendChild(keep);
+        }
         acts.appendChild(act('RUN IT', '', 'tap', function () {
           change({ op: 'start', id: i.id }, function (a) { if (a && a.ok) st.tab = 'machines'; });
         }));
@@ -698,6 +727,11 @@ export function retroView(host, opts) {
           acts.appendChild(act(a[1], a[0] === 'keep' ? 'warn' : '', a[2], function () { change({ op: a[0], id: j.id }); }));
         });
         r.appendChild(acts);
+      }
+      if (j.kind === 'bundle' && j.state === 'done' && opts.href && j.result && j.result.bundle) {
+        var zip = el('div', 'mem-states');
+        zip.appendChild(link('DOWNLOAD THE ZIP · ' + fmtBytes(j.result.size), 'bundle', j.result.bundle));
+        r.appendChild(zip);
       }
       if (j.state === 'partial') {
         r.appendChild(el('div', 'ntc-m', 'Trying again reads only what is missing. Kept as it is, the unread ' +

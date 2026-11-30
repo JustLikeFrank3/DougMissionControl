@@ -769,6 +769,32 @@ for _ in range(200):
 check("an image uploaded in pieces through it is in the archive",
       [(i["label"], i["kind"], i["machine"]) for i in agent.retro("images", {}, agent.RETRO_LOOKS)[1]["images"]],
       [("Deluxe Paint.adf", "floppies", "Amiga 500")])
+import hashlib as _hl      # noqa: E402
+rimg = agent.retro("images", {}, agent.RETRO_LOOKS)[1]["images"][0]
+asrv = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
+threading.Thread(target=asrv.serve_forever, daemon=True).start()
+was_token, agent.TOKEN = agent.TOKEN, "agent-token"
+
+
+def afile(query):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{asrv.server_address[1]}/retro/file?{query}", timeout=10) as r:
+            return r.status, r.read(), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), {}
+
+
+code, body, heads = afile(f"token=agent-token&what=master&id={rimg['id']}")
+check("a file is handed over as it is, in one answer made of the door's pieces, with its length and a name to keep it by",
+      (code, _hl.sha256(body).hexdigest(), heads.get("Content-Length"), heads.get("Content-Disposition")),
+      (200, rimg["sha256"], str(len(adf)), 'attachment; filename="Deluxe Paint.adf.img"'))
+check("without the token, what is not a thing Retro Lab hands over, what is not a number, and what is not there",
+      [afile(q)[0] for q in (f"what=master&id={rimg['id']}", "token=agent-token&what=catalogue&id=1", "token=agent-token&what=file&id=../x",
+                             "token=agent-token&what=file&id=999")], [403, 400, 400, 404])
+check("a piece is asked for by that route and by nothing that comes in as a question",
+      [agent.retro("piece", {"what": "master", "id": rimg["id"]}, allowed)[0] for allowed in (agent.RETRO_LOOKS, agent.RETRO_CHANGES)], [400, 400])
+agent.TOKEN = was_token
+asrv.shutdown()
 R = {"storage": {"low": True, "left": 3 << 30}, "unsound": [{"id": 4, "label": "Performa hard drive"}],
      "failed": [{"id": "aa11bb22", "kind": "acquire", "what": "QUANTUM FIREBALL", "error": "ddrescue could not read the drive"}],
      "partial": [{"id": "cc33dd44", "kind": "acquire", "what": "Seagate ST3491A", "bad": 4096, "areas": 2}],

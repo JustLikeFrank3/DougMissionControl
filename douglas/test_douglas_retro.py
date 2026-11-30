@@ -869,6 +869,59 @@ while lab.embed():
     pass
 lab.sense = None                                     # the rest of this is about words
 
+print("== a recovered file handed over to keep, and several as one zip")
+import zipfile      # noqa: E402
+import io           # noqa: E402
+fid = ask(op="search", q="Fahrenheit 451")["hits"][0]["id"]
+has("handing a file over is not at Douglas's door", ask(op="piece", what="file", id=fid)["text"], "the owner's to do")
+
+
+def fetch(what, ident):
+    got, at = b"", 0
+    while True:
+        p = ask(True, op="piece", what=what, id=ident, offset=at)
+        if not p["ok"]:
+            return p["text"], None
+        got += base64.b64decode(p["data"])
+        at = len(got)
+        if p["eof"]:
+            return got, p
+
+
+data, last = fetch("file", fid)
+check("one file, in pieces, is what was recovered, under its own name", (hashlib.sha256(data).hexdigest(), last["name"], last["size"]),
+      (WANT[essay]["data_sha256"], "Fahrenheit 451 essay", WANT[essay]["data"]))
+big_id = lab.q("SELECT id FROM files WHERE image = ? AND name = 'Big Fragmented File'", vol_id)[0]["id"]
+data, last = fetch("file", big_id)
+check("one longer than a piece arrives whole", hashlib.sha256(data).hexdigest(), WANT[":Big Fragmented File"]["data_sha256"])
+data, last = fetch("master", vol_id)
+check("an image itself", hashlib.sha256(data).hexdigest(), hashlib.sha256(VOLUME).hexdigest())
+has("what is not there, and what is no file of the archive's, is said", " | ".join(str(fetch(w, i)[0]) for w, i in (
+    ("pdf", fid), ("file", 999999), ("bundle", "deadbeef"), ("bundle", "../../etc/passwd"), ("passwd", 1), ("file", "1; DROP"))),
+    "has not been converted to a PDF", "There is no such recovered file", "There is no such bundle", "What can be handed over")
+r = ask(op="bundle", q="Finkel")
+has("Douglas may put a search's files together; the person downloads them", r["text"], "put together as one zip to download: job")
+j = wait(r["job"])
+data, last = fetch("bundle", j["result"]["bundle"])
+z = zipfile.ZipFile(io.BytesIO(data))
+man = json.loads(z.read("manifest.json"))
+check("the zip has each file as it was, under its image and its old path, with a list of where each came from",
+      (sorted(n for n in z.namelist() if "Brave" in n), hashlib.sha256(z.read([n for n in z.namelist() if n.endswith("Brave New World report")][0])).hexdigest(),
+       sorted((m["name"], m["path"], m["label"]) for m in man["files"]), z.testzip()),
+      (["Performa HD (reference)/0-Performa HD/School/English/._Brave New World report",
+        "Performa HD (reference)/0-Performa HD/School/English/Brave New World report"], WANT[":School:English:Brave New World report"]["data_sha256"],
+       [("Brave New World report", "Performa HD:School:English:Brave New World report", "Performa HD (reference)"),
+        ("Fahrenheit 451 essay", "Performa HD:School:English:Fahrenheit 451 essay", "Performa HD (reference)")], None))
+j = wait(ask(op="bundle", image=vol_id)["job"])
+z = zipfile.ZipFile(io.BytesIO(fetch("bundle", j["result"]["bundle"])[0]))
+check("all of an image's files, each with its Finder information beside it, and a name with a slash as a name",
+      (j["result"]["files"], "Performa HD (reference)/0-Performa HD/School/English/._Fahrenheit 451 essay" in z.namelist(),
+       "Performa HD (reference)/0-Performa HD/School/Notes 9_14_95" in z.namelist(), len([n for n in z.namelist() if "/._" not in n]) - 1),
+      (46, True, True, 46))
+check("no name in it leads out of where it is unpacked", [n for n in z.namelist() if n.startswith("/") or ".." in n.split("/")], [])
+has("by number, and what names nothing", (wait(ask(op="bundle", ids=f"{fid}, {big_id}")["job"])["result"]["files"], ask(op="bundle")["text"],
+    ask(op="bundle", q="zeppelin")["text"], ask(op="bundle", ids="1;rm")["text"]), "2", "Which files?", "No recovered file matches", "by their numbers")
+
 print("== the same volume inside a partition map, and one that is damaged")
 fid = ask(op="search", q="Fahrenheit 451")["hits"][0]["id"]
 disk = bytearray(apm_disk())

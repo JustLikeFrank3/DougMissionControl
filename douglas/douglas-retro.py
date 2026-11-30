@@ -1488,7 +1488,7 @@ RECOGNISED = ("Apple Partition Map, MBR, GPT and Amiga Rigid Disk Block partitio
 PROOF = {"archive": "synthetic", "import": "synthetic", "identify": "synthetic", "devices": "simulated",
          "acquire": "simulated", "recover_hfs": "reference", "recover_hfsplus": "checked", "recover_amiga": "reference", "recover_pc": "reference", "search": "reference", "search_sense": "simulated",
          "backup": "synthetic", "convert": "partly", "games": "synthetic", "cartridge": "simulated",
-         "emulate_pc": "booted", "emulate_mac": "untried", "fleet": "simulated"}
+         "emulate_pc": "booted", "emulate_mac": "untried", "fleet": "simulated", "download": "synthetic"}
 PROOF_SAID = {"synthetic": "tested on images the tests make themselves",
               "reference": "tested on volumes made by other programs (hfsutils, mkfs and the like)",
               "checked": "tested on a volume Apple's fsck passes, against The Sleuth Kit's reading of it",
@@ -1549,6 +1549,7 @@ SHORT = {"archive": "keeping images in the archive, each with its checksum", "im
          "floppy": "reading floppies at the flux level", "emulate_sound": "a running machine's sound, and a controller",
          "emulator_export": "exporting a document through the program that made it, in an emulator",
          "play": "playing a game in an emulator", "write_back": "writing a save back to a cartridge",
+         "download": "downloads of recovered files, one or many, in Mission Control",
          "fleet": "taking in a drive imaged on another machine (tools/retro-acquire.py, run there)",
          "fleet_live": "watching a drive being read on another machine, as it is read"}
 
@@ -1730,14 +1731,16 @@ class Lab:
            "backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
            "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine"),
+           "bundle": ("ids", "image", "q", "machine", "kind", "before", "after"),
            "emulators": (), "emulator": ("id",), "start": ("id", "kind", "fresh"), "stop": ("id",),
            "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click")}
     # And what is the owner's alone.
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
+              "piece": ("what", "id", "offset"),
               "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
               "upload_status": ("id",), "upload_end": ("id", "kind", "label", "machine")}
-    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage")
+    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece")
 
     def __init__(self, root: str = "") -> None:
         self.root = root or RETRO_DIR
@@ -1896,7 +1899,7 @@ class Lab:
 
     def job_said(self, j: dict) -> str:
         p, verb = j["progress"], {"import": "Bringing in", "acquire": "Imaging", "verify": "Checking",
-                                  "cartridge": "Reading the cartridge in",
+                                  "cartridge": "Reading the cartridge in", "bundle": "Putting together",
                                   "recover": "Recovering the files of", "backup": "Backing up",
                                   "export": "Exporting", "convert": "Converting the documents of"}[j["kind"]]
         s = f"Job {j['id']}: {verb.lower()} {j['what']}. "
@@ -3328,6 +3331,129 @@ class Lab:
         self.note("owner", f"{what} attested as verified on real hardware")
         return f"{what} is written down as verified on real hardware, on your word.", {}
 
+    # ── a file handed to the owner's screens, and several at once ──
+    def handed(self, what: str, ident) -> tuple[str, str, str]:
+        """What a download is of: (where it is, the name it goes by, what
+        kind of thing it is). Only what the catalogue names: nobody who asks
+        gives a path."""
+        what = str(what or "")
+        if what in ("file", "pdf", "preview", "media"):
+            try:
+                rows = self.q("SELECT * FROM files WHERE id = ?", int(ident))
+            except (TypeError, ValueError):
+                rows = []
+            if not rows:
+                raise Problem("There is no such recovered file.")
+            f = rows[0]
+            if what == "file":
+                if f["state"] == "unread" or not f["rel"]:
+                    raise Problem("That file was not recovered, so there is nothing to hand over.")
+                return self.path(f["rel"]), f["name"], "application/octet-stream"
+            if what == "pdf":
+                if not f["converted"].endswith(".pdf"):
+                    raise Problem("That file has not been converted to a PDF.")
+                return self.path(f["converted"]), os.path.splitext(f["name"])[0] + ".pdf", "application/pdf"
+            made = self.path("converted", str(f["image"]), f"{f['id']}-{what}")
+            for ext, mime in ((".png", "image/png"), (".jpg", "image/jpeg"), (".flac", "audio/flac"), (".mp3", "audio/mpeg"),
+                              (".mp4", "video/mp4")):
+                if os.path.exists(made + ext):
+                    return made + ext, os.path.splitext(f["name"])[0] + ext, mime
+            raise Problem("That file has no " + ("preview" if what == "preview" else "converted picture or sound") + " yet.")
+        if what == "master":
+            r = self.image(ident)
+            return self.path(r["path"]), re.sub(r"[^A-Za-z0-9._ -]", "_", r["label"])[:80] + ".img", "application/octet-stream"
+        if what == "bundle":
+            if not JOB_ID.fullmatch(str(ident or "")) or not os.path.exists(self.path("reports", "exports", f"bundle-{ident}.zip")):
+                raise Problem("There is no such bundle: it may have been cleared away after a week.")
+            return self.path("reports", "exports", f"bundle-{ident}.zip"), f"retro-lab-{ident}.zip", "application/zip"
+        raise Problem("What can be handed over: file, pdf, preview, media, master, bundle.")
+
+    def op_piece(self, what="", id="", offset=0):    # noqa: A002
+        path, name, mime = self.handed(what, id)
+        try:
+            offset = max(0, int(offset))
+            with open(path, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                f.seek(offset)
+                block = f.read(720 * 1024)
+        except (OSError, ValueError, TypeError):
+            raise Problem("That file is no longer where the catalogue has it.") from None
+        return "", {"name": tidy(name, 120), "mime": mime, "size": size, "offset": offset, "eof": offset + len(block) >= size,
+                    "data": base64.b64encode(block).decode()}
+
+    def op_bundle(self, ids="", image=0, q="", machine="", kind="", before=0, after=0):
+        """Several recovered files as one zip, to be downloaded: the ones
+        named, the ones a search finds, or all of an image's."""
+        if ids:
+            try:
+                want = [int(x) for x in re.split(r"[,\s]+", str(ids).strip()) if x][:2000]
+            except ValueError:
+                raise Problem("The files are named by their numbers, with commas between.") from None
+        elif q or machine or kind or before or after:
+            want = [h["id"] for h in self.op_search(q=q, machine=machine, image=image, kind=kind, before=before, after=after,
+                                                    limit=50)[1]["hits"]]
+        elif image:
+            want = [r["id"] for r in self.q("SELECT id FROM files WHERE image = ? AND state != 'unread' LIMIT 100000",
+                                            self.image(image)["id"])]
+        else:
+            raise Problem("Which files? Their numbers, an image's number, or what to search for.")
+        if not want:
+            raise Problem("No recovered file matches that, so there is nothing to put together.")
+        job = self.queue("bundle", count(len(want), "recovered file"), {"ids": want})
+        return (f"{count(len(want), 'recovered file')} "
+                f"{'is' if len(want) == 1 else 'are'} being put together as one zip to download: job {job}. Each goes in "
+                "with what it carried (its Finder information, its PDF where it was converted) and a list of where "
+                "each came from."), {"job": job}
+
+    def do_bundle(self, ident: str, args: dict, stop: threading.Event) -> dict:
+        import zipfile
+        rows = []
+        for i in range(0, len(args["ids"]), 500):
+            part = args["ids"][i:i + 500]
+            rows += self.q("SELECT f.*, i.label FROM files f JOIN images i ON i.id = f.image WHERE f.id IN ("
+                           + ",".join("?" * len(part)) + ") AND f.state != 'unread'", *part)
+        self.room_for(sum(r["data_len"] + r["rsrc_len"] for r in rows) + (1 << 20), "the bundle")
+        out = self.path("reports", "exports", f"bundle-{ident}.zip")
+        listed, used, done = [], set(), 0
+        self.progress(ident, phase="putting the files together", done=0, total=len(rows), unit="files")
+        try:
+            with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+                for r in rows:
+                    self.stand_aside(stop)
+                    src = self.path(r["rel"])
+                    # Under its image's name, then as it lies in the archive: those names are already ones
+                    # a disk can have (a Macintosh's slash in a name is not a folder).
+                    base = re.sub(r"[^A-Za-z0-9._ ()-]", "_", r["label"])[:60] + "/" + r["rel"].split("/", 2)[-1]
+                    name, n = base, 1
+                    while name.lower() in used:                 # two files this would call the same
+                        name, n = f"{base}~{n}", n + 1
+                    used.add(name.lower())
+                    extras = [(os.path.join(os.path.dirname(src), "._" + os.path.basename(src)),
+                               os.path.dirname(name) + "/._" + os.path.basename(name)), (src + ".uaem", name + ".uaem")]
+                    if r["converted"]:
+                        extras.append((self.path(r["converted"]), name + os.path.splitext(r["converted"])[1]))
+                    try:
+                        z.write(src, name)
+                        for path, arc in extras:
+                            if os.path.exists(path):
+                                z.write(path, arc)
+                    except OSError:
+                        continue
+                    listed.append(dict(self.file_view(r), label=r["label"], **{"in": name}))
+                    done += 1
+                    self.progress(ident, done=done, total=len(rows))
+                z.writestr("manifest.json", json.dumps({"made": time.time(), "by": "douglas-retro", "files": listed}, indent=1))
+            os.rename(out + ".part", out)
+        except BaseException:
+            try:
+                os.unlink(out + ".part")
+            except OSError:
+                pass
+            raise
+        return {"bundle": ident, "files": done, "size": os.path.getsize(out), "said": (
+            f"{count(done, 'file')} put together as one zip, {amount(os.path.getsize(out))}, to download in Mission Control "
+            "for a week. Each is as it was recovered, with a list of where each came from.")}
+
     # ── a copy that can be restored by itself, and one that can be carried away ──
     def mirror(self, src: str, dst: str, stop: threading.Event, want: str = "") -> bool:
         """One file copied if it is not there already at that size. With
@@ -3549,6 +3675,7 @@ class Lab:
             cap("emulate_mac", "running a Macintosh's image in an emulator", "no_software", whys["mac-ppc"])
         cap("emulate_amiga", "running an Amiga's image", "not_built", "milestone 4 of the plan: FS-UAE needs a screen of its "
             "own to draw on", milestone=4, installed=[x for x in ("fs-uae",) if which(x)], package="fs-uae")
+        cap("download", "handing a recovered file, its PDF, or a zip of several to the owner's screens to keep", "ready")
         cap("fleet", "taking in a drive that was imaged on another machine: tools/retro-acquire.py, run there, reads it and "
             "sends it here in pieces, checked by the checksum taken where it was read", "ready")
         cap("search", "searching recovered files by the words in them, their names and paths, by computer, kind "
@@ -3990,6 +4117,10 @@ class Lab:
                                  "ORDER BY verified LIMIT 1", now - VERIFY_DAYS * 86400)
                     if due:
                         self.queue("verify", f"image {due[0]['id']} ({due[0]['label']})", {"id": due[0]["id"]})
+                with os.scandir(self.path("reports", "exports")) as it:      # a bundle is for a week
+                    for e in it:
+                        if e.name.startswith("bundle-") and e.stat().st_mtime < now - 7 * 86400:
+                            os.unlink(e.path)
                 for u in self.q("SELECT id FROM uploads WHERE created < ?", now - 7 * 86400):
                     try:
                         os.unlink(self.path("incoming", f".upload-{u['id']}.part"))

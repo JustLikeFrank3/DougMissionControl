@@ -37,6 +37,9 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              the owner has a drive imaged, an image brought
                              in or uploaded in pieces, a job stopped, a
                              master removed
+    GET  /retro/file?token=<t>&what=file|pdf|preview|media|master|bundle&id=<n>
+                             one recovered file, its PDF, an image or a zip
+                             of several, as it is, for the owner to keep
     GET  /health             200 "ok" — liveness, no token, no data
 
 Everything it reports is read at request time from where it already lives:
@@ -917,8 +920,11 @@ RETRO_CHANGES = {"import": ("name", "kind", "label", "machine"), "acquire": ("na
                  "export": ("id",), "attest": ("what", "note"), "convert": ("id",),
                  "save": ("id", "name"), "favorite": ("id", "on"), "known": ("name",), "cartridge": ("name", "machine"),
                  "start": ("id", "kind", "fresh"), "stop": ("id",), "keys": ("id", "text"),
-                 "pointer": ("id", "x", "y", "click")}
+                 "pointer": ("id", "x", "y", "click"),
+                 "bundle": ("ids", "image", "q", "machine", "kind", "before", "after")}
 RETRO_WATCH = {"watch": ()}
+RETRO_FILE = {"piece": ("what", "id", "offset")}      # asked only by the route that hands a file over
+RETRO_WHATS = ("file", "pdf", "preview", "media", "master", "bundle")
 
 
 def retro(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
@@ -973,7 +979,7 @@ def retro_findings(r: dict, find) -> None:
              "Retro Lab has finished " + {"acquire": "imaging", "import": "bringing in", "backup": "backing up",
                                           "recover": "recovering the files of", "export": "exporting",
                                           "convert": "converting the documents of",
-                                          "cartridge": "reading the cartridge in"}.get(
+                                          "cartridge": "reading the cartridge in", "bundle": "putting together"}.get(
                  j.get("kind"), "with") + f" {str(j.get('what'))[:120]}"
              + (f": it is image {j['image']} in the archive." if j.get("image") and j.get("kind") in ("acquire", "import")
                 else ": they can be searched now." if j.get("kind") == "recover" else "."),
@@ -1331,7 +1337,45 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             code, out = retro(q.get("op"), q, RETRO_LOOKS)
             return self._send(code, out)
+        if path == "/retro/file":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            return self._retro_file(q.get("what"), q.get("id"))
         return self._send(404, {"error": "not found"})
+
+    def _retro_file(self, what, ident) -> None:
+        """One file from Retro Lab, sent as it is read: a piece at a time
+        from the owner's door, so that a disk image of some gigabytes is
+        never held here whole."""
+        if what not in RETRO_WHATS or not re.fullmatch(r"[0-9a-f]{1,12}", str(ident or "")):
+            return self._send(400, {"ok": False, "text": "That is not something Retro Lab hands over."})
+        import base64
+        code, first = retro("piece", {"what": what, "id": ident, "offset": 0}, RETRO_FILE)
+        if code != 200 or not first.get("ok"):
+            return self._send(404 if code == 200 else code, first)
+        name = re.sub(r'[^A-Za-z0-9._ ()-]', "_", str(first.get("name") or "file"))[:120] or "file"
+        size = int(first.get("size") or 0)
+        self.send_response(200)
+        self.send_header("Content-Type", str(first.get("mime") or "application/octet-stream"))
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        piece, sent = first, 0
+        try:
+            while True:
+                block = base64.b64decode(piece.get("data") or "")
+                self.wfile.write(block)
+                sent += len(block)
+                if piece.get("eof") or not block or sent >= size:
+                    return
+                code, piece = retro("piece", {"what": what, "id": ident, "offset": sent}, RETRO_FILE)
+                if code != 200 or not piece.get("ok"):
+                    self.close_connection = True         # cut short: the length that was promised says so
+                    return
+        except OSError:
+            self.close_connection = True
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path

@@ -1168,7 +1168,7 @@ $('cam-head').addEventListener('click', function () {
 function tickCam() { if (camOpen) cameras.refresh(); }
 // Retro Lab. Closed, the card asks only how it stands; open, it reads the
 // tab that is up, and often enough to watch a drive being read.
-var retro = retroView($('rl'), { get: getJSON, post: post, count: $('rl-count') });
+var retro = retroView($('rl'), { get: getJSON, post: post, count: $('rl-count'), href: api });
 var rlOpen = false;
 $('rl-head').addEventListener('click', function () {
   rlOpen = $('rl-body').hidden;

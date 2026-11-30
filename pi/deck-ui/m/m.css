@@ -398,3 +398,4 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .rl-screen { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--ln); background: #000;
   image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
 .rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
+.rl-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--cy); border-color: var(--cy); }

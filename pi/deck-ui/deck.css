@@ -1329,3 +1329,4 @@ html, body {
   image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
 .rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
 .rlv .rl-screen { max-height: 420px; width: auto; }
+.rl-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--cy); border-color: var(--cy); }

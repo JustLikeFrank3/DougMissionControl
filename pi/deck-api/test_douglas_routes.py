@@ -500,6 +500,46 @@ code, out, log = post("/api/douglas/retro", {"op": "images\nhttp: forged line", 
 check("a POST cannot look, what only the watch asks is not asked, and what was sent cannot forge a line",
       (code, post("/api/douglas/retro", {"op": "watch"})[0], len(ASKED) - n, log.strip()),
       (400, 400, 0, "http: /api/douglas/retro from 127.0.0.1: retro not a change refused"))
+class RetroFile(d.BaseHTTPRequestHandler):
+    """Douglas's agent, as far as /retro/file goes."""
+    def log_message(self, *a): pass
+    def do_GET(self):
+        u = d.urlparse(self.path); q = {k: v[0] for k, v in d.parse_qs(u.query).items()}
+        ASKED.append(("GET", u.path, q.pop("token", ""), q))
+        if q.get("id") == "404":
+            body = json.dumps({"ok": False, "text": "There is no such recovered file."}).encode()
+            self.send_response(404); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+        body = bytes(range(256)) * 600
+        self.send_response(200); self.send_header("Content-Type", "application/pdf"); self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Disposition", 'attachment; filename="Fahrenheit 451 essay.pdf"'); self.end_headers(); self.wfile.write(body)
+filesrv = d.ThreadingHTTPServer(("127.0.0.1", 0), RetroFile)
+threading.Thread(target=filesrv.serve_forever, daemon=True).start()
+d.DOUGLAS_AGENT_PORT = filesrv.server_address[1]
+def rfile(query, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/retro/file?{query}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, r.read(), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), {}
+real_err2, sys.stderr = sys.stderr, io.StringIO()
+code, body, heads = rfile("what=pdf&id=12&token=whatever")
+journal_said = sys.stderr.getvalue(); sys.stderr = real_err2
+check("a recovered file's PDF is passed on as it comes, with its kind, its length and the name to keep it by",
+      (code, body == bytes(range(256)) * 600, heads.get("Content-Type"), heads.get("Content-Disposition"), ASKED[-1][1:]),
+      (200, True, "application/pdf", 'attachment; filename="Fahrenheit 451 essay.pdf"', ("/retro/file", d.DOUGLAS_AGENT_TOKEN, {"what": "pdf", "id": "12"})))
+check("the journal has which kind of thing and which number, never its name",
+      ("retro pdf 12 handed over" in journal_said, "Fahrenheit" in journal_said), (True, False))
+n = len(ASKED)
+check("what is not a thing Retro Lab hands over, or not a number, is not passed on; what is not there comes back as that",
+      ([rfile(q)[0] for q in ("what=catalogue&id=1", "what=file&id=..%2Fetc", "what=file", "what=file&id=404")], len(ASKED) - n),
+      ([400, 400, 400, 404], 1))
+d.DECK_TOKEN = "deck-token"
+check("and from another machine it wants the deck's token, which the read token is not",
+      [rfile(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("what=file&id=1", "what=file&id=1&token=deck-token", "what=file&id=1&token=wrong")],
+      [403, 200, 403])
+d.DECK_TOKEN = ""
+d.DOUGLAS_AGENT_PORT = lab.server_address[1]
 d.DECK_TOKEN = "deck-token"
 check("from anywhere but the panel itself, Retro Lab wants the deck token",
       [rlook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=images", "op=images&token=deck-token", "op=images&token=wrong")],

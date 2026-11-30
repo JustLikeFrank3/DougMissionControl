@@ -37,6 +37,9 @@ following its journald output. flightsim-boot.sh is unmodified.
     POST /api/douglas/retro      {"op":"acquire|import|cancel|retry|keep|remove|upload_piece|...", ...}
                                  the owner has a drive imaged, an image brought in
                                  or uploaded in pieces, a job stopped, a master removed
+    GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle&id=<n>:
+                                 a recovered file, its PDF, an image or a zip of
+                                 several, for the owner to keep
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
                                  the owner puts a memory right or takes it away
@@ -2050,10 +2053,10 @@ RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "imag
                "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
                  "upload_begin", "upload_piece", "upload_end", "recover", "backup", "export", "attest", "convert",
-                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer")
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
                 "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
-                "text", "x", "y", "click")
+                "text", "x", "y", "click", "ids")
 RETRO_PIECE_MAX = 1_500_000               # a megabyte, as base64
 
 
@@ -2905,6 +2908,42 @@ class Handler(BaseHTTPRequestHandler):
             fields = {k: v[0] for k, v in query.items()}
             code, out = douglas_retro(fields.get("op"), fields, change=False)
             return self._json(code, out)
+
+        # A recovered file, its PDF, an image or a zip of several, passed on
+        # as it comes: never held here whole. The owner's token only.
+        if path == "/api/douglas/retro/file":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            what, ident = (query.get("what") or [""])[0], (query.get("id") or [""])[0]
+            if what not in ("file", "pdf", "preview", "media", "master", "bundle") or not re.fullmatch(r"[0-9a-f]{1,12}", ident):
+                return self._json(400, {"ok": False, "text": "That is not something Retro Lab hands over."})
+            if not DOUGLAS_AGENT_TOKEN:
+                return self._json(502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"})
+            try:
+                with urllib.request.urlopen(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/retro/file?token={DOUGLAS_AGENT_TOKEN}"
+                                            f"&what={what}&id={ident}", timeout=30) as r:
+                    self.send_response(200)
+                    for h in ("Content-Type", "Content-Length", "Content-Disposition"):
+                        if r.headers.get(h):
+                            self.send_header(h, r.headers[h])
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    while True:
+                        block = r.read(65536)
+                        if not block:
+                            break
+                        self.wfile.write(block)
+                # Which kind of thing and which number: never its name.
+                self._note(f"retro {what} {ident} handed over")
+                return None
+            except urllib.error.HTTPError as e:
+                try:
+                    return self._json(e.code, json.loads(e.read(65536)))
+                except ValueError:
+                    return self._json(502, {"ok": False, "text": "douglas-agent did not hand it over"})
+            except (urllib.error.URLError, OSError):
+                self.close_connection = True
+                return None
 
         # Older lines of his conversation, for a screen scrolled up. The
         # owner's token, never the read token: his words are not fleet state.

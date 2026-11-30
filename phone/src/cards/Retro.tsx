@@ -13,7 +13,7 @@
    page, or by copying it into the incoming directory on Douglas. */
 
 import { useState } from 'react';
-import { Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Image, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
@@ -95,6 +95,10 @@ export function RetroCard() {
     });
   };
   const toJobs = (a: any) => { if (a && a.ok) setTab('jobs'); };
+  // Handed to the phone's own browser, which is what keeps a file on a phone.
+  const keep = (what: string, id: string | number) => {
+    Linking.openURL(deck.base + RETRO_ROUTE + '/file?what=' + what + '&id=' + id + '&token=' + encodeURIComponent(deck.token)).catch(() => {});
+  };
   /** What could not be read, said: never an empty list in its place. */
   const unread = (got: any) => (got === undefined ? <View /> : !got || !got.ok
     ? <Empty text={(got && got.text) || 'node1 did not answer'} /> : null);
@@ -191,6 +195,9 @@ export function RetroCard() {
                    placeholder="Words in it, or in its name…" placeholderTextColor={C.mut} maxLength={120}
                    accessibilityLabel="search the recovered files" style={st.find} />
         {hits && (!hits.ok || !(hits.hits || []).length) ? <Empty text={hits.text || 'node1 did not answer'} /> : null}
+        {hits && hits.ok && (hits.hits || []).length ? (
+          <Btn label="ALL OF THESE AS ONE ZIP" small onPress={() => change({ op: 'bundle', q: q.trim() }, toJobs)} />
+        ) : null}
         {hits && hits.ok ? (hits.hits || []).map((h: any, n: number) => (
           <Line key={h.id} first={n === 0} tag={'FILE ' + h.id} tone={h.state === 'damaged' ? 'warn' : ''} title={h.name}
                 text={h.snippet || undefined} meta={hitLine(h)}
@@ -200,7 +207,17 @@ export function RetroCard() {
                   setFileDetail(null);
                   if (next) deck.get(RETRO_ROUTE + '?op=file&id=' + h.id).then((d) => setFileDetail(d || { ok: false }));
                 }}>
-            {file === h.id ? <T size={11} tone="mut">{!fileDetail ? '…' : fileDetail.text || 'node1 did not answer'}</T> : null}
+            {file === h.id ? (
+              <>
+                <T size={11} tone="mut">{!fileDetail ? '…' : fileDetail.text || 'node1 did not answer'}</T>
+                {h.state !== 'unread' ? (
+                  <View style={st.acts}>
+                    <Btn label="DOWNLOAD IT" tone="cy" style={st.act} onPress={() => keep('file', h.id)} />
+                    {h.converted ? <Btn label="ITS PDF" tone="cy" style={st.act} onPress={() => keep('pdf', h.id)} /> : null}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
           </Line>
         )) : null}
         {waiting.length ? (
@@ -379,6 +396,12 @@ export function RetroCard() {
                       <T size={12} ls={0.12} tone="warn">{words}</T>
                     </Hold>
                   ) : <Btn key={op} label={words} style={st.act} onPress={() => change({ op, id: j.id })} />))}
+                </View>
+              ) : null}
+              {j.kind === 'bundle' && j.state === 'done' && j.result && j.result.bundle ? (
+                <View style={st.acts}>
+                  <Btn label={'DOWNLOAD THE ZIP · ' + fmtBytes(j.result.size)} tone="cy" style={st.act}
+                       onPress={() => keep('bundle', j.result.bundle)} />
                 </View>
               ) : null}
               {j.state === 'partial' ? (
