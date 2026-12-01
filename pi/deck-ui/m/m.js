@@ -20,7 +20,7 @@ import { retroView } from '../js/retro.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
-import { createAvatar, presentation } from '../js/avatar.js';
+import { createAvatar, presentation, playWithAvatar } from '../js/avatar.js';
 
 var $ = function (id) { return document.getElementById(id); };
 var KEY = 'dmc-deck-token';
@@ -693,7 +693,7 @@ function trySend() {
     if (r && r.ok) {
       endAsk();
       if (mine.kind === 'voice') {
-        awaitSpeech(mine.body.id);             // his reply comes back as sound
+        awaitSpeech(mine.body.id, mine.since);             // his reply comes back as sound
       } else {
         $('dgl-ask-text').value = '';
         clearShot();
@@ -955,9 +955,9 @@ function toBase64(int16) {
 
 // The recording has been taken: now his reply, as sound. It is asked for
 // once a second until it is ready, or until it is plain it never will be.
-function awaitSpeech(id) {
+function awaitSpeech(id, submitted) {
   clearInterval(speechTimer);
-  awaiting = { id: id, since: Date.now(), flying: false };
+  awaiting = { id: id, since: Date.now(), submitted: submitted || Date.now(), flying: false };
   speechTimer = setInterval(fetchSpeech, 1000);
 }
 
@@ -988,7 +988,7 @@ function fetchSpeech() {
     if (awaiting !== mine) return;             // a new press took over
     if (got && got.sound) {
       endAwait();
-      playSpeech(got.sound, mine.id);
+      playSpeech(got.sound, mine.id, mine.submitted);
     } else if (got && got.state === 'nothing') {
       endAwait();
       dglNote('Douglas did not catch any words in that. Hold the button and speak ' +
@@ -1004,7 +1004,7 @@ function fetchSpeech() {
   });
 }
 
-function playSpeech(buf, turn) {
+function playSpeech(buf, turn, submitted) {
   stopSpeaking();
   if (!player) {                               // no press has made one: it cannot be started
     dglNote('His reply is in the log above. Hold the button once and the next one will be spoken.', 8000);
@@ -1018,6 +1018,14 @@ function playSpeech(buf, turn) {
     if (failed) dglNote('This phone could not play his reply. It is in the log above.', 8000);
     paintAsk();
   }
+  var readyAt = performance.now();
+  console.debug('Douglas latency', turn, 'wav_ready_ms', Date.now() - submitted);
+  player.onplaying = function () {
+    if (speaking !== mine) return;
+    player.onplaying = null;
+    console.debug('Douglas latency', turn, 'wav_to_playing_ms', Math.round(performance.now() - readyAt),
+      'total_ms', Date.now() - submitted, 'face', !!(face && faceOn));
+  };
   player.onended = function () { over(false); };
   player.onerror = function () { over(true); };
   player.src = mine.url;
@@ -1026,16 +1034,14 @@ function playSpeech(buf, turn) {
     var started = player.play();
     if (started && started.catch) started.catch(function () { over(true); });
   }
-  // With his face on, the voice waits for the first few pictures: 700 ms at
-  // most, and not at all if the workstation has none to give. The player is
-  // the same one, played the same way; the face reads its clock.
-  if (face && faceOn && face.state !== 'off') {
-    face.speak(buf, turn, function () {
-      return speaking === mine ? player.currentTime * 1000 : NaN;
-    }).then(start);
-  } else {
-    start();
-  }
+  // The face is optional: start sound first, then request frames on a
+  // separate task. The media element remains the sole playback clock.
+  playWithAvatar(start, face && faceOn && face.state !== 'off' ? function () {
+    if (!faceOn || face.state === 'off') return;
+    return face.speak(buf, turn, function () {
+      return speaking === mine && !player.paused ? player.currentTime * 1000 : NaN;
+    });
+  } : null, function () { return speaking === mine; });
   paintAsk();
 }
 
@@ -1045,7 +1051,7 @@ function stopSpeaking() {
   var was = speaking;
   speaking = null;
   if (player) {
-    player.onended = player.onerror = null;
+    player.onended = player.onerror = player.onplaying = null;
     try { player.pause(); } catch (e) { /* not playing */ }
   }
   URL.revokeObjectURL(was.url);

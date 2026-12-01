@@ -93,6 +93,12 @@ export function pickFrame(count, fps, ms) {
   return Math.min(count - 1, Math.floor(ms * fps / 1000));
 }
 
+/* Do not show a mouth more than 250 ms behind the phone's voice. */
+export function frameInSync(index, fps, ms) {
+  var lag = ms - index * 1000 / fps;
+  return index >= 0 && fps > 0 && lag >= 0 && lag <= 250;
+}
+
 /* What the face should be doing. Who says so, most trusted first: this
    screen has stopped or lost the link; this screen is recording; this
    screen is playing his voice (the server calls itself idle by then, and is
@@ -115,6 +121,21 @@ export function presentation(s) {
    waited as long as it is ever made to, or there will be none. */
 export function prerollDone(frames, waitedMs, failed) {
   return !!failed || frames >= PREROLL_FRAMES || waitedMs >= PREROLL_MAX_MS;
+}
+
+/* Production playback owns the critical path. Start the existing audio
+   element before even serialising/uploading the WAV for the optional face.
+   A press in the meantime must not start a render for an obsolete turn.
+   Keep the scheduler injectable for the unit tests. */
+export function playWithAvatar(play, draw, current, schedule = fn => setTimeout(fn, 0)) {
+  play();
+  if (!draw) return;
+  schedule(function () {
+    if (!current()) return;
+    try {
+      Promise.resolve(draw()).catch(function () { /* optional; audio continues */ });
+    } catch (e) { /* optional; audio continues */ }
+  });
 }
 
 /* Bytes as base64, in pieces: a whole reply at once is too many arguments
@@ -267,7 +288,12 @@ export function createAvatar(opts) {
     var have = want;
     while (have > s.shown && !s.bitmaps[have]) have--;   // the newest that is ready, never an older one than is showing
     var bm = s.bitmaps[have];
-    if (bm && have !== s.shown) {
+    // A late renderer must not mime words from long ago. Let the silent
+    // idle layer stand in until the phone's animation catches its voice.
+    // House mirroring retains its existing best-effort behaviour.
+    if (!s.house && !frameInSync(have, s.fps, ms)) {
+      show(canvas, false);
+    } else if (bm && have !== s.shown) {
       if (canvas.width !== bm.width) { canvas.width = bm.width; canvas.height = bm.height; }
       ctx.drawImage(bm, 0, 0);
       for (var j = Math.max(0, s.shown - 1); j < have; j++) {      // what is behind is let go of
@@ -276,6 +302,8 @@ export function createAvatar(opts) {
         s.blobs[j] = null;
       }
       s.shown = have;
+      show(canvas, true);
+    } else if (bm && have === s.shown) {
       show(canvas, true);
     }
     // Past the last picture: over. A mirror of the house is not ended here: whoever

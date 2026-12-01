@@ -925,6 +925,42 @@ test('the voice waits for a few pictures, but never long and never for none', ()
   assert.ok(av.PREROLL_MAX_MS <= 1000, 'a bounded wait');
 });
 
+test('production playback starts before drawing, even if the renderer never answers', () => {
+  const events = [], tasks = [];
+  av.playWithAvatar(() => events.push('audio'), () => {
+    events.push('render');
+    return new Promise(() => {});
+  }, () => true, fn => tasks.push(fn));
+  assert.deepEqual(events, ['audio']);
+  tasks[0]();
+  assert.deepEqual(events, ['audio', 'render']);
+});
+
+test('cutting in before the deferred render prevents stale animation', () => {
+  const events = [], tasks = [];
+  let current = true;
+  av.playWithAvatar(() => events.push('audio'), () => events.push('render'),
+    () => current, fn => tasks.push(fn));
+  current = false;
+  tasks[0]();
+  assert.deepEqual(events, ['audio']);
+});
+
+test('optional renderer errors and disabled face never stop the audio', () => {
+  let played = 0;
+  av.playWithAvatar(() => played++, () => { throw Error('renderer unavailable'); }, () => true, fn => fn());
+  av.playWithAvatar(() => played++, () => Promise.reject(Error('offline')), () => true, fn => fn());
+  av.playWithAvatar(() => played++, null, () => true, () => assert.fail('disabled face scheduled'));
+  assert.equal(played, 3);
+});
+
+test('late mouth is hidden until it catches up to the voice', () => {
+  assert.equal(av.frameInSync(5, 25, 1000), false);
+  assert.equal(av.frameInSync(20, 25, 1000), true);
+  assert.equal(av.frameInSync(-1, 25, 0), false);
+  assert.equal(av.frameInSync(0, 25, NaN), false);
+});
+
 test('what the face does: this screen first, the server after', () => {
   const p = av.presentation;
   assert.equal(p({ on: false, playing: true }), 'off');

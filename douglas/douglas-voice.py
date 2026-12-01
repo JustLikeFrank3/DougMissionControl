@@ -7114,8 +7114,23 @@ def complete(messages: list[dict], tools: list | None = None,
     req = urllib.request.Request(f"{LLM_URL}/v1/chat/completions",
                                  data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as r:
-        return json.loads(r.read())["choices"][0]["message"]
+    began = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as r:
+            result = json.loads(r.read())
+    except Exception:
+        log(f"latency stage=model_http_failed ms={(time.monotonic() - began) * 1000:.0f}")
+        raise
+    usage = result.get("usage") or {}
+    timings = result.get("timings") or {}
+    # Only numeric counters: never the prompt, the result or a tool argument.
+    counts = " ".join(f"{key}={data[key]}" for data, keys in (
+        (usage, ("prompt_tokens", "completion_tokens")),
+        (timings, ("prompt_ms", "predicted_ms", "prompt_n", "predicted_n")))
+        if isinstance(data, dict) for key in keys
+        if isinstance(data.get(key), (int, float)))
+    log(f"latency stage=model_http ms={(time.monotonic() - began) * 1000:.0f} {counts}".rstrip())
+    return result["choices"][0]["message"]
 
 
 LAST_LOOKUP = (" [That was the last lookup this turn. Answer now from what you have, and call "
@@ -7420,10 +7435,14 @@ class Pipeline:
         """Having the conversation in front of him, for the length of what
         is done with it: a turn, or a line a job or an answer on a screen
         adds to it. TimeoutError if it could not be had in time."""
+        began = time.monotonic()
         with self._going:
             free = (lambda: self._house == 0 and not self._guest_on) if guest else (lambda: not self._guest_on)
             if not self._going.wait_for(free, timeout=wait):
                 raise TimeoutError("the conversation was not free in time")
+            queued_ms = (time.monotonic() - began) * 1000
+            if queued_ms >= 10:
+                log(f"latency stage=conversation_wait guest={int(guest)} ms={queued_ms:.0f}")
             if guest:
                 self._guest_on = True
             else:
@@ -7939,11 +7958,15 @@ class Pipeline:
                     self.st.update(state="idle")
 
     def _run_turn(self, audio: bytes, fmt, via: str, turn: int) -> None:
+        began = time.monotonic()
         heard = self._listen(audio, fmt, via)
+        log(f"latency turn={turn} stage=stt ms={(time.monotonic() - began) * 1000:.0f}")
         self.send("transcript", {"text": heard})
         if not heard or not self._current(turn):
             return
+        began = time.monotonic()
         reply = self._exchange(heard, via, turn, speakable, True, heard=True)
+        log(f"latency turn={turn} stage=exchange ms={(time.monotonic() - began) * 1000:.0f}")
         if reply is not None:
             self._speak(reply, turn)
 
@@ -7951,14 +7974,20 @@ class Pipeline:
         """A recording from elsewhere: the same turn, with the reply's audio
         kept for collection rather than played here."""
         state = "failed"
+        started = time.monotonic()
         try:
             heard = self._listen(audio, fmt, via)
+            log(f"latency turn={turn} stage=stt ms={(time.monotonic() - started) * 1000:.0f}")
             if not heard:
                 state = "nothing"
             elif self._current(turn):
+                began = time.monotonic()
                 reply = self._exchange(heard, via, turn, speakable, True, heard=True)
+                log(f"latency turn={turn} stage=exchange ms={(time.monotonic() - began) * 1000:.0f}")
                 if reply is not None:
+                    began = time.monotonic()
                     pcm, src = self.tts(reply)
+                    log(f"latency turn={turn} stage=tts ms={(time.monotonic() - began) * 1000:.0f}")
                     # The voice takes a moment, and a press or a new turn
                     # in that moment makes this reply an old one. _speak
                     # checks before it plays; this checks before it keeps
@@ -7969,6 +7998,8 @@ class Pipeline:
                             self._outcome(ask_id, "spoken", wav_of(pcm, src))
                     if fresh:
                         state = "spoken"
+                        log(f"latency turn={turn} stage=wav_ready "
+                            f"ms={(time.monotonic() - started) * 1000:.0f}")
                     else:
                         log("a recorded turn was overtaken while its reply was "
                             "being voiced - the sound is not kept")
@@ -8913,7 +8944,9 @@ class Pipeline:
         return True
 
     def _speak(self, reply: str, turn: int) -> None:
+        began = time.monotonic()
         pcm, src = self.tts(reply)
+        log(f"latency turn={turn} stage=tts ms={(time.monotonic() - began) * 1000:.0f}")
         with self._lock:
             if not self._current(turn):
                 return
@@ -8926,7 +8959,10 @@ class Pipeline:
         if face is not None:
             face.speech(key, pcm, src)
         try:
-            if self.speaker is not None and self.speaker.ready():
+            began = time.monotonic()
+            remote_ready = self.speaker is not None and self.speaker.ready()
+            log(f"latency turn={turn} stage=speaker_probe ms={(time.monotonic() - began) * 1000:.0f}")
+            if remote_ready:
                 self._remote = True
                 if face is not None:
                     face.started(key)       # as near as this side knows: the speaker has no word for "now"
