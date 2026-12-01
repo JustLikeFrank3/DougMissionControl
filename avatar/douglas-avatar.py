@@ -151,6 +151,7 @@ class Fake:
     def __init__(self, portrait: str, size: int):
         import numpy as np
         self.size = size
+        self.delay = float(E("AVATAR_FAKE_DELAY", "0"))      # seconds a frame, to stand in for a card at work
         self.still = np.full((size, size, 3), 96, dtype=np.uint8)
         if portrait and os.path.isfile(portrait):
             try:
@@ -166,6 +167,8 @@ class Fake:
         for i in range(n):
             if cancel.is_set():
                 return
+            if self.delay:
+                time.sleep(self.delay)
             part = pcm[i * 640:(i + 1) * 640]
             loud = float(np.sqrt(np.mean(part ** 2))) if len(part) else 0.0
             img = self.still.copy()

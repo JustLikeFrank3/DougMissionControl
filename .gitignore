@@ -19,3 +19,11 @@ package-lock.json
 !phone/package-lock.json
 __pycache__/
 *.pyc
+
+# Douglas's face: the workstation's own settings, the loops it draws, and
+# sample clips and stills of the portrait from a benchmark run. None of it
+# belongs to the repository: whether his picture goes in is the owner's call.
+avatar/avatar.env
+avatar/cache/
+avatar/bench/results/*.mp4
+avatar/bench/results/*.jpg
