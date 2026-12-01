@@ -2386,9 +2386,14 @@ save back to a cartridge, which need their hardware; LUKS and BitLocker;
 MFS; box art and release data; emulator save states. `retro` says of each
 that it is a part not built, and the reconciliation says why.
 
-**After it is deployed.** `sudo python3 tools/retro-eval.py`, on Douglas
-(with sudo it has systemd run it once the way his voice pipeline is run: only
-that has his settings and the groups that open Retro Lab's door), puts seventy-eight questions to his real model, with what each
+**After it is deployed.** HOLD TO MEASURE DOUGLAS, under RETRO LAB, OVERVIEW,
+on the panel, the phone page or the app; or `sudo python3 tools/retro-eval.py`
+on Douglas. Either way it is run once the way his voice pipeline is run (only
+that has his settings and the groups that open Retro Lab's door): by hand,
+sudo has systemd do it; from a screen, Retro Lab writes a file in its archive
+and a unit of its own, `douglas-retro-eval`, sees it written and does the
+measuring. Retro Lab itself can start nothing. The screen shows how far it
+is and what it came to. It puts seventy-eight questions to his real model, with what each
 should lead to written down: through the router that settles what a message
 needs looked up before he answers (`RETRO_ROUTE`, off until this says to
 switch it on), and to the model by itself. It also asks every lookup through

@@ -2512,6 +2512,42 @@ check("the capability is there, shown against a stand-in", {x["id"]: (x["state"]
       ("ready", "simulated"))
 lab.stations.clear()
 
+print("== Douglas's own model measured: asked for here, done by a unit of its own, and what it came to read back")
+retro.EVAL_DIR = os.path.join(root, "no-eval")
+has("where it is not set up, that is said, with what sets it up and how to do it by hand", ask(op="evaluation")["text"]
+    + ask(True, op="evaluate")["text"], "is not set up on this machine", "sudo ./douglas/retro-setup.sh", "sudo python3 tools/retro-eval.py")
+retro.EVAL_DIR = os.path.join(root, "eval")
+os.makedirs(retro.EVAL_DIR)
+has("set up and never run: not measured yet", ask(op="evaluation")["text"], "It has not been measured yet")
+has("to have it measured is the owner's: it keeps him busy for some minutes", ask(op="evaluate")["text"], "That is the owner's to do")
+r = ask(True, op="evaluate")
+has("asked for at the owner's door: said what it is, that nothing is changed, and that he is slow meanwhile", r["text"],
+    "seventy-eight questions", "Nothing is changed and no job is started", "he answers slowly meanwhile")
+check("what asks for it is a file written in the archive, which is all this service does: the unit that watches for it does the rest",
+      (os.path.exists(lab.path("reports", "eval.request")), r["evaluation"]["waiting"], ask(op="evaluation")["text"][:46]),
+      (True, True, "It has been asked for, and has not started yet"))
+has("asked for twice, it is one measuring", ask(True, op="evaluate")["text"], "It is being measured already")
+put(retro.EVAL_DIR, "progress.json", json.dumps({"part": "asking the router", "done": 20, "of": 78, "over": False, "at": time.time()}).encode())
+e = ask(op="evaluation")
+has("while it goes on, how far it is", (e["text"], e["evaluation"]["running"], e["evaluation"]["done"]),
+    "It is being measured now: asking the router, 20 of 78", "True", "20")
+put(retro.EVAL_DIR, "progress.json", json.dumps({"part": "done", "over": True, "at": time.time()}).encode())
+put(retro.EVAL_DIR, "report.json", json.dumps({
+    "when": "2026-12-01 10:00:00", "model": "the-model", "verdict": "RETRO_ROUTE=on is worth setting in /etc/douglas/voice.env: ...",
+    "router": {"right": 57, "of": 60, "accuracy": 0.95, "wrongly_reached_for": 0, "of_others": 18, "rows": [{"said": "x" * 5000}]},
+    "tools": {"right": 49, "of": 60, "accuracy": 0.817, "rows": []}, "live": {"answered": 12, "of": 12, "rows": []}}).encode())
+e = ask(op="evaluation")
+has("when it is over, what it came to: the verdict, and how often each was right", e["text"], "Measured last on 2026-12-01 10:00:00, with the model the-model",
+    "RETRO_ROUTE=on is worth setting", "The router was right 57 times of 60, and reached for Retro Lab on 0 of 18",
+    "The model by itself, with his tools, was right 49 times of 60")
+check("and for the screens, the figures without the questions themselves",
+      (e["evaluation"]["running"], e["evaluation"]["parts"]["router"]["right"], "rows" in e["evaluation"]["parts"]["router"],
+       e["evaluation"]["parts"]["live"]), (False, 57, False, {"of": 12, "answered": 12}))
+has("and it can be measured again", ask(True, op="evaluate")["text"], "is being measured with Retro Lab")
+put(retro.EVAL_DIR, "report.json", b"{not json")
+check("a report that cannot be read is no report, and trips nothing", ask(op="evaluation")["evaluation"]["verdict"], "")
+os.unlink(lab.path("reports", "eval.request"))
+
 print("== a backup that restores by itself, and an export that can be carried away")
 retro.BACKUP_DIR = ""
 has("with nowhere to back up to: said, as a setting that is missing", ask(op="backup")["text"],

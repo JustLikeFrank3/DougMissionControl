@@ -263,6 +263,26 @@ export function pcmFloats(bytes, carry) {
   return { floats: out, carry: all.length & 1 ? all.slice(all.length - 1) : null };
 }
 
+/** The measuring of Douglas's own model, in a few words: whether it is going on, and how far. */
+export function evalTitle(ev) {
+  if (!ev || !ev.installed) return 'Not set up on Douglas';
+  if (ev.running) return 'Being measured now' + (ev.of > 0 ? ' · ' + ev.done + ' of ' + ev.of : '');
+  if (ev.waiting) return 'Asked for: about to start';
+  return ev.when ? 'Measured ' + ev.when : 'Not measured yet';
+}
+
+/** And what it came to, in a line: how often the router and the model by itself were right. */
+export function evalLine(ev) {
+  if (!ev || !ev.installed) return 'sudo ./douglas/retro-setup.sh on Douglas sets it up';
+  if (ev.running) return ev.part || 'starting';
+  var p = ev.parts || {}, out = [];
+  if (p.router && p.router.of) out.push('the router right ' + p.router.right + ' of ' + p.router.of);
+  if (p.tools && p.tools.of) out.push('by himself ' + p.tools.right + ' of ' + p.tools.of);
+  if (p.live && p.live.of) out.push(p.live.answered + ' of ' + p.live.of + ' lookups answered');
+  if (ev.stopped) out.push('stopped before it was through');
+  return out.join(' · ') || 'how his own model does with Retro Lab, and whether to switch its router on';
+}
+
 /** A machine reading a drive elsewhere, in a line: what it has connected, or how far it has got. */
 export function stationLine(s, idle) {
   if (idle) return (s.drives || '') + ' · read there with tools/retro-acquire.py, and sent here';
@@ -328,7 +348,7 @@ function pieceOf(file, at) {
  */
 export function retroView(host, opts) {
   var stream = opts.href || opts.stream;      // how this screen reaches a picture that keeps coming, if it can
-  var st = { lend: 0, live: null, games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
+  var st = { evaluation: null, lend: 0, live: null, games: null, readers: null, game: 0, gameDetail: null, emus: null, shot: null, shotFor: '',
              tab: 'overview', storage: null, caps: null, devices: null, images: null, incoming: null,
              jobs: null, history: null, open: 0, detail: null, sending: null, matrix: null, q: '', hits: null,
              file: 0, fileDetail: null };
@@ -417,6 +437,26 @@ export function retroView(host, opts) {
     acts.appendChild(act('BACK IT UP', '', 'tap', function () { change({ op: 'backup' }); }));
     acts.appendChild(act('CHECK THE BACKUP', '', 'tap', function () { change({ op: 'check_backup' }); }));
     body.appendChild(acts);
+    if (st.evaluation && st.evaluation.evaluation) {       // how his own model does with it, measured
+      var ev = st.evaluation.evaluation;
+      heading('DOUGLAS, MEASURED');
+      var er = row(ev.running || ev.waiting ? '' : ev.verdict && ev.verdict.indexOf('RETRO_ROUTE=on') === 0 ? '' : 'over',
+        evalTitle(ev), null, null, evalLine(ev));
+      if (ev.running && ev.of > 0) {
+        var eb = el('div', 'rl-bar');
+        eb.appendChild(el('i'));
+        eb.firstChild.style.width = Math.min(100, Math.round(100 * ev.done / ev.of)) + '%';
+        er.appendChild(eb);
+      }
+      if (ev.verdict) er.appendChild(el('div', 'ntc-m', ev.verdict));
+      if (ev.installed && !ev.running && !ev.waiting) {
+        var ea = el('div', 'mem-acts');
+        ea.appendChild(act('HOLD TO MEASURE DOUGLAS', '', 'hold', function () { change({ op: 'evaluate' }); }));
+        er.appendChild(ea);
+        er.appendChild(el('div', 'ntc-m', 'Some minutes of questions put to his own model. Nothing is changed. He answers slowly meanwhile.'));
+      }
+      body.appendChild(er);
+    }
     if (st.caps && st.caps.ok) {
       capGroups(st.caps.capabilities).forEach(function (g) {
         heading(g[0]);
@@ -1124,6 +1164,7 @@ export function retroView(host, opts) {
       asks.push(get('capabilities', 'caps'));
       asks.push(get('history&limit=8', 'history'));
       asks.push(get('compatibility', 'matrix'));
+      asks.push(get('evaluation', 'evaluation'));
     }
     if (st.tab === 'hardware') asks.push(get('devices', 'devices'));
     if (st.tab === 'archive') { asks.push(get('images', 'images')); asks.push(get('incoming', 'incoming')); }

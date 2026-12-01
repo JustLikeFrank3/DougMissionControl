@@ -142,6 +142,27 @@ export function hitLine(h: any): string {
   return parts.join(' · ');
 }
 
+/** The measuring of Douglas's own model, in a few words: whether it is going on, and how far. */
+export function evalTitle(ev: any): string {
+  if (!ev || !ev.installed) return 'Not set up on Douglas';
+  if (ev.running) return 'Being measured now' + (ev.of > 0 ? ' · ' + ev.done + ' of ' + ev.of : '');
+  if (ev.waiting) return 'Asked for: about to start';
+  return ev.when ? 'Measured ' + ev.when : 'Not measured yet';
+}
+
+/** And what it came to, in a line: how often the router and the model by itself were right. */
+export function evalLine(ev: any): string {
+  if (!ev || !ev.installed) return 'sudo ./douglas/retro-setup.sh on Douglas sets it up';
+  if (ev.running) return ev.part || 'starting';
+  const p = ev.parts || {};
+  const out: string[] = [];
+  if (p.router && p.router.of) out.push('the router right ' + p.router.right + ' of ' + p.router.of);
+  if (p.tools && p.tools.of) out.push('by himself ' + p.tools.right + ' of ' + p.tools.of);
+  if (p.live && p.live.of) out.push(p.live.answered + ' of ' + p.live.of + ' lookups answered');
+  if (ev.stopped) out.push('stopped before it was through');
+  return out.join(' · ') || 'how his own model does with Retro Lab, and whether to switch its router on';
+}
+
 /** A machine reading a drive elsewhere, in a line: what it has connected, or how far it has got. */
 export function stationLine(s: any, idle: boolean): string {
   if (idle) return (s.drives || '') + ' · read there with tools/retro-acquire.py, and sent here';

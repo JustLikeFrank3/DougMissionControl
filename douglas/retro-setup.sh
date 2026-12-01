@@ -49,7 +49,10 @@ envval() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n1 | sed 's/^"\(.*\)"$/\1
 dropin() { echo "/etc/systemd/system/$1.service.d/retro.conf"; }
 
 if [ "${1:-on}" = off ]; then
-    systemctl disable --now $units 2>/dev/null || true
+    systemctl disable --now $units douglas-retro-eval.path 2>/dev/null || true
+    rm -rf /etc/systemd/system/douglas-retro-eval.service /etc/systemd/system/douglas-retro-eval.path \
+           /etc/systemd/system/douglas-retro-eval.service.d /etc/systemd/system/douglas-retro-eval.path.d \
+           /opt/douglas/retro-eval.py
     rm -f "$(dropin douglas-voice)" "$(dropin douglas-agent)"
     rmdir /etc/systemd/system/douglas-voice.service.d /etc/systemd/system/douglas-agent.service.d 2>/dev/null || true
     if [ -f "$agent" ] && grep -q '^RETRO_OWNER_SOCKET=' "$agent"; then
@@ -257,5 +260,24 @@ theirs="$(runuser -u "$vu" -g "$vg" -G douglas-retro-assistant -- python3 -I -c 
 case "$mine" in "The archive holds"*) ;; *) echo "douglas-retro did not answer the voice pipeline ($mine) - journalctl -u douglas-retro"; exit 1 ;; esac
 [ "$plain" = refused ] || { echo "Douglas's door opens to the pipeline's user without its group ($plain): not right"; exit 1; }
 [ "$theirs" = refused ] || { echo "the owner's door opens to the voice pipeline ($theirs): not right"; exit 1; }
+# Measuring how his own model does with it (MEASURE DOUGLAS in Mission Control): the program, the two reference
+# volumes it searches, and a unit that is run as his voice pipeline is run, with the user and the groups systemd
+# reports for that unit on this machine; of Retro Lab's own groups, the one for the embedding service and no other.
+install -m 755 "$here/../tools/retro-eval.py" /opt/douglas/retro-eval.py
+install -d -m 755 /opt/douglas/fixtures
+for f in performa.hfs.gz macintosh-hd.hfsplus.gz; do install -m 644 "$here/fixtures/$f" "/opt/douglas/fixtures/$f"; done
+install -m 644 "$here/douglas-retro-eval.service" /etc/systemd/system/douglas-retro-eval.service
+install -m 644 "$here/douglas-retro-eval.path" /etc/systemd/system/douglas-retro-eval.path
+vgroups="$(systemctl show douglas-voice -p SupplementaryGroups --value 2>/dev/null)"
+egroups="$(systemctl show douglas-retro -p SupplementaryGroups --value 2>/dev/null | tr ' ' '\n' | grep embed | tr '\n' ' ')"
+install -d -m 755 /etc/systemd/system/douglas-retro-eval.service.d /etc/systemd/system/douglas-retro-eval.path.d
+printf '[Service]\nUser=%s\nSupplementaryGroups=%s %s\n' "$vu" "$vgroups" "$egroups" \
+    > /etc/systemd/system/douglas-retro-eval.service.d/unit.conf
+printf '[Path]\nPathChanged=\nPathChanged=%s/reports/eval.request\n' "$dir" \
+    > /etc/systemd/system/douglas-retro-eval.path.d/archive.conf
+install -d -m 755 -o "$vu" /var/lib/douglas-retro-eval
+systemctl daemon-reload
+systemctl enable --now douglas-retro-eval.path >/dev/null 2>&1 \
+    || echo "the watch that starts a measuring of Douglas's model could not be started - journalctl -u douglas-retro-eval.path"
 echo "douglas-retro is up. $mine"
 echo "Douglas's door opens to the voice pipeline only, the owner's to douglas-agent only."

@@ -177,6 +177,19 @@ def load(name: str, candidates: list[str]):
 
 
 UNREAD: list[str] = []          # the settings files that are there and could not be read
+PROGRESS = {"path": ""}         # where how far it is is written down, for a screen that is watching
+
+
+def progress(part: str, done: int = 0, of: int = 0, over: bool = False) -> None:
+    """How far the measuring is, written where Retro Lab reads it for Mission Control."""
+    if not PROGRESS["path"]:
+        return
+    try:
+        with open(PROGRESS["path"] + ".part", "w", encoding="utf-8") as f:
+            json.dump({"part": part, "done": done, "of": of, "over": over, "at": time.time()}, f)
+        os.replace(PROGRESS["path"] + ".part", PROGRESS["path"])
+    except OSError:
+        pass
 
 
 def env_from(path: str) -> None:
@@ -299,6 +312,7 @@ def router(voice, ask=None, out=print) -> dict:
     rows, times = [], []
     out(f"-- the router: {len(CASES)} messages put to the model, one short question each ...")
     for said, want, _dos in CASES:
+        progress("asking the router", len(rows), len(CASES))
         gate = bool(voice.RETRO_WORDS.search(said))
         t0 = time.time()
         got = voice.retro_wanted(said, ask=ask) if gate else None
@@ -333,6 +347,7 @@ def unaided(voice, ask=None, out=print) -> dict:
     out(f"-- the model by itself: the same {len(CASES)} messages, each with his whole instructions and tools. This is "
         "the slow part: some minutes, and he answers others slowly meanwhile ...")
     for said, _want, dos in CASES:
+        progress("asking the model by itself", len(rows), len(CASES))
         if len(rows) and len(rows) % 20 == 0:
             out(f"   {len(rows)} of {len(CASES)}")
         t0 = time.time()
@@ -496,7 +511,9 @@ def main() -> None:
     ap.add_argument("--voice", default="")
     ap.add_argument("--retro", default="")
     ap.add_argument("--out", default="")
+    ap.add_argument("--progress", default="")
     a = ap.parse_args()
+    PROGRESS["path"] = a.progress
     if not a.list:
         ended = handed_over(sys.argv[1:])            # as root: done again by systemd, the way his voice pipeline is run
         if ended is not None:
@@ -515,15 +532,21 @@ def main() -> None:
         voice.log = lambda msg: None
         voice.offer_tools()
         report["model"] = getattr(voice, "LLM_MODEL", "")
-        if "retro" not in voice.TOOLS:
-            sys.exit(why_not(voice, a.voice_env))
-        shut = door_shut(voice)
-        if shut and (every or a.live):
-            sys.exit(shut)
+        if "retro" not in voice.TOOLS or (door_shut(voice) and (every or a.live)):
+            why = why_not(voice, a.voice_env) if "retro" not in voice.TOOLS else door_shut(voice)
+            if a.out and PROGRESS["path"]:           # started from a screen: the reason is the report
+                try:
+                    with open(a.out, "w", encoding="utf-8") as f:
+                        json.dump(dict(report, could_not=why, verdict="It could not be measured: " + why), f, indent=1)
+                except OSError:
+                    pass
+                progress("could not be started", over=True)
+            sys.exit(why)
     out = a.out or os.path.join("." if os.access(".", os.W_OK) else tempfile.gettempdir(),
                                 f"retro-eval-{time.strftime('%Y%m%d-%H%M%S')}.json")
 
     def write_down() -> None:
+        progress("done", over=True)
         report["verdict"] = verdict(report)
         print()
         print(report["verdict"])
@@ -543,12 +566,14 @@ def main() -> None:
 
 def measure(a, every: bool, voice, report: dict) -> None:
     if every or a.live:
+        progress("asking Retro Lab each thing he may look up")
         report["live"] = live(voice)
     if every or a.router:
         report["router"] = router(voice)
     if every or a.tools:
         report["tools"] = unaided(voice)
     if every or a.search:
+        progress("searching the reference volumes by sense")
         try:
             report["search"] = search(next((p for p in (a.retro, "/opt/douglas/douglas-retro.py",
                                                     os.path.join(REPO, "douglas", "douglas-retro.py")) if p and os.path.isfile(p)), ""))

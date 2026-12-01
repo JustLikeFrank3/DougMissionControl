@@ -1,0 +1,15 @@
+# douglas-retro-eval.path - starts the measuring when Retro Lab asks for it.
+#
+# douglas-retro cannot start a unit and is given no way to. It writes a
+# file in its own archive when the owner asks (MEASURE DOUGLAS), and this
+# sees the file written. douglas/retro-setup.sh writes a drop-in where the
+# archive is not in /srv/retro-lab.
+[Unit]
+Description=douglas-retro-eval - watch for Retro Lab asking for Douglas's model to be measured
+
+[Path]
+PathChanged=/srv/retro-lab/reports/eval.request
+Unit=douglas-retro-eval.service
+
+[Install]
+WantedBy=multi-user.target

@@ -171,6 +171,20 @@ if os.geteuid():
           [w in ev.door_shut(voice) for w in ("not this user's to open", "sudo python3 tools/retro-eval.py")], [True, True])
 voice.RETRO_SOCKET = was_sock
 
+print("== how far it is, written down for a screen that is watching")
+ev.PROGRESS["path"] = os.path.join(tmp, "progress.json")
+ev.router(voice, ask=right, out=quiet)
+with open(ev.PROGRESS["path"]) as f:
+    seen = json.load(f)
+check("while the router is asked, which part it is and how far, with when that was", (seen["part"], seen["done"], seen["of"], seen["over"],
+      abs(seen["at"] - __import__("time").time()) < 30), ("asking the router", len(ev.CASES) - 1, len(ev.CASES), False, True))
+ev.progress("done", over=True)
+with open(ev.PROGRESS["path"]) as f:
+    check("and that it is over, when it is", json.load(f)["over"], True)
+ev.PROGRESS["path"] = ""
+ev.progress("nobody is watching")
+check("with nowhere to write it, nothing is written", os.path.exists(os.path.join(tmp, "progress.json.part")), False)
+
 print("== search, in a scratch archive that is gone afterwards")
 before = set(os.listdir("/var/tmp")) if os.path.isdir("/var/tmp") else set()
 s = ev.search(os.path.join(here, "douglas-retro.py"), out=quiet)

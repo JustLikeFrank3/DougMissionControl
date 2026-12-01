@@ -2055,11 +2055,11 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
 # these names travel, each as one plain value. A piece of an upload is the
 # one large thing that passes.
 RETRO_LOOKS = ("capabilities", "storage", "devices", "device", "machines", "images", "image", "incoming",
-               "jobs", "job", "history", "upload_status", "compatibility", "proof", "stations", "files", "file", "search",
+               "jobs", "job", "history", "upload_status", "compatibility", "proof", "stations", "evaluation", "files", "file", "search",
                "games", "game", "saves", "readers", "emulators", "emulator", "screenshot")
 RETRO_CHANGES = ("import", "acquire", "inspect", "cancel", "verify", "retry", "keep", "remove", "rename",
                  "upload_begin", "upload_piece", "upload_end", "recover", "backup", "check_backup", "export", "attest", "convert",
-                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock", "restart", "snapshot", "revert", "station")
+                 "save", "favorite", "known", "cartridge", "start", "stop", "keys", "pointer", "bundle", "play", "press", "unlock", "restart", "snapshot", "revert", "station", "evaluate")
 RETRO_FIELDS = ("id", "name", "kind", "label", "machine", "note", "q", "state", "limit", "sure", "size",
                 "sha256", "offset", "data", "image", "before", "after", "order", "what", "platform", "fresh", "on",
                 "text", "x", "y", "click", "ids", "key", "down", "password", "recovery", "share", "done", "total", "bad", "drives")
