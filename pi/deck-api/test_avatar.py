@@ -138,6 +138,29 @@ code, _, body, _ = call("/api/avatar/cancel", {"turn": "q-phone-0001"})
 check("cancelling is passed on", (code, json.loads(body), SEEN[-1][1], SEEN[-1][3]),
       (200, {"ok": True, "cancelled": True}, "/cancel", "q-phone-0001"))
 
+print("-- what he is doing, for a face to follow --")
+asked = []
+real_ws = d._ws_json
+def fake_voice(url, payload=None, timeout=3, most=256_000):
+    asked.append(url.split("?")[0].rsplit("/", 1)[1])
+    return VOICE["says"]
+VOICE = {"says": {"state": "thinking", "pending": True, "heard": {"words": 4}, "transcript": ["private"]}}
+d._ws_json = fake_voice
+d.DOUGLAS_AGENT_TOKEN = "AGENT"
+d._avatar_state.update(at=0.0, got=None)
+code, _, body, _ = call("/api/avatar/state")
+check("one word and whether a yes is waited for, and nothing else of his",
+      (code, json.loads(body), asked), (200, {"state": "thinking", "pending": True}, ["voice"]))
+call("/api/avatar/state")
+check("several screens at once are one question", len(asked), 1)
+VOICE["says"] = {"state": "dancing"}
+d._avatar_state.update(at=0.0, got=None)
+check("a state that is not one is no state", json.loads(call("/api/avatar/state")[2]), {"state": "absent", "pending": False})
+VOICE["says"] = None
+d._avatar_state.update(at=0.0, got=None)
+check("he cannot be asked: absent, and a screen shows no face", json.loads(call("/api/avatar/state")[2])["state"], "absent")
+d._ws_json = real_ws
+
 print("-- the house mirror --")
 check("nothing being said: nothing to show", call("/api/avatar/house")[0], 204)
 HOUSE["on"] = True
@@ -161,6 +184,7 @@ d.DECK_TOKEN = "DECK"
 check("status", call("/api/avatar")[0], 403)
 check("portrait", call("/api/avatar/portrait")[0], 403)
 check("render", call("/api/avatar/render", {"audio": B64})[0], 403)
+check("what he is doing", call("/api/avatar/state")[0], 403)
 check("with it", call("/api/avatar?token=DECK")[0], 200)
 d.Handler._proxied = real
 

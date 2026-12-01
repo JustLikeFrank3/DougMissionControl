@@ -267,7 +267,9 @@ export function createAvatar(opts) {
       s.shown = have;
       show(canvas, true);
     }
-    if (s.ended && s.total !== null && ms > (s.total + 2) * 1000 / s.fps) stop(true);   // past the last picture
+    // Past the last picture: over. A mirror of the house is not ended here: whoever
+    // watches his state ends it, or it would be fetched again from the start.
+    if (!s.house && s.ended && s.total !== null && ms > (s.total + 2) * 1000 / s.fps) stop(true);
   }
 
   function begin(turn, clock, ctl) {
@@ -363,5 +365,9 @@ export function createAvatar(opts) {
     get state() { return state; },
     get speaking() { return !!cur; },
     get mirroring() { return !!(cur && cur.house); },
+    /* For the fixture page: how the speech showing now is getting on. */
+    get stats() {
+      return cur ? { count: cur.count, shown: cur.shown, total: cur.total, fps: cur.fps, failed: cur.failed } : null;
+    },
   };
 }

@@ -12,6 +12,8 @@ import { drawAllSparks } from './js/spark.js';
 import { dspPoll } from './js/screens.js';
 import { npPoll } from './js/media.js';
 import { douglasPoll, wireDouglas, paintDouglasTile } from './js/douglas.js';
+import { wireDeckFace, deckFaceNotices } from './js/deckface.js';
+import { navNotices } from './js/notices.js';
 import { vizPoll } from './js/viz.js';
 import { wireIdle, idlePoll, paintIdle } from './js/idle.js';
 import { navPoll, setNavPlan, setNavPlanDisabled } from './js/nav.js';
@@ -369,6 +371,8 @@ import { warningPoll } from './js/warnings.js';
       ['last seen', dgl.up ? 'now' : fmtAgo(dgl.last_alive)]
     ]);
     paintDouglasTile(dgl);
+    var open = navNotices(dgl.notices);
+    deckFaceNotices(!!open && open.critical);       // a critical notice has the screen before his face
 
     // DougVoice: Douglas's ears and mouth. The satellite row is whether it
     // is listening for Douglas, which is the only job it has.
@@ -422,6 +426,7 @@ import { warningPoll } from './js/warnings.js';
     post('/api/surface', { surface: 'douglas' });
   });
   wireDouglas();
+  wireDeckFace();
   // A refused shutdown SAYS SO. The first field deployment had the panel
   // updated and both boot agents not, so every hold was answered "the boot
   // agent did not answer" - and the panel swallowed it, which reads as a

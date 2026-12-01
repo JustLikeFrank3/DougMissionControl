@@ -28,6 +28,7 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/speech     ?id=<the turn's id>: his reply as a WAV, for
                                  the phone to play
     GET  /api/avatar             whether Douglas's face can be drawn, and by what
+    GET  /api/avatar/state       what Douglas is doing, in one word, for a face to follow
     GET  /api/avatar/portrait    the still portrait (JPEG)
     GET  /api/avatar/loop        ?state=idle|listening|thinking: him not speaking (MP4)
     GET  /api/avatar/house       speech being played in the house, as silent frames
@@ -2000,6 +2001,29 @@ def avatar_status() -> dict:
     return out
 
 
+_avatar_state = {"at": 0.0, "got": None}
+AVATAR_STATES = ("idle", "listening", "thinking", "speaking")
+
+
+def avatar_state() -> dict:
+    """What Douglas is doing, in one word, and whether something of his is
+    waiting for a yes: all a face needs to follow him, and all it is given.
+    None of what was said. "absent" when he cannot be asked, which a screen
+    takes as no face. Asked of douglas-agent's /voice, which reads one
+    file; kept for 400 ms, so several screens are one question."""
+    now = time.monotonic()
+    if _avatar_state["got"] is not None and now - _avatar_state["at"] < 0.4:
+        return _avatar_state["got"]
+    out = {"state": "absent", "pending": False}
+    if DOUGLAS_AGENT_TOKEN:
+        got = _ws_json(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/voice?token={DOUGLAS_AGENT_TOKEN}",
+                       timeout=2, most=2000)
+        if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
+            out = {"state": got["state"], "pending": bool(got.get("pending"))}
+    _avatar_state.update(at=now, got=out)
+    return out
+
+
 def douglas_speech(ask_id: str) -> tuple[int, bytes | dict]:
     """The reply to a recorded turn, for the phone that sent it to play: a
     WAV once Douglas has it ready, and his word on where it stands until
@@ -2964,6 +2988,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "forbidden"})
             return self._json(200, avatar_status())
 
+        if path == "/api/avatar/state":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            return self._json(200, avatar_state())
+
         if path in ("/api/avatar/portrait", "/api/avatar/loop", "/api/avatar/house"):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
@@ -3332,10 +3361,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._note(f"the avatar refused {len(wav) // 1024} KB of speech (HTTP {e.code})")
                 return self._json(502, {"ok": False, "message": "the avatar refused it"})
             except (urllib.error.URLError, OSError) as e:
-                self._note(f"face not drawn ({type(e).__name__})")
-                if self._passing:                    # part-way: the screen has what it has
+                if self._passing:                    # part-way: the screen left, or cut him off
+                    self._note(f"drawing stopped part-way, {time.monotonic() - began:.1f} s in ({type(e).__name__})")
                     self.close_connection = True
                     return None
+                self._note(f"face not drawn ({type(e).__name__})")
                 return self._json(502, {"ok": False, "message": "the avatar did not answer"})
 
         if path == "/api/avatar/cancel":
