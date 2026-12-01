@@ -13,8 +13,12 @@
               and the surface that was up comes back when it is over.
      always   kept up, relaxed when nothing is happening.
    A question of his waiting for a yes, and a critical notice, have the
-   screen first in every mode; a touch on the face puts it away for the
-   rest of that turn.
+   screen first in every mode. A touch on the face always puts it away:
+   for the rest of the turn, or, where it was being kept up with nothing
+   happening, until the next turn begins. The layer covers the surface
+   under it, the talk button included, so it must never be the only thing
+   on the panel that cannot be dismissed. Its own corner says which way it
+   is being used and changes it.
 
    While it is on it asks deck-api one small thing, what he is doing, in
    one word: twice a second during a turn, every two seconds otherwise.
@@ -22,7 +26,7 @@
    layer is simply not there and nothing waits for it. */
 
 import { $, post, getJSON } from './ui.js';
-import { createAvatar, presentation, deckMode, deckShows } from './avatar.js';
+import { createAvatar, presentation, deckMode, deckShows, stillAway } from './avatar.js';
 
 var KEY = 'deck-avatar', STILL_KEY = 'deck-avatar-still';
 var IDLE_MS = 2000, BUSY_MS = 500, STATUS_MS = 15000;
@@ -30,7 +34,8 @@ var LABEL = { classic: 'FACE · OFF', auto: 'FACE · AUTO', always: 'FACE · ALW
 var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', idle: '' };
 
 var mode = 'classic', face = null, status = null, voice = null, grave = false;
-var timer = null, timerMs = 0, statusTimer = null, dismissed = false, last = 'off';
+var timer = null, timerMs = 0, statusTimer = null, last = 'off';
+var dismissed = false, dismissedIdle = false;      // put away by a touch, and whether nothing was happening then
 
 function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 
@@ -46,7 +51,7 @@ function state() {
 function paint() {
   var layer = $('deckface');
   var st = state();
-  if (st === 'idle' || st === 'off') dismissed = false;      // the turn it was put away for is over
+  if (dismissed && !stillAway(dismissedIdle, st)) dismissed = false;
   var blocked = dismissed || grave || !!(voice && voice.pending);
   var shows = deckShows(mode, st, blocked);
   layer.hidden = !shows;
@@ -81,6 +86,7 @@ function check() {
     var btn = $('dgl-face-mode');
     btn.hidden = !(st && st.configured);                     // no workstation set up: nothing to offer
     btn.textContent = LABEL[mode] + (mode !== 'classic' && st && !st.up ? ' (WORKSTATION OFF)' : '');
+    $('deckface-mode').textContent = LABEL[mode];
     if (face) face.setStatus(st);
     if (!(st && st.up)) voice = null;
     paint();
@@ -107,14 +113,20 @@ export function deckFaceNotices(critical) {
 
 export function wireDeckFace() {
   mode = deckMode(stored(KEY) || 'classic');
-  $('dgl-face-mode').addEventListener('click', function () {
+  function cycle(e) {
+    if (e) e.stopPropagation();                               // the corner button is not a touch on the face
     mode = mode === 'classic' ? 'auto' : mode === 'auto' ? 'always' : 'classic';
-    try { localStorage.setItem(KEY, mode); } catch (e) { /* tmpfs kiosk: this boot only */ }
+    try { localStorage.setItem(KEY, mode); } catch (err) { /* tmpfs kiosk: this boot only */ }
     if (mode === 'classic' && face) face.stop(true);
+    dismissed = false;
     start();
-  });
-  $('deckface').addEventListener('click', function () {      // put away for the rest of this turn
+  }
+  $('dgl-face-mode').addEventListener('click', cycle);
+  $('deckface-mode').addEventListener('click', cycle);
+  $('deckface').addEventListener('click', function () {      // put away: see stillAway
+    var st = state();
     dismissed = true;
+    dismissedIdle = st === 'idle' || st === 'off';
     paint();
   });
   start();

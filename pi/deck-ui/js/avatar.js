@@ -141,6 +141,17 @@ export function deckShows(mode, state, blocked) {
   return mode === 'always' || state !== 'idle';
 }
 
+/* A touch puts the Flight Deck's face away; this says whether it is still
+   away. Put away during a turn, it stays away until that turn is over. Put
+   away while nothing was happening (it was being kept up), it stays away
+   until the next turn begins. Either way the touch always works: the face
+   covers the surface under it, and a face that cannot be put away leaves
+   the panel with nothing to press. */
+export function stillAway(whileIdle, state) {
+  var idle = state === 'idle' || state === 'off';
+  return whileIdle ? idle : !idle;
+}
+
 /* ── the DOM around it ─────────────────────────────────────────────── */
 
 /* opts: root (an element to fill), api(path) -> an address deck-api will

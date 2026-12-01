@@ -960,6 +960,21 @@ test('the Flight Deck shows the face for a turn, and gives the surface back', ()
   assert.equal(av.deckShows('always', 'off', false), false, 'no renderer: the interface as it was');
 });
 
+test('a touch always puts the Flight Deck\'s face away, and it comes back for the next turn', () => {
+  // Kept up with nothing happening (always + idle): it covers the talk button, so the touch has to hold.
+  assert.equal(av.stillAway(true, 'idle'), true, 'put away while idle, it stays away while idle');
+  assert.equal(av.stillAway(true, 'off'), true);
+  assert.equal(av.stillAway(true, 'listening'), false, 'and is back when a turn begins');
+  assert.equal(av.stillAway(true, 'speaking'), false);
+  // Put away during a turn: away for the rest of it, whatever it goes through.
+  assert.equal(av.stillAway(false, 'listening'), true);
+  assert.equal(av.stillAway(false, 'thinking'), true);
+  assert.equal(av.stillAway(false, 'speaking'), true);
+  assert.equal(av.stillAway(false, 'idle'), false, 'and the dismissal is spent when the turn is over');
+  // The case that froze the panel: always, idle, touched. It must not show.
+  assert.equal(av.deckShows('always', 'idle', av.stillAway(true, 'idle')), false);
+});
+
 test('base64 of a reply longer than one call can take', () => {
   const big = new Uint8Array(100000).map((_, i) => i % 251);
   assert.equal(av.toBase64(big), Buffer.from(big).toString('base64'));
