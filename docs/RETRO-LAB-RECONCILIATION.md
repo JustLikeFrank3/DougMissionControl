@@ -306,8 +306,10 @@ recovered configuration, workers' resource use in Mission Control.
 
 ## After deployment
 
-1. `sudo ./douglas/update.sh`, then `sudo ./douglas/retro-setup.sh` (with
-   `RETRO_WITH_EMULATORS=1` for the machines), then, when nobody is talking
+1. `sudo ./douglas/update.sh`, then `sudo ./douglas/retro-setup.sh` (or
+   `sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh` for the machines:
+   after `sudo`, which does not pass on what is set in front of it), then,
+   when nobody is talking
    to him, `sudo systemctl restart douglas-voice`; and then
    `sudo python3 tools/retro-eval.py`. It needs no drive, disk or
    cartridge: it asks his model questions and reads what Retro Lab says of

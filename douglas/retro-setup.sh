@@ -109,13 +109,14 @@ done
 command -v fls >/dev/null || apt-get install -y --no-install-recommends sleuthkit >/dev/null 2>&1 \
     || echo "The Sleuth Kit could not be installed: PC and Linux volumes and cartridge readers cannot be read until it is"
 # QEMU, to run an old machine's image in. Some hundreds of megabytes, and only
-# when asked for: RETRO_WITH_EMULATORS=1.
+# when asked for: sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh (after sudo, which does not
+# pass on what is set in front of it).
 if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ] && ! command -v qemu-system-i386 >/dev/null; then
     apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-ppc qemu-system-misc qemu-utils >/dev/null 2>&1 \
         && echo "QEMU is installed now, for running old machines" || echo "QEMU could not be installed"
 fi
 command -v qemu-system-i386 >/dev/null \
-    || echo "QEMU is not installed: no old machine can be run (RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh)"
+    || echo "QEMU is not installed: no old machine can be run (sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh)"
 # The emulators that draw in a window, and the stage each is given: a screen
 # in memory, a sound card that plays to nobody, a keyboard worked by xdotool.
 # A package that is not to be had is said and passed over: each is asked for
@@ -128,7 +129,7 @@ if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ]; then
     done
 fi
 command -v Xvfb >/dev/null && command -v xdotool >/dev/null \
-    || echo "Xvfb or xdotool is not installed: no Amiga can be run and no game played (RETRO_WITH_EMULATORS=1)"
+    || echo "Xvfb or xdotool is not installed: no Amiga can be run and no game played (sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh)"
 [ -f /opt/douglas/douglas-work.py ] \
     || echo "The workshop is not installed (work-setup.sh): a converter runs with limits, and is not shut in by the kernel"
 

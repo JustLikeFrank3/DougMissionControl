@@ -5508,7 +5508,7 @@ class Lab:
             "are lent to a running machine as a second drive, and what a program in it saves is taken into the archive, "
             "marked as made in an emulator", "ready" if any(not self.machine_ready(k) for k in MACHINES if k != "console")
             else "no_software", "" if any(not self.machine_ready(k) for k in MACHINES if k != "console") else
-            "no emulator is installed: RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh")
+            "no emulator is installed: sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh")
         for key, kind, what in (("emulate_amiga", "amiga", "running an Amiga's image in FS-UAE, on a screen of its own, seen "
                                  "and heard live and played with a keyboard or a controller"),
                                 ("play", "console", "playing a game from the library in RetroArch, with its newest save, seen and "
