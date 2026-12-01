@@ -535,7 +535,10 @@ def summary(snap: dict, changes=(), limit: int = 2400, now: float | None = None)
     now = now if now is not None else time.time()
     if not caps:
         return NO_LIST.format(why=f" ({snap['problem']})" if snap.get("problem") else "")
-    tops = [e for e in caps if not e["group"]]
+    # What he does, apart from what he runs on and how he is reached: a model
+    # server and a line are not things he can be asked to do.
+    tops = [e for e in caps if not e["group"] and e["tools"]]
+    under = [e for e in caps if not e["group"] and not e["tools"]]
     parts = {}
     for e in caps:
         if e["group"]:
@@ -576,6 +579,13 @@ def summary(snap: dict, changes=(), limit: int = 2400, now: float | None = None)
             said.append(("nothing of it has" if not real else f"the other {len(unreal)} have not")
                         + " been verified on real hardware: software tests only")
         lines.append(f"{top['name']}, part by part. " + "; ".join(said) + ".")
+    for label, some in (("What you run on", [e for e in under if e["category"] != "interface"]),
+                        ("How you are reached, besides the house's own screens and DougVoice",
+                         [e for e in under if e["category"] == "interface"])):
+        if some:
+            lines.append(label + ": " + "; ".join(
+                f"{e['name']} ({'working' if _bucket(e) == 'ready' else dict(BUCKETS).get(_bucket(e), 'not known just now')})"
+                for e in some[:12]) + ".")
     unproven = [e for e in tops if e["status"]["implemented"] == "yes" and not parts.get(e["id"])
                 and e["status"]["hardware_verified"] in ("no", "unknown")]
     if unproven:
@@ -601,6 +611,33 @@ def summary(snap: dict, changes=(), limit: int = 2400, now: float | None = None)
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ... (cut: the capabilities tool has the rest)"
 
 
+def brief(snap: dict, changes=(), now: float | None = None) -> str:
+    """Three lines of the list, for a reading of himself that is handed to
+    him whole: how far what he has is proven, what needs a yes, what changed
+    lately. The rest is in his instructions and behind the tool."""
+    caps = snap.get("capabilities") or []
+    now = now if now is not None else time.time()
+    if not caps:
+        return NO_LIST.format(why=f" ({snap['problem']})" if snap.get("problem") else "")
+    built = [e for e in caps if e["status"]["implemented"] == "yes" and e["tools"]]
+    real = [e for e in built if e["status"]["hardware_verified"] == "yes"]
+    unreal = [e for e in built if e["status"]["hardware_verified"] in ("no", "unknown")]
+    planned = [e for e in caps if e["status"]["implemented"] == "planned"]
+    absent = [e for e in caps if e["hardware"] == "absent" or e["blocked"] == "hardware"]
+    lines = ["How far what you can do is proven, from the list this program keeps (the same list as in your "
+             "instructions): verified on real hardware: " + (_names(real, 8) or "nothing") + "; built, covered by "
+             "software tests, and never verified on real hardware: " + (_names(unreal, 10) or "nothing")
+             + "; not built yet: " + (_names(planned, 6) or "nothing") + "; needs hardware that is not connected: "
+             + (_names(absent, 6) or "nothing") + "."]
+    yes = [e for e in caps if e["approval"] == "yes"]
+    if yes:
+        lines.append("Part of what these do needs the owner's yes first: " + _names(yes, 8) + ".")
+    recent = [c for c in changes if c.get("kind") not in QUIET and now - c.get("ts", 0) < 14 * 86400][-3:]
+    lines.append("What changed lately in what you can do: " + (" ".join(c["text"] for c in recent) if recent
+                                                                else "nothing in the last fortnight."))
+    return "\n".join(lines)
+
+
 def line_words(policy: dict, snap: dict | None = None) -> str:
     """What one line may have, in a sentence or two: for the note that goes
     with a message, and for the capabilities tool."""
@@ -620,7 +657,9 @@ def line_words(policy: dict, snap: dict | None = None) -> str:
         said.append("A yes given here does not count: what needs one waits to be approved in Mission Control.")
     if policy["tools"] is not None:
         said.append("What else is in your list you can describe, with how it stands, and you say plainly that "
-                    "it cannot be used from this line.")
+                    "it cannot be used from this line. It is still yours to do: you do it when your owner asks "
+                    "on one of their own screens. Not being usable from here does not make a thing the owner's "
+                    "own job.")
     return " ".join([*said, *policy["notes"]])
 
 

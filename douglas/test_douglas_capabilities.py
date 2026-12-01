@@ -175,8 +175,13 @@ sp = said()
 check("his instructions carry it: what works, what is not set up, and that it is the system's state, not a memory",
       ["What you can do right now." in sp, "It is the state of the system, not something you remember" in sp,
        "Working:" in sp, "the weather forecast" in sp.split("Working:")[1].split("\n")[0],
-       "Retro Lab" in sp.split("Not set up:")[1].split("\n")[0], "the build installed is 1111111aaaaa" in sp],
-      [True] * 6)
+       "Retro Lab" in sp.split("Not set up:")[1].split("\n")[0], "the build installed is 1111111aaaaa" in sp,
+       "What you run on: the graphics processor (working); the language model (working)." in sp,
+       "ChatGPT's line (working)" in sp.split("How you are reached")[1].split("\n")[0],
+       # A line to him and the model he runs on are not things he does: neither is among what works.
+       "ChatGPT's line" in sp.split("Working:")[1].split("\n")[0]
+       or "the language model" in sp.split("Working:")[1].split("\n")[0]],
+      [True] * 8 + [False])
 check("and a tool for the rest of it is among his tools, and needs no switch of the owner's",
       ("capabilities" in [t["function"]["name"] for t in voice.TOOL_SPECS], "capabilities" in voice.TOOL_FACTS),
       (True, False))
@@ -378,7 +383,7 @@ check("what he remembers that bears on a message is put with it on every line, C
       got, {via: (True, False, True, False) for via in LINES})
 check("ChatGPT is told in so many words that his memory is read on its line, and never to say he has none",
       ("Your memory is read on this line as on any other" in told(pipe(), "Do you have a memory?", "chatgpt")[2],
-       "never say that you have no memory or no tools" in told(pipe(), "Do you have a memory?", "chatgpt")[2]),
+       "Never say that you have no memory or no tools" in told(pipe(), "Do you have a memory?", "chatgpt")[2]),
       (True, True))
 uses = lambda i: desk.call("owner", {"op": "get", "id": i})["uses"]       # noqa: E731
 was = uses(boiler2)
@@ -422,6 +427,39 @@ check("looking closer is refused nowhere it may be read, and writing is still re
       ("Note #" in on("chatgpt", "memory", {"do": "record", "id": boiler2}),
        "Not done. This message came from ChatGPT" in on("chatgpt", "memory", {"do": "remember", "text": "x"}),
        "needs a note's number" in on("deck", "memory", {"do": "related"})), (True, True, True))
+desk.call("assistant", {"op": "remember", "kind": "decision", "subject": "boat name", "source": "said",
+                        "text": "They decided to name the boat Kittiwake."})
+LOOK = {"calls": 0, "tools": []}
+
+
+def unlooking(messages, tools=None, max_tokens=0, temperature=None):
+    """A model that says nothing is noted without having looked, and answers from a lookup when it is handed one."""
+    if str(messages[0].get("content") or "").startswith("You are shown"):
+        return {"content": "NO"}
+    LOOK["calls"] += 1
+    LOOK["tools"] = [m["content"] for m in messages if m.get("role") == "tool"]
+    return {"content": "It is called Kittiwake." if any("Kittiwake" in t for t in LOOK["tools"]) else
+            "I have nothing noted about a boat."}
+
+
+real_complete, real_recalled = voice.complete, voice.recalled
+voice.complete, voice.recalled = unlooking, lambda asked, via="": ""      # no note comes with the message
+got = {}
+for via in ("deck", "chatgpt"):
+    LOOK.update(calls=0, tools=[])
+    voice.CONVO["recalled"] = set()
+    got[via] = (pipe(llm=voice.llm).ask("What did we call the boat in the end?", via,
+                                        **({"turns": []} if via == "chatgpt" else {})), LOOK["calls"], len(LOOK["tools"]))
+check("a reply that says nothing is noted, when no note came with the message and he did not look, is not let "
+      "stand: the program looks, with the person's words, and he answers again from what is there",
+      got, {via: ((True, "It is called Kittiwake."), 2, 1) for via in ("deck", "chatgpt")})
+LOOK.update(calls=0, tools=[])
+voice.CONVO["recalled"] = set()
+check("where he says so and nothing is noted, that is his answer, after the one look",
+      (pipe(llm=voice.llm).ask("Where is the zeppelin timetable?", "deck"), LOOK["calls"],
+       LOOK["tools"][0].startswith(voice.LOOKED_UP + "Nothing is noted about that.")),
+      ((True, "I have nothing noted about a boat."), 2, True))
+voice.complete, voice.recalled = real_complete, real_recalled
 voice.CONVO["recalled"] = set()
 on("deck", "memory", {"do": "timeline"})
 check("what he read of his memory by looking closer counts as in the conversation, as what he recalled does: "
