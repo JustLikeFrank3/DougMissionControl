@@ -20,7 +20,7 @@ import { Image, Linking, Pressable, StyleSheet, TextInput, View } from 'react-na
 
 import { useDeck, usePoll } from '../deck';
 import { fmtAgo } from '../lib/format';
-import { byConsole, capGroups, deviceLine, fmtBytes, frameUrl, looksLikeRecoveryKey, machineUse, stationLine, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
+import { byConsole, capGroups, deviceLine, evalLine, evalTitle, fmtBytes, frameUrl, looksLikeRecoveryKey, machineUse, stationLine, gameLine, hitLine, imageLine, jobActions, jobLine, jobPct, matrixLine,
          NAMED_KEYS, padButtons, proofWord, RETRO_ROUTE, RETRO_TABS, screenPoint, STATE, STATE_TONE, summary, VERB } from '../lib/retro';
 import { Btn, C, Card, Chip, Empty, Head, Hold, MONO, Note, T, Tone } from '../ui';
 
@@ -138,6 +138,7 @@ export function RetroCard() {
   const [caps] = usePoll(RETRO_ROUTE + '?op=capabilities', 60000, tab === 'overview');
   const [history] = usePoll(RETRO_ROUTE + '?op=history&limit=8', 30000, tab === 'overview');
   const [matrix] = usePoll(RETRO_ROUTE + '?op=compatibility', 120000, tab === 'overview');
+  const [evaluation, reEvaluation] = usePoll(RETRO_ROUTE + '?op=evaluation', 6000, tab === 'overview');
   const [games, reGames] = usePoll(RETRO_ROUTE + '?op=games', 30000, tab === 'games');
   const [readers] = usePoll(RETRO_ROUTE + '?op=readers', 10000, tab === 'games');
   const [emus, reEmus] = usePoll(RETRO_ROUTE + '?op=emulators', 5000, tab === 'machines');
@@ -203,6 +204,28 @@ export function RetroCard() {
             <Btn label="CHECK THE BACKUP" onPress={() => change({ op: 'check_backup' })} style={st.act} />
           </View>
         </Line>
+        {evaluation && evaluation.evaluation ? (
+          // How his own model does with it, measured: started here, since it keeps him busy for some minutes.
+          <View>
+            <H>DOUGLAS, MEASURED</H>
+            <Line first title={evalTitle(evaluation.evaluation)} meta={evalLine(evaluation.evaluation)}
+                  text={evaluation.evaluation.verdict || undefined}>
+              {evaluation.evaluation.running && evaluation.evaluation.of > 0
+                ? <Bar pct={Math.min(100, Math.round((100 * evaluation.evaluation.done) / evaluation.evaluation.of))} /> : null}
+              {evaluation.evaluation.installed && !evaluation.evaluation.running && !evaluation.evaluation.waiting ? (
+                <>
+                  <View style={st.acts}>
+                    <Hold aria="hold to measure Douglas's own model with Retro Lab" style={st.act}
+                          onFire={() => change({ op: 'evaluate' }, () => reEvaluation())}>
+                      <T size={12} ls={0.12} tone="mut">HOLD TO MEASURE DOUGLAS</T>
+                    </Hold>
+                  </View>
+                  <T size={11} tone="mut">Some minutes of questions put to his own model. Nothing is changed. He answers slowly meanwhile.</T>
+                </>
+              ) : null}
+            </Line>
+          </View>
+        ) : null}
         {caps && caps.ok ? capGroups(caps.capabilities).map(([head, rows]) => (
           <View key={head}>
             <H>{head}</H>

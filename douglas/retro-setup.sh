@@ -49,7 +49,10 @@ envval() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n1 | sed 's/^"\(.*\)"$/\1
 dropin() { echo "/etc/systemd/system/$1.service.d/retro.conf"; }
 
 if [ "${1:-on}" = off ]; then
-    systemctl disable --now $units 2>/dev/null || true
+    systemctl disable --now $units douglas-retro-eval.path 2>/dev/null || true
+    rm -rf /etc/systemd/system/douglas-retro-eval.service /etc/systemd/system/douglas-retro-eval.path \
+           /etc/systemd/system/douglas-retro-eval.service.d /etc/systemd/system/douglas-retro-eval.path.d \
+           /opt/douglas/retro-eval.py
     rm -f "$(dropin douglas-voice)" "$(dropin douglas-agent)"
     rmdir /etc/systemd/system/douglas-voice.service.d /etc/systemd/system/douglas-agent.service.d 2>/dev/null || true
     if [ -f "$agent" ] && grep -q '^RETRO_OWNER_SOCKET=' "$agent"; then
@@ -106,13 +109,14 @@ done
 command -v fls >/dev/null || apt-get install -y --no-install-recommends sleuthkit >/dev/null 2>&1 \
     || echo "The Sleuth Kit could not be installed: PC and Linux volumes and cartridge readers cannot be read until it is"
 # QEMU, to run an old machine's image in. Some hundreds of megabytes, and only
-# when asked for: RETRO_WITH_EMULATORS=1.
+# when asked for: sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh (after sudo, which does not
+# pass on what is set in front of it).
 if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ] && ! command -v qemu-system-i386 >/dev/null; then
     apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-ppc qemu-system-misc qemu-utils >/dev/null 2>&1 \
         && echo "QEMU is installed now, for running old machines" || echo "QEMU could not be installed"
 fi
 command -v qemu-system-i386 >/dev/null \
-    || echo "QEMU is not installed: no old machine can be run (RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh)"
+    || echo "QEMU is not installed: no old machine can be run (sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh)"
 # The emulators that draw in a window, and the stage each is given: a screen
 # in memory, a sound card that plays to nobody, a keyboard worked by xdotool.
 # A package that is not to be had is said and passed over: each is asked for
@@ -125,7 +129,7 @@ if [ "${RETRO_WITH_EMULATORS:-0}" = 1 ]; then
     done
 fi
 command -v Xvfb >/dev/null && command -v xdotool >/dev/null \
-    || echo "Xvfb or xdotool is not installed: no Amiga can be run and no game played (RETRO_WITH_EMULATORS=1)"
+    || echo "Xvfb or xdotool is not installed: no Amiga can be run and no game played (sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh)"
 [ -f /opt/douglas/douglas-work.py ] \
     || echo "The workshop is not installed (work-setup.sh): a converter runs with limits, and is not shut in by the kernel"
 
@@ -257,5 +261,24 @@ theirs="$(runuser -u "$vu" -g "$vg" -G douglas-retro-assistant -- python3 -I -c 
 case "$mine" in "The archive holds"*) ;; *) echo "douglas-retro did not answer the voice pipeline ($mine) - journalctl -u douglas-retro"; exit 1 ;; esac
 [ "$plain" = refused ] || { echo "Douglas's door opens to the pipeline's user without its group ($plain): not right"; exit 1; }
 [ "$theirs" = refused ] || { echo "the owner's door opens to the voice pipeline ($theirs): not right"; exit 1; }
+# Measuring how his own model does with it (MEASURE DOUGLAS in Mission Control): the program, the two reference
+# volumes it searches, and a unit that is run as his voice pipeline is run, with the user and the groups systemd
+# reports for that unit on this machine; of Retro Lab's own groups, the one for the embedding service and no other.
+install -m 755 "$here/../tools/retro-eval.py" /opt/douglas/retro-eval.py
+install -d -m 755 /opt/douglas/fixtures
+for f in performa.hfs.gz macintosh-hd.hfsplus.gz; do install -m 644 "$here/fixtures/$f" "/opt/douglas/fixtures/$f"; done
+install -m 644 "$here/douglas-retro-eval.service" /etc/systemd/system/douglas-retro-eval.service
+install -m 644 "$here/douglas-retro-eval.path" /etc/systemd/system/douglas-retro-eval.path
+vgroups="$(systemctl show douglas-voice -p SupplementaryGroups --value 2>/dev/null)"
+egroups="$(systemctl show douglas-retro -p SupplementaryGroups --value 2>/dev/null | tr ' ' '\n' | grep embed | tr '\n' ' ')"
+install -d -m 755 /etc/systemd/system/douglas-retro-eval.service.d /etc/systemd/system/douglas-retro-eval.path.d
+printf '[Service]\nUser=%s\nSupplementaryGroups=%s %s\n' "$vu" "$vgroups" "$egroups" \
+    > /etc/systemd/system/douglas-retro-eval.service.d/unit.conf
+printf '[Path]\nPathChanged=\nPathChanged=%s/reports/eval.request\n' "$dir" \
+    > /etc/systemd/system/douglas-retro-eval.path.d/archive.conf
+install -d -m 755 -o "$vu" /var/lib/douglas-retro-eval
+systemctl daemon-reload
+systemctl enable --now douglas-retro-eval.path >/dev/null 2>&1 \
+    || echo "the watch that starts a measuring of Douglas's model could not be started - journalctl -u douglas-retro-eval.path"
 echo "douglas-retro is up. $mine"
 echo "Douglas's door opens to the voice pipeline only, the owner's to douglas-agent only."

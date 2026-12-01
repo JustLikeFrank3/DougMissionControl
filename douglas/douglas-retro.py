@@ -166,6 +166,9 @@ EMBED_QUERY = E("RETRO_EMBED_QUERY", "task: search result | query: {text}")
 EMBED_DOC = E("RETRO_EMBED_DOC", "title: {subject} | text: {text}")
 EMBED_MIN = float(E("RETRO_EMBED_MIN", "0.30"))       # how close a file found only by its sense has to be
 # Emulators: how many machines may run at once, and the most memory one is given.
+# Where the measuring of Douglas's own model (tools/retro-eval.py) writes how far it is and what it came to. It is
+# run by a unit of its own, as his voice pipeline is run; this service only asks for it and reads those two files.
+EVAL_DIR = E("RETRO_EVAL_DIR", "/var/lib/douglas-retro-eval")
 EMU_MOST = int(E("RETRO_EMULATORS", "1"))
 EMU_MB = int(E("RETRO_EMU_MB", "512"))
 QEMU_IMG = E("RETRO_QEMU_IMG", "qemu-img")
@@ -1936,7 +1939,7 @@ CODE_ENDS = (".c", ".h", ".cp", ".cpp", ".cc", ".hpp", ".p", ".pas", ".bas", ".a
 CODE_MAKERS = ("CWIE", "KAHL", "PJMM", "MPS ", "R*ch", "ALFA", "MMCC")
 TEXT_MOST = 2 << 20             # of a file, the part its words are looked for in
 WORDS_KEPT = 200_000            # characters of a file kept to be searched
-RUN = re.compile(r"[A-Za-z0-9 ,.;:!?'\"()\-\u00c0-\u024f\u2018-\u201d\r\n\t]{6,}")
+WORD_RUNS = re.compile(r"[A-Za-z0-9 ,.;:!?'\"()\-\u00c0-\u024f\u2018-\u201d\r\n\t]{6,}")
 
 
 def words_of(head: bytes, ftype: str, coding: str = "mac_roman") -> tuple[str, str]:
@@ -1956,7 +1959,7 @@ def words_of(head: bytes, ftype: str, coding: str = "mac_roman") -> tuple[str, s
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if ftype in PLAIN or sum(c.isprintable() or c in "\n\t" for c in text[:4000]) >= 0.97 * len(text[:4000]):
         return HIDDEN.sub(lambda m: "\n" if "\n" in m.group() else " ", text)[:WORDS_KEPT].strip(), "plain"
-    runs = [" ".join(r.split()) for r in RUN.findall(text)]
+    runs = [" ".join(r.split()) for r in WORD_RUNS.findall(text)]
     runs = [r for r in runs if sum(c.isalpha() for c in r) >= 0.6 * len(r) and " " in r]
     found = "\n".join(runs)[:WORDS_KEPT]
     return (found, "salvaged") if len(found) >= 40 else ("", "none")
@@ -2684,7 +2687,7 @@ class Lab:
            "images": ("kind", "machine", "q"), "image": ("id",), "incoming": (),
            "import": ("name", "kind", "label", "machine"), "acquire": ("name", "kind", "label", "machine"),
            "inspect": ("id",), "jobs": ("state",), "job": ("id",), "cancel": ("id",), "verify": ("id",),
-           "history": ("limit",), "compatibility": (), "proof": (), "stations": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
+           "history": ("limit",), "compatibility": (), "proof": (), "stations": (), "evaluation": (), "recover": ("id",), "files": ("id", "q"), "file": ("id",),
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
            "backup": (), "check_backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
@@ -2697,7 +2700,7 @@ class Lab:
     OWNERS = {"retry": ("id",), "keep": ("id",), "remove": ("id", "sure"),
               "rename": ("id", "label", "machine", "note", "kind"), "watch": (), "attest": ("what", "note"),
               "piece": ("what", "id", "offset"), "unlock": ("id", "password", "recovery"),
-              "station": ("name", "label", "state", "done", "total", "bad", "drives"), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
+              "station": ("name", "label", "state", "done", "total", "bad", "drives"), "evaluate": (), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
               "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
               "upload_status": ("id",), "upload_end": ("id", "kind", "label", "machine")}
     QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press", "station")
@@ -4899,6 +4902,84 @@ class Lab:
     def proof(self, key: str, default: str = "synthetic") -> str:
         return "physical" if self.q("SELECT 1 FROM attested WHERE what = ?", key) else PROOF.get(key, default)
 
+    # ── how Douglas's own model does with it, measured ──
+    #
+    # The measuring needs what only his voice pipeline has: its settings and
+    # its groups. So it is a unit of its own (douglas-retro-eval.service),
+    # run as that pipeline is run, and started by a path unit when the file
+    # below is written. This service has no way to start a unit, and needs
+    # none: it writes the file, and reads what the measuring writes back.
+    def eval_now(self) -> dict:
+        def read(name: str) -> dict:
+            try:
+                with open(os.path.join(EVAL_DIR, name), encoding="utf-8") as f:
+                    got = json.loads(f.read(4 << 20))
+                return got if isinstance(got, dict) else {}
+            except (OSError, ValueError):
+                return {}
+        p, r = read("progress.json"), read("report.json")
+        asked = 0.0
+        try:
+            asked = os.path.getmtime(self.path("reports", "eval.request"))
+        except OSError:
+            pass
+        at = float(p.get("at") or 0)
+        running = bool(p) and not p.get("over") and time.time() - at < 300
+        waiting = asked > at and time.time() - asked < 120 and not running
+        short = {}
+        for key in ("router", "tools", "live", "search"):
+            part = r.get(key)
+            if isinstance(part, dict):
+                short[key] = {k: part.get(k) for k in ("right", "of", "accuracy", "false_rate", "wrongly_reached_for", "of_others",
+                                                       "answered", "found_in_3", "tried", "sense", "seconds") if k in part}
+        return {"installed": os.path.isdir(EVAL_DIR), "running": running, "waiting": waiting,
+                "part": tidy(p.get("part"), 80), "done": int(p.get("done") or 0), "of": int(p.get("of") or 0),
+                "when": tidy(r.get("when"), 30), "model": tidy(r.get("model"), 80), "verdict": tidy(r.get("verdict"), 900),
+                "stopped": bool(r.get("stopped")), "parts": short}
+
+    def op_evaluation(self):
+        """What the last measuring of Douglas's own model came to, and whether one is under way."""
+        e = self.eval_now()
+        if not e["installed"]:
+            return ("Measuring how Douglas's own model does with Retro Lab is not set up on this machine: "
+                    "sudo ./douglas/retro-setup.sh sets it up. It can also be run by hand: sudo python3 tools/retro-eval.py."), {
+                        "evaluation": e}
+        lines = []
+        if e["running"]:
+            lines.append("It is being measured now: " + (e["part"] or "starting")
+                         + (f", {e['done']} of {e['of']}" if e["of"] else "") + ". It takes some minutes, and Douglas answers "
+                         "slowly meanwhile.")
+        elif e["waiting"]:
+            lines.append("It has been asked for, and has not started yet.")
+        if e["verdict"]:
+            r, t = e["parts"].get("router") or {}, e["parts"].get("tools") or {}
+            lines.append(f"Measured last on {e['when']}" + (f", with the model {e['model']}" if e["model"] else "")
+                         + (" (stopped before it was through)" if e["stopped"] else "") + ". " + e["verdict"])
+            if r.get("of"):
+                lines.append(f"The router was right {r['right']} times of {r['of']}, and reached for Retro Lab on "
+                             f"{r.get('wrongly_reached_for', 0)} of {r.get('of_others', 0)} messages about something else.")
+            if t.get("of"):
+                lines.append(f"The model by itself, with his tools, was right {t['right']} times of {t['of']}.")
+        elif not lines:
+            lines.append("It has not been measured yet. It is started from Mission Control (RETRO LAB, OVERVIEW), or by "
+                         "hand: sudo python3 tools/retro-eval.py.")
+        return "\n".join(lines), {"evaluation": e}
+
+    def op_evaluate(self):
+        """Ask for Douglas's own model to be measured: the owner's, since it keeps him busy for some minutes."""
+        e = self.eval_now()
+        if not e["installed"]:
+            raise Problem("Measuring is not set up on this machine: sudo ./douglas/retro-setup.sh sets it up.")
+        if e["running"] or e["waiting"]:
+            raise Problem("It is being measured already" + (f": {e['part']}" if e["part"] else "") + ".")
+        with open(self.path("reports", "eval.request"), "w", encoding="utf-8") as f:
+            f.write(f"{time.time()}\n")                   # written: the path unit sees it, and starts the measuring
+        self.note("request", "a measuring of Douglas's own model asked for")
+        return ("Douglas's own model is being measured with Retro Lab: seventy-eight questions, with what each should lead "
+                "to written down, through the router and by himself; and each thing he may look up. Nothing is changed and "
+                "no job is started. It takes some minutes, and he answers slowly meanwhile. What it comes to is here "
+                "when it is done, with whether to switch the router on."), {"evaluation": self.eval_now()}
+
     def op_proof(self):
         """How far each working part has been shown to work, and by what:
         never more than was shown."""
@@ -5427,7 +5508,7 @@ class Lab:
             "are lent to a running machine as a second drive, and what a program in it saves is taken into the archive, "
             "marked as made in an emulator", "ready" if any(not self.machine_ready(k) for k in MACHINES if k != "console")
             else "no_software", "" if any(not self.machine_ready(k) for k in MACHINES if k != "console") else
-            "no emulator is installed: RETRO_WITH_EMULATORS=1 sudo ./douglas/retro-setup.sh")
+            "no emulator is installed: sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh")
         for key, kind, what in (("emulate_amiga", "amiga", "running an Amiga's image in FS-UAE, on a screen of its own, seen "
                                  "and heard live and played with a keyboard or a controller"),
                                 ("play", "console", "playing a game from the library in RetroArch, with its newest save, seen and "
