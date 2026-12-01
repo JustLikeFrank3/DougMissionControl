@@ -1093,6 +1093,28 @@ sys.stderr = real_err
 check("but still written down", [x["text"] for x in lines()[before:]], ["What time is it?", "Ten past nine."])
 phone.tts = fake_tts
 until(lambda: phone.state == "idle")
+
+
+def overtaken_tts(text):
+    """The voice is still at work when somebody presses the button."""
+    with phone._lock:
+        phone._turn += 1
+    return fake_tts(text)
+
+
+before = len(lines())
+phone.tts = overtaken_tts
+real_err, sys.stderr = sys.stderr, io.StringIO()
+phone.hear(TWO, 16000, "phone", "q-phone-0005")
+check("a reply overtaken while it was being voiced is not kept as sound",
+      until(lambda: phone.speech("q-phone-0005")[0] == "failed"), True)
+sys.stderr = real_err
+check("there is no stale audio to collect", phone.speech("q-phone-0005")[1], b"")
+check("the turn it belonged to is still written down",
+      [x["text"] for x in lines()[before:]], ["What time is it?", "Ten past nine."])
+phone.tts = fake_tts
+with phone._lock:
+    phone.st.update(state="idle")
 for n in range(6):
     phone._outcome(f"q-old-{n:04d}", "nothing")
 check("only a handful of replies are kept", len(phone._outcomes), 4)

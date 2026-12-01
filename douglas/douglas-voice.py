@@ -7141,8 +7141,19 @@ class Pipeline:
                 reply = self._exchange(heard, via, turn, speakable, True, heard=True)
                 if reply is not None:
                     pcm, src = self.tts(reply)
-                    self._outcome(ask_id, "spoken", wav_of(pcm, src))
-                    state = "spoken"
+                    # The voice takes a moment, and a press or a new turn
+                    # in that moment makes this reply an old one. _speak
+                    # checks before it plays; this checks before it keeps
+                    # the sound for somebody to collect and play late.
+                    with self._lock:
+                        fresh = self._current(turn)
+                        if fresh:
+                            self._outcome(ask_id, "spoken", wav_of(pcm, src))
+                    if fresh:
+                        state = "spoken"
+                    else:
+                        log("a recorded turn was overtaken while its reply was "
+                            "being voiced - the sound is not kept")
         except Exception as e:                   # noqa: BLE001 — never wedge
             log(f"recorded turn failed: {e}")
         finally:
