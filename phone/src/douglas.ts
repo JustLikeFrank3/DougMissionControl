@@ -10,8 +10,8 @@
    PCM, and the audio session is set to playback once it stops, so his reply
    comes out of the loudspeaker and not the earpiece. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard } from 'react-native';
 import {
   createAudioPlayer, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioStream,
 } from 'expo-audio';
@@ -20,12 +20,15 @@ import * as Crypto from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 
-import { Deck, useDeck } from './deck';
+import { Deck, useDeck, usePoll } from './deck';
+import { Face } from './face';
 import {
   Ask, AskKind, AskView, ASK_GIVE_UP_MS, ASK_RETRY_MS, Known, askView, busy, newId, ready, shotEdge, SHOT_EDGE,
 } from './lib/ask';
+import { FaceState, faceLabel, presentation } from './lib/avatar';
 import { int16Base64, joinInt16, REC_MAX_MS, REC_MIN_S, REC_RATE, resample, toMono } from './lib/pcm';
 import type { Shot } from './photo';
+import { getPrefs, setPrefs } from './store';
 
 type Rec = { live: boolean; started: number; chunks: ArrayBuffer[]; rate: number; channels: number;
              timer: ReturnType<typeof setTimeout> | null };
@@ -52,6 +55,8 @@ export type Douglas = {
   pttOut: (send: boolean) => void;
   houseIn: () => void;
   houseOut: (action: 'stop' | 'cancel') => void;
+  // His face: off until asked for, and kept that way on this phone.
+  face: { driver: Face; state: FaceState; loops: string[]; still: boolean; label: string; toggle: () => void };
 };
 
 function playback(): Promise<void> {
@@ -65,6 +70,23 @@ export function useDouglas(): Douglas {
   const bump = useCallback(() => setTick((n) => n + 1), []);
   const [text, setText] = useState('');
   const [shot, setShot] = useState<Shot | null>(null);
+
+  // His face. It is drawn on the workstation from the WAV this phone is
+  // about to play, and follows the player's own clock; it changes nothing
+  // about how that WAV is fetched, and when the workstation is off the app
+  // is as it always was.
+  const [faceOn, setFaceOn] = useState(() => !!getPrefs().face);
+  const [still, setStill] = useState(false);
+  const [faceSt, faceCheck] = usePoll('/api/avatar', 15000);
+  const face = useMemo(() => new Face(deck), [deck]);
+  face.usable = faceOn && !!(faceSt && faceSt.up) && !still;
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setStill, () => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setStill);
+    return () => sub.remove();
+  }, []);
+  useEffect(() => { if (!face.usable) face.stop(); });
+  useEffect(() => () => face.stop(), [face]);
 
   const k = useRef<Known>({ polled: false, d: null, misses: 0, late: false }).current;
   const ask = useRef<Ask | null>(null);
@@ -214,12 +236,13 @@ export function useDouglas(): Douglas {
   /* ── this phone's own microphone and speaker ──────────────────────────── */
 
   const stopSpeaking = useCallback(() => {
+    face.stop();                                // the mouth stops with the voice, whoever stopped it
     const was = speaking.current;
     if (!was) return;
     speaking.current = null;
     try { was.player.pause(); was.player.remove(); } catch { /* gone already */ }
     try { was.file.delete(); } catch { /* gone already */ }
-  }, []);
+  }, [face]);
 
   const playSpeech = useCallback(async (id: string, bytes: Uint8Array) => {
     stopSpeaking();
@@ -235,13 +258,17 @@ export function useDouglas(): Douglas {
       player.addListener('playbackStatusUpdate', (st) => {
         if (speaking.current === mine && st.didJustFinish) { stopSpeaking(); bump(); }
       });
+      // With his face on, the voice waits for the first few pictures: 700 ms
+      // at most, and not at all if the workstation has none to give.
+      await face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
+      if (speaking.current !== mine) return;    // cut off while the face was getting ready
       player.play();
     } catch {
       stopSpeaking();
       say('This phone could not play his reply. It is in the log above.', 8000);
     }
     bump();
-  }, [stopSpeaking, say, bump]);
+  }, [stopSpeaking, face, say, bump]);
 
   const endAwait = () => { awaiting.current = null; };
 
@@ -411,7 +438,24 @@ export function useDouglas(): Douglas {
   });
   if (held) view.note = held;
 
+  const voice = k.d && k.d.agent ? k.d.voice || {} : {};
+  const faceState = presentation({
+    on: faceOn && !!(faceSt && faceSt.up),
+    dropped: k.polled && !k.d,
+    recording: !!(rec.current && rec.current.live),
+    playing: !!speaking.current,
+    awaiting: !!awaiting.current || !!(ask.current && ask.current.kind === 'voice'),
+    server: voice.state || '',
+  });
+  const toggleFace = () => {
+    setPrefs({ face: !faceOn });
+    setFaceOn(!faceOn);
+    faceCheck();
+  };
+
   return {
+    face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [], still,
+            label: faceLabel(faceOn, faceSt), toggle: toggleFace },
     d: k.d, view, bad: !!held, eyes: sight.current.eyes, edge: sight.current.edge,
     text, setText, shot, setShot, send, queue, say, refresh: () => tick(true),
     pttIn, pttOut, houseIn, houseOut,
