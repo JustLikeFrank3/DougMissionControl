@@ -27,6 +27,7 @@ const ntc = await import(pathToFileURL(path.join(UI, 'notices.js')));
 const own = await import(pathToFileURL(path.join(UI, 'owner.js')));
 const rl = await import(pathToFileURL(path.join(UI, 'retro.js')));
 const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
+const av = await import(pathToFileURL(path.join(UI, 'avatar.js')));
 
 let passed = 0;
 const failures = [];
@@ -835,6 +836,134 @@ test('a machine played from this screen: its keyboard, a controller and the soun
 
 test('Retro Lab is among the tools the owner can switch', () => {
   assert.ok(own.TOOLS.some(t => t[0] === 'retro'));
+});
+
+/* ── avatar: his face follows the voice, and never the other way ───── */
+
+function frameStream(frames, opts = {}) {
+  const parts = [new TextEncoder().encode(JSON.stringify({ v: opts.v ?? 1, fps: 25, turn: 't' }) + '\n')];
+  const rec = (index, pts, data) => {
+    const b = new Uint8Array(12 + data.length);
+    const v = new DataView(b.buffer);
+    v.setUint32(0, index); v.setUint32(4, pts); v.setUint32(8, data.length);
+    b.set(data, 12);
+    parts.push(b);
+  };
+  if (opts.clock !== undefined) rec(0xFFFFFFFF, opts.clock, new Uint8Array(0));
+  frames.forEach((f, i) => rec(i, i * 40, f));
+  if (!opts.cut) rec(frames.length, frames.length * 40, new Uint8Array(0));
+  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return all;
+}
+
+function parseAll(bytes, step) {
+  const got = { meta: null, frames: [], end: null, clock: null, error: null };
+  const p = av.frameParser({
+    meta: m => { got.meta = m; }, frame: (i, pts, d) => got.frames.push([i, pts, Array.from(d)]),
+    end: n => { got.end = n; }, clock: ms => { got.clock = ms; }, error: e => { got.error = e; },
+  });
+  for (let i = 0; i < bytes.length; i += step) p.push(bytes.subarray(i, i + step));
+  return got;
+}
+
+test('the frame stream parses the same however the bytes are cut up', () => {
+  const frames = [new Uint8Array([1, 2, 3]), new Uint8Array([4]), new Uint8Array([5, 6, 7, 8, 9])];
+  const bytes = frameStream(frames);
+  for (const step of [1, 2, 7, 13, bytes.length]) {
+    const got = parseAll(bytes, step);
+    assert.equal(got.meta.fps, 25, 'step ' + step);
+    assert.deepEqual(got.frames, [[0, 0, [1, 2, 3]], [1, 40, [4]], [2, 80, [5, 6, 7, 8, 9]]], 'step ' + step);
+    assert.equal(got.end, 3, 'the last record says how many there were');
+    assert.equal(got.error, null);
+  }
+});
+
+test('a stream cut off part-way gives what came and no error, and no end', () => {
+  const bytes = frameStream([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])], { cut: true });
+  const got = parseAll(bytes.subarray(0, bytes.length - 1), 5);
+  assert.deepEqual(got.frames, [[0, 0, [1, 2, 3]]], 'half a picture is not a picture');
+  assert.equal(got.end, null);
+  assert.equal(got.error, null);
+});
+
+test('a malformed stream is refused rather than drawn', () => {
+  assert.equal(parseAll(new TextEncoder().encode('not json\n' + 'x'.repeat(40)), 9).error, 'bad header');
+  assert.equal(parseAll(frameStream([new Uint8Array([1])], { v: 2 }), 9).error, 'unknown version');
+  assert.equal(parseAll(new Uint8Array(5000).fill(65), 500).error, 'no header', 'no end of line in sight');
+  const huge = frameStream([]);
+  const bad = new Uint8Array(huge.length + 12);
+  bad.set(huge.subarray(0, huge.length - 12));
+  new DataView(bad.buffer).setUint32(huge.length - 12 + 8, 0x7fffffff);
+  const got = parseAll(bad, 16);
+  assert.equal(got.error, 'frame too large');
+  assert.deepEqual(got.frames, []);
+});
+
+test('the house stream carries how long ago the room began to hear it', () => {
+  const got = parseAll(frameStream([new Uint8Array([1])], { clock: 480 }), 3);
+  assert.equal(got.clock, 480);
+  assert.equal(got.frames.length, 1, 'and the clock record is not taken for a picture');
+});
+
+test('the picture shown is the one the voice has reached, never a later one', () => {
+  assert.equal(av.pickFrame(0, 25, 500), -1, 'none has come');
+  assert.equal(av.pickFrame(100, 25, 0), 0);
+  assert.equal(av.pickFrame(100, 25, 39), 0);
+  assert.equal(av.pickFrame(100, 25, 40), 1);
+  assert.equal(av.pickFrame(100, 25, 1000), 25);
+  assert.equal(av.pickFrame(10, 25, 1000), 9, 'the drawing is behind: the newest there is, not a wait');
+  assert.equal(av.pickFrame(10, 25, NaN), 0, 'the voice has not started: the first picture');
+});
+
+test('the voice waits for a few pictures, but never long and never for none', () => {
+  assert.equal(av.prerollDone(0, 0, false), false);
+  assert.equal(av.prerollDone(av.PREROLL_FRAMES, 10, false), true, 'enough in hand');
+  assert.equal(av.prerollDone(0, av.PREROLL_MAX_MS, false), true, 'it has waited as long as it ever does');
+  assert.equal(av.prerollDone(0, 5, true), true, 'there will be none: start at once');
+  assert.ok(av.PREROLL_MAX_MS <= 1000, 'a bounded wait');
+});
+
+test('what the face does: this screen first, the server after', () => {
+  const p = av.presentation;
+  assert.equal(p({ on: false, playing: true }), 'off');
+  assert.equal(p(null), 'off');
+  assert.equal(p({ on: true }), 'idle');
+  assert.equal(p({ on: true, recording: true, playing: true, server: 'thinking' }), 'listening',
+    'a press is listening at once, before the server knows');
+  assert.equal(p({ on: true, playing: true, server: 'idle' }), 'speaking',
+    'the server is idle while the phone plays his reply: the phone is the judge');
+  assert.equal(p({ on: true, awaiting: true, server: 'idle' }), 'thinking');
+  assert.equal(p({ on: true, server: 'thinking' }), 'thinking');
+  assert.equal(p({ on: true, server: 'listening' }), 'listening');
+  assert.equal(p({ on: true, server: 'speaking' }), 'idle',
+    'speech heard somewhere else is not this screen\'s to mouth');
+  assert.equal(p({ on: true, server: 'speaking', mirror: true }), 'speaking', 'unless it is a mirror');
+  assert.equal(p({ on: true, dropped: true, playing: true, server: 'speaking' }), 'idle',
+    'no link: nothing is pretended');
+  assert.equal(p({ on: true, server: 'idle' }), 'idle', 'a typed turn answered in writing never moves the mouth');
+});
+
+test('the Flight Deck shows the face for a turn, and gives the surface back', () => {
+  assert.equal(av.deckMode('always'), 'always');
+  assert.equal(av.deckMode('classic'), 'classic');
+  assert.equal(av.deckMode(undefined), 'auto');
+  assert.equal(av.deckMode('nonsense'), 'auto');
+  assert.equal(av.deckShows('auto', 'idle', false), false, 'the wallboard is the wallboard');
+  assert.equal(av.deckShows('auto', 'listening', false), true);
+  assert.equal(av.deckShows('auto', 'thinking', false), true);
+  assert.equal(av.deckShows('auto', 'speaking', false), true);
+  assert.equal(av.deckShows('always', 'idle', false), true, 'persistent: a relaxed face');
+  assert.equal(av.deckShows('classic', 'speaking', false), false);
+  assert.equal(av.deckShows('always', 'speaking', true), false, 'a notice or a question waiting for a yes comes first');
+  assert.equal(av.deckShows('always', 'off', false), false, 'no renderer: the interface as it was');
+});
+
+test('base64 of a reply longer than one call can take', () => {
+  const big = new Uint8Array(100000).map((_, i) => i % 251);
+  assert.equal(av.toBase64(big), Buffer.from(big).toString('base64'));
+  assert.equal(av.toBase64(new Uint8Array(0)), '');
 });
 
 if (failures.length) {

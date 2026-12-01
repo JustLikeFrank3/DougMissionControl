@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flight Deck — avatar fixture test</title>
+<!-- Douglas's face without Douglas: a WAV from here (a made-up one, or a
+     file you pick) is played through ONE media element, as the phone page
+     plays his replies, and the face follows that element's clock. Nothing is
+     asked of Douglas: no question, no voice, no memory. It needs deck-api
+     with AVATAR_URL set and douglas-avatar running on the workstation.
+
+     What it measures, on this device and this link:
+       pre-roll   how long the voice was kept waiting for the first pictures
+       lag        how far the picture shown is behind the one the sound has
+                  reached (0 is in step; one frame is 40 ms)
+       stop       how long after STOP the mouth is hidden
+     The synthetic WAV is tone bursts with gaps: the mouth should move in
+     the bursts and rest in the gaps. It is labelled synthetic because it is
+     not speech, and says nothing about how well consonants are formed. -->
+<style>
+  :root { --bg:#0b0f15; --pan:#131a24; --ln:#232e3e; --fg:#e2e9f2; --mut:#7f8da2; --cy:#56cfe1; --am:#e6a339; --rd:#e2564d;
+          --mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font-family:var(--mono); font-size:14px; }
+  main { max-width:720px; margin:0 auto; display:grid; gap:14px; }
+  h1 { font-size:15px; letter-spacing:.08em; margin:0; }
+  .av { position:relative; width:min(100%,512px); aspect-ratio:1; margin:0 auto; border-radius:12px; overflow:hidden; background:#1c2630; }
+  .av[hidden] { display:block; visibility:hidden; }
+  .av > * { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transition:opacity .16s linear; }
+  .av .av-loop, .av .av-speak { opacity:0; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; }
+  button, label.btn { background:var(--pan); color:var(--cy); border:1px solid var(--ln); border-radius:8px; padding:12px 14px;
+           font:inherit; cursor:pointer; }
+  button:disabled { opacity:.4; }
+  button.on { border-color:var(--cy); }
+  #stop { color:var(--rd); }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:5px 8px; border-bottom:1px solid var(--ln); }
+  td:first-child { color:var(--mut); width:42%; }
+  #note { color:var(--am); min-height:1.4em; }
+  input[type=file] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AVATAR FIXTURE TEST</h1>
+  <div id="face"></div>
+  <div class="row">
+    <button id="play-synth">PLAY SYNTHETIC WAV</button>
+    <label class="btn">PLAY A WAV FILE<input id="file" type="file" accept="audio/wav,.wav"></label>
+    <button id="stop" disabled>STOP</button>
+  </div>
+  <div class="row" id="states">
+    <button data-s="idle">IDLE</button><button data-s="listening">LISTENING</button><button data-s="thinking">THINKING</button>
+    <button data-s="off">OFF (VOICE ONLY)</button>
+  </div>
+  <div id="note" role="status"></div>
+  <table>
+    <tr><td>renderer</td><td id="s-renderer">—</td></tr>
+    <tr><td>state</td><td id="s-state">—</td></tr>
+    <tr><td>pre-roll</td><td id="s-preroll">—</td></tr>
+    <tr><td>frames received / shown</td><td id="s-frames">—</td></tr>
+    <tr><td>lag now / worst</td><td id="s-lag">—</td></tr>
+    <tr><td>stop to hidden</td><td id="s-stop">—</td></tr>
+    <tr><td>audio elements playing</td><td id="s-audio">—</td></tr>
+  </table>
+</main>
+<script type="module">
+import { createAvatar, pickFrame } from './js/avatar.js';
+
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const token = q.get('token') || '';
+const api = path => token ? path + (path.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token) : path;
+const post = (path, body) => fetch(api(path), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify(body || {}) }).catch(() => null);
+const note = t => { $('note').textContent = t || ''; };
+
+const face = createAvatar({ root: $('face'), api, post });
+const player = new Audio();                 // the one and only thing here that makes sound
+player.preload = 'auto';
+let speaking = null, base = 'idle', worst = 0, status = null;
+
+function setBase(s) {
+  base = s;
+  document.querySelectorAll('#states button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+  paint();
+}
+function paint() {
+  const state = base === 'off' || !(status && status.up) ? 'off' : speaking ? 'speaking' : base;
+  face.setState(state);
+  $('s-state').textContent = state + (status && !status.up ? ' (no renderer: voice only)' : '');
+}
+document.querySelectorAll('#states button').forEach(b => b.addEventListener('click', () => setBase(b.dataset.s)));
+
+async function check() {
+  try {
+    status = await (await fetch(api('/api/avatar'), { cache: 'no-store' })).json();
+  } catch (e) { status = null; }
+  face.setStatus(status);
+  $('s-renderer').textContent = !status ? 'deck-api did not answer'
+    : !status.configured ? 'AVATAR_URL is not set on this deck'
+    : !status.up ? 'the workstation is not answering'
+    : `${status.renderer} · ${status.size}px · ${status.fps} fps · loops: ${(status.loops || []).join(', ') || 'none yet'}`;
+  paint();
+}
+check();
+setInterval(check, 5000);
+
+/* Tone bursts with gaps, 16-bit mono at 24 kHz: something with loud and
+   quiet in it, made here so the test needs no file. Not speech. */
+function synthetic(seconds = 6, rate = 24000) {
+  const n = seconds * rate, pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate, on = (t % 1.2) < 0.7;
+    const env = on ? Math.min(1, (t % 1.2) / 0.05, (0.7 - (t % 1.2)) / 0.05) : 0;
+    pcm[i] = 9000 * env * (Math.sin(2 * Math.PI * 140 * t) + 0.5 * Math.sin(2 * Math.PI * 420 * t) +
+                           0.3 * Math.sin(2 * Math.PI * (900 + 300 * Math.sin(6 * t)) * t));
+  }
+  const wav = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (at, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(at + i, s.charCodeAt(i)); };
+  text(0, 'RIFF'); wav.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt ');
+  wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+  wav.setUint32(24, rate, true); wav.setUint32(28, rate * 2, true);
+  wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+  text(36, 'data'); wav.setUint32(40, n * 2, true);
+  new Int16Array(wav.buffer, 44).set(pcm);
+  return wav.buffer;
+}
+
+function stopSpeaking(why) {
+  const was = speaking;
+  if (!was) return;
+  speaking = null;
+  const t0 = performance.now();
+  face.stop();
+  player.onended = player.onerror = null;
+  try { player.pause(); } catch (e) { /* not playing */ }
+  URL.revokeObjectURL(was.url);
+  $('stop').disabled = true;
+  if (why === 'stop') {
+    requestAnimationFrame(() => {
+      const hidden = getComputedStyle($('face').querySelector('.av-speak')).opacity;
+      $('s-stop').textContent = `${Math.round(performance.now() - t0)} ms to the next frame (canvas opacity then ${hidden}, fading 160 ms); audio paused: ${player.paused}`;
+    });
+  }
+  paint();
+}
+
+async function play(buf, name) {
+  stopSpeaking();
+  worst = 0;
+  const mine = speaking = { url: URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })) };
+  player.onended = () => { if (speaking === mine) stopSpeaking(); };
+  player.onerror = () => { if (speaking === mine) { stopSpeaking(); note('this browser could not play that WAV'); } };
+  player.src = mine.url;
+  $('stop').disabled = false;
+  paint();
+  note(name);
+  const t0 = performance.now();
+  const drawn = await face.speak(buf, 'fixture-' + Date.now(), () => speaking === mine ? player.currentTime * 1000 : NaN);
+  $('s-preroll').textContent = `${Math.round(performance.now() - t0)} ms, ` + (drawn ? 'pictures in hand' : 'no pictures: voice only');
+  if (speaking !== mine) return;
+  player.play().catch(() => { stopSpeaking(); note('the browser refused to play: tap the button again'); });
+}
+
+$('play-synth').addEventListener('click', () => play(synthetic(), 'synthetic tone bursts (not speech)'));
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (f) play(await f.arrayBuffer(), f.name);
+  e.target.value = '';
+});
+$('stop').addEventListener('click', () => stopSpeaking('stop'));
+if (q.get('wav')) {                         // a WAV served beside this page, for an unattended run
+  $('play-synth').insertAdjacentHTML('afterend', '<button id="play-url">PLAY ' + q.get('wav').replace(/[<>&"]/g, '') + '</button>');
+  $('play-url').addEventListener('click', async () => play(await (await fetch(q.get('wav'))).arrayBuffer(), q.get('wav')));
+}
+
+setInterval(() => {
+  const st = face.stats;
+  $('s-audio').textContent = String([...document.querySelectorAll('audio,video')].concat([player])
+    .filter(m => !m.paused && !m.muted).length);
+  if (!st || !speaking) return;
+  const want = pickFrame(st.count, st.fps, player.currentTime * 1000);
+  const ideal = Math.floor(player.currentTime * st.fps);
+  const lag = Math.max(0, ideal - st.shown) * 1000 / st.fps;
+  if (player.currentTime > 0.2 && st.shown >= 0) worst = Math.max(worst, lag);
+  $('s-frames').textContent = `${st.count} / ${st.shown + 1}` + (st.total !== null ? ` of ${st.total}` : '') + (st.failed ? ' (failed)' : '');
+  $('s-lag').textContent = `${Math.round(lag)} ms / ${Math.round(worst)} ms`;
+}, 100);
+setBase('idle');
+</script>
+</body>
+</html>

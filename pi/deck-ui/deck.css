@@ -1108,6 +1108,21 @@ html, body {
 
 /* The middle column's three readings, picked at its head. The one showing
    is told by colour of the name alone, as the nav strip does it. */
+/* His face over the surfaces: the panel is 2560 x 720, so a square as tall
+   as the surface area, in the middle, on the panel's own background. */
+.deckface { position: absolute; inset: 0; z-index: 3; background: var(--bg);
+            display: flex; align-items: center; justify-content: center; gap: 48px; }
+.deckface[hidden] { display: none; }
+.deckface .av { position: relative; height: 100%; aspect-ratio: 1; overflow: hidden; background: #1c2630; }
+.deckface .av > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+                    transition: opacity .16s linear; }
+.deckface .av .av-loop, .deckface .av .av-speak { opacity: 0; }
+.deckface-s { position: absolute; left: 40px; bottom: 32px; font-size: 18px; letter-spacing: .22em;
+              color: var(--mut); }
+.dgl-face-mode { margin-top: 14px; padding: 12px 14px; background: none; border: 1px solid var(--ln);
+                 border-radius: 8px; color: var(--cy); font: inherit; font-size: 14px; letter-spacing: .12em; }
+.dgl-face-mode[hidden] { display: none; }
+
 .dgl-tabs { flex: none; display: flex; gap: 26px; }
 .dgl-tabs button { padding: 0 0 6px; background: none; border: 0;
   border-bottom: 2px solid transparent; color: var(--mut); font-family: inherit;

@@ -48,7 +48,7 @@ jobs:
               else echo "::endgroup::"; echo "::error::failed: $*"; failed+=("$*"); fi
           }
           for t in tests/test_*.sh; do run bash "$t"; done
-          for t in pi/deck-api/test_*.py douglas/test_*.py dougvoice/test_*.py dougring/test_*.py; do
+          for t in pi/deck-api/test_*.py douglas/test_*.py dougvoice/test_*.py dougring/test_*.py avatar/test_*.py; do
               [ -e "$t" ] && run python3 "$t"
           done
           echo

@@ -83,6 +83,7 @@ import os
 import re
 import socket
 import sys
+import queue
 import threading
 import time
 import urllib.error
@@ -389,6 +390,12 @@ NOTICES_EVERY_S = float(E("NOTICES_EVERY_S", "30"))     # how often it is asked 
 # sound right now, the reply plays there instead; otherwise the satellite.
 # The URL carries a token, so it is never logged.
 SPEAKER_URL = E("SPEAKER_URL", "")
+# His face (avatar/douglas-avatar.py on the workstation with the graphics
+# card): told about what is spoken in the house, so a screen there can show
+# him saying it, silently. Unset, which it is until somebody sets it,
+# nothing is sent anywhere. Only the sound goes, never the words.
+AVATAR_URL = E("AVATAR_URL", "").rstrip("/")
+AVATAR_TOKEN = E("AVATAR_TOKEN", "")
 SPEAKER_PROBE_S = float(E("SPEAKER_PROBE_S", "1.5"))
 SPEAKER_RETRY_S = float(E("SPEAKER_RETRY_S", "20"))
 TONE_FILE = E("TONE_FILE", "/var/lib/douglas/tone.md")
@@ -979,6 +986,68 @@ def tone_loop() -> None:
         ok = refresh_tone()
         warm()                            # the instructions may have changed
         time.sleep(TONE_REFRESH_S if ok else min(600.0, TONE_REFRESH_S))
+
+
+class Face:
+    """Tells douglas-avatar what is being said in the house, for a screen
+    there to mirror. It is never waited for: what it is told goes on a short
+    queue that one thread empties, and a queue that is full, a workstation
+    that is off or a request that fails loses a face and nothing else. The
+    voice does not know whether anybody is watching."""
+
+    MOST = 12_000_000                   # bytes of WAV: two minutes of his voice
+
+    def __init__(self, url: str, token: str = "", send=None) -> None:
+        self.url, self.token = url, token
+        self._send = send or self._post
+        self._q: "queue.Queue[tuple[str, str, bytes]]" = queue.Queue(maxsize=6)
+        self._now = ""                  # the turn the workstation was last told is being spoken
+        self._said = 0.0                # when a failure was last put in the journal
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _post(self, path: str, turn: str, body: bytes) -> None:
+        headers = {"X-Turn": turn}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if body:
+            headers["Content-Type"] = "audio/wav"
+        req = urllib.request.Request(self.url + path, data=body, headers=headers, method="POST")
+        urllib.request.urlopen(req, timeout=3).close()
+
+    def _run(self) -> None:
+        while True:
+            path, turn, body = self._q.get()
+            try:
+                self._send(path, turn, body)
+            except Exception as e:                   # noqa: BLE001 - a face lost, never a turn
+                if time.time() - self._said > 60:    # once a minute at most: it is often simply off
+                    self._said = time.time()
+                    log(f"his face was not told ({type(e).__name__}); the voice goes on without it")
+
+    def _put(self, path: str, turn: str, body: bytes = b"") -> None:
+        try:
+            self._q.put_nowait((path, turn, body))
+        except queue.Full:
+            pass
+
+    def speech(self, turn: str, pcm: bytes, fmt: tuple[int, int, int]) -> None:
+        """This is about to be played: draw it."""
+        wav = wav_of(pcm, fmt)
+        if len(wav) > self.MOST:
+            return
+        self._now = turn
+        self._put("/house", turn, wav)
+
+    def started(self, turn: str) -> None:
+        """Playback of it began just now, as near as this side can tell."""
+        if turn == self._now:
+            self._put("/house/started", turn)
+
+    def ended(self) -> None:
+        """It is over, or was cut short. Safe to say twice, or with nothing playing."""
+        turn, self._now = self._now, ""
+        if turn:
+            self._put("/house/ended", turn)
 
 
 class Speaker:
@@ -6542,8 +6611,10 @@ class Pipeline:
                  snd_format=lambda: (22050, 2, 1), stt=stt, llm=llm, tts=tts,
                  linked=lambda: True, speaker=None, see=see, judge=None,
                  wanted=None, glance=None, where=None, routed=None, minded=None,
-                 sighted=None, briefed=None, chats=None, summed=None, retroed=None, agent_ask=None) -> None:
+                 sighted=None, briefed=None, chats=None, summed=None, retroed=None, agent_ask=None,
+                 face=None) -> None:
         self.st, self.tr = state, transcript
+        self.face = face                # his face on a screen in the house, when there is one to tell
         self.send, self.snd_format, self.linked = send, snd_format, linked
         self.speaker = speaker          # real speakers elsewhere, when they are up
         self._remote = False            # an utterance is playing there now
@@ -7141,8 +7212,19 @@ class Pipeline:
                 reply = self._exchange(heard, via, turn, speakable, True, heard=True)
                 if reply is not None:
                     pcm, src = self.tts(reply)
-                    self._outcome(ask_id, "spoken", wav_of(pcm, src))
-                    state = "spoken"
+                    # The voice takes a moment, and a press or a new turn
+                    # in that moment makes this reply an old one. _speak
+                    # checks before it plays; this checks before it keeps
+                    # the sound for somebody to collect and play late.
+                    with self._lock:
+                        fresh = self._current(turn)
+                        if fresh:
+                            self._outcome(ask_id, "spoken", wav_of(pcm, src))
+                    if fresh:
+                        state = "spoken"
+                    else:
+                        log("a recorded turn was overtaken while its reply was "
+                            "being voiced - the sound is not kept")
         except Exception as e:                   # noqa: BLE001 — never wedge
             log(f"recorded turn failed: {e}")
         finally:
@@ -8034,6 +8116,8 @@ class Pipeline:
         the lock held, so the request goes out on its own thread."""
         if self._remote and self.speaker is not None:
             threading.Thread(target=self.speaker.stop, daemon=True).start()
+        if self.face is not None:
+            self.face.ended()               # the mouth stops with the voice; a queue, so it costs the lock nothing
 
     def announce(self, text: str) -> bool:
         """Say something nobody asked for, aloud, when nobody is talking: a
@@ -8063,27 +8147,41 @@ class Pipeline:
                 return
             self.st.update(state="speaking")
             self._played.clear()
-        if self.speaker is not None and self.speaker.ready():
-            self._remote = True
-            try:
-                played = self.speaker.play(pcm, src)
-            finally:
-                self._remote = False
-            if played or not self._current(turn):
-                return                  # heard there, or cut short on purpose
-            log("the remote speaker did not play it - using the satellite")
-        dst = self.snd_format()
-        pcm = convert(pcm, src, dst)
-        a = {"rate": dst[0], "width": dst[1], "channels": dst[2]}
-        self.send("audio-start", a)
-        step = dst[0] * dst[1] * dst[2] // 10
-        for i in range(0, len(pcm), step):
-            if not self._current(turn):
-                break
-            self.send("audio-chunk", a, pcm[i:i + step])
-        self.send("audio-stop", {"timestamp": 0})
-        seconds = len(pcm) / max(dst[0] * dst[1] * dst[2], 1)
-        self._played.wait(timeout=seconds + 3)   # the satellite says played
+        # His face, where there is one: handed the same sound now, so that it
+        # is being drawn while the speaker is found. It is told, not asked:
+        # nothing below waits for it, and the sound goes where it always went.
+        face, key = self.face, f"house-{turn}-{int(time.time() * 1000) % 100_000_000}"
+        if face is not None:
+            face.speech(key, pcm, src)
+        try:
+            if self.speaker is not None and self.speaker.ready():
+                self._remote = True
+                if face is not None:
+                    face.started(key)       # as near as this side knows: the speaker has no word for "now"
+                try:
+                    played = self.speaker.play(pcm, src)
+                finally:
+                    self._remote = False
+                if played or not self._current(turn):
+                    return                  # heard there, or cut short on purpose
+                log("the remote speaker did not play it - using the satellite")
+            dst = self.snd_format()
+            pcm = convert(pcm, src, dst)
+            a = {"rate": dst[0], "width": dst[1], "channels": dst[2]}
+            self.send("audio-start", a)
+            if face is not None:
+                face.started(key)
+            step = dst[0] * dst[1] * dst[2] // 10
+            for i in range(0, len(pcm), step):
+                if not self._current(turn):
+                    break
+                self.send("audio-chunk", a, pcm[i:i + step])
+            self.send("audio-stop", {"timestamp": 0})
+            seconds = len(pcm) / max(dst[0] * dst[1] * dst[2], 1)
+            self._played.wait(timeout=seconds + 3)   # the satellite says played
+        finally:
+            if face is not None:
+                face.ended()
 
 
 # ── http ─────────────────────────────────────────────────────────────────
@@ -8617,7 +8715,8 @@ def main() -> None:
                     send=lambda *a: sat.send(*a) if sat else False,
                     snd_format=lambda: sat.snd_format if sat else (22050, 2, 1),
                     linked=lambda: bool(sat and sat.connected),
-                    speaker=Speaker(SPEAKER_URL) if SPEAKER_URL else None)
+                    speaker=Speaker(SPEAKER_URL) if SPEAKER_URL else None,
+                    face=Face(AVATAR_URL, AVATAR_TOKEN) if AVATAR_URL else None)
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
     PIPE.resume()
     state.more = lambda: {"pending": pending_shown(), "tools": tools_shown(), "job": job_shown(),

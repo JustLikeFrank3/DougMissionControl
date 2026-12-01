@@ -1,0 +1,152 @@
+{
+ "summary": {
+  "renderer": "flashhead-lite",
+  "compiled": false,
+  "lossy_accel": false,
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "torch": "2.7.1+cu128",
+  "load_s": 7.12,
+  "register_s_first": 12.23,
+  "runs": 4,
+  "first_frame_s": {
+   "p50": 0.844,
+   "p95": 0.864,
+   "min": 0.844,
+   "max": 0.864
+  },
+  "onset_stall_free_s": {
+   "p50": 0.844,
+   "p95": 0.864,
+   "min": 0.844,
+   "max": 0.864
+  },
+  "fps": {
+   "p50": 28.7,
+   "p95": 28.8,
+   "min": 28.7,
+   "max": 28.8
+  },
+  "rtf": {
+   "p50": 0.906,
+   "p95": 0.997,
+   "min": 0.906,
+   "max": 0.997
+  },
+  "chunk_s_mean": {
+   "p50": 0.834,
+   "p95": 0.836,
+   "min": 0.834,
+   "max": 0.836
+  },
+  "torch_peak_mib": {
+   "p50": 5167,
+   "p95": 5167,
+   "min": 5167,
+   "max": 5167
+  },
+  "card_mem_peak_mib": {
+   "p50": 8329.0,
+   "p95": 8334.0,
+   "min": 8329.0,
+   "max": 8334.0
+  }
+ },
+ "runs": [
+  {
+   "wav": "douglas-short.wav",
+   "run": 0,
+   "audio_s": 4.18,
+   "frames": 105,
+   "frames_wanted": 105,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 5.949,
+   "onset_stall_free_s": 5.949,
+   "fps": 12.9,
+   "rtf": 2.218,
+   "chunk_s_mean": 1.855,
+   "chunk_s_max": 5.949,
+   "chunk_frames": 24,
+   "torch_peak_mib": 5167,
+   "torch_reserved_mib": 5942,
+   "card_mem_peak_mib": 8329.0,
+   "util_mean_pct": 40.53333333333333,
+   "power_peak_w": 162.99,
+   "temp_peak_c": 65.88
+  },
+  {
+   "wav": "douglas-short.wav",
+   "run": 1,
+   "audio_s": 4.18,
+   "frames": 105,
+   "frames_wanted": 105,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.844,
+   "onset_stall_free_s": 0.844,
+   "fps": 28.8,
+   "rtf": 0.997,
+   "chunk_s_mean": 0.834,
+   "chunk_s_max": 0.844,
+   "chunk_frames": 24,
+   "torch_peak_mib": 5167,
+   "torch_reserved_mib": 5942,
+   "card_mem_peak_mib": 8329.0,
+   "util_mean_pct": 97.14285714285714,
+   "power_peak_w": 164.38,
+   "temp_peak_c": 67.96
+  },
+  {
+   "wav": "douglas-medium.wav",
+   "run": 0,
+   "audio_s": 12.91,
+   "frames": 323,
+   "frames_wanted": 323,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.845,
+   "onset_stall_free_s": 0.845,
+   "fps": 28.7,
+   "rtf": 0.906,
+   "chunk_s_mean": 0.835,
+   "chunk_s_max": 0.845,
+   "chunk_frames": 24,
+   "torch_peak_mib": 5167,
+   "torch_reserved_mib": 5942,
+   "card_mem_peak_mib": 8329.0,
+   "util_mean_pct": 92.71052631578948,
+   "power_peak_w": 165.49,
+   "temp_peak_c": 69.97
+  },
+  {
+   "wav": "douglas-medium.wav",
+   "run": 1,
+   "audio_s": 12.91,
+   "frames": 323,
+   "frames_wanted": 323,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.864,
+   "onset_stall_free_s": 0.864,
+   "fps": 28.7,
+   "rtf": 0.906,
+   "chunk_s_mean": 0.836,
+   "chunk_s_max": 0.864,
+   "chunk_frames": 24,
+   "torch_peak_mib": 5167,
+   "torch_reserved_mib": 5942,
+   "card_mem_peak_mib": 8334.0,
+   "util_mean_pct": 96.15789473684211,
+   "power_peak_w": 165.6,
+   "temp_peak_c": 70.03
+  }
+ ]
+}
