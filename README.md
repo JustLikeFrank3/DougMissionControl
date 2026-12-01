@@ -2327,6 +2327,7 @@ megabyte with an APFS container's first block and nothing behind it, which
 is enough to be offered the field and not enough to unlock.
 
 ```
+sudo ./douglas/update.sh               # on Douglas, after a pull: his own programs, the voice pipeline among them
 sudo ./douglas/retro-setup.sh          # on Douglas; `off` takes it away again, and leaves the archive
                                        # RETRO_WITH_EMULATORS=1 before it: QEMU, FS-UAE, RetroArch, Basilisk II and their stage
 sudo systemctl restart douglas-voice   # when nobody is talking to him: that is how he learns of the tool
@@ -2385,8 +2386,9 @@ save back to a cartridge, which need their hardware; LUKS and BitLocker;
 MFS; box art and release data; emulator save states. `retro` says of each
 that it is a part not built, and the reconciliation says why.
 
-**After it is deployed.** `sudo -u douglas python3 tools/retro-eval.py`, on
-Douglas, puts seventy-eight questions to his real model, with what each
+**After it is deployed.** `sudo python3 tools/retro-eval.py`, on Douglas
+(with sudo it has systemd run it once the way his voice pipeline is run: only
+that has his settings and the groups that open Retro Lab's door), puts seventy-eight questions to his real model, with what each
 should lead to written down: through the router that settles what a message
 needs looked up before he answers (`RETRO_ROUTE`, off until this says to
 switch it on), and to the model by itself. It also asks every lookup through

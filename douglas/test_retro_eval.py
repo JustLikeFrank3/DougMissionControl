@@ -120,6 +120,57 @@ check("every lookup is tried, none answers, and each says why", (lv["of"], lv["a
 check("and only looking is ever asked for", [d for d in ev.LOOKUPS if d in ("acquire", "import", "recover", "convert", "start", "play",
                                                                              "stop", "backup", "export", "cancel", "verify")], [])
 
+print("== run the way his voice pipeline is run, and what is said when it cannot be")
+cmd = ev.as_the_unit("User=douglas\nSupplementaryGroups=douglas-retro-assistant douglas-work-clients\n",
+                     "User=douglas-retro\nSupplementaryGroups=disk douglas-embed-clients\n",
+                     "/tmp/x/tools/retro-eval.py", ["--router", "--out", "/tmp/r.json"], True)
+check("systemd is asked to run it as the unit's user, with the unit's groups and settings; of Retro Lab's groups the one "
+      "that opens the embedding service, and never the one that reads drives",
+      (cmd[:2], [cmd[i + 1] for i, c in enumerate(cmd) if c == "-p"], cmd[-5:]),
+      (["systemd-run", "--pty"], ["User=douglas", "WorkingDirectory=/tmp", "EnvironmentFile=-/etc/douglas/voice.env",
+                                  "EnvironmentFile=-/etc/douglas/retro.env",
+                                  "SupplementaryGroups=douglas-retro-assistant douglas-work-clients douglas-embed-clients"],
+       ["/usr/bin/python3", "/tmp/x/tools/retro-eval.py", "--router", "--out", "/tmp/r.json"]))
+check("with nothing known of the units it is still his user, and no terminal is asked for where there is none",
+      (ev.as_the_unit("", "", "/s", [], False)[1], "User=douglas" in ev.as_the_unit("", "", "/s", [], False),
+       any("SupplementaryGroups" in c for c in ev.as_the_unit("", "", "/s", [], False))), ("--pipe", True, False))
+check("it is handed over only by root: run as anybody else, the work is done here", ev.handed_over([]) if os.geteuid() else None, None)
+shut = os.path.join(tmp, "voice.env")
+with open(shut, "w") as f:
+    f.write("RETRO_SOCKET=/run/x.sock\n")
+os.chmod(shut, 0)
+ev.UNREAD.clear()
+ev.env_from(shut)
+ev.env_from(os.path.join(tmp, "not-there.env"))
+if os.geteuid():
+    check("a settings file that is there and may not be read is written down as that; one that is not there is not",
+          ev.UNREAD, [shut])
+    check("and then that is what is said, with the command that works: not that the setting is missing",
+          [w in ev.why_not(voice, shut) for w in ("may not read it", "sudo python3 tools/retro-eval.py")], [True, True])
+ev.UNREAD.clear()
+
+
+class Old:
+    __file__ = "/opt/douglas/douglas-voice.py"
+    TOOLS = {}
+
+
+check("a voice program from before Retro Lab is said to be that, with what installs the new one",
+      [w in ev.why_not(Old, "/etc/douglas/voice.env") for w in ("is from before this part of Retro Lab", "sudo ./douglas/update.sh")],
+      [True, True])
+was_sock, voice.RETRO_SOCKET = voice.RETRO_SOCKET, ""
+check("no socket set is said as Retro Lab not being installed for him", "sudo ./douglas/retro-setup.sh" in ev.why_not(voice, "/etc/douglas/voice.env"), True)
+voice.RETRO_SOCKET = was_sock
+check("a door that is not there is the service not running", "the service is not running" in ev.door_shut(voice), True)
+closed = os.path.join(tmp, "closed.sock")
+open(closed, "w").close()
+os.chmod(closed, 0)
+voice.RETRO_SOCKET = closed
+if os.geteuid():
+    check("a door that is there and not this user's to open is said as that, with the command that works",
+          [w in ev.door_shut(voice) for w in ("not this user's to open", "sudo python3 tools/retro-eval.py")], [True, True])
+voice.RETRO_SOCKET = was_sock
+
 print("== search, in a scratch archive that is gone afterwards")
 before = set(os.listdir("/var/tmp")) if os.path.isdir("/var/tmp") else set()
 s = ev.search(os.path.join(here, "douglas-retro.py"), out=quiet)

@@ -3,9 +3,18 @@
 well his own model does with it, measured, and what to switch on because of
 it. It reads and asks; it starts no job and changes nothing in the archive.
 
-    sudo -u douglas python3 tools/retro-eval.py              # everything
-    sudo -u douglas python3 tools/retro-eval.py --router     # only one part
-    python3 tools/retro-eval.py --list                        # the questions, and what is expected of each
+    sudo python3 tools/retro-eval.py              # everything
+    sudo python3 tools/retro-eval.py --router     # only one part
+    python3 tools/retro-eval.py --list            # the questions, and what is expected of each
+
+Run with sudo, it does not do the work as root. Douglas's voice pipeline has
+what the measuring needs and nobody else has: its settings (voice.env, which
+only root may read, for the tokens in it), and the groups that open Retro
+Lab's door and the embedding service's, which systemd gives the unit and no
+login has. So it hands itself to systemd to be run once the way that unit is
+run: as the unit's user, with the unit's groups and settings, from a copy
+that user can read (a checkout in somebody's home is closed to it). Run any
+other way it does what it can, and says what it could not read or open.
 
 Four parts, each a table and a line of what it comes to:
 
@@ -167,6 +176,9 @@ def load(name: str, candidates: list[str]):
     return mod
 
 
+UNREAD: list[str] = []          # the settings files that are there and could not be read
+
+
 def env_from(path: str) -> None:
     """A unit's environment file read into this program's own, before the program it is for is loaded."""
     try:
@@ -176,8 +188,103 @@ def env_from(path: str) -> None:
                 if line and not line.startswith("#") and "=" in line:
                     k, v = line.split("=", 1)
                     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError:
+        UNREAD.append(path)         # there, and not for this user to read: said, not passed over
+
+
+def as_the_unit(show: str, retro_show: str, script: str, args: list[str], tty: bool) -> list[str]:
+    """The command that has systemd run this program once the way it runs
+    Douglas's voice pipeline. `show` is what `systemctl show` says of that
+    unit, `retro_show` of Retro Lab's: the user, the groups and the settings
+    files are taken from them, not guessed. Of Retro Lab's groups only the
+    one that opens the embedding service is taken; never the one that reads
+    drives."""
+    def props(text: str) -> dict:
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    unit, lab = props(show), props(retro_show)
+    user = unit.get("User") or "douglas"
+    groups = unit.get("SupplementaryGroups", "").split()
+    groups += [g for g in lab.get("SupplementaryGroups", "").split() if "embed" in g and g not in groups]
+    cmd = ["systemd-run", "--pty" if tty else "--pipe", "--wait", "--collect", "--quiet", "-p", f"User={user}",
+           "-p", "WorkingDirectory=/tmp", "-p", "EnvironmentFile=-/etc/douglas/voice.env",
+           "-p", "EnvironmentFile=-/etc/douglas/retro.env", "-E", "RETRO_EVAL_INSIDE=1"]
+    if groups:
+        cmd += ["-p", "SupplementaryGroups=" + " ".join(groups)]
+    return cmd + ["/usr/bin/python3", script] + args
+
+
+def handed_over(argv: list[str]) -> int | None:
+    """Run as root on a machine with systemd: a copy of this program and the
+    reference volumes is put where the unit's user can read it, and systemd
+    runs it from there. The status it ended with, or None where this is not
+    such a machine and the work is done here after all."""
+    import shutil
+    import subprocess
+    if os.geteuid() != 0 or os.environ.get("RETRO_EVAL_INSIDE") or not shutil.which("systemd-run") or not shutil.which("systemctl"):
+        return None
+
+    def show(unit: str) -> str:
+        try:
+            return subprocess.run(["systemctl", "show", unit, "-p", "User", "-p", "SupplementaryGroups"],
+                                  capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+    there = tempfile.mkdtemp(prefix="retro-eval-")
+    try:
+        os.chmod(there, 0o755)
+        os.makedirs(os.path.join(there, "tools"))
+        os.makedirs(os.path.join(there, "douglas", "fixtures"))
+        shutil.copy(os.path.abspath(__file__), os.path.join(there, "tools", "retro-eval.py"))
+        for name in ("performa.hfs.gz", "macintosh-hd.hfsplus.gz"):
+            src = os.path.join(REPO, "douglas", "fixtures", name)
+            if os.path.isfile(src):
+                shutil.copy(src, os.path.join(there, "douglas", "fixtures", name))
+        for folder, _dirs, names in os.walk(there):
+            os.chmod(folder, 0o755)
+            for name in names:
+                os.chmod(os.path.join(folder, name), 0o644)
+        args = list(argv)
+        if "--out" not in args:                      # where it can write, and where it will be found afterwards
+            args += ["--out", f"/tmp/retro-eval-{time.strftime('%Y%m%d-%H%M%S')}.json"]
+        cmd = as_the_unit(show("douglas-voice"), show("douglas-retro"), os.path.join(there, "tools", "retro-eval.py"), args,
+                          sys.stdin.isatty() and sys.stdout.isatty())
+        return subprocess.run(cmd).returncode
+    finally:
+        shutil.rmtree(there, ignore_errors=True)
+
+
+def why_not(voice, voice_env: str) -> str:
+    """Why Douglas is not offered the retro tool here, as the one thing it is:
+    never "one of these"."""
+    if voice_env in UNREAD:
+        return (f"{voice_env} is there and this user may not read it (it holds tokens, and is root's), so Douglas's settings "
+                "are not known here. Run it with sudo, which has systemd run it as his voice pipeline is run: "
+                "sudo python3 tools/retro-eval.py")
+    if not hasattr(voice, "RETRO_DO") or not hasattr(voice, "RETRO_WORDS"):
+        return (f"The douglas-voice.py that was loaded ({getattr(voice, '__file__', '?')}) is from before this part of Retro "
+                "Lab: it has no such tool, or no router for it. Install the one in this checkout: sudo ./douglas/update.sh, "
+                "then sudo systemctl restart douglas-voice when nobody is talking to him.")
+    if not getattr(voice, "RETRO_SOCKET", ""):
+        return (f"RETRO_SOCKET is not set in {voice_env}: Retro Lab is not installed for him. sudo ./douglas/retro-setup.sh "
+                "sets it.")
+    if not getattr(voice, "TOOLS_ON", True):
+        return f"His tools are switched off altogether (DOUGLAS_TOOLS in {voice_env})."
+    return "Douglas is not offered the retro tool here, though RETRO_SOCKET is set: that is a fault in this program or in his."
+
+
+def door_shut(voice) -> str:
+    """Why Retro Lab's door cannot be opened from here, or nothing."""
+    sock = getattr(voice, "RETRO_SOCKET", "")
+    if not os.path.exists(sock):
+        return (f"Retro Lab's door ({sock}) is not there: the service is not running. sudo systemctl status douglas-retro "
+                "says why.")
+    if not os.access(sock, os.R_OK | os.W_OK):
+        return (f"Retro Lab's door ({sock}) is not this user's to open: the group that may is one systemd gives his voice "
+                "pipeline, and no login has it. Run it with sudo, which has systemd run it as that unit is run: "
+                "sudo python3 tools/retro-eval.py")
+    return ""
 
 
 def spread(times: list[float]) -> dict:
@@ -190,6 +297,7 @@ def spread(times: list[float]) -> dict:
 def router(voice, ask=None, out=print) -> dict:
     """The router's question, put for every case."""
     rows, times = [], []
+    out(f"-- the router: {len(CASES)} messages put to the model, one short question each ...")
     for said, want, _dos in CASES:
         gate = bool(voice.RETRO_WORDS.search(said))
         t0 = time.time()
@@ -222,7 +330,11 @@ def unaided(voice, ask=None, out=print) -> dict:
     """The same messages, to the model as Douglas has them: his instructions
     and his tools, and no router. What it calls is written down and not run."""
     rows, times = [], []
+    out(f"-- the model by itself: the same {len(CASES)} messages, each with his whole instructions and tools. This is "
+        "the slow part: some minutes, and he answers others slowly meanwhile ...")
     for said, _want, dos in CASES:
+        if len(rows) and len(rows) % 20 == 0:
+            out(f"   {len(rows)} of {len(CASES)}")
         t0 = time.time()
         try:
             m = (ask or voice.complete)([{"role": "system", "content": voice.system_prompt()},
@@ -385,6 +497,10 @@ def main() -> None:
     ap.add_argument("--retro", default="")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
+    if not a.list:
+        ended = handed_over(sys.argv[1:])            # as root: done again by systemd, the way his voice pipeline is run
+        if ended is not None:
+            sys.exit(ended)
     if a.list:
         for said, want, dos in CASES:
             print(f"{(want or 'nothing'):14} {said}   [by itself: {', '.join(dos) or 'not retro'}]")
@@ -400,8 +516,32 @@ def main() -> None:
         voice.offer_tools()
         report["model"] = getattr(voice, "LLM_MODEL", "")
         if "retro" not in voice.TOOLS:
-            sys.exit("Douglas is not offered the retro tool here: RETRO_SOCKET is not set in " + a.voice_env
-                     + " (retro-setup.sh sets it), or it is switched off.")
+            sys.exit(why_not(voice, a.voice_env))
+        shut = door_shut(voice)
+        if shut and (every or a.live):
+            sys.exit(shut)
+    out = a.out or os.path.join("." if os.access(".", os.W_OK) else tempfile.gettempdir(),
+                                f"retro-eval-{time.strftime('%Y%m%d-%H%M%S')}.json")
+
+    def write_down() -> None:
+        report["verdict"] = verdict(report)
+        print()
+        print(report["verdict"])
+        try:
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=1)
+            print(f"The whole of it is in {out}.")
+        except OSError as e:
+            print(f"The report could not be written to {out} ({e}).")
+    try:
+        measure(a, every, voice, report)
+    except KeyboardInterrupt:                         # stopped half way: what was measured is still written down
+        print("\nStopped. What was measured before that:")
+        report["stopped"] = True
+    write_down()
+
+
+def measure(a, every: bool, voice, report: dict) -> None:
     if every or a.live:
         report["live"] = live(voice)
     if every or a.router:
@@ -415,16 +555,6 @@ def main() -> None:
         except Exception as e:      # noqa: BLE001 - what was measured before this is still worth writing down
             print(f"== search: it could not be tried ({type(e).__name__}: {e})")
             report["search"] = {"tried": False, "error": type(e).__name__}
-    report["verdict"] = verdict(report)
-    print()
-    print(report["verdict"])
-    out = a.out or f"retro-eval-{time.strftime('%Y%m%d-%H%M%S')}.json"
-    try:
-        with open(out, "w", encoding="utf-8") as f:
-            json.dump(report, f, indent=1)
-        print(f"The whole of it is in {out}.")
-    except OSError as e:
-        print(f"The report could not be written to {out} ({e}).")
 
 
 if __name__ == "__main__":

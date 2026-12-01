@@ -306,8 +306,13 @@ recovered configuration, workers' resource use in Mission Control.
 
 ## After deployment
 
-1. `sudo ./douglas/retro-setup.sh` (with `RETRO_WITH_EMULATORS=1` for the
-   machines), then `sudo -u douglas python3 tools/retro-eval.py`.
+1. `sudo ./douglas/update.sh`, then `sudo ./douglas/retro-setup.sh` (with
+   `RETRO_WITH_EMULATORS=1` for the machines), then, when nobody is talking
+   to him, `sudo systemctl restart douglas-voice`; and then
+   `sudo python3 tools/retro-eval.py`. It needs no drive, disk or
+   cartridge: it asks his model questions and reads what Retro Lab says of
+   itself. It takes some minutes, and can be stopped: what was measured by
+   then is written down.
 2. Start a machine and play a game from Mission Control: the first run of
    the stage under the unit's sandbox.
 3. On the MacBook: `tools/make-mac-fixtures.sh`, copy the result to
