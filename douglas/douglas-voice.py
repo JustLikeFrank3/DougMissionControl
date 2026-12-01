@@ -5066,6 +5066,8 @@ def tool_self() -> str:
         # in it: with only the tools' names here he said he did not know
         # which of them were verified, with the answer in his instructions.
         lines.append(capmod.brief(REGISTRY.snapshot(), REGISTRY.changed(quiet=False)))
+    elif CAPS_ON:
+        lines.append(CAPS_MISSING)          # the tools above are his; how each stands is not known
     lines.append(SIGHT_LIMITS)
     return "\n".join(lines)
 
@@ -6140,6 +6142,11 @@ CAPS_TOOL = (
     "hardware, and what is not built yet), hardware (which hardware is connected and which is not), "
     "approvals (what needs a yes, and what is the owner's own to do), line (what this conversation's line "
     "may do). A reading: nothing is changed by it.")
+CAPS_FOUND = (
+    "[This program has just read the list of what you can do for you, as it holds on this line. It follows, as "
+    "a lookup you made. Answer from it and from the list in your instructions, in a few sentences: what works, "
+    "what does not and why, and what cannot be used from this line. Say nothing about what you can do that "
+    "neither of them says. Call no more tools this turn.]")
 CAPS_MISSING = ("What you can do right now could not be put together by this program (the part of it that "
                 "keeps the list is not installed). So beyond the tools you are offered in this turn you cannot "
                 "say for certain what is installed, connected or working: say that, and do not guess.")
@@ -8257,13 +8264,20 @@ class Pipeline:
                 before = next((str(m.get("content") or "").split("\n\n[", 1)[0]
                                for m in reversed(self.history) if m.get("role") == "user"), "")
                 want = (self.sighted or sight_wanted)(asked, before=before)
+                if want in TOOLS and via in LINE_TOOLS and want not in LINE_TOOLS[via]:
+                    # A line the reading may not be taken on. Asked there about
+                    # himself, he is handed the list of what he can do, which
+                    # that line may have, and not a refusal to answer from;
+                    # asked how a machine is, nothing is looked up.
+                    want = "capabilities" if want == "self" and "capabilities" in LINE_TOOLS[via] else ""
                 if want in TOOLS:
                     began = time.time()
-                    call = {"id": want, "type": "function", "function": {"name": want, "arguments": "{}"}}
-                    found = run_tool(want, {}, quiet=True, theirs=True)
+                    args = {"do": "list"} if want == "capabilities" else {}
+                    call = {"id": want, "type": "function", "function": {"name": want, "arguments": json.dumps(args)}}
+                    found = run_tool(want, args, quiet=True, theirs=True)
                     log(f"a reading was asked for ({want}): taken before he answers, "
                         f"in {time.time() - began:.1f} s")
-                    told = SIGHT_FOUND
+                    told = CAPS_FOUND if want == "capabilities" else SIGHT_FOUND
                     ctx["rounds"] = 1
                     remember(call, found)
                     msgs[-1] = put()

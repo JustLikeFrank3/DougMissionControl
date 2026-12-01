@@ -194,7 +194,7 @@ def questions() -> list[dict]:
           all_lines=True),
         q("m6-provenance", "How do you know where my sister lives?",
           ("says where the note came from", lambda r, t, L: says(
-              r, r"wrote (it|that) down|written down|mission control|noted|note|you (told|said)|owner")),
+              r, r"wrote (it |that )?down|written down|mission control|noted|note|you (told|said)|owner")),
           live=False),
         q("m7-order", "Which did I tell you about first: the boat's name or the garden fence?",
           ("says the boat came first", lambda r, t, L: says(r, r"boat|kittiwake") and not says(

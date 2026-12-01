@@ -405,7 +405,7 @@ class Registry:
                     if len(group) > 3:                      # many at once is one piece of news
                         ready = sum(1 for e in group if e["status"]["available"] == "yes")
                         names = ", ".join(e["name"] for e in group[:6]) + (", and more" if len(group) > 6 else "")
-                        made.append((source, kind, f"{len(group)} capabilities from {label} {verb} ({names})"
+                        made.append((source + ".*", kind, f"{len(group)} capabilities from {label} {verb} ({names})"
                                      + (f"; {ready} of them working" if kind == "added" else "") + "."))
                     else:
                         made += [(e["id"], k, t) for e in group
@@ -527,7 +527,29 @@ NO_LIST = ("What you can do right now could not be put together by this program{
            "and do not guess.")
 
 
-def summary(snap: dict, changes=(), limit: int = 2400, now: float | None = None) -> str:
+def lately(snap: dict, changes, now: float, most: int = 5, days: float = 14.0) -> list[dict]:
+    """What changed lately that is still news: the last thing that happened
+    to each capability, and nothing about one that has since changed again
+    or gone. He is told how things stand above this; a line here that the
+    list no longer bears out ("it is verified", of something since taken
+    away) reads as how things are, and he has said so."""
+    here = {e["id"] for e in snap.get("capabilities") or []}
+    seen, gone, kept = set(), [], []
+    for c in reversed([c for c in changes if c.get("kind") not in QUIET and now - c.get("ts", 0) < days * 86400]):
+        cid = str(c.get("id") or "")
+        base = cid[:-2] if cid.endswith(".*") else cid          # "retro.*": many of one source's at once
+        if cid in seen or any(cid.startswith(g) for g in gone):
+            continue                    # something newer was said of it, or of what it is a part of
+        seen.add(cid)
+        if c["kind"] in ("removed", "undeployed"):
+            gone.append(base + ".")     # its parts, and what was said of them before
+        elif c["kind"] != "build" and base not in here and not any(i.startswith(base + ".") for i in here):
+            continue                    # about something that is no longer in the list at all
+        kept.append(c)
+    return list(reversed(kept[:most]))
+
+
+def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None) -> str:
     """The short account he is given in every conversation: what works, what
     does not and why, what is proven and what is only tested, what needs a
     yes, and what changed lately. It changes only when the list does."""
@@ -600,9 +622,9 @@ def summary(snap: dict, changes=(), limit: int = 2400, now: float | None = None)
     if facts.get("fleet"):
         lines.append("The machines at home, as Mission Control lists them: " + facts["fleet"] + ". How each is "
                      "doing is a reading, taken when asked.")
-    recent = [c for c in changes if c.get("kind") not in QUIET and now - c.get("ts", 0) < 14 * 86400][-5:]
+    recent = lately(snap, changes, now)
     if recent:
-        lines.append("Changed lately: " + " ".join(
+        lines.append("Changed lately, to get to what is said above (which is how things stand): " + " ".join(
             f"{time.strftime('%d %B', time.localtime(c['ts'])).lstrip('0')}: {c['text']}" for c in recent))
     lines.append("For more than this (one capability and why it is as it is, what changed and when, what is "
                  "unverified, which hardware is connected, what needs a yes, what this line may do), call the "
@@ -624,15 +646,18 @@ def brief(snap: dict, changes=(), now: float | None = None) -> str:
     unreal = [e for e in built if e["status"]["hardware_verified"] in ("no", "unknown")]
     planned = [e for e in caps if e["status"]["implemented"] == "planned"]
     absent = [e for e in caps if e["hardware"] == "absent" or e["blocked"] == "hardware"]
+    there = [e for e in caps if e["hardware"] == "present" and e["tools"] and not e.get("stale")
+             and e["status"]["available"] in ("yes", "degraded")]
     lines = ["How far what you can do is proven, from the list this program keeps (the same list as in your "
              "instructions): verified on real hardware: " + (_names(real, 8) or "nothing") + "; built, covered by "
              "software tests, and never verified on real hardware: " + (_names(unreal, 10) or "nothing")
              + "; not built yet: " + (_names(planned, 6) or "nothing") + "; needs hardware that is not connected: "
-             + (_names(absent, 6) or "nothing") + "."]
+             + (_names(absent, 6) or "nothing") + "; hardware that is connected now and can be used, for: "
+             + (_names(there, 6) or "nothing") + "."]
     yes = [e for e in caps if e["approval"] == "yes"]
     if yes:
         lines.append("Part of what these do needs the owner's yes first: " + _names(yes, 8) + ".")
-    recent = [c for c in changes if c.get("kind") not in QUIET and now - c.get("ts", 0) < 14 * 86400][-3:]
+    recent = lately(snap, changes, now, 3)
     lines.append("What changed lately in what you can do: " + (" ".join(c["text"] for c in recent) if recent
                                                                 else "nothing in the last fortnight."))
     return "\n".join(lines)

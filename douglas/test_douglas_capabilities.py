@@ -134,8 +134,9 @@ def model(msgs):
 def pipe(**more):
     return voice.Pipeline(voice.StateFile(os.environ["VOICE_STATE_FILE"]), voice.Transcript(os.environ["TRANSCRIPT_FILE"]),
                           send=lambda *a: True, snd_format=lambda: (16000, 2, 1), stt=lambda a, f: "",
-                          tts=lambda t: (b"", (16000, 2, 1)), routed=lambda *a, **k: None, wanted=lambda *a, **k: None,
-                          minded=lambda *a, **k: None, sighted=lambda *a, **k: "", **dict({"llm": model}, **more))
+                          tts=lambda t: (b"", (16000, 2, 1)), **dict(
+                              {"llm": model, "routed": lambda *a, **k: None, "wanted": lambda *a, **k: None,
+                               "minded": lambda *a, **k: None, "sighted": lambda *a, **k: ""}, **more))
 
 
 def told(p, text, via, **kw):
@@ -230,7 +231,8 @@ check("installed and set up, it is in the list: the tool at once, its parts once
 sp = said()
 check("his instructions say it works now, part by part, and what changed lately",
       ["Retro Lab" in sp.split("Working:")[1].split("\n")[0], "Retro Lab, part by part." in sp,
-       "Changed lately:" in sp and "Retro Lab is installed and set up now." in sp], [True] * 3)
+       "Changed lately, to get to what is said above" in sp and "Retro Lab is installed and set up now." in sp],
+      [True] * 3)
 _ok, _system, message = told(p, "And what is new?", "deck")
 check("a conversation that was going on when it changed is told so with its next message, once",
       ("Since this conversation last heard from you, what you can do has changed" in message,
@@ -622,6 +624,56 @@ agent.CAPABILITIES_FILE = os.path.join(tmp, "none.json")
 check("with no list written, the screens are told there is none, not an empty one",
       (agent.capabilities(), agent.capabilities_short()), (None, None))
 
+print("== asked about himself, the reading he is handed has the list in it")
+me = voice.tool_self()
+check("the reading of himself says how far what he has is proven, what is and is not connected, and what changed: "
+      "handed it as all he is to answer from, he is not left to say he does not know",
+      ["verified on real hardware: recovering Macintosh files" in me,
+       "never verified on real hardware: " in me and "recovering Amiga files" in me,
+       "not built yet: writing an image back to a disk" in me,
+       "needs hardware that is not connected: imaging a drive" in me,
+       "What changed lately in what you can do:" in me], [True] * 5)
+HANDED = {}
+
+
+def answering(messages, tools=None, max_tokens=0, temperature=None):
+    if str(messages[0].get("content") or "").startswith("You are shown"):
+        return {"content": "NO"}
+    HANDED["tools"] = [(m.get("name"), m["content"]) for m in messages if m.get("role") == "tool"]
+    HANDED["last"] = messages[-1]["content"] if messages[-1].get("role") == "user" else messages[-3]["content"]
+    return {"content": "As the list has it."}
+
+
+real_complete, voice.complete = voice.complete, answering
+W["asked"].clear()
+pipe(llm=voice.llm, sighted=lambda *a, **k: "self").ask("What can you do, and which tools do you have?", "chatgpt", turns=[])
+check("on ChatGPT's line, where the reading of his machine may not be taken, a question about himself is answered "
+      "from the list that line may have, and not from a refusal",
+      ([n for n, _ in HANDED["tools"]], HANDED["tools"][0][1].startswith(voice.LOOKED_UP + "- "),
+       "not usable from this line" in HANDED["tools"][0][1], voice.NO_TOOLS_SAID in HANDED["tools"][0][1],
+       voice.CAPS_FOUND in HANDED["last"], W["asked"]), (["capabilities"], True, True, False, True, []))
+pipe(llm=voice.llm, sighted=lambda *a, **k: "self").ask("What can you do, and which tools do you have?", "deck")
+check("on the owner's own it is the reading of himself, as before",
+      ([n for n, _ in HANDED["tools"]], voice.SIGHT_FOUND in HANDED["last"]), (["self"], True))
+voice.complete = real_complete
+voice.RETRO_SOCKET = ""
+voice.offer_tools()
+rounds(2)
+sp = voice.caps_said()
+check("what was said to have changed of a thing that has since gone is not left standing as news: with Retro Lab "
+      "taken away, nothing still says that a part of it is verified or working",
+      ("Retro Lab is no longer installed here." in sp, "verified on real hardware" in sp, "imaging a drive: " in sp,
+       "from Retro Lab are gone" in sp, "Retro Lab" in sp.split("Not set up:")[1].split("\n")[0]),
+      (True, False, False, True, True))
+voice.RETRO_SOCKET = "stand-in"
+voice.offer_tools()
+rounds(2)
+kept_registry, kept_mod = voice.REGISTRY, voice.capmod
+voice.REGISTRY = voice.capmod = None
+check("and with no list at all, the reading of himself says that how his tools stand is not known",
+      voice.CAPS_MISSING in voice.tool_self(), True)
+voice.REGISTRY, voice.capmod = kept_registry, kept_mod
+
 print("== what it costs")
 W["asked"].clear()
 began = time.time()
@@ -629,8 +681,9 @@ for _ in range(200):
     voice.system_prompt()
 check("his instructions are put together from what was last found, with nothing asked of any service: two hundred "
       "times in well under a second", (W["asked"], time.time() - began < 2.0), ([], True))
-check("the list he is given in every conversation is short: under 2,600 characters with Retro Lab's parts in it",
-      len(voice.caps_said()) < 2600, True)
+print(f"  (the list he is given is {len(voice.caps_said())} characters here)")
+check("the list he is given in every conversation is short: under 3,000 characters with Retro Lab's parts and a "
+      "fortnight of changes in it", len(voice.caps_said()) < 3000, True)
 
 desk.store.db.close()
 desk.store.rd.close()
