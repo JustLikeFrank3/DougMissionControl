@@ -47,6 +47,13 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
         What it plays, live: plain samples, 16 bits, one channel.
                              one recovered file, its PDF, an image or a zip
                              of several, as it is, for the owner to keep
+    GET  /capabilities?token=<t>
+                             what Douglas can do right now: the list his own
+                             pipeline keeps and writes beside its state file
+                             (see douglas_capabilities.py), whole, with what
+                             changed in it lately. /status carries the short
+                             of it: how many work, how many do not, and the
+                             last few changes.
     GET  /health             200 "ok" — liveness, no token, no data
 
 Everything it reports is read at request time from where it already lives:
@@ -129,6 +136,9 @@ SPEECH_MAX = 8 * 1024 * 1024             # a reply's audio on its way back
 PICTURE_MAX = 16 * 1024 * 1024           # a picture he drew, on its way to a screen
 PICTURE_ID = re.compile(r"p-[0-9a-f]{12}")
 VOICE_STALE_S = float(os.environ.get("VOICE_STALE_S", "30"))
+# What he can do, as the pipeline writes it for the programs that only read.
+CAPABILITIES_FILE = os.environ.get("CAPABILITIES_FILE") or os.path.join(
+    os.path.dirname(VOICE_STATE_FILE) or ".", "capabilities.json")
 TRANSCRIPT_FILE = os.environ.get("TRANSCRIPT_FILE", "/var/lib/douglas/transcript.jsonl")
 TRANSCRIPT_TURNS = int(os.environ.get("TRANSCRIPT_TURNS", "40"))
 VOICE_PTT_URL = os.environ.get("VOICE_PTT_URL", "")
@@ -1266,10 +1276,47 @@ def vitals() -> dict:
             "disks": disks(), "units": UNITS(), "models": MODELS(), "versions": VERSIONS()}
 
 
+def capabilities() -> dict | None:
+    """What he can do, as his pipeline last wrote it down: read as it is, and
+    passed on only in the shape it is known to have. None when there is no
+    such file, which is a pipeline from before there was a list, or none."""
+    try:
+        with open(CAPABILITIES_FILE, encoding="utf-8") as f:
+            got = json.loads(f.read(4_000_000))
+    except (OSError, ValueError):
+        return None
+    snap = got.get("snapshot") if isinstance(got, dict) else None
+    if not isinstance(snap, dict) or not isinstance(snap.get("capabilities"), list):
+        return None
+    return {"snapshot": snap, "changes": [c for c in got.get("changes") or [] if isinstance(c, dict)][-60:],
+            "summary": str(got.get("summary") or "")[:8000]}
+
+
+def capabilities_short() -> dict | None:
+    """The short of it, for a status that is read every two seconds: how many
+    there are and how each stands, in numbers, and the last few changes."""
+    got = capabilities()
+    if got is None:
+        return None
+    snap, counts = got["snapshot"], {"working": 0, "not_available": 0, "not_set_up": 0, "not_built": 0, "unknown": 0}
+    for e in snap["capabilities"]:
+        s = e.get("status") if isinstance(e, dict) and isinstance(e.get("status"), dict) else {}
+        key = ("not_built" if s.get("implemented") == "planned" else "not_set_up" if s.get("deployed") == "no" else
+               "unknown" if e.get("stale") or s.get("available") not in ("yes", "degraded", "no") else
+               "working" if s.get("available") in ("yes", "degraded") else "not_available")
+        counts[key] += 1
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    return {"rev": num(snap.get("rev")), "ts": num(snap.get("ts")), "since": num(snap.get("since")),
+            "problem": str(snap.get("problem") or "")[:200], "counts": counts,
+            "changed": [{"ts": num(c.get("ts")), "kind": str(c.get("kind") or "")[:16], "text": str(c.get("text") or "")[:300]}
+                        for c in got["changes"][-5:]]}
+
+
 def status() -> dict:
     voice = voice_state()
     # Where conversations are kept, the lines of the one in front of him.
-    return dict(vitals(), voice=voice, transcript=transcript((voice.get("chats") or {}).get("id") or ""))
+    return dict(vitals(), voice=voice, transcript=transcript((voice.get("chats") or {}).get("id") or ""),
+                capabilities=capabilities_short())
 
 
 def vitals_socket() -> socket.socket | None:
@@ -1343,6 +1390,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
             return self._send(200, status())
+        if path == "/capabilities":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            got = capabilities()
+            return self._send(200, dict(got, ok=True) if got is not None else
+                              {"ok": False, "message": "Douglas's pipeline has written no list of what he can do"})
         if path == "/speech":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})

@@ -73,11 +73,24 @@ elif [ ! -f /etc/douglas/voice.env ]; then
 fi
 
 # It installs each file it names from the checkout, and runs only installers that are there.
-for f in douglas-voice.py douglas-tts.py douglas-voice.service work-setup.sh setup.sh memory-setup.sh switch-setup.sh retro-setup.sh; do
+for f in douglas-voice.py douglas-tts.py douglas_capabilities.py douglas-voice.service work-setup.sh setup.sh memory-setup.sh switch-setup.sh retro-setup.sh; do
     [ -f "$repo_dir/douglas/$f" ] || fail "update.sh names douglas/$f, which is not in the checkout"
     grep -q "$f" "$up" || fail "update.sh no longer names $f"
 done
 grep -Eq 'provision\.sh"|llama\.cpp/build|pip install|apt-get' "$up" && fail "it reaches for the whole build"
+
+# Which checkout this is, written down for him: the commit as git has it, and whether the
+# checkout has changes of its own under douglas/. It needs no root and touches nothing else.
+"$up" --stamp "$tmpdir/BUILD" >/dev/null
+python3 - "$tmpdir/BUILD" "$(git -C "$repo_dir" rev-parse HEAD)" <<'PY' || fail "the build was not written down as it is: $(cat "$tmpdir/BUILD")"
+import json, sys
+got = json.load(open(sys.argv[1]))
+assert got["commit"] == sys.argv[2] and isinstance(got["clean"], bool) and isinstance(got["at"], int), got
+PY
+[ "$(stat -c %a "$tmpdir/BUILD")" = 644 ] || fail "the build's file is not one every program of his can read"
+"$up" --stamp >/dev/null 2>&1 && fail "no file named for the build was taken"
+grep -q 'douglas_capabilities.py' "$repo_dir/douglas/provision.sh" || fail "provision.sh does not install the list's module"
+grep -q 'douglas_capabilities.py' "$repo_dir/douglas/mcp-setup.sh" || fail "mcp-setup.sh does not install the list's module"
 
 # work-setup.sh: which gh it takes for too old (Ubuntu 24.04's cannot print a pull request any more).
 setup="$repo_dir/douglas/work-setup.sh"

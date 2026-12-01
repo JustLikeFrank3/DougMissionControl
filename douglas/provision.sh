@@ -361,6 +361,9 @@ chown root:root /etc/douglas/open-webui.env && chmod 600 /etc/douglas/open-webui
 step "douglas-voice"
 install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
+# The list of what he can do: a module the pipeline loads from beside itself.
+install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
+"$here/update.sh" --stamp /opt/douglas/BUILD || true
 env=/etc/douglas/voice.env
 if [ ! -f "$env" ]; then
     ptt_token="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"

@@ -136,6 +136,10 @@ class Himself(unittest.TestCase):
     def test_the_tool_says_what_it_is_now(self):
         self.assertIn("what he knows and remembers", dc.tool()["description"])
         self.assertIn("cannot look anything up", dc.tool()["description"])
+        # What he has on this line and what he has not, each said: he is not described as having no memory.
+        self.assertIn("his memory is read on this line", dc.tool()["description"])
+        self.assertIn("what he is able to do at home", dc.tool()["description"])
+        self.assertIn("run any of his tools or note anything down", dc.tool()["description"])
         self.assertEqual(dc.tool()["name"], "ask_douglas")
         self.assertEqual(dc.tool()["inputSchema"], dc.TOOL["inputSchema"])
         r, _ = dc.rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, None)
