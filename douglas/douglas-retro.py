@@ -1939,7 +1939,7 @@ CODE_ENDS = (".c", ".h", ".cp", ".cpp", ".cc", ".hpp", ".p", ".pas", ".bas", ".a
 CODE_MAKERS = ("CWIE", "KAHL", "PJMM", "MPS ", "R*ch", "ALFA", "MMCC")
 TEXT_MOST = 2 << 20             # of a file, the part its words are looked for in
 WORDS_KEPT = 200_000            # characters of a file kept to be searched
-RUN = re.compile(r"[A-Za-z0-9 ,.;:!?'\"()\-\u00c0-\u024f\u2018-\u201d\r\n\t]{6,}")
+WORD_RUNS = re.compile(r"[A-Za-z0-9 ,.;:!?'\"()\-\u00c0-\u024f\u2018-\u201d\r\n\t]{6,}")
 
 
 def words_of(head: bytes, ftype: str, coding: str = "mac_roman") -> tuple[str, str]:
@@ -1959,7 +1959,7 @@ def words_of(head: bytes, ftype: str, coding: str = "mac_roman") -> tuple[str, s
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if ftype in PLAIN or sum(c.isprintable() or c in "\n\t" for c in text[:4000]) >= 0.97 * len(text[:4000]):
         return HIDDEN.sub(lambda m: "\n" if "\n" in m.group() else " ", text)[:WORDS_KEPT].strip(), "plain"
-    runs = [" ".join(r.split()) for r in RUN.findall(text)]
+    runs = [" ".join(r.split()) for r in WORD_RUNS.findall(text)]
     runs = [r for r in runs if sum(c.isalpha() for c in r) >= 0.6 * len(r) and " " in r]
     found = "\n".join(runs)[:WORDS_KEPT]
     return (found, "salvaged") if len(found) >= 40 else ("", "none")
