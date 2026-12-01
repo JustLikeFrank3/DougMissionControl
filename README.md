@@ -2630,6 +2630,8 @@ fauxmo — see the WOL note in Troubleshooting.
 bash tests/test_*.sh          # all of them; each is standalone
 python3 pi/deck-api/test_phases.py
 python3 pi/deck-api/test_douglas_routes.py   # deck-api's Douglas routes, with stand-ins
+python3 pi/deck-api/test_avatar.py      # his face is optional: the routes with a stand-in workstation, and with none
+python3 avatar/test_douglas_avatar.py   # the render service with a stand-in renderer; skips without numpy and OpenCV (see avatar/README.md)
 python3 pi/deck-api/test_push.py        # push to the phone app: which notices are news, the token for Apple, what stays out of the journal
 python3 pi/deck-api/test_mobile.py      # the laptop's card: a name that is slow to look up is not a laptop that is away
 python3 pi/deck-api/test_fleet.py       # the fleet as a reading, the token that opens it and nothing else, who is gone

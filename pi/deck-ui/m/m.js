@@ -20,6 +20,7 @@ import { retroView } from '../js/retro.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
+import { createAvatar, presentation } from '../js/avatar.js';
 
 var $ = function (id) { return document.getElementById(id); };
 var KEY = 'dmc-deck-token';
@@ -371,6 +372,7 @@ function ready() {
 // what it is waiting for. That line stays readable when the box has text in
 // it and its placeholder cannot be seen.
 function paintAsk() {
+  paintFace();
   var d = lastDgl || {};
   var agent = !!d.agent, voice = d.voice || {};
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
@@ -746,6 +748,56 @@ function queueAsk(body, kind) {
 // house. On plain HTTP the browser lends nothing, and the button borrows
 // DougVoice's ears instead.
 
+// ── his face ─────────────────────────────────────────────────────────
+// Off until asked for, and kept that way per browser. It is drawn on the
+// workstation from the WAV this phone is about to play, and follows the
+// player's own clock; it changes nothing about how that WAV is fetched or
+// played, and when the workstation is off the page is as it always was.
+var FACE_KEY = 'dmc-avatar';
+var faceOn = (function () {
+  try { return localStorage.getItem(FACE_KEY) === '1'; } catch (e) { return false; }
+})();
+var face = null, faceStatus = null, faceTimer = 0;
+
+function faceCheck() {
+  getJSON('/api/avatar').then(function (st) {
+    faceStatus = st;
+    var btn = $('dgl-face-toggle');
+    btn.hidden = !(st && st.configured);               // no workstation set up: nothing to offer
+    btn.textContent = faceOn ? (st && st.up ? 'HIDE HIS FACE' : 'HIS FACE IS OFF (WORKSTATION)') : 'SHOW HIS FACE';
+    if (face) { face.setStatus(st); paintFace(); }
+  });
+}
+
+function faceStart() {
+  if (!face) {
+    face = createAvatar({ root: $('dgl-face'), api: api, post: post });
+  }
+  faceCheck();
+  if (!faceTimer) faceTimer = setInterval(faceCheck, 15000);
+}
+
+function paintFace() {
+  if (!face) return;
+  var d = lastDgl || {}, voice = d.voice || {};
+  face.setState(presentation({
+    on: faceOn && !!(faceStatus && faceStatus.up),
+    dropped: polled && !lastDgl,
+    recording: !!(rec && rec.live),
+    playing: !!speaking,
+    awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
+    server: d.agent ? voice.state : '',
+  }));
+}
+
+$('dgl-face-toggle').addEventListener('click', function () {
+  faceOn = !faceOn;
+  try { localStorage.setItem(FACE_KEY, faceOn ? '1' : '0'); } catch (e) { /* this visit only */ }
+  if (faceOn) faceStart(); else if (face) face.stop();
+  faceCheck();
+  paintFace();
+});
+
 var AudioCtx = window.AudioContext || window.webkitAudioContext;
 var canRecord = !!(window.isSecureContext && AudioCtx && navigator.mediaDevices &&
                    navigator.mediaDevices.getUserMedia);
@@ -936,7 +988,7 @@ function fetchSpeech() {
     if (awaiting !== mine) return;             // a new press took over
     if (got && got.sound) {
       endAwait();
-      playSpeech(got.sound);
+      playSpeech(got.sound, mine.id);
     } else if (got && got.state === 'nothing') {
       endAwait();
       dglNote('Douglas did not catch any words in that. Hold the button and speak ' +
@@ -952,7 +1004,7 @@ function fetchSpeech() {
   });
 }
 
-function playSpeech(buf) {
+function playSpeech(buf, turn) {
   stopSpeaking();
   if (!player) {                               // no press has made one: it cannot be started
     dglNote('His reply is in the log above. Hold the button once and the next one will be spoken.', 8000);
@@ -969,12 +1021,26 @@ function playSpeech(buf) {
   player.onended = function () { over(false); };
   player.onerror = function () { over(true); };
   player.src = mine.url;
-  var started = player.play();
-  if (started && started.catch) started.catch(function () { over(true); });
+  function start() {
+    if (speaking !== mine) return;                   // cut off while the face was getting ready
+    var started = player.play();
+    if (started && started.catch) started.catch(function () { over(true); });
+  }
+  // With his face on, the voice waits for the first few pictures: 700 ms at
+  // most, and not at all if the workstation has none to give. The player is
+  // the same one, played the same way; the face reads its clock.
+  if (face && faceOn && face.state !== 'off') {
+    face.speak(buf, turn, function () {
+      return speaking === mine ? player.currentTime * 1000 : NaN;
+    }).then(start);
+  } else {
+    start();
+  }
   paintAsk();
 }
 
 function stopSpeaking() {
+  if (face) face.stop();                            // the mouth stops with the voice, whoever stopped it
   if (!speaking) return;
   var was = speaking;
   speaking = null;
@@ -1256,3 +1322,6 @@ setInterval(function () { $('clock').textContent = fmtClock(); }, 1000);
 $('clock').textContent = fmtClock();
 connect();
 pollAll(true);
+
+// His face, if this browser left it on; and whether there is one to offer.
+if (faceOn) faceStart(); else faceCheck();

@@ -530,6 +530,9 @@
           </button>
           <div class="h-rows" id="dgl-voice-rows"></div>
           <div class="dgl-note" id="dgl-note"></div>
+          <!-- His face on this panel: off, shown for a turn, or kept up.
+               Offered only where a workstation is set up to draw it. -->
+          <button class="dgl-face-mode" id="dgl-face-mode" hidden>FACE · OFF</button>
         </div>
 
         <div class="dgl-convo">
@@ -843,6 +846,14 @@
           <div class="np-hint" id="np-hint"></div>
           <div class="np-keys" id="np-keys"></div>
         </div>
+      </div>
+
+      <!-- Douglas's face (js/deckface.js): a silent mirror over whichever
+           surface is up, for as long as there is a turn. Under the strip
+           above, the numpad and the keyboard. A touch puts it away. -->
+      <div class="deckface" id="deckface" hidden>
+        <div id="deckface-av"></div>
+        <div class="deckface-s" id="deckface-s"></div>
       </div>
 
     </main>

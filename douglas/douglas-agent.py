@@ -500,6 +500,14 @@ def llm_metrics() -> dict:
 
 # ── conversation ─────────────────────────────────────────────────────────
 
+def voice_brief() -> dict:
+    """What the pipeline is doing in one word, and whether something of his
+    is waiting for a yes. For a screen that only has to follow him (his
+    face): /status gathers the whole machine, and this reads one file."""
+    v = voice_state()
+    return {"state": v["state"], "pending": bool(v.get("pending"))}
+
+
 def voice_state() -> dict:
     """The pipeline's own heartbeat file. Missing or stale means there is no
     pipeline to talk to, which the panel shows as an unusable button."""
@@ -1390,6 +1398,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
             return self._send(200, status())
+        if path == "/voice":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            return self._send(200, voice_brief())
         if path == "/capabilities":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})

@@ -125,6 +125,8 @@ check("stale heartbeat = absent", agent.voice_state()["state"], "absent")
 with open(voice_file, "w") as f:
     json.dump({"state": "listening", "satellite": True, "ts": time.time()}, f)
 check("fresh heartbeat", agent.voice_state()["state"], "listening")
+check("in brief, for a face to follow: one word and no more",
+      agent.voice_brief(), {"state": "listening", "pending": False})
 check("no transcript file = empty", agent.transcript(), [])
 with open(transcript_file, "w") as f:
     for i in range(5):

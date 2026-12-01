@@ -1,0 +1,294 @@
+{
+ "summary": {
+  "renderer": "ditto",
+  "backend": "trt",
+  "steps": 10,
+  "max_size": 512,
+  "lead_s": 1.0,
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "torch": "2.7.1+cu128",
+  "load_s": 1.55,
+  "register_s_first": 0.26,
+  "register_s_warm_p50": 0.2,
+  "runs": 6,
+  "failed": 0,
+  "first_frame_s": {
+   "p50": 0.343,
+   "p95": 0.357,
+   "min": 0.327,
+   "max": 0.357
+  },
+  "onset_stall_free_s": {
+   "p50": 0.345,
+   "p95": 0.367,
+   "min": 0.339,
+   "max": 0.367
+  },
+  "fps": {
+   "p50": 27.0,
+   "p95": 27.2,
+   "min": 25.8,
+   "max": 27.2
+  },
+  "rtf": {
+   "p50": 1.138,
+   "p95": 1.14,
+   "min": 1.045,
+   "max": 1.14
+  },
+  "worst_gap_ms": {
+   "p50": 123.6,
+   "p95": 123.6,
+   "min": 114.3,
+   "max": 123.6
+  },
+  "torch_peak_mib": {
+   "p50": 0,
+   "p95": 0,
+   "min": 0,
+   "max": 0
+  },
+  "card_mem_peak_mib": {
+   "p50": 4805.0,
+   "p95": 4805.0,
+   "min": 4805.0,
+   "max": 4805.0
+  }
+ },
+ "runs": [
+  {
+   "wav": "douglas-short.wav",
+   "run": 0,
+   "audio_s": 4.18,
+   "frames": 120,
+   "frames_wanted": 105,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.334,
+   "onset_stall_free_s": 0.336,
+   "fps": 27.4,
+   "rtf": 1.129,
+   "feed_s": 2.622,
+   "worst_gap_ms": 117.3,
+   "torch_peak_mib": 0,
+   "torch_reserved_mib": 0,
+   "stage_ms": {
+    "audio2motion": 341.54,
+    "motion_stitch": 7.96,
+    "warp_f3d": 24.33,
+    "decode_f3d": 31.71,
+    "putback": 10.19,
+    "hubert": 22.14
+   },
+   "stage_calls": {
+    "audio2motion": 12,
+    "motion_stitch": 120,
+    "warp_f3d": 120,
+    "decode_f3d": 120,
+    "putback": 120,
+    "hubert": 36
+   },
+   "card_mem_peak_mib": 4805.0,
+   "util_mean_pct": 64.9375,
+   "power_peak_w": 143.89,
+   "temp_peak_c": 65.71
+  },
+  {
+   "wav": "douglas-short.wav",
+   "run": 1,
+   "audio_s": 4.18,
+   "frames": 120,
+   "frames_wanted": 105,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.327,
+   "onset_stall_free_s": 0.339,
+   "fps": 27.0,
+   "rtf": 1.14,
+   "feed_s": 2.642,
+   "worst_gap_ms": 119.6,
+   "torch_peak_mib": 0,
+   "torch_reserved_mib": 0,
+   "stage_ms": {
+    "audio2motion": 345.25,
+    "motion_stitch": 8.27,
+    "warp_f3d": 24.54,
+    "decode_f3d": 32.01,
+    "putback": 10.13,
+    "hubert": 21.9
+   },
+   "stage_calls": {
+    "audio2motion": 12,
+    "motion_stitch": 120,
+    "warp_f3d": 120,
+    "decode_f3d": 120,
+    "putback": 120,
+    "hubert": 36
+   },
+   "card_mem_peak_mib": 4805.0,
+   "util_mean_pct": 72.25,
+   "power_peak_w": 149.43,
+   "temp_peak_c": 65.77
+  },
+  {
+   "wav": "douglas-short.wav",
+   "run": 2,
+   "audio_s": 4.18,
+   "frames": 120,
+   "frames_wanted": 105,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.343,
+   "onset_stall_free_s": 0.345,
+   "fps": 27.2,
+   "rtf": 1.138,
+   "feed_s": 2.649,
+   "worst_gap_ms": 114.3,
+   "torch_peak_mib": 0,
+   "torch_reserved_mib": 0,
+   "stage_ms": {
+    "audio2motion": 344.66,
+    "motion_stitch": 8.63,
+    "warp_f3d": 24.75,
+    "decode_f3d": 31.9,
+    "putback": 10.37,
+    "hubert": 22.31
+   },
+   "stage_calls": {
+    "audio2motion": 12,
+    "motion_stitch": 120,
+    "warp_f3d": 120,
+    "decode_f3d": 120,
+    "putback": 120,
+    "hubert": 36
+   },
+   "card_mem_peak_mib": 4805.0,
+   "util_mean_pct": 71.3125,
+   "power_peak_w": 148.48,
+   "temp_peak_c": 67.36
+  },
+  {
+   "wav": "douglas-medium.wav",
+   "run": 0,
+   "audio_s": 12.91,
+   "frames": 340,
+   "frames_wanted": 323,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.329,
+   "onset_stall_free_s": 0.333,
+   "fps": 25.9,
+   "rtf": 1.044,
+   "feed_s": 11.376,
+   "worst_gap_ms": 120.5,
+   "torch_peak_mib": 0,
+   "torch_reserved_mib": 0,
+   "stage_ms": {
+    "audio2motion": 377.71,
+    "motion_stitch": 8.03,
+    "warp_f3d": 24.66,
+    "decode_f3d": 32.4,
+    "putback": 10.31,
+    "hubert": 34.33
+   },
+   "stage_calls": {
+    "audio2motion": 34,
+    "motion_stitch": 340,
+    "warp_f3d": 340,
+    "decode_f3d": 340,
+    "putback": 340,
+    "hubert": 80
+   },
+   "card_mem_peak_mib": 4805.0,
+   "util_mean_pct": 73.20454545454545,
+   "power_peak_w": 150.79,
+   "temp_peak_c": 68.49
+  },
+  {
+   "wav": "douglas-medium.wav",
+   "run": 1,
+   "audio_s": 12.91,
+   "frames": 340,
+   "frames_wanted": 323,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.357,
+   "onset_stall_free_s": 0.367,
+   "fps": 25.9,
+   "rtf": 1.046,
+   "feed_s": 11.38,
+   "worst_gap_ms": 123.6,
+   "torch_peak_mib": 0,
+   "torch_reserved_mib": 0,
+   "stage_ms": {
+    "audio2motion": 378.23,
+    "motion_stitch": 8.18,
+    "warp_f3d": 24.27,
+    "decode_f3d": 32.45,
+    "putback": 10.28,
+    "hubert": 32.39
+   },
+   "stage_calls": {
+    "audio2motion": 34,
+    "motion_stitch": 340,
+    "warp_f3d": 340,
+    "decode_f3d": 340,
+    "putback": 340,
+    "hubert": 80
+   },
+   "card_mem_peak_mib": 4805.0,
+   "util_mean_pct": 71.56818181818181,
+   "power_peak_w": 152.94,
+   "temp_peak_c": 68.1
+  },
+  {
+   "wav": "douglas-medium.wav",
+   "run": 2,
+   "audio_s": 12.91,
+   "frames": 340,
+   "frames_wanted": 323,
+   "size": [
+    512,
+    512
+   ],
+   "first_frame_s": 0.336,
+   "onset_stall_free_s": 0.339,
+   "fps": 25.8,
+   "rtf": 1.045,
+   "feed_s": 11.38,
+   "worst_gap_ms": 123.6,
+   "torch_peak_mib": 0,
+   "torch_reserved_mib": 0,
+   "stage_ms": {
+    "audio2motion": 377.95,
+    "motion_stitch": 7.84,
+    "warp_f3d": 24.55,
+    "decode_f3d": 32.41,
+    "putback": 10.21,
+    "hubert": 33.31
+   },
+   "stage_calls": {
+    "audio2motion": 34,
+    "motion_stitch": 340,
+    "warp_f3d": 340,
+    "decode_f3d": 340,
+    "putback": 340,
+    "hubert": 80
+   },
+   "card_mem_peak_mib": 4805.0,
+   "util_mean_pct": 71.5813953488372,
+   "power_peak_w": 153.27,
+   "temp_peak_c": 68.95
+  }
+ ]
+}

@@ -1,0 +1,86 @@
+{
+ "summary": {
+  "turns": 6,
+  "failed": 0,
+  "first_ms": {
+   "p50": 298,
+   "p95": 595,
+   "max": 595,
+   "min": 289
+  },
+  "onset_ms": {
+   "p50": 302,
+   "p95": 600,
+   "max": 600,
+   "min": 289
+  },
+  "fps": {
+   "p50": 26.6,
+   "p95": 27.0,
+   "max": 27.0,
+   "min": 26.1
+  },
+  "kb_per_frame": {
+   "p50": 19.7,
+   "p95": 19.7,
+   "max": 19.7,
+   "min": 19.7
+  }
+ },
+ "runs": [
+  {
+   "turn": "bench-000-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 595,
+   "onset_ms": 600,
+   "fps": 26.7,
+   "kb_per_frame": 19.7
+  },
+  {
+   "turn": "bench-001-douglas-long60",
+   "seconds": 50.53,
+   "frames": 1264,
+   "first_ms": 298,
+   "onset_ms": 300,
+   "fps": 26.6,
+   "kb_per_frame": 19.7
+  },
+  {
+   "turn": "bench-002-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 309,
+   "onset_ms": 309,
+   "fps": 26.9,
+   "kb_per_frame": 19.7
+  },
+  {
+   "turn": "bench-003-douglas-long60",
+   "seconds": 50.53,
+   "frames": 1264,
+   "first_ms": 317,
+   "onset_ms": 333,
+   "fps": 26.5,
+   "kb_per_frame": 19.7
+  },
+  {
+   "turn": "bench-004-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 289,
+   "onset_ms": 289,
+   "fps": 27.0,
+   "kb_per_frame": 19.7
+  },
+  {
+   "turn": "bench-005-douglas-long60",
+   "seconds": 50.53,
+   "frames": 1264,
+   "first_ms": 298,
+   "onset_ms": 302,
+   "fps": 26.1,
+   "kb_per_frame": 19.7
+  }
+ ]
+}

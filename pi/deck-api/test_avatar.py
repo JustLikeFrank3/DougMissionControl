@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""The avatar routes: Douglas's face is optional, and says so plainly when it
+is not there. No Pi, no workstation, no graphics card needed: douglas-avatar
+is stood in for by a few lines that speak its frame stream."""
+import base64, io, json, os, pathlib, struct, sys, threading, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+os.environ["DEFAULT_SURFACE"] = "evals"
+import deck_api as d
+
+fails = []
+def check(label, got, want):
+    ok = got == want
+    print(f"  {'PASS' if ok else 'FAIL'}  {label}: {got!r}" + ("" if ok else f" want {want!r}"))
+    if not ok: fails.append(label)
+
+# -- the stand-in workstation ------------------------------------------------
+SEEN = []                      # (method, path, token, turn, bytes of body)
+HOUSE = {"on": False}
+JPEG = b"\xff\xd8" + b"j" * 30 + b"\xff\xd9"
+
+def frames(n, house=False):
+    out = json.dumps({"v": 1, "fps": 25, "turn": "t", "house": house}).encode() + b"\n"
+    if house:
+        out += struct.pack(">III", 0xFFFFFFFF, 480, 0)
+    for i in range(n):
+        out += struct.pack(">III", i, i * 40, len(JPEG)) + JPEG
+    return out + struct.pack(">III", n, n * 40, 0)
+
+class Workstation(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _reply(self, code, body, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def _seen(self, n=0):
+        SEEN.append((self.command, self.path, self.headers.get("Authorization"), self.headers.get("X-Turn"), n))
+    def do_GET(self):
+        self._seen()
+        if self.headers.get("Authorization") != "Bearer FACE-TOKEN":
+            return self._reply(403, b'{"error":"forbidden"}')
+        if self.path == "/health":
+            return self._reply(200, json.dumps({"ok": True, "renderer": "ditto", "loops": ["idle", "thinking", "bogus"],
+                                                "size": 512, "fps": 25, "busy": False, "card_mem_mib": 4800}).encode())
+        if self.path == "/portrait":
+            return self._reply(200, JPEG, "image/jpeg")
+        if self.path == "/loop?state=idle":
+            return self._reply(200, b"mp4-of-idle", "video/mp4")
+        if self.path.startswith("/loop"):
+            return self._reply(404, b'{"ok":false}')
+        if self.path == "/house/watch":
+            if not HOUSE["on"]:
+                self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers(); return
+            return self._reply(200, frames(2, house=True), "application/x-douglas-frames")
+        self._reply(404, b"{}")
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self._seen(len(body))
+        if self.path == "/render":
+            if not body.startswith(b"RIFF"):
+                return self._reply(400, b'{"ok":false}')
+            return self._reply(200, frames(3), "application/x-douglas-frames")
+        if self.path == "/cancel":
+            return self._reply(200, b'{"ok":true,"cancelled":true}')
+        self._reply(404, b"{}")
+
+ws = ThreadingHTTPServer(("127.0.0.1", 0), Workstation)
+threading.Thread(target=ws.serve_forever, daemon=True).start()
+
+server = d.ThreadingHTTPServer(("127.0.0.1", 0), d.Handler)
+port = server.server_address[1]
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+def call(path, body=None):
+    """(status, content type, bytes, what the journal got)."""
+    journal, real = io.StringIO(), sys.stderr
+    sys.stderr = journal
+    try:
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data,
+                                     {"Content-Type": "application/json"} if data else {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                out = (r.status, r.headers.get_content_type(), r.read())
+        except urllib.error.HTTPError as e:
+            out = (e.code, e.headers.get_content_type(), e.read())
+    finally:
+        sys.stderr = real
+    return out + (journal.getvalue(),)
+
+WAV = b"RIFF" + b"\x00" * 2000
+B64 = base64.b64encode(WAV).decode()
+
+print("-- no avatar set up: every screen keeps its voice --")
+d.AVATAR_URL, d.AVATAR_TOKEN = "", ""
+code, _, body, _ = call("/api/avatar")
+check("it says there is none", (code, json.loads(body)), (200, {"configured": False, "up": False}))
+check("no portrait", call("/api/avatar/portrait")[0], 404)
+check("nothing is drawn", call("/api/avatar/render", {"audio": B64})[0], 404)
+check("and the workstation was never asked", SEEN, [])
+
+print("-- set up, and the workstation is there --")
+d.AVATAR_URL, d.AVATAR_TOKEN = f"http://127.0.0.1:{ws.server_address[1]}", "FACE-TOKEN"
+d._avatar.update(at=0.0, got=None)
+code, _, body, _ = call("/api/avatar")
+st = json.loads(body)
+check("it is up", (code, st["configured"], st["up"], st["renderer"]), (200, True, True, "ditto"))
+check("only the loops there are", st["loops"], ["idle", "thinking"])
+check("and nothing of the card's is passed on", "card_mem_mib" in st, False)
+check("the token went in a header, not the address", (SEEN[-1][1], SEEN[-1][2]), ("/health", "Bearer FACE-TOKEN"))
+n = len(SEEN)
+call("/api/avatar")
+check("asked again at once, it is not asked again", len(SEEN), n)
+
+code, ctype, body, _ = call("/api/avatar/portrait")
+check("the portrait", (code, ctype, body), (200, "image/jpeg", JPEG))
+code, ctype, body, _ = call("/api/avatar/loop?state=idle")
+check("a loop", (code, ctype, body), (200, "video/mp4", b"mp4-of-idle"))
+check("a state that is not one", call("/api/avatar/loop?state=dancing")[0], 400)
+check("a loop not drawn yet", call("/api/avatar/loop?state=listening")[0], 404)
+
+print("-- speech drawn --")
+code, ctype, body, log = call("/api/avatar/render?token=SECRET-TOKEN", {"audio": B64, "turn": "q-phone-0001"})
+check("the frames come back as they were sent", (code, ctype, body), (200, "application/x-douglas-frames", frames(3)))
+check("the workstation got the sound itself, and whose turn it was",
+      SEEN[-1][:2] + SEEN[-1][3:], ("POST", "/render", "q-phone-0001", len(WAV)))
+check("one journal line, of sizes and time", log.strip().startswith(
+      "http: /api/avatar/render from 127.0.0.1: 1 KB of speech drawn, 0 KB of frames in "), True)
+check("and not the token", "SECRET" in log, False)
+check("sound that is not base64", call("/api/avatar/render", {"audio": "not base64!"})[0], 400)
+check("no sound at all", call("/api/avatar/render", {"turn": "x"})[0], 400)
+check("sound the workstation will not draw", call("/api/avatar/render", {"audio": base64.b64encode(b"junk").decode()})[0], 502)
+call("/api/avatar/render", {"audio": B64, "turn": "../../etc"})
+check("a turn that is not a name is not passed on", SEEN[-1][3], None)
+code, _, body, _ = call("/api/avatar/cancel", {"turn": "q-phone-0001"})
+check("cancelling is passed on", (code, json.loads(body), SEEN[-1][1], SEEN[-1][3]),
+      (200, {"ok": True, "cancelled": True}, "/cancel", "q-phone-0001"))
+
+print("-- what he is doing, for a face to follow --")
+asked = []
+real_ws = d._ws_json
+def fake_voice(url, payload=None, timeout=3, most=256_000):
+    asked.append(url.split("?")[0].rsplit("/", 1)[1])
+    return VOICE["says"]
+VOICE = {"says": {"state": "thinking", "pending": True, "heard": {"words": 4}, "transcript": ["private"]}}
+d._ws_json = fake_voice
+d.DOUGLAS_AGENT_TOKEN = "AGENT"
+d._avatar_state.update(at=0.0, got=None)
+code, _, body, _ = call("/api/avatar/state")
+check("one word and whether a yes is waited for, and nothing else of his",
+      (code, json.loads(body), asked), (200, {"state": "thinking", "pending": True}, ["voice"]))
+call("/api/avatar/state")
+check("several screens at once are one question", len(asked), 1)
+VOICE["says"] = {"state": "dancing"}
+d._avatar_state.update(at=0.0, got=None)
+check("a state that is not one is no state", json.loads(call("/api/avatar/state")[2]), {"state": "absent", "pending": False})
+VOICE["says"] = None
+d._avatar_state.update(at=0.0, got=None)
+check("he cannot be asked: absent, and a screen shows no face", json.loads(call("/api/avatar/state")[2])["state"], "absent")
+d._ws_json = real_ws
+
+print("-- the house mirror --")
+check("nothing being said: nothing to show", call("/api/avatar/house")[0], 204)
+HOUSE["on"] = True
+code, ctype, body, _ = call("/api/avatar/house")
+check("speech in the house, as silent frames", (code, ctype, body), (200, "application/x-douglas-frames", frames(2, house=True)))
+
+print("-- the workstation is off --")
+ws.shutdown(); ws.server_close()
+d._avatar.update(at=0.0, got=None)
+code, _, body, _ = call("/api/avatar")
+check("it says so, quickly", (code, json.loads(body)), (200, {"configured": True, "up": False}))
+code, _, body, log = call("/api/avatar/render", {"audio": B64})
+check("drawing fails cleanly", (code, json.loads(body)["ok"]), (502, False))
+check("and the journal says why", "face not drawn" in log, True)
+check("the house mirror has nothing", call("/api/avatar/house")[0], 502)
+
+print("-- a token is needed from anywhere but this Pi --")
+real = d.Handler._proxied
+d.Handler._proxied = lambda self: "100.64.0.9"
+d.DECK_TOKEN = "DECK"
+check("status", call("/api/avatar")[0], 403)
+check("portrait", call("/api/avatar/portrait")[0], 403)
+check("render", call("/api/avatar/render", {"audio": B64})[0], 403)
+check("what he is doing", call("/api/avatar/state")[0], 403)
+check("with it", call("/api/avatar?token=DECK")[0], 200)
+d.Handler._proxied = real
+
+server.shutdown()
+print(f"\n{'ALL PASS' if not fails else str(len(fails)) + ' FAILED: ' + ', '.join(fails)}")
+sys.exit(1 if fails else 0)

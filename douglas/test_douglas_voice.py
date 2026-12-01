@@ -1048,6 +1048,66 @@ def patient_llm(messages):
     return "Ten past nine."
 
 
+print("-- his face is told what the house hears, and is never waited for --")
+TOLD, FACE_DOWN = [], {"on": False}
+
+
+def face_send(path, turn, body):
+    if FACE_DOWN["on"]:
+        raise OSError("the workstation is off")
+    TOLD.append((path, turn, body[:4], len(body)))
+
+
+mirror = voice.Face("http://workstation.invalid:9112", "FACE-TOKEN", send=face_send)
+FSENT = []
+faced = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
+                       send=lambda *a: FSENT.append(a[0]) or True,
+                       snd_format=lambda: (16000, 2, 1),
+                       stt=lambda audio, fmt: "", llm=lambda messages: "Ten past nine.",
+                       tts=fake_tts, face=mirror)
+voice.PIPE = faced
+faced._turn += 1
+faced._played.set()
+threading.Thread(target=lambda: (time.sleep(0.15), faced._played.set()), daemon=True).start()
+faced._speak("Ten past nine.", faced._turn)
+until(lambda: len(TOLD) >= 3)
+check("the sound, then that it began, then that it ended", [t[0] for t in TOLD],
+      ["/house", "/house/started", "/house/ended"])
+check("all of the one turn", len({t[1] for t in TOLD}), 1)
+check("the sound itself as a WAV, and none of the words", (TOLD[0][2], TOLD[0][3] > 44), (b"RIFF", True))
+check("and the house still got its sound, once", [e for e in FSENT if e.startswith("audio")],
+      ["audio-start", "audio-chunk", "audio-stop"])
+del TOLD[:]
+faced._turn += 1
+faced._speak("Too late.", faced._turn - 1)
+time.sleep(0.2)
+check("a reply that was overtaken is not shown either", TOLD, [])
+with faced._lock:
+    faced._hush()
+time.sleep(0.2)
+check("hushing with nothing playing tells it nothing", TOLD, [])
+FACE_DOWN["on"] = True
+real_err, sys.stderr = sys.stderr, io.StringIO()
+del FSENT[:]
+faced._turn += 1
+faced._played.set()
+began = time.time()
+threading.Thread(target=lambda: (time.sleep(0.15), faced._played.set()), daemon=True).start()
+faced._speak("Still here.", faced._turn)
+took = time.time() - began
+time.sleep(0.2)
+said = sys.stderr.getvalue()
+sys.stderr = real_err
+check("with the workstation off the house hears him all the same", [e for e in FSENT if e.startswith("audio")],
+      ["audio-start", "audio-chunk", "audio-stop"])
+check("and is not kept waiting for it", took < 1.5, True)
+check("the journal says so once, and not what was said", (said.count("his face was not told"), "Still here" in said), (1, False))
+plain = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
+                       send=lambda *a: True, tts=fake_tts)
+check("and where no face is set up, nobody is told anything", plain.face, None)
+with faced._lock:
+    faced.st.update(state="idle")
+
 phone = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
                        send=lambda *a: HSENT.append(a[0]) or True,
                        snd_format=lambda: (16000, 2, 1),
@@ -1093,6 +1153,28 @@ sys.stderr = real_err
 check("but still written down", [x["text"] for x in lines()[before:]], ["What time is it?", "Ten past nine."])
 phone.tts = fake_tts
 until(lambda: phone.state == "idle")
+
+
+def overtaken_tts(text):
+    """The voice is still at work when somebody presses the button."""
+    with phone._lock:
+        phone._turn += 1
+    return fake_tts(text)
+
+
+before = len(lines())
+phone.tts = overtaken_tts
+real_err, sys.stderr = sys.stderr, io.StringIO()
+phone.hear(TWO, 16000, "phone", "q-phone-0005")
+check("a reply overtaken while it was being voiced is not kept as sound",
+      until(lambda: phone.speech("q-phone-0005")[0] == "failed"), True)
+sys.stderr = real_err
+check("there is no stale audio to collect", phone.speech("q-phone-0005")[1], b"")
+check("the turn it belonged to is still written down",
+      [x["text"] for x in lines()[before:]], ["What time is it?", "Ten past nine."])
+phone.tts = fake_tts
+with phone._lock:
+    phone.st.update(state="idle")
 for n in range(6):
     phone._outcome(f"q-old-{n:04d}", "nothing")
 check("only a handful of replies are kept", len(phone._outcomes), 4)
