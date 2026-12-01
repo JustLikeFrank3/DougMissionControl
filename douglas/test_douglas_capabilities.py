@@ -549,25 +549,34 @@ check("it answers again, and the parts are as they are", ([c["text"] for c in ba
 real_gather = voice.caps_gather
 voice.caps_gather = lambda: (_ for _ in ()).throw(RuntimeError("tripped"))
 rounds()
-ok, system, _ = told(pipe(), "What can you do?", "deck")
+ok, system, message = told(pipe(), "What can you do?", "deck")
 check("a look that trips is said in his instructions for what it is, with what was last known, and the "
       "conversation goes on",
       (ok, "The list itself is not in order: it could not be looked at again (RuntimeError)." in system,
        "Working:" in system), (True, True, True))
+check("and is said again with the message itself, on any line, where it is read: in his instructions it is one "
+      "paragraph in forty",
+      ("The list of what you can do is not in order right now (it could not be looked at again (RuntimeError))." in message,
+       "say first that you cannot say for certain just now" in message,
+       "is not in order right now" in told(pipe(), "What can you do?", "chatgpt")[2]), (True, True, True))
 voice.caps_gather = real_gather
 rounds()
-check("and is not said once the next look works", "The list itself is not in order" in said(), False)
+check("and is not said once the next look works, in his instructions or with a message",
+      ("The list itself is not in order" in said(), voice.caps_unsure(),
+       "is not in order right now" in told(pipe(), "What can you do?", "deck")[2]), (False, "", False))
 real_now, voice.REGISTRY.state["ts"] = voice.REGISTRY.state["ts"], time.time() - 7200
-check("a list nobody has looked at for hours is said to be old",
-      "It has not been looked at again since" in said() and "may be out of date" in said(), True)
+check("a list nobody has looked at for hours is said to be old, there and with a message",
+      ("It has not been looked at again since" in said() and "may be out of date" in said(),
+       "it has not been looked at again for some time" in voice.caps_unsure()), (True, True))
 voice.REGISTRY.state["ts"] = real_now
 kept_registry, kept_mod = voice.REGISTRY, voice.capmod
 voice.REGISTRY = voice.capmod = None
 voice.offer_tools()
-ok, system, _ = told(pipe(), "What can you do?", "deck")
-check("with the part that keeps the list missing altogether, he is told that he cannot say for certain, the tool "
-      "for it is not offered, and he still answers",
-      (ok, voice.CAPS_MISSING in system, "abilities" in voice.TOOLS, "do not guess" in system), (True, True, False, True))
+ok, system, message = told(pipe(), "What can you do?", "deck")
+check("with the part that keeps the list missing altogether, he is told that he cannot say for certain, in his "
+      "instructions and with the message; the tool for it is not offered; and he still answers",
+      (ok, voice.CAPS_MISSING in system, "abilities" in voice.TOOLS, "do not guess" in system,
+       "the part of this program that keeps it is not installed" in message), (True, True, False, True, True))
 voice.REGISTRY, voice.capmod = kept_registry, kept_mod
 voice.offer_tools()
 with open(os.path.join(tmp, "broken.json"), "w") as f:

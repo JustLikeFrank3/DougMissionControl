@@ -1367,7 +1367,8 @@ def turn_note(via: str, spoken: bool) -> str:
     facts about the present Douglas has, and how the reply will be
     delivered."""
     if via == CHATGPT_VIA:          # not a person and not a device: who it is, and what it may have
-        return f"[{time.strftime('It is %A %d %B %Y, %H:%M local time. ')}{CHATGPT_NOTE}{STYLE[False]}]"
+        return (f"[{time.strftime('It is %A %d %B %Y, %H:%M local time. ')}{CHATGPT_NOTE}{caps_unsure()}"
+                f"{STYLE[False]}]")
     note = (time.strftime("It is %A %d %B %Y, %H:%M local time. ")
             + "This message was sent from " + SOURCES.get(via, "an unknown device")
             + ". That device is the only thing you know about where the person is right "
@@ -1381,6 +1382,7 @@ def turn_note(via: str, spoken: bool) -> str:
                  "write a word: nothing is made or changed without the call. " if IMAGE_EDIT else
                  "Asked for a picture, call draw before you write a word: nothing is made "
                  "without the call. ")
+    note += caps_unsure()               # only while the list of what he can do cannot be kept
     return f"[{note}{STYLE_EDITOR if via == EDITOR_VIA else STYLE[bool(spoken)]}]"
 
 
@@ -6413,6 +6415,29 @@ def caps_gather() -> tuple[dict, dict, dict]:
         except Exception as e:      # noqa: BLE001 - the Pi did not answer: the machines are as last known
             log(f"what he can do: the fleet could not be read ({type(e).__name__})")
     return found, facts, labels
+
+
+CAPS_UNSURE = ("The list of what you can do is not in order right now ({why}). Asked what you can do, what is "
+               "installed or what works, say first that you cannot say for certain just now, and then only what "
+               "your tools let you see. ")
+
+
+def caps_unsure() -> str:
+    """A sentence for the note that goes with a message, while the list of
+    what he can do cannot be kept or has gone unlooked at; nothing at all
+    otherwise. It is said in his instructions too, where it is one paragraph
+    in forty: with the list gone he described himself in full and said
+    nothing of it, two times in two. With the message, it is read."""
+    if not CAPS_ON:
+        return ""
+    if capmod is None or REGISTRY is None:
+        return CAPS_UNSURE.format(why="the part of this program that keeps it is not installed")
+    if REGISTRY.problem:
+        return CAPS_UNSURE.format(why=REGISTRY.problem)
+    ts = REGISTRY.state["ts"]
+    if ts and time.time() - ts > capmod.STALE_S:
+        return CAPS_UNSURE.format(why="it has not been looked at again for some time")
+    return ""
 
 
 def caps_said() -> str:
