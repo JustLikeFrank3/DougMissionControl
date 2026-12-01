@@ -34,6 +34,7 @@ One capability is one entry:
     verified_at   when it was last seen working, where that is known
     changes       nothing | makes | changes     what using it may alter
     approval      none | yes | owner            what it needs first: nothing, a yes, or the owner's own hands
+    yes_for       which part of it needs the yes, in a few words ("forgetting something")
     limits        what it cannot do, in sentences
     source        which discovery reported it
 
@@ -160,6 +161,7 @@ def valid(raw, source: str) -> dict | None:
             and 0 < when < 4e9 else None,
             "changes": raw.get("changes") if raw.get("changes") in ("nothing", "makes", "changes") else "nothing",
             "approval": raw.get("approval") if raw.get("approval") in ("none", "yes", "owner") else "none",
+            "yes_for": clean(raw.get("yes_for"), 90),
             "limits": _words(raw.get("limits"), 200, 6), "source": clean(source, 24)}
 
 
@@ -183,7 +185,7 @@ def state_words(e: dict, stale: bool = False) -> str:
         said = "not built yet"
     elif s["deployed"] == "no":
         said = "not set up on this machine" + (f" ({BLOCKED_SAID[e['blocked']]})" if e["blocked"] in
-                                               ("software", "setting", "permission") else "")
+                                               ("software", "permission") else "")
     elif s["available"] == "yes":
         said = "working"
     elif s["available"] == "degraded":
@@ -612,13 +614,17 @@ def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None)
                 and e["status"]["hardware_verified"] in ("no", "unknown")]
     if unproven:
         lines.append("Not verified on real hardware: " + _names(unproven, 12) + ".")
-    yes = [e for e in caps if e["approval"] == "yes"]
+    yes = [e for e in caps if e["approval"] == "yes"
+           and (e["status"]["deployed"] == "yes" or e["status"]["implemented"] == "planned")]
     if yes:
-        lines.append("Some of what these do is read back first and done only on a yes (the abilities tool "
-                     "says which part): " + _names(yes, 12) + ".")
+        # Which part of each, in so many words: told only "memory" and "the workshop" need a yes, he
+        # said that reading his memory did, and that all of it was the owner's own to do.
+        lines.append("Read back to the owner first, and done only on their yes: " + "; ".join(
+            e["yes_for"] or e["name"] for e in yes[:8]) + ". Nothing else you do needs a yes.")
     theirs = [e for e in caps if e["approval"] == "owner"]
     if theirs:
-        lines.append("The owner's own to do, in Mission Control, and never yours: " + _names(theirs, 12) + ".")
+        lines.append("The owner's own to do, in Mission Control, and never yours (which is not the same as needing "
+                     "a yes): " + _names(theirs, 12) + ".")
     if facts.get("fleet"):
         lines.append("The machines at home, as Mission Control lists them: " + facts["fleet"] + ". How each is "
                      "doing is a reading, taken when asked.")
@@ -687,7 +693,9 @@ def line_words(policy: dict, snap: dict | None = None) -> str:
 def _one(e: dict, policy: dict | None, full: bool) -> str:
     here = usable(e, policy)
     head = f"- {e['name']} ({e['id']}): {state_words(e, bool(e.get('stale')))}"
-    proof = proof_words(e)
+    # How far it is proven is said of what is installed here: of a thing that is not set up it is
+    # one more clause to take for "it works".
+    proof = proof_words(e) if e["status"]["deployed"] == "yes" else ""
     if proof:
         head += "; " + proof
     if here == "no":
@@ -710,7 +718,9 @@ def _one(e: dict, policy: dict | None, full: bool) -> str:
             props = (t.get("schema") or {}).get("properties") if not outside else None
             if isinstance(props, dict) and props:
                 more.append(f"{t['name']} takes: " + ", ".join(sorted(str(k)[:24] for k in props)[:24]) + ".")
-    more.append({"none": "Needs no approval.", "yes": "Read back first, and done only on the owner's yes.",
+    more.append({"none": "Needs no approval.",
+                 "yes": "Read back first, and done only on the owner's yes"
+                        + (f": {e['yes_for']}. The rest of it needs none." if e["yes_for"] else "."),
                  "owner": "The owner's own to do, in Mission Control: never done from a conversation."}[e["approval"]]
                 + {"nothing": " It changes nothing.", "makes": " It makes something new and changes nothing else.",
                    "changes": " It can change things."}[e["changes"]])
@@ -792,7 +802,7 @@ def detail(snap: dict, do: str = "list", about: str = "", policy: dict | None = 
                 "not connected, which is not that it cannot be done."]
     elif do == "approvals":
         body = ["Read back first and done only on the owner's yes: "
-                + (_names([e for e in caps if e["approval"] == "yes"], 40) or "nothing") + ".",
+                + ("; ".join(e["yes_for"] or e["name"] for e in caps if e["approval"] == "yes") or "nothing") + ".",
                 "The owner's own to do, in Mission Control, never from a conversation: "
                 + (_names([e for e in caps if e["approval"] == "owner"], 40) or "nothing") + ".",
                 "Everything else in the list needs no approval."]

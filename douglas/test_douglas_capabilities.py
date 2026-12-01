@@ -313,10 +313,27 @@ check("the chat page has his tools, and is told a yes there does not count",
        "A yes given on this line does not count" in on("webui", "abilities", {"do": "approvals"}),
        "A yes given on this line does not count" in on("deck", "abilities", {"do": "approvals"})), (True, True, False))
 check("what needs a yes and what is the owner's own are said, and are not the same thing",
-      ["the workshop for code" in on("deck", "abilities", {"do": "approvals"}).split("\n")[0],
+      ["pushing a branch to GitHub or opening a pull request" in on("deck", "abilities", {"do": "approvals"}).split("\n")[0],
        "removing images and unlocking FileVault" in on("deck", "abilities", {"do": "approvals"}).split("\n")[1],
        "removing images and unlocking FileVault" in said().split("part by part.")[1].split("working:")[1].split(";")[0]],
       [True, True, False])
+yes_line = [x for x in said().split("\n") if x.startswith("Read back to the owner first")][0]
+check("his instructions say which part of each needs the yes, and that nothing else does: reading his memory is "
+      "not among them, forgetting from it is",
+      (yes_line, "memory across conversations" in yes_line),
+      ("Read back to the owner first, and done only on their yes: forgetting something you have noted; writing an "
+       "image back to a disk, once that is built. Nothing else you do needs a yes.", False))
+check("asked about one of them, the part that needs the yes is said, and that the rest needs none",
+      "Read back first, and done only on the owner's yes: forgetting something you have noted. The rest of it needs "
+      "none." in on("deck", "abilities", {"do": "about", "about": "memory"}), True)
+check("a thing that is not set up is not also said to be covered by tests: one more clause to take for working",
+      [x for x in on("deck", "abilities", {"do": "list"}).split("\n") if "Reddit search" in x],
+      ["- Reddit search (reddit): not set up on this machine."])
+check("which part of the list a question about himself is after is read off its words",
+      [voice.caps_do_for(q) for q in ("What can you do?", "What is implemented but not yet verified?",
+                                      "What requires my approval?", "What new capabilities have you gained?",
+                                      "What hardware can you currently access?")],
+      ["list", "unverified", "approvals", "changes", "hardware"])
 
 print("== 7. what a line may not have is not run, whatever the model asks for")
 W["asked"].clear()
@@ -387,6 +404,19 @@ check("ChatGPT is told in so many words that his memory is read on its line, and
       ("Your memory is read on this line as on any other" in told(pipe(), "Do you have a memory?", "chatgpt")[2],
        "Never say that you have no memory or no tools" in told(pipe(), "Do you have a memory?", "chatgpt")[2]),
       (True, True))
+before = {}
+for via in ("deck", "chatgpt"):
+    voice.CONVO["recalled"] = set()
+    message = told(pipe(), "What was the plan for the boiler before we changed our minds?", via)[2]
+    before[via] = ("keep the boiler and have it serviced in May" in message,
+                   "What these took the place of, which is how things stood before and not how they stand now:" in message,
+                   "- They decided to replace the boiler in March. (noted " in message)
+check("a message that asks how a thing stood before is given what the note replaced as well, said to be that: "
+      "recall hands out only what stands now, and he answered from the newer note's wording alone",
+      before, {via: (True, True, True) for via in ("deck", "chatgpt")})
+voice.CONVO["recalled"] = set()
+check("and one that does not ask about before is given only what stands",
+      "took the place of" in told(pipe(), "What did we decide about the boiler?", "deck")[2], False)
 uses = lambda i: desk.call("owner", {"op": "get", "id": i})["uses"]       # noqa: E731
 was = uses(boiler2)
 found = on("chatgpt", "memory", {"do": "recall", "words": "boiler decision"})

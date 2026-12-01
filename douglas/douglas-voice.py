@@ -3935,7 +3935,34 @@ def recalled(asked: str, via: str = "") -> str:
     CONVO["recalled"].update(m.get("id") for m in new)
     # How many, never which.
     log(f"remembered {len(new)} thing{'s' if len(new) != 1 else ''} that may bear on this")
-    return MEMORY_NOTE + "\n" + noted(new) + "]"
+    return MEMORY_NOTE + "\n" + noted(new) + (replaced_before(asked) if PAST_WORDS.search(asked) else "") + "]"
+
+
+# A message that asks how a thing stood before: "what was the plan before we
+# changed our minds", "are we still doing that". Recall hands out what stands
+# now, and asked this he answered from the wording of the newer note alone
+# ("the plan was to replace it"), without the older one and without looking
+# for it. So where a message speaks of before, what the notes that came with
+# it replaced comes with them, said to be that.
+PAST_WORDS = re.compile(
+    r"\b(before|used to|originally|previously|formerly|at first|earlier|(old|first|original) plan|was the plan|"
+    r"were (we|you) going to|changed? (my|our|your|his|her|their) minds?|instead of|no longer|any ?more|still)\b", re.I)
+
+
+def replaced_before(asked: str) -> str:
+    """What the notes about a message took the place of, as lines to put
+    under them, or nothing. A reading, like the notes themselves."""
+    got = memory("conflicts", wait=1.0, text=asked[:1500])
+    old = [x for x in got.get("settled") or [] if isinstance(x, dict) and isinstance(x.get("was"), dict)
+           and x["was"].get("text")][:3]
+    if not old:
+        return ""
+    CONVO["recalled"].update(x["was"].get("id") for x in old)
+    day = lambda t: time.strftime("%Y-%m-%d", time.localtime(float(t or 0)))                     # noqa: E731
+    return ("\nWhat these took the place of, which is how things stood before and not how they stand now:\n"
+            + "\n".join("- " + str(x["was"]["text"]).replace("[", "(").replace("]", ")").replace("\n", " ")
+                        + f" (noted {day(x['was'].get('created'))}; replaced {day(x['was'].get('updated'))})"
+                        for x in old))
 
 
 # The words that make a message worth the question below. Wide on purpose:
@@ -6091,14 +6118,15 @@ TOOL_META = {
     "draw": {"name": "drawing pictures", "category": "pictures", "unit": "douglas-draw", "changes": "makes"},
     "edit": {"name": "changing pictures", "category": "pictures", "unit": "douglas-draw", "changes": "makes"},
     "jobcontext": {"name": "the owner's records", "category": "records", "approval": "yes", "changes": "changes",
+                   "yes_for": "adding to or changing one of the owner's records",
                    "limits": ["Reading needs no approval. Adding or changing a record is read back first and "
                               "needs a yes. Nothing can be deleted."]},
     "repo": {"name": "the workshop for code", "category": "code", "unit": "douglas-work", "approval": "yes",
-             "changes": "changes",
+             "changes": "changes", "yes_for": "pushing a branch to GitHub or opening a pull request",
              "limits": ["Reading, and a job on a fenced-off copy, need no approval. Pushing a branch or opening "
                         "a pull request is read back first and needs a yes each time."]},
     "memory": {"name": "memory across conversations", "category": "memory", "unit": "douglas-memory",
-               "approval": "yes", "changes": "changes",
+               "approval": "yes", "changes": "changes", "yes_for": "forgetting something you have noted",
                "limits": ["Looking needs no approval. Noting down happens only when the person asks. Forgetting "
                           "is read back first and needs a yes.",
                           "Reading the whole memory, correcting, restoring and purging are the owner's, in "
@@ -6244,7 +6272,7 @@ def caps_tools(units: dict | None, vitals_ok: bool, files: dict | None = None) -
             "status": {"implemented": "yes", "deployed": "yes" if there else "no", "available": available,
                        "software_tested": tested, "hardware_verified": "na"},
             "blocked": blocked, "why": why, "changes": meta.get("changes"), "approval": meta.get("approval"),
-            "limits": meta.get("limits") or []})
+            "yes_for": meta.get("yes_for"), "limits": meta.get("limits") or []})
     return out
 
 
@@ -6326,6 +6354,7 @@ def caps_retro() -> list[dict] | None:
             "blocked": blocked, "why": c.get("why"),
             "changes": "changes" if cid == "write_back" else "nothing",
             "approval": "yes" if cid == "write_back" else "none",
+            "yes_for": "writing an image back to a disk, once that is built" if cid == "write_back" else "",
             "limits": (["The drive or cartridge is only ever read, never written to."] if cid in ("acquire", "cartridge")
                        else ["Writing back to original media is not built. When it is, it will be read back "
                              "first and need a yes each time."] if cid == "write_back" else [])})
@@ -6455,6 +6484,19 @@ def caps_loop() -> None:
         if changed and not first and WARMED.is_set():
             warm()
         time.sleep(CAPS_EVERY_S)
+
+
+CAPS_DO_WORDS = (
+    ("unverified", re.compile(r"\b(un)?verif|\bproven\b|\btested\b|\bexperimental\b|\bnot (yet )?built\b", re.I)),
+    ("approvals", re.compile(r"\bapprov|\bpermission|\b(a|my|your) yes\b|\bsign[- ]?off\b", re.I)),
+    ("changes", re.compile(r"\b(new|gained|changed|lately|recently|added|since)\b", re.I)),
+    ("hardware", re.compile(r"\bhardware\b|\b(connected|plugged|attached)\b", re.I)))
+
+
+def caps_do_for(asked: str) -> str:
+    """Which part of the list a question about himself is after, by its
+    words: the part he is handed, where the whole would be forty lines."""
+    return next((do for do, words in CAPS_DO_WORDS if words.search(asked)), "list")
 
 
 def caps_news(via: str, ongoing: bool) -> str:
@@ -8279,7 +8321,7 @@ class Pipeline:
                     want = "abilities" if want == "self" and "abilities" in LINE_TOOLS[via] else ""
                 if want in TOOLS:
                     began = time.time()
-                    args = {"do": "list"} if want == "abilities" else {}
+                    args = {"do": caps_do_for(asked)} if want == "abilities" else {}
                     call = {"id": want, "type": "function", "function": {"name": want, "arguments": json.dumps(args)}}
                     found = run_tool(want, args, quiet=True, theirs=True)
                     log(f"a reading was asked for ({want}): taken before he answers, "

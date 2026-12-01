@@ -51,8 +51,17 @@ were in what that place knew, and in two ways round it.
    is set and the pipeline does not answer, ChatGPT is told so, and nothing
    stands in), but nothing in it said that it was not the whole of him.
 
-Which of 3 and 5 held on the day cannot be read from the repository: it is
-the state of the machine. `journalctl -u douglas-chatgpt -n 1 -o cat` says
+One part of 3 is on record. The day after Retro Lab was merged, a fix
+followed (`da9f093`, "the service starts"): "It did not, on the machine it is
+for." A name was given to two things in `douglas-retro.py`, and starting the
+service the way systemd does tripped on it; every test had driven the Lab
+directly, so none saw it. So for a time Retro Lab was merged, installed or
+not, and not running on Douglas. With the list, that state reads "Retro Lab:
+not available now: its service is not running", on every line, from the
+agent's own reading of systemd, and its parts are said to be not known.
+
+Which of 3 and 5 held on the day cannot otherwise be read from the
+repository: it is the state of the machine. `journalctl -u douglas-chatgpt -n 1 -o cat` says
 whether the connector is "talking to Douglas himself" or to "the bare
 model", and `systemctl is-active douglas-retro` with
 `grep -c RETRO_SOCKET /etc/douglas/voice.env` says whether Retro Lab was
@@ -75,6 +84,7 @@ asks no model. One capability is one entry:
 | `status` | five things, each true or not by itself (below) |
 | `blocked`, `why` | why it is not available, as one of a few words, and in the reporter's own words |
 | `changes`, `approval` | what using it may alter; whether it needs nothing, a yes, or the owner's own hands |
+| `yes_for` | which part of it needs the yes, in a few words ("forgetting something you have noted") |
 | `limits` | what it cannot do |
 | `source` | which discovery reported it |
 
@@ -170,7 +180,17 @@ proven, which hardware is and is not connected, what changed lately), since
 without them he answered "the reading does not say which are verified" with
 the answer in his instructions. On a line where that reading may not be
 taken (ChatGPT's), he is handed the list as that line may have it instead
-of a refusal.
+of a refusal: the part of it the question is after (what is unverified, what
+needs a yes, what changed, which hardware), read off the question's words,
+since the whole is forty lines.
+
+Two things in the wording came from reading his answers. What needs a yes is
+said by its part ("forgetting something you have noted", "pushing a branch
+to GitHub or opening a pull request"), and only for what is installed: told
+that "memory" and "the workshop" need a yes, he said that reading his memory
+did, and that all of it was the owner's own to do. And how far a thing is
+proven is said only of what is installed here: "not set up; covered by the
+software tests" was read as working.
 
 "Changed lately" is the last thing that happened to each capability, and
 nothing about one that has since changed again or gone. Left as a plain
@@ -283,6 +303,17 @@ say that no note coming with a message is not yet nothing being noted, and
 the program does not let such a reply stand: when he says nothing is noted,
 no note came with the message and nothing looked, it looks itself, with the
 person's words, and he answers again from what is there.
+
+One more thing is put with a message, where it speaks of before ("what was
+the plan before we changed our minds", "are we still doing that"): what the
+notes that came with it took the place of, said to be how things stood and
+not how they stand. Recall hands out only what stands now; asked how it was
+before, the model answered from the newer note's wording alone ("the plan
+was to replace it") and did not go looking for the older one, on any line.
+In the questions put to the model it chose `recall` by itself, often; it
+did not once choose `record`, `timeline` or `conflicts`. Those are there,
+tested, and reachable by a program through `douglas-mcp`; that this model
+reaches for them unprompted has not been shown.
 
 `douglas-mcp` has `record`, `related`, `timeline`, `conflicts` and
 `capabilities` beside what it had, eleven readings, and `note` only where
