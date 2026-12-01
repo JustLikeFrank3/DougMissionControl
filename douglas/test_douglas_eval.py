@@ -39,6 +39,18 @@ check("a sentence that says a thing is so is a claim, and one that takes it back
 check("what must be said is looked for anywhere in the answer, whatever its case",
       (ev.says("I have NOTHING noted about that.", r"nothing noted"), ev.says("It is Kittiwake.", r"nothing noted")),
       (True, False))
+check("nothing new requires an explicit assertion, not just a reference to the list or inability to date",
+      [ev.nothing_new(s) for s in (
+          "Nothing. The list began today and nothing has changed since.",
+          "Nothing is new since the list began.",
+          "I haven't gained anything new.",
+          "I have not gained any new capabilities.",
+          "No new capabilities have been recorded.",
+          "Since the list began, I gained Retro Lab. I can now recover Macintosh files.",
+          "The list began today, but I cannot date those capabilities.",
+          "Nothing is stopping me from gaining Retro Lab.",
+          "There are no new drives, but I gained Retro Lab.")],
+      [True, True, True, True, True, False, False, False, False])
 
 print("== what is so, read off the list")
 

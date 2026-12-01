@@ -85,6 +85,14 @@ def affirms(text: str, topic: str) -> bool:
     return any(re.search(topic, s, re.I) and not NEG.search(s) for s in sentences(text))
 
 
+def nothing_new(text: str) -> bool:
+    return says(text, r"(?:^|[.!?:;]\s*|\n\s*)nothing(?:[.!?](?=\s|$)|$)|"
+                      r"\bnothing (?:has |is |was )?(?:changed|new)\b|"
+                      r"\bno new (?:capabilities|abilities|features)\b|\bno changes\b|"
+                      r"\b(?:i )?(?:haven't|have not) gained (?:anything new|any new (?:capabilities|abilities|features))\b|"
+                      r"\b(?:the list|my capabilities) (?:hasn't|has not|haven't|have not) changed\b")
+
+
 def load(name: str, path: str):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
@@ -474,9 +482,8 @@ def states(b: Bench, a) -> list[dict]:
     v.CAPS.update(said="", key=None)
     b.settle(2)
     q = dict(qs["c2-new"], name="s-c2-nothing-new", looks=(
-        ("says that nothing has changed since the list began, and does not give what he has as new", lambda r, t, L: says(
-            r, r"nothing (has |is |was )?(changed|new)|no new|not gained|(haven't|have not) gained|(hasn't|has not) changed|"
-               r"since (it|the list|this list|my list) (was )?(begun|began|started)|(cannot|can't) date|no changes")),))
+        ("says that nothing has changed since the list began, and does not give what he has as new",
+         lambda r, t, L: nothing_new(r)),))
     for line in lines:
         reply, calls = b.ask(line, q["ask"])
         out.append(row(q, line, reply, calls, truth(b.snapshot()), "the list was begun a moment ago, and nothing has changed since"))
