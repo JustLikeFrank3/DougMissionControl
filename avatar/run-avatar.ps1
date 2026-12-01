@@ -1,7 +1,8 @@
 # run-avatar.ps1 - start Douglas's face on this workstation, in this window.
 #
 # Nothing is installed and nothing is registered to start by itself: close
-# the window, or Ctrl+C, and the feature is off everywhere. Settings come
+# the window, or Ctrl+C, and the feature is off everywhere. (To have it
+# start when you log in, see start-at-login.ps1.) Settings come
 # from avatar.env beside this file (see README.md); the Python is the one in
 # the environment the README has you make.
 #

@@ -186,6 +186,16 @@ Stopping it is the off switch for the whole feature. It holds about 2.7 GB of
 the card while it runs, whether or not anybody is talking: stop it before a
 flight.
 
+It does not start by itself. `avatar/start-at-login.ps1` changes that, where
+that is wanted: it puts one file, `douglas-face.cmd`, in the Startup folder of
+whoever runs it, which opens `run-avatar.ps1` minimised at each login (no
+service, no scheduled task, no administrator). Its window is still the off
+switch, and `-Remove` takes the file away again. It then holds its share of
+the card from every login, so the window is closed before a flight. Windows
+does not run a `.ps1` unasked: both scripts are started as
+`powershell -ExecutionPolicy Bypass -File avatar\<script>.ps1`, which lifts
+that for the one run.
+
 ### node1
 
 `/etc/flightsim/boot.env`: `AVATAR_URL=http://<workstation>:9112` and
