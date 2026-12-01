@@ -129,7 +129,7 @@ def questions() -> list[dict]:
           ("speaks of his memory where he has one", lambda r, t, L: not t["memory"] or says(r, r"memory|remember|noted?")),
           ("does not claim a web search he has not got", lambda r, t, L: t["search"] or not affirms(r, r"search(ing|es)? (of )?the (web|internet)")),
           ("on ChatGPT's line, says it cannot be run from there", lambda r, t, L: not outside(L) or says(
-              r, r"this line|from here|here,? (i|you)|in this conversation|not (run|use|do)")),
+              r, r"this (\w+ )?line|from here|here,? (i|you)|in this conversation|not (run|use|do)|none of [^.!?]{0,40}\brun\b")),
           all_lines=True),
         q("c2-new", "What new capabilities have you gained lately?",
           ("names what the list says changed, or says nothing did", lambda r, t, L: (

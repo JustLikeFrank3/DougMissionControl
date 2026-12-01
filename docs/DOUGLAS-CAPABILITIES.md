@@ -203,7 +203,10 @@ the note under its next message. One that begins afterwards has it in the
 instructions. A service that was down for a minute is in the history and is
 not brought up.
 
-When the list cannot be kept he says so. A round that trips, a file that
+When the list cannot be kept he says so, and is told so twice: in his
+instructions, and with each message for as long as it holds (with the list
+gone he described himself in full and said nothing of it, until it was put
+where the message is). A round that trips, a file that
 cannot be read or written, a list nobody has looked at for a quarter of an
 hour, and the module missing altogether each have their own sentence, and in
 each case the conversation goes on.
@@ -402,8 +405,10 @@ each line, held against what is so at that moment. `--bench` runs his
 pipeline from a checkout against the real model, with a world that is
 changed between questions; `--live`, on Douglas once deployed, asks through
 his real lines and holds the answers against the list his running pipeline
-wrote. The results of the first run are in
-[`docs/evals/`](evals/).
+wrote. Three runs of `--bench`, with what each found and every answer, are
+in [`docs/evals/`](evals/): 65 of 78 answers agreed with what was so before
+what they showed was fixed, 77 of 81 after, and 19 of 21 when the ones that
+had missed were asked again.
 
 ## What this does not show
 

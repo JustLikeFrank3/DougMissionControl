@@ -1082,6 +1082,14 @@ class Store:
                 "rule": "Between two that disagree, the one from the firmer source stands (the owner's own word, "
                         "then what was said or seen, then what was worked out); between equals, the newer."}
 
+    def odds(self, memory, limit: int = 3) -> list[dict]:
+        """What a memory that has just been noted may be at odds with: the
+        pairs it is one of, and no others. What goes with it may hold two
+        notes that disagree with each other and have nothing against the new
+        one; said with it, they were taken for its quarrel."""
+        return [p for p in self.conflicts(memory=memory, limit=12)["pairs"]
+                if memory in (p["a"]["id"], p["b"]["id"])][:limit]
+
     def matching(self, text: str, limit: int = 3) -> tuple[list[dict], int]:
         """The memories a person most likely means by "forget that ...":
         read back to them before anything is forgotten. And how many more
@@ -1555,7 +1563,7 @@ class Desk:
             # What it may be at odds with, said with it: he can tell the person
             # in the same breath, and they can say which is right.
             return {"id": i, "what": what, "memory": s.get(i)["text"],
-                    "odds": s.conflicts(memory=i, limit=3)["pairs"] if what in ("kept", "replaced") else []}
+                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
         if op == "known":
             return {"memories": s.known()}
         if op == "matching":
@@ -1625,7 +1633,7 @@ class Desk:
                             via=clean(r.get("via"), 20) or "mcp", model=clean(r.get("model"), 80))
             s.event("change", "memory", "note", True, 0, clean(r.get("via"), 20) or "mcp", f"{what} by a reader")
             return {"id": i, "what": what, "memory": s.get(i)["text"],
-                    "odds": s.conflicts(memory=i, limit=3)["pairs"] if what in ("kept", "replaced") else []}
+                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
         raise Problem(f"That is not something the reader's door answers: {op!r}.")
 
     def looked(self, op: str, r: dict):

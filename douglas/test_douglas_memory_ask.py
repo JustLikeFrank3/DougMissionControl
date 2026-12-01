@@ -160,6 +160,11 @@ check("two notes that only share a word of their subject, and say different thin
       "not picked out as at odds", [p for p in a(op="conflicts", id=roof)["pairs"]
                                     if {p["a"]["id"], p["b"]["id"]} == {hinge, roof}], [])
 
+r = a(op="remember", kind="fact", subject="his dentist", text="His dentist is Dr Okafor.", source="said")
+check("a new note that goes with two notes that disagree with each other, and with neither of them itself, is "
+      "not said to be at odds with anything: their quarrel is not its own",
+      (r["what"], r["odds"], len(a(op="conflicts", id=r["id"])["pairs"]) >= 1), ("kept", [], True))
+
 print("== a reader, and the one thing it may leave")
 check("a reader may not leave a note unless the owner has switched that on",
       (rd(op="note", kind="fact", subject="x", text="The shed roof leaks.")["ok"], rd(op="stats")["notes"]),
