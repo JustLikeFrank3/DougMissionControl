@@ -27,6 +27,13 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/picture    ?id=<a transcript line's "image">: a picture he drew
     GET  /api/douglas/speech     ?id=<the turn's id>: his reply as a WAV, for
                                  the phone to play
+    GET  /api/avatar             whether Douglas's face can be drawn, and by what
+    GET  /api/avatar/portrait    the still portrait (JPEG)
+    GET  /api/avatar/loop        ?state=idle|listening|thinking: him not speaking (MP4)
+    GET  /api/avatar/house       speech being played in the house, as silent frames
+    POST /api/avatar/render      {"audio":"<base64 WAV>","turn":"..."}: his face
+                                 saying it, frame after frame as it is drawn
+    POST /api/avatar/cancel      {"turn":"..."}: stop drawing that turn
     GET  /api/douglas/transcript ?before=<ts>&limit=<n>: older lines of his
                                  conversation, for a screen scrolled up
     GET  /api/douglas/memory     ?op=list|get|events|stats: what he remembers,
@@ -78,6 +85,7 @@ something to expose to the internet.
 from __future__ import annotations
 
 import base64
+import binascii
 import hmac
 import json
 import math
@@ -222,6 +230,13 @@ VOICE_SAT_PORT = int(cfg("VOICE_SAT_PORT", "10700"))
 DOUGLAS_AGENT_PORT = int(cfg("DOUGLAS_AGENT_PORT", "9111"))
 DOUGLAS_AGENT_TOKEN = cfg("DOUGLAS_AGENT_TOKEN", "")
 DOUGLAS_PICTURE_MAX = 11_000_000      # base64 characters: about 8 MB of picture
+# Douglas's face: avatar/douglas-avatar.py on the workstation with the
+# graphics card. Optional, and off until AVATAR_URL is set: without it the
+# routes say so and every screen keeps the voice it has. The token goes in a
+# header, never in an address, and is nothing of Douglas's own.
+AVATAR_URL = cfg("AVATAR_URL", "").rstrip("/")
+AVATAR_TOKEN = cfg("AVATAR_TOKEN", "")
+AVATAR_WAV_MAX = 16_000_000           # base64 characters: two minutes of his voice
 DOUGLAS_AUDIO_MAX = 4_500_000         # base64 characters: a recording of half a minute
 # Which inputs to offer on a monitor that will NOT declare its own. Empty -
 # the default - means offer everything.
@@ -1948,6 +1963,43 @@ def douglas_hear(audio: object, rate: object, via: str,
     return _once(ask_id, send)
 
 
+AVATAR_TURN = re.compile(r"[A-Za-z0-9_.-]{1,80}")
+_avatar = {"at": 0.0, "got": None}
+
+
+def avatar_open(method: str, path: str, data: bytes | None = None, turn: str = "",
+                ctype: str = "", timeout: float = 4):
+    """One request to douglas-avatar; the caller reads and closes it."""
+    headers = {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}
+    if ctype:
+        headers["Content-Type"] = ctype
+    if turn and AVATAR_TURN.fullmatch(turn):
+        headers["X-Turn"] = turn
+    req = urllib.request.Request(AVATAR_URL + path, data=data, headers=headers, method=method)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def avatar_status() -> dict:
+    """Whether there is a face to show. Asked of the workstation at most
+    every three seconds, and never for long: it is often off, or gaming."""
+    if not AVATAR_URL:
+        return {"configured": False, "up": False}
+    now = time.monotonic()
+    if _avatar["got"] is not None and now - _avatar["at"] < 3:
+        return _avatar["got"]
+    out = {"configured": True, "up": False}
+    try:
+        with avatar_open("GET", "/health", timeout=1.5) as r:
+            got = json.loads(r.read(20_000))
+        out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
+                   loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking")],
+                   size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")))
+    except (urllib.error.URLError, OSError, ValueError):
+        pass
+    _avatar.update(at=now, got=out)
+    return out
+
+
 def douglas_speech(ask_id: str) -> tuple[int, bytes | dict]:
     """The reply to a recorded turn, for the phone that sent it to play: a
     WAV once Douglas has it ready, and his word on where it stands until
@@ -2753,6 +2805,28 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, obj) -> None:
         self._send(code, json.dumps(obj).encode(), "application/json")
 
+    def _pass_on(self, r, cache: str = "no-store") -> int:
+        """An upstream answer handed on as it comes, never held here whole.
+        Returns how many bytes went. The connection ends with it."""
+        self._passing = True                           # from here on there is no other answer to give
+        self.send_response(r.status)
+        for h in ("Content-Type", "Content-Length"):
+            if r.headers.get(h):
+                self.send_header(h, r.headers[h])
+        self.send_header("Cache-Control", cache)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        self.connection.settimeout(20)               # a screen that has stopped taking it is let go of
+        sent = 0
+        while True:
+            block = r.read1(65536)                     # whatever has come, at once
+            if not block:
+                return sent
+            self.wfile.write(block)
+            self.wfile.flush()
+            sent += len(block)
+
     def _drop_body(self, most: int = 2_000_000) -> None:
         """Read and discard a request body nobody is going to use."""
         try:
@@ -2882,6 +2956,42 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(out, bytes):
                 return self._send(200, out, "audio/wav")
             return self._json(code, out)
+
+        # Douglas's face. Every one of these is optional: a workstation that
+        # is off, busy or not set up is an answer, and the voice goes on.
+        if path == "/api/avatar":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            return self._json(200, avatar_status())
+
+        if path in ("/api/avatar/portrait", "/api/avatar/loop", "/api/avatar/house"):
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            if not AVATAR_URL:
+                return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
+            if path.endswith("loop"):
+                state = (query.get("state") or [""])[0]
+                if state not in ("idle", "listening", "thinking"):
+                    return self._json(400, {"ok": False, "message": "state must be idle, listening or thinking"})
+                upstream, cache = f"/loop?state={state}", "private, max-age=3600"
+            elif path.endswith("portrait"):
+                upstream, cache = "/portrait", "private, max-age=3600"
+            else:
+                upstream, cache = "/house/watch", "no-store"
+            self._passing = False
+            try:
+                with avatar_open("GET", upstream, timeout=8) as r:
+                    if r.status == 204:                # nothing is being said in the house
+                        return self._send(204, b"", "application/octet-stream")
+                    self._pass_on(r, cache)
+                return None
+            except urllib.error.HTTPError as e:
+                return self._json(e.code, {"ok": False, "message": "the avatar has none"})
+            except (urllib.error.URLError, OSError):
+                if self._passing:                    # it was being sent, and one end went away
+                    self.close_connection = True
+                    return None
+                return self._json(502, {"ok": False, "message": "the avatar did not answer"})
 
         if path == "/api/fleet":
             if not self._may_read(query):
@@ -3195,6 +3305,47 @@ class Handler(BaseHTTPRequestHandler):
                        + ("on" if body.get("on") is True else "off" if body.get("on") is False else "not a switch")
                        + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
+
+        # His face saying what a screen is about to play: the sound that
+        # screen already holds goes to the workstation, and silent frames
+        # come back as they are drawn. No words pass through here, only
+        # sound; nothing is asked of Douglas and nothing is said again.
+        if path == "/api/avatar/render":
+            if not AVATAR_URL:
+                return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
+            audio, turn = body.get("audio"), str(body.get("turn") or "")
+            if not isinstance(audio, str) or not audio or len(audio) > AVATAR_WAV_MAX:
+                return self._json(400, {"ok": False, "message": "audio must be a WAV in base64, of two minutes at most"})
+            try:
+                wav = base64.b64decode(audio, validate=True)
+            except (ValueError, binascii.Error):
+                return self._json(400, {"ok": False, "message": "audio is not base64"})
+            began, sent = time.monotonic(), 0
+            self._passing = False
+            try:
+                with avatar_open("POST", "/render", wav, turn, "audio/wav", timeout=15) as r:
+                    sent = self._pass_on(r)
+                self._note(f"{len(wav) // 1024} KB of speech drawn, {sent // 1024} KB of frames "
+                           f"in {time.monotonic() - began:.1f} s")
+                return None
+            except urllib.error.HTTPError as e:
+                self._note(f"the avatar refused {len(wav) // 1024} KB of speech (HTTP {e.code})")
+                return self._json(502, {"ok": False, "message": "the avatar refused it"})
+            except (urllib.error.URLError, OSError) as e:
+                self._note(f"face not drawn ({type(e).__name__})")
+                if self._passing:                    # part-way: the screen has what it has
+                    self.close_connection = True
+                    return None
+                return self._json(502, {"ok": False, "message": "the avatar did not answer"})
+
+        if path == "/api/avatar/cancel":
+            if not AVATAR_URL:
+                return self._json(404, {"ok": False})
+            try:
+                with avatar_open("POST", "/cancel", b"", str(body.get("turn") or ""), timeout=2) as r:
+                    return self._json(200, json.loads(r.read(2000)))
+            except (urllib.error.URLError, OSError, ValueError):
+                return self._json(502, {"ok": False})
 
         if path == "/api/douglas/ptt":
             action = str(body.get("action") or "")
