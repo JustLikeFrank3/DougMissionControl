@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 FAILS = 0
@@ -190,6 +191,23 @@ before = said()
 rounds(3)
 check("looked at again with nothing changed, his instructions are the same to the letter: the model server reads "
       "them once", said() == before, True)
+lately = [x for x in said().split("\n") if x.startswith("Changed lately")][0]
+check("with nothing changed since the list was begun, that is what he is told, and what to say when asked what is "
+      "new: left unsaid, he gave what he has as if it had just come",
+      (lately.startswith("Changed lately: nothing since this list was begun, on "),
+       "asked what is new, say that nothing has changed since it began" in lately,
+       "Changed lately: nothing since this list was begun" in voice.tool_self()), (True, True, True))
+check("and once the list is older than a fortnight, that nothing has changed lately",
+      caps.nothing_new({"begun": time.time() - 30 * 86400}, time.time()),
+      "nothing in the last fortnight. Asked what is new, say that nothing has changed lately.")
+with open(voice.CAPS_FILE) as f:
+    older = json.load(f)
+older.pop("begun")
+with open(os.path.join(tmp, "older.json"), "w") as f:
+    json.dump(older, f)
+check("a list kept before its beginning was written down takes it from its history",
+      abs(caps.Registry(os.path.join(tmp, "older.json"), voice.CAPS_HISTORY).snapshot()["begun"]
+          - voice.REGISTRY.snapshot()["begun"]) < 1 and voice.REGISTRY.snapshot()["begun"] > 0, True)
 
 print("== 1. a tool that is registered is known, with nothing else written")
 facts, meta, prompt = dict(voice.TOOL_FACTS), dict(voice.TOOL_META), voice.SYSTEM_PROMPT
@@ -515,6 +533,41 @@ check("with the memory not answering the turn goes on without it, he is told it 
        [("health", "memory across conversations: not available now: its service is not running.")], True))
 W["memory"] = True
 rounds()
+
+print("== a records server that has not answered yet is not a tool that was taken away")
+voice.JOBCONTEXT_URL, voice.JOBCONTEXT_TOKEN = "https://records.invalid/mcp", "k" * 30
+start = caps.Registry()
+start.reconcile({"tools": voice.caps_tools(None, True)}, holds={"tools": 1})
+entry = [e for e in start.snapshot()["capabilities"] if e["id"] == "jobcontext"][0]
+check("at start-up, set up and with its server not heard from: installed, and not available, as a service that is "
+      "down", (entry["status"]["deployed"], entry["status"]["available"], entry["blocked"], entry["why"]),
+      ("yes", "no", "service", "the records server has not said what it offers"))
+voice.JC.update(areas={"stories": {"actions": {}}}, catalogue="")
+voice.offer_tools()
+heard = start.reconcile({"tools": voice.caps_tools(None, True)}, holds={"tools": 1})
+check("and when it has said what it offers, a moment later, that is no news of a thing installed: he was told "
+      "\"the owner's records was installed\" on the first day, and would have been after every restart",
+      ([c["kind"] for c in heard], start.changed(quiet=False)), (["health"], []))
+voice.JC.update(areas={}, catalogue="")
+voice.offer_tools()
+check("nor is its not answering after a restart news of a thing taken away",
+      ([c["kind"] for c in start.reconcile({"tools": voice.caps_tools(None, True)}, holds={"tools": 1})],
+       start.changed(quiet=False)), (["health"], []))
+voice.JOBCONTEXT_URL = voice.JOBCONTEXT_TOKEN = ""
+check("where there is no records server at all, it is not set up, as before",
+      [(e["status"]["deployed"], e["blocked"]) for e in voice.caps_tools(None, True) if e["id"] == "jobcontext"],
+      [("no", "setting")])
+voice.JC_READY.clear()
+voice.CAPS_EVERY_S, was_rounds = 3600.0, voice.CAPS["rounds"]
+threading.Thread(target=voice.caps_loop, daemon=True).start()
+time.sleep(0.3)
+waited = voice.CAPS["rounds"] == was_rounds
+voice.JC_READY.set()
+end = time.time() + 5
+while voice.CAPS["rounds"] == was_rounds and time.time() < end:
+    time.sleep(0.02)
+check("the first look waits for the records server to have said what it offers, or to have been tried",
+      (waited, voice.CAPS["rounds"] == was_rounds + 1, voice.CAPS_READY.is_set()), (True, True, True))
 
 print("== 9. what he knew before a restart he knows after it")
 before, history = said(), len(voice.REGISTRY.changes)

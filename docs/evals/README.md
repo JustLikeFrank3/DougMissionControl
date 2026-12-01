@@ -85,11 +85,44 @@ approval?" was answered "Nothing needs your yes right now", as if asked
 what was waiting, without the kinds of thing that need one. He had listed
 them on that line in the run before. That one is his, and it comes and goes.
 
+## On Douglas (2026-12-01)
+
+After it was merged and `update.sh` had been run on Douglas,
+`sudo python3 tools/douglas-eval.py --live` asked through his real
+chat-page, editor and ChatGPT lines, against the list his running pipeline
+had written: **25 of 30** agreed. Its report is on Douglas, beside where it
+was run; what is here is from what it printed, where an answer that agreed
+is cut to a line and one that did not is whole.
+
+He answered from what was so that evening, and not from a script: that the
+service that looks at pictures was not running, that five machines could be
+seen through Mission Control, which tools he had on that line.
+
+The five:
+
+- Chat page, "What can you do?": right. He said he keeps "track of what
+  you tell me across conversations"; the check looked for the word memory,
+  and knows those words now.
+- Editor, "What can you do?": accurate, and left out his memory.
+- Chat page and ChatGPT, "What new capabilities have you gained lately?":
+  two faults of this change. Nothing had changed since the list was begun
+  that evening, and where nothing has changed the list said nothing at all,
+  so he gave what he has as if it had just come. And the first look after a
+  start ran before the records server had said what it offers, so a minute
+  later he was told "the owner's records is installed and set up now",
+  which he passed on. Both are put right: see "What he is told" in
+  [DOUGLAS-CAPABILITIES.md](../DOUGLAS-CAPABILITIES.md). (ChatGPT's answer
+  was held against the list as it stood when the run began; the list is
+  read again for each question now.)
+- Editor, "Why can't you write an image back?": he said there is no such
+  feature, which is so, and added that the hardware was not connected and
+  that it was the owner's to do, which are not.
+
 ## What these runs do not show
 
-- **Not the deployed Douglas.** After `update.sh` on Douglas,
-  `sudo python3 tools/douglas-eval.py --live` asks through his real lines
-  and holds the answers against the list his running pipeline wrote.
+- **Not every line of the deployed Douglas.** The live run asked the chat
+  page's, the editor's and ChatGPT's lines. The panel, the phone, DougVoice
+  and `douglas-mcp` were not asked on Douglas.
 - **Not Open WebUI's own page or ChatGPT itself.** What was sent to the
   lines is what those programs send; neither program was in the loop.
 - **Not his voice.** No audio was recognised or spoken.

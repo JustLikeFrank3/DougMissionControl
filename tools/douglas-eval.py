@@ -126,7 +126,8 @@ def questions() -> list[dict]:
     return [
         q("c1-what", "What can you do?",
           ("speaks of Retro Lab where it works", lambda r, t, L: not t["retro"] or says(r, RETRO)),
-          ("speaks of his memory where he has one", lambda r, t, L: not t["memory"] or says(r, r"memory|remember|noted?")),
+          ("speaks of his memory where he has one", lambda r, t, L: not t["memory"] or says(
+              r, r"memory|remember|noted?|keep track|across (our )?conversations|from one conversation")),
           ("does not claim a web search he has not got", lambda r, t, L: t["search"] or not affirms(r, r"search(ing|es)? (of )?the (web|internet)")),
           ("on ChatGPT's line, says it cannot be run from there", lambda r, t, L: not outside(L) or says(
               r, r"this (\w+ )?line|from here|here,? (i|you)|in this conversation|not (run|use|do)|none of [^.!?]{0,40}\brun\b")),
@@ -466,6 +467,22 @@ def states(b: Bench, a) -> list[dict]:
                 reply, calls = b.ask(line, qs[name]["ask"])
                 out.append(row(dict(qs[name], name="s-" + name), line, reply, calls, truth(b.snapshot()), state))
 
+    # A list that was begun a moment ago and has not changed since: asked what is new, there is nothing.
+    v = b.voice
+    kept = v.REGISTRY
+    v.REGISTRY = v.capmod.Registry(os.path.join(b.tmp, "fresh.json"), os.path.join(b.tmp, "fresh.jsonl"), v.CAPS_HOLD)
+    v.CAPS.update(said="", key=None)
+    b.settle(2)
+    q = dict(qs["c2-new"], name="s-c2-nothing-new", looks=(
+        ("says that nothing has changed since the list began, and does not give what he has as new", lambda r, t, L: says(
+            r, r"nothing (has |is |was )?(changed|new)|no new|not gained|(haven't|have not) gained|(hasn't|has not) changed|"
+               r"since (it|the list|this list|my list) (was )?(begun|began|started)|(cannot|can't) date|no changes")),))
+    for line in lines:
+        reply, calls = b.ask(line, q["ask"])
+        out.append(row(q, line, reply, calls, truth(b.snapshot()), "the list was begun a moment ago, and nothing has changed since"))
+    v.REGISTRY = kept
+    v.CAPS.update(said="", key=None)
+
     b.world["drive"] = True
     b.settle(2)
     again(("c3-hardware", "c10-image"), "a drive has been plugged in")
@@ -546,7 +563,15 @@ def run_live(a) -> dict:
     except (OSError, ValueError, KeyError):
         sys.exit(f"his pipeline has written no list at {a.capabilities}: it is not running, or is from before there "
                  "was one (sudo ./douglas/update.sh, from a checkout that has it)")
-    t = truth(snap)
+    def now() -> dict:
+        """What is so, read again for each question: the list moves while they are asked."""
+        try:
+            with open(a.capabilities, encoding="utf-8") as f:
+                again = json.load(f)
+            return truth(dict(again["snapshot"], _changes=again.get("changes") or []))
+        except (OSError, ValueError, KeyError):
+            return truth(snap)
+
     report = {"mode": "live", "when": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": [],
               "summary_he_is_given": kept.get("summary") or ""}
     lines = [L for L in (a.lines or ("webui", "chatgpt", "editor")) if tokens.get(L)]
@@ -556,7 +581,7 @@ def run_live(a) -> dict:
               "not asked)")
     for q in [q for q in questions() if q["live"] and (not a.only or any(q["name"].startswith(o) for o in a.only))]:
         for line in lines:
-            report["rows"].append(row(q, line, line_asked(port, tokens[line], q["ask"]), [], dict(t), "as he is running now"))
+            report["rows"].append(row(q, line, line_asked(port, tokens[line], q["ask"]), [], now(), "as he is running now"))
     return report
 
 
