@@ -1994,7 +1994,10 @@ def avatar_status() -> dict:
             got = json.loads(r.read(20_000))
         out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
                    loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking")],
-                   size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")))
+                   size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")),
+                   # which portrait it is drawing: a screen asks for the still and the
+                   # loops by it, so that a changed portrait is not hidden by its cache
+                   look=got["look"] if re.fullmatch(r"[0-9a-f]{1,32}", str(got.get("look") or "")) else "")
     except (urllib.error.URLError, OSError, ValueError):
         pass
     _avatar.update(at=now, got=out)
