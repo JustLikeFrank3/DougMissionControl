@@ -7067,6 +7067,127 @@ voice.RETRO_SOCKET = ""
 voice.offer_tools()
 shutil.rmtree(rdir, ignore_errors=True)
 
+print("-- what the next turn begins with, kept read by the model server --")
+# The server goes on from what it read last, and reads a turn that begins
+# otherwise from its first word. So a warm-up has to be handed exactly what
+# the next turn will begin with, and must never be raced by one.
+WARMS, TURNS, ORDER = [], [], []
+GATE = threading.Event()
+GATE.set()
+
+
+def warm_ask(msgs, tools=None, max_tokens=0, temperature=None):
+    if max_tokens == 1:                 # the warm-up: one token asked for, and nothing wanted of it
+        WARMS.append((msgs, tools))
+        ORDER.append("warm begun")
+        GATE.wait(5)
+        ORDER.append("warm over")
+    return {"content": ""}
+
+
+def warm_llm(messages):
+    TURNS.append(messages)
+    ORDER.append("turn asked")
+    return "Half past."
+
+
+real_complete, voice.complete = voice.complete, warm_ask
+wp = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
+                    send=lambda *a: True, llm=warm_llm, tts=fake_tts)
+was_pipe, voice.PIPE = voice.PIPE, wp
+said_so_far = [{"role": "user", "content": "What time is it?"}, {"role": "assistant", "content": "Ten past nine."}]
+wp.history, wp.last_exchange = list(said_so_far), time.time()
+
+
+def written():
+    with open(transcript_file, encoding="utf-8") as f:
+        return sum(1 for _ in f)
+
+
+wp.tr.append("user", "What time is it?", "phone")
+before = written()
+real_err, sys.stderr = sys.stderr, io.StringIO()
+check("with nobody being answered, the server is asked", voice.warm(), True)
+msgs, tools = WARMS[-1]
+check("it is handed his instructions, the conversation in front of him and a full stop, with the tools a turn is sent",
+      ([m["role"] for m in msgs], msgs[0]["content"] == voice.system_prompt(), msgs[1:-1] == said_so_far,
+       msgs[-1]["content"], tools == (voice.TOOL_SPECS if voice.TOOLS_ON else None)),
+      (["system", "user", "assistant", "user"], True, True, ".", True))
+check("and nothing of that is said, kept or written down", (wp.history, written() - before, wp.state),
+      (said_so_far, 0, "idle"))
+check("the turn that follows begins with the very same thing, so that the server goes on from it",
+      (wp.ask("And now?", "phone"), TURNS[-1][:len(msgs) - 1] == msgs[:-1], TURNS[-1][-1]["content"].startswith("And now?")),
+      ((True, "Half past."), True, True))
+check("when that turn let go of the conversation is when he was last at rest", 0 <= time.monotonic() - wp.rested < 5, True)
+n = len(WARMS)
+wp.st.update(state="thinking")
+check("while he is thinking there is no warm-up: the turn reads them itself", (voice.warm(), len(WARMS) - n), (False, 0))
+wp.st.update(state="listening")
+check("nor while he is listening", (voice.warm(), len(WARMS) - n), (False, 0))
+wp.st.update(state="idle")
+with wp._floor():
+    check("nor while a turn of the house's has the conversation, whatever the state says",
+          (voice.warm(), len(WARMS) - n), (False, 0))
+with wp._floor(guest=True):
+    check("nor while a guest's has", (voice.warm(), len(WARMS) - n), (False, 0))
+wp.st.update(state="speaking")
+check("while he is only speaking, the model is free and it goes", (voice.warm(), len(WARMS) - n), (True, 1))
+wp.st.update(state="idle")
+# A turn that arrives while a warm-up is with the server.
+del ORDER[:]
+GATE.clear()
+warming = threading.Thread(target=voice.warm, daemon=True)
+warming.start()
+until(lambda: ORDER == ["warm begun"])
+check("a second warm-up does not join one that is with the server", voice.warm(), False)
+got = {}
+turn = threading.Thread(target=lambda: got.update(r=wp.ask("And the day?", "phone")), daemon=True)
+turn.start()
+until(lambda: wp.state == "thinking")
+time.sleep(0.3)
+check("a turn that comes while a warm-up is with the server waits for it", ORDER, ["warm begun"])
+GATE.set()
+turn.join(5)
+warming.join(5)
+check("and is asked when it is over, going on from what was read", (ORDER, got.get("r")),
+      (["warm begun", "warm over", "turn asked"], (True, "Half past.")))
+# One that does not end: the turn is not held for ever.
+del ORDER[:]
+GATE.clear()
+was_wait, voice.WARM_WAIT_S = voice.WARM_WAIT_S, 0.3
+warming = threading.Thread(target=voice.warm, daemon=True)
+warming.start()
+until(lambda: ORDER == ["warm begun"])
+check("a warm-up that does not end is not waited for past its time", (wp.ask("Still there?", "phone"), ORDER),
+      ((True, "Half past."), ["warm begun", "turn asked"]))
+GATE.set()
+warming.join(5)
+voice.WARM_WAIT_S = was_wait
+# How long a slow one took is in the journal, and none of the words.
+voice.WARM_SLOW_S, was_slow = 0.0, voice.WARM_SLOW_S
+voice.warm()
+voice.WARM_SLOW_S = was_slow
+journal = sys.stderr.getvalue()
+sys.stderr = real_err
+check("a warm-up that had a good deal to read says how long it took, and nothing that was said",
+      ("read his instructions and the conversation again" in journal, "Ten past nine" in journal, "And now" in journal),
+      (True, False, False))
+
+
+def failing(msgs, tools=None, max_tokens=0, temperature=None):
+    raise urllib.error.URLError("refused")
+
+
+voice.complete = failing
+real_err, sys.stderr = sys.stderr, io.StringIO()
+check("with no model server it is skipped, and the lock is let go of", (voice.warm(), voice.WARMING.locked()), (False, False))
+sys.stderr = real_err
+check("when it is time for one: nobody answered for that long, and not handed it in that time either",
+      [voice.warm_due(1000.0, rested, warmed, 300.0) for rested, warmed in
+       ((700.0, 700.0), (701.0, 0.0), (0.0, 701.0), (0.0, 0.0))] + [voice.warm_due(1000.0, 0.0, 0.0, 0.0)],
+      [True, False, False, True, False])
+voice.complete, voice.PIPE = real_complete, was_pipe
+
 hs.shutdown()
 ls.shutdown()
 print("douglas-voice tests passed" if not FAILS else f"{FAILS} FAILED")

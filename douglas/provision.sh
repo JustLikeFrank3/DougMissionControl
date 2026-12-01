@@ -174,8 +174,16 @@ LLAMA_PORT=8081
 # --load-mode none  load into GTT up front; mmap'd weights page in slowly here
 #               (llama.cpp master replaced --no-mmap with --load-mode)
 # --jinja       the model's own chat template, so reasoning stays out of content
+# --swa-full    keep all of what was read, not only its last few hundred
+#               tokens. gpt-oss attends through a sliding window, and without
+#               this the server can go on only from where it stopped: when a
+#               turn begins otherwise (another conversation, a changed
+#               instruction) everything is read again from the first word,
+#               most of a minute. With it only what differs is read. It costs
+#               about a gigabyte of memory at this context size. A model with
+#               no such window is told so in the journal and runs as before.
 # --alias       the name /v1/models and Open WebUI show
-LLAMA_ARGS="-ngl 999 --load-mode none --jinja -c 32768 --parallel 2 --alias douglas"
+LLAMA_ARGS="-ngl 999 --load-mode none --jinja --swa-full -c 32768 --parallel 2 --alias douglas"
 CONF
 
 env=/etc/douglas/eyes.env
