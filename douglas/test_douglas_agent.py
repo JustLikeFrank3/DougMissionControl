@@ -400,9 +400,11 @@ check("the vitals: the machine, the model, the disks, the services, the model fi
       (sorted(vt), len(vt["units"]), len(vt["models"]), len(vt["versions"]), len(vt["disks"])),
       (["disks", "gpu", "host", "llm", "models", "ts", "units", "versions"], 3, 3, 2, 1))
 st = agent.status()
-check("the panel's frame is those and the conversation; the vitals are those without it",
-      (sorted(set(st) - set(vt)), st["transcript"][0]["text"], "Leeds" in json.dumps(vt), "voice" in vt),
-      (["transcript", "voice"], "my sister Ann lives in Leeds", False, False))
+check("the panel's frame is those, the conversation and the short of what he can do (nothing, where his "
+      "pipeline has written no list); the vitals are those without them",
+      (sorted(set(st) - set(vt)), st["transcript"][0]["text"], "Leeds" in json.dumps(vt), "voice" in vt,
+       st["capabilities"], "capabilities" in vt),
+      (["capabilities", "transcript", "voice"], "my sister Ann lives in Leeds", False, False, None, False))
 
 agent.VITALS_SOCKET = os.path.join(tmp, "vitals.sock")
 door = agent.vitals_socket()

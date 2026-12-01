@@ -6,6 +6,7 @@
 #     sudo ./douglas/update.sh
 #     sudo FORCE=1 ./douglas/update.sh        # though a job is under way, or he is mid-turn
 #     ./douglas/update.sh --settings FILE     # only bring a settings file up to date, and say what changed
+#     ./douglas/update.sh --stamp FILE        # only write down which checkout this is (see build_stamp)
 #
 # For a machine that provision.sh has already set up. provision.sh is the
 # whole build: run again it also fetches llama.cpp's newest commit and
@@ -13,7 +14,11 @@
 # what "I pulled a fix" asks for. This does the small part:
 #
 #   * the voice pipeline and his voice: douglas-voice.py and douglas-tts.py
-#     into /opt/douglas, and douglas-voice's unit
+#     into /opt/douglas, and douglas-voice's unit; with them
+#     douglas_capabilities.py, which keeps the list of what he can do
+#   * /opt/douglas/BUILD: which commit this was installed from, and whether
+#     the checkout had changes of its own. He reads it, so that he can say
+#     what build he is and tell when it changed
 #   * the workshop, the agent, his memory, the switches and Retro Lab, each by its own
 #     installer, and only those that are installed here already
 #   * settings in /etc/douglas/voice.env that an older version wrote and a
@@ -66,12 +71,34 @@ settings_up() {
     fi
 }
 
+# Which checkout this is, written down for him to read: the commit, whether
+# anything under douglas/ differs from it, the branch, and when. A checkout
+# that git cannot read (no git, or not a checkout) writes nothing, and he
+# says the build is not known. It is run by root from somebody else's
+# checkout, which git has to be told is all right.
+build_stamp() {
+    local to="$1" top commit clean branch
+    top="$(cd "$here/.." && pwd)"
+    commit="$(git -c safe.directory="$top" -C "$here" rev-parse HEAD 2>/dev/null || true)"
+    case "$commit" in *[!0-9a-f]*|"") echo "  no build written down: this is not a checkout git can read"; return 0 ;; esac
+    if [ -z "$(git -c safe.directory="$top" -C "$here" status --porcelain -- . 2>/dev/null)" ]; then clean=true; else clean=false; fi
+    branch="$(git -c safe.directory="$top" -C "$here" rev-parse --abbrev-ref HEAD 2>/dev/null | tr -cd 'A-Za-z0-9._/-' | cut -c1-80)"
+    printf '{"commit": "%s", "clean": %s, "branch": "%s", "at": %s}\n' "$commit" "$clean" "$branch" "$(date +%s)" > "$to"
+    chmod 644 "$to"
+    echo "  build ${commit:0:12}$([ "$clean" = true ] || echo ', with changes of its own') written to $to"
+}
+
+if [ "${1:-}" = "--stamp" ]; then
+    [ -n "${2:-}" ] || { echo "usage: $0 --stamp FILE"; exit 2; }
+    build_stamp "$2"
+    exit
+fi
 if [ "${1:-}" = "--settings" ]; then
     [ -n "${2:-}" ] || { echo "usage: $0 --settings FILE"; exit 2; }
     settings_up "$2"
     exit
 fi
-[ $# -eq 0 ] || { echo "usage: sudo $0   (or: $0 --settings FILE)"; exit 2; }
+[ $# -eq 0 ] || { echo "usage: sudo $0   (or: $0 --settings FILE, or: $0 --stamp FILE)"; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)"; exit 1; }
 
 voice=/etc/douglas/voice.env
@@ -110,7 +137,9 @@ step "updating to ${at:-this checkout}"
 step "douglas-voice"
 install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
+install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
 install -m 644 "$here/douglas-voice.service" /etc/systemd/system/douglas-voice.service
+build_stamp /opt/douglas/BUILD
 systemctl daemon-reload
 settings_up "$voice"
 chown root:root "$voice" && chmod 600 "$voice"
@@ -134,6 +163,10 @@ part "douglas-switch" /opt/douglas/douglas-switch.py switch-setup.sh
 # After the agent, which it restarts. A job that is under way in Retro Lab is
 # picked up again when its service starts: an acquisition goes on from its map.
 part "douglas-retro" /opt/douglas/douglas-retro.py retro-setup.sh
+# douglas-mcp is left as it is (see the top of this file), but it loads the
+# list's module from beside itself, which was just brought up to date: it is
+# started again where it is running, so that the two do not disagree.
+systemctl is-active --quiet douglas-mcp 2>/dev/null && { systemctl restart douglas-mcp || warn "douglas-mcp did not restart"; }
 
 step "restarting douglas-voice"
 systemctl restart douglas-voice || { warn "douglas-voice did not start - journalctl -u douglas-voice"; failed="$failed douglas-voice"; }

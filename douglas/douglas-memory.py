@@ -20,17 +20,27 @@ Three doors, three kinds of caller, told apart by which door they can open
                      not the lot), note something down (remember), hand in what
                      a finished conversation came to (consolidate), mark a
                      memory as forgotten (forget), and write to the log of
-                     what Douglas did (log). It cannot read the whole
-                     memory, cannot change a memory's words, cannot bring
-                     back or destroy anything, and cannot read the log.
+                     what Douglas did (log). It may also look closer at what
+                     it was handed: one memory with where it came from and
+                     what it replaced (record), what goes with it (related),
+                     what was noted when (timeline), and what may be at odds
+                     (conflicts); each a dozen at most, as recall is, and
+                     never anything that was deleted. It cannot read the
+                     whole memory, cannot change a memory's words, cannot
+                     bring back or destroy anything, and cannot read the log.
     owner.sock       Mission Control, through douglas-agent: the owner's
                      hands. List, read with its history, correct, delete,
                      restore, purge for good, read the log, export.
     reader.sock      a program that only reads (douglas-mcp, for the owner's
                      other programs): what bears on a question, what he is
                      surest of, his open tasks, the open notices, how much
-                     there is. Nothing asked here writes anything, not even
-                     that a memory was used. It is there only where
+                     there is, and the same closer looks (record, related,
+                     timeline, conflicts). Nothing asked here writes
+                     anything, not even that a memory was used; unless the
+                     owner has set MEMORY_READER_NOTES=1, and then one thing
+                     more: a note (note), kept as the weakest word there is
+                     (worked out, not said), which replaces nothing the
+                     person said or the owner wrote. It is there only where
                      mcp-setup.sh has put it.
 
 Notices are kept here too, because this is where durable things on Douglas
@@ -113,6 +123,9 @@ Settings (environment; /etc/douglas/memory.env):
     EMBED_MIN          how close a memory found only by sense must be  0.30
     EMBED_SAME         closer than this, two memories say the same     0.97
     EMBED_TIMEOUT      seconds a recall waits for a question's vector  0.5
+    MEMORY_RELATED_MIN    how close two memories are to go together      0.55
+    MEMORY_CONFLICT_NEAR  how close two are to be shown as maybe at odds 0.80
+    MEMORY_READER_NOTES   1: a reader may leave a note (see reader.sock)    0
 """
 
 from __future__ import annotations
@@ -158,6 +171,17 @@ EMBED_DOC = E("EMBED_DOC", "title: {subject} | text: {text}")
 EMBED_MIN = float(E("EMBED_MIN", "0.30"))
 EMBED_SAME = float(E("EMBED_SAME", "0.97"))
 EMBED_TIMEOUT = float(E("EMBED_TIMEOUT", "0.5"))
+# Two memories this close in sense go together (related), and this close may
+# be about one thing (conflicts). Memory against memory, not question against
+# memory: two memories are put to the model the same way and sit closer than a
+# question does to its answer, so these are higher than EMBED_MIN. Neither
+# decides anything: what is close is only shown, with why.
+RELATED_MIN = float(E("MEMORY_RELATED_MIN", "0.55"))
+CONFLICT_NEAR = float(E("MEMORY_CONFLICT_NEAR", "0.80"))
+# 1: a program at the reader's door may also leave a note (op note), kept as
+# the weakest kind of word there is. Off unless the owner switches it on:
+# that door is for reading.
+READER_NOTES = E("MEMORY_READER_NOTES", "0") == "1"
 RRF_K = 60
 
 KINDS = ("preference", "fact", "project", "decision", "task", "lesson", "fleet", "summary", "place",
@@ -249,6 +273,8 @@ def key_of(subject: str) -> str:
 # (not, no, never, without, off).
 SMALL = set("a an the is are was were be been am to of and that this it its he she they his her their "
             "him them i my me you your".split())
+# What turns a sentence into its opposite, as gist leaves it ("isn't" is "is not" there).
+DENIES = set("not no never none nothing nobody neither nor without cannot".split())
 
 
 def gist(text: str) -> list[str]:
@@ -634,7 +660,7 @@ class Store:
     # -- reading, for the assistant ---------------------------------------------
 
     def recall(self, text: str, limit: int = 6, budget: int = 900, kinds=None, mark: bool = True,
-               categories=None) -> list[dict]:
+               categories=None, after=None, before=None) -> list[dict]:
         """What is remembered that bears on a message, as many as fit in
         `budget` characters (one that does not fit is passed over for a
         shorter one, not the end of the list). Found two ways: by the
@@ -653,7 +679,8 @@ class Store:
         vector is a way of finding a memory, never a memory. A task that is
         done does not, nor an observation that has run out. Each that is
         handed out is marked as used, unless it is a reader asking
-        (`mark`): what somebody else looked up is not his having used it."""
+        (`mark`): what somebody else looked up is not his having used it.
+        With `after` or `before`, only what was last changed in that time."""
         now = time.time()
         limit, budget = min(max(1, int(limit)), 12), min(max(100, int(budget)), 3000)
         q = self.query(text)
@@ -667,6 +694,12 @@ class Store:
         if not q and qv is None:
             return []
         only = (f"AND m.kind IN ({','.join('?' * len(allowed))}) " if allowed else "")
+        for value, test in ((after, "AND m.updated >= ? "), (before, "AND m.updated < ? ")):
+            try:
+                if value not in (None, ""):
+                    only, allowed = only + test, allowed + [float(value)]
+            except (TypeError, ValueError):
+                raise Problem("A moment in time is a number of seconds, as a clock counts them.") from None
         live = "AND m.status = 'active' AND (m.expires IS NULL OR m.expires > ?) "
         with self.rlock:
             rows = []
@@ -852,6 +885,210 @@ class Store:
             out.append(self.shown(r))
             used += len(r["text"]) + 40
         return out
+
+    # -- looking closer: one memory, what is near it, what came when, what disagrees --
+    #
+    # For Douglas when he goes looking himself, and for a program that only
+    # reads. None of these writes, none marks a memory as used, and none hands
+    # out what was deleted or forgotten: a memory that was replaced is still
+    # kept and may be shown as what used to be said, one that was deleted is
+    # out of reach here as it is of recall. Each answers with a dozen at most,
+    # as recall does: the whole memory is the owner's to read.
+
+    def _held(self, memory):
+        """One memory that may be handed out: active, or replaced."""
+        try:
+            r = self.rd.execute("SELECT * FROM memories WHERE id = ?", (int(memory),)).fetchone()
+        except (TypeError, ValueError, OverflowError):
+            r = None
+        if not r or r["status"] not in ("active", "superseded") or (r["expires"] and r["expires"] <= time.time()):
+            raise Problem("There is no such memory to hand out: none with that number, or it was deleted.")
+        return r
+
+    def _vecs(self) -> dict:
+        """The active memories' vectors by the model now loaded, or none."""
+        tag = self.embedder.known if self.embedder else None
+        return dict(self.vectors(tag)) if tag else {}
+
+    def record(self, memory) -> dict:
+        """One memory with where it came from: who vouches for it and how
+        sure, when it was noted and last changed, by which model and from
+        which conversation; what it took the place of, in the words those
+        had; what took its place, if anything has; and what was done to it
+        and when, without the words (what the owner corrected away is not
+        handed back)."""
+        with self.rlock:
+            r = self._held(memory)
+            older, look = [], [r["id"]]
+            while look and len(older) < 6:              # what it replaced, and what those replaced
+                rows = self.rd.execute(
+                    f"SELECT * FROM memories WHERE superseded_by IN ({','.join('?' * len(look))}) AND "
+                    "status = 'superseded' ORDER BY updated DESC", look).fetchall()
+                look = [x["id"] for x in rows if x["id"] not in [o["id"] for o in older]]
+                older += [x for x in rows if x["id"] in look]
+            newer, at = None, r
+            for _ in range(8):                          # what stands in its place now
+                if not at["superseded_by"]:
+                    break
+                at = self.rd.execute("SELECT * FROM memories WHERE id = ?", (at["superseded_by"],)).fetchone()
+                if not at or at["status"] == "deleted":
+                    at = None
+                    break
+                newer = at
+            past = self.rd.execute("SELECT at, who, action FROM history WHERE memory = ? ORDER BY id DESC LIMIT 20",
+                                   (r["id"],)).fetchall()
+            return {"memory": self.shown(r), "replaced": [self.shown(x) for x in older[:6]],
+                    "current": self.shown(newer) if newer is not None else None,
+                    "gone": bool(r["superseded_by"]) and newer is None,
+                    "history": [dict(h) for h in past]}
+
+    def related(self, memory, limit: int = 6) -> list[dict]:
+        """What else is kept that goes with one memory, each with why: the
+        same subject under another kind, close to it in sense, sharing its
+        words, or noted in the same conversation."""
+        limit = min(max(1, int(limit)), 12)
+        with self.rlock:
+            r = self._held(memory)
+            vecs = self._vecs()
+            found: dict[int, tuple] = {}
+
+            def add(row, why: str, weight: float) -> None:
+                if row["id"] != r["id"] and (row["id"] not in found or found[row["id"]][2] < weight):
+                    found[row["id"]] = (row, why, weight)
+
+            if r["subject_key"]:
+                for x in self.rd.execute("SELECT * FROM memories WHERE subject_key = ? AND status = 'active' AND "
+                                         "id != ? LIMIT 8", (r["subject_key"], r["id"])):
+                    add(x, "the same subject", 3.0)
+            v = vecs.get(r["id"])
+            if v is not None:
+                near = sorted(((math.sumprod(v, w), i) for i, w in vecs.items() if i != r["id"]), reverse=True)[:8]
+                near = [(s, i) for s, i in near if s >= RELATED_MIN]
+                rows = {x["id"]: x for x in self.rd.execute(
+                    f"SELECT * FROM memories WHERE status = 'active' AND id IN ({','.join('?' * len(near))})",
+                    [i for _s, i in near])} if near else {}
+                for s, i in near:
+                    if i in rows:
+                        add(rows[i], "close to it in sense", 1.0 + s)
+            for x in self.like(r["subject"] + " " + r["text"])[:6]:
+                add(x, "shares its words", 1.0)
+            if r["conversation"]:
+                for x in self.rd.execute("SELECT * FROM memories WHERE conversation = ? AND status = 'active' AND "
+                                         "id != ? LIMIT 6", (r["conversation"], r["id"])):
+                    add(x, "noted in the same conversation", 0.8)
+            now = time.time()
+            live = [(row, why) for row, why, _w in sorted(found.values(), key=lambda f: -f[2])
+                    if not (row["expires"] and row["expires"] <= now)]
+            return [dict(self.shown(row, now), why=why) for row, why in live[:limit]]
+
+    def timeline(self, after=None, before=None, kinds=None, text: str = "", limit: int = 10, budget: int = 2400,
+                 newest: bool = False, replaced: bool = False) -> list[dict]:
+        """What was noted when: memories by the day they were first noted,
+        between two moments, the oldest first (or the newest). With
+        `replaced`, what has since been replaced is in it too, marked as
+        such: how a thing stood then, and what it became."""
+        limit, budget = min(max(1, int(limit)), 12), min(max(200, int(budget)), 3000)
+        where, args = ["m.status IN (" + ("'active','superseded'" if replaced else "'active'") + ")",
+                       "(m.expires IS NULL OR m.expires > ?)"], [time.time()]
+        for value, test in ((after, "m.created >= ?"), (before, "m.created < ?")):
+            try:
+                if value not in (None, ""):
+                    where, args = where + [test], args + [float(value)]
+            except (TypeError, ValueError):
+                raise Problem("A moment in time is a number of seconds, as a clock counts them.") from None
+        allowed = [k for k in (kinds or []) if k in KINDS]
+        if allowed:
+            where, args = where + [f"m.kind IN ({','.join('?' * len(allowed))})"], args + allowed
+        parts = words(text)[:6]
+        if parts:
+            where.append("(" + " AND ".join("(lower(m.text) LIKE ? OR lower(m.subject) LIKE ?)" for _ in parts) + ")")
+            args += [x for w in parts for x in (f"%{w}%", f"%{w}%")]
+        with self.rlock:
+            rows = self.rd.execute("SELECT m.* FROM memories m WHERE " + " AND ".join(where) + " ORDER BY m.created "
+                                   + ("DESC" if newest else "ASC") + ", m.id LIMIT 60", args).fetchall()
+        out, used = [], 0
+        for r in rows:
+            if len(out) >= limit:
+                break
+            size = len(r["text"]) + len(r["subject"]) + 40
+            if used + size > budget:
+                continue
+            out.append(self.shown(r))
+            used += size
+        return out
+
+    def told_apart(self, a, b, vecs: dict) -> list[str]:
+        """Why two memories may be at odds, or nothing. It is a reader's
+        test, not a judge's: it says which pairs are about the same thing and
+        do not say the same, and whoever asked decides what that means."""
+        if a["id"] == b["id"] or said_again(a["text"], b["text"]) or said_again(b["text"], a["text"]):
+            return []
+        ga, gb = set(gist(a["text"])), set(gist(b["text"]))
+        ka, kb = set(a["subject_key"].split()), set(b["subject_key"].split())
+        jac = lambda x, y: len(x & y) / len(x | y) if x | y else 0.0        # noqa: E731
+        va, vb = vecs.get(a["id"]), vecs.get(b["id"])
+        sim = math.sumprod(va, vb) if va is not None and vb is not None else None
+        # The same subject: most of its words, and more than one of them ("shed roof" and "the
+        # shed" share a shed, and are a roof and a door).
+        subject = jac(ka, kb) >= 0.5 and (len(ka & kb) >= 2 or ka == kb)
+        shared = jac(ga - DENIES, gb - DENIES)
+        close = sim is not None and sim >= CONFLICT_NEAR
+        if not (subject or shared >= 0.5 or close):
+            return []
+        why = []
+        na, nb = {w for w in ga if any(c.isdigit() for c in w)}, {w for w in gb if any(c.isdigit() for c in w)}
+        if na and nb and na != nb and (subject or shared >= 0.4):
+            why.append("they give different numbers or dates")
+        if bool(ga & DENIES) != bool(gb & DENIES) and (subject or shared >= 0.5):
+            why.append("one says it is so and the other that it is not")
+        if not why and a["kind"] == b["kind"] and shared >= 0.6:
+            why.append("they are about the same thing and say it differently")
+        if not why and close and a["kind"] == b["kind"]:
+            why.append("they are close in sense and worded differently: they may be about one thing or two")
+        return why
+
+    def conflicts(self, text: str = "", memory=None, limit: int = 6) -> dict:
+        """Memories that may contradict each other, about a question or
+        around one memory: each pair with why it was picked out and which of
+        the two stands by the rule this memory keeps to (the firmer source,
+        then the newer word). And what has already been settled: the
+        wordings that were replaced, with what replaced each."""
+        limit = min(max(1, int(limit)), 12)
+        if memory not in (None, ""):
+            with self.rlock:
+                first = self._held(memory)
+            ids = [first["id"]] + [m["id"] for m in self.related(first["id"], 10)]
+        else:
+            ids = [m["id"] for m in self.recall(str(text)[:2000], 12, 3000, mark=False)]
+        with self.rlock:
+            rows = [self.rd.execute("SELECT * FROM memories WHERE id = ? AND status = 'active'", (i,)).fetchone()
+                    for i in ids[:12]]
+            rows = [r for r in rows if r]
+            vecs = self._vecs()
+            pairs = []
+            for n, a in enumerate(rows):
+                for b in rows[n + 1:]:
+                    why = self.told_apart(a, b, vecs)
+                    if why:
+                        stands = a if self.strength(a) >= self.strength(b) else b
+                        pairs.append({"a": self.shown(a), "b": self.shown(b), "why": why, "stands": stands["id"]})
+            settled = []
+            if rows:
+                marks = ",".join("?" * len(rows))
+                for old in self.rd.execute(f"SELECT * FROM memories WHERE status = 'superseded' AND superseded_by IN "
+                                           f"({marks}) ORDER BY updated DESC LIMIT 8", [r["id"] for r in rows]):
+                    settled.append({"was": self.shown(old), "by": old["superseded_by"]})
+        return {"looked": len(rows), "pairs": pairs[:limit], "settled": settled,
+                "rule": "Between two that disagree, the one from the firmer source stands (the owner's own word, "
+                        "then what was said or seen, then what was worked out); between equals, the newer."}
+
+    def odds(self, memory, limit: int = 3) -> list[dict]:
+        """What a memory that has just been noted may be at odds with: the
+        pairs it is one of, and no others. What goes with it may hold two
+        notes that disagree with each other and have nothing against the new
+        one; said with it, they were taken for its quarrel."""
+        return [p for p in self.conflicts(memory=memory, limit=12)["pairs"]
+                if memory in (p["a"]["id"], p["b"]["id"])][:limit]
 
     def matching(self, text: str, limit: int = 3) -> tuple[list[dict], int]:
         """The memories a person most likely means by "forget that ...":
@@ -1296,6 +1533,9 @@ def whole(value, most: int, least: int = 0) -> int:
         return least
 
 
+LOOKS = ("record", "related", "timeline", "conflicts")
+
+
 class Desk:
     """What each kind of caller may ask, and nothing else. The role is the
     door the question came in by."""
@@ -1312,13 +1552,18 @@ class Desk:
                                          r.get("kinds") if isinstance(r.get("kinds"), list) else None,
                                          mark=r.get("mark") is not False,
                                          categories=r.get("categories") if isinstance(r.get("categories"), list)
-                                         else None)}
+                                         else None, after=r.get("after"), before=r.get("before"))}
+        if op in LOOKS:
+            return self.looked(op, r)
         if op == "remember":
             source = r.get("source") if r.get("source") in ("said", "observed", "inferred") else "inferred"
             i, what = s.add(r.get("kind"), r.get("subject"), r.get("text"), source, "douglas",
                             r.get("confidence"), via=r.get("via") or "", conversation=r.get("conversation") or "",
                             model=r.get("model") or "", due=r.get("due"))
-            return {"id": i, "what": what, "memory": s.get(i)["text"]}
+            # What it may be at odds with, said with it: he can tell the person
+            # in the same breath, and they can say which is right.
+            return {"id": i, "what": what, "memory": s.get(i)["text"],
+                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
         if op == "known":
             return {"memories": s.known()}
         if op == "matching":
@@ -1365,7 +1610,9 @@ class Desk:
                                          whole(r.get("budget") or 1500, 3000, 100),
                                          r.get("kinds") if isinstance(r.get("kinds"), list) else None, mark=False,
                                          categories=r.get("categories") if isinstance(r.get("categories"), list)
-                                         else None)}
+                                         else None, after=r.get("after"), before=r.get("before"))}
+        if op in LOOKS:
+            return self.looked(op, r)
         if op == "known":
             return {"memories": s.known()}
         if op == "tasks":
@@ -1373,8 +1620,37 @@ class Desk:
         if op == "notices":
             return {"open": s.notices_for_him()["open"]}
         if op == "stats":
-            return s.stats()
+            return dict(s.stats(), notes=READER_NOTES)
+        if op == "note":
+            # The one thing a reader may leave, and only where the owner has
+            # switched it on: a note, kept as worked out and not as said, so
+            # that it replaces nothing the person said or the owner wrote,
+            # and written to the log of changes with where it came from.
+            if not READER_NOTES:
+                raise Problem("Nothing is noted down through this door: it is for reading. The owner can "
+                              "switch that on (MEMORY_READER_NOTES=1).")
+            i, what = s.add(r.get("kind"), r.get("subject"), r.get("text"), "inferred", "reader", 0.5,
+                            via=clean(r.get("via"), 20) or "mcp", model=clean(r.get("model"), 80))
+            s.event("change", "memory", "note", True, 0, clean(r.get("via"), 20) or "mcp", f"{what} by a reader")
+            return {"id": i, "what": what, "memory": s.get(i)["text"],
+                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
         raise Problem(f"That is not something the reader's door answers: {op!r}.")
+
+    def looked(self, op: str, r: dict):
+        """The closer looks, the same at Douglas's door and at a reader's:
+        one memory with where it came from, what goes with it, what was
+        noted when, what may be at odds. None of them writes anything."""
+        s = self.store
+        kinds = r.get("kinds") if isinstance(r.get("kinds"), list) else None
+        if op == "record":
+            return s.record(r.get("id"))
+        if op == "related":
+            return {"memories": s.related(r.get("id"), whole(r.get("limit") or 6, 12, 1))}
+        if op == "timeline":
+            return {"memories": s.timeline(r.get("after"), r.get("before"), kinds, str(r.get("text") or "")[:400],
+                                           whole(r.get("limit") or 10, 12, 1), whole(r.get("budget") or 2400, 3000, 200),
+                                           newest=r.get("order") == "newest", replaced=r.get("replaced") is True)}
+        return s.conflicts(str(r.get("text") or "")[:2000], r.get("id"), whole(r.get("limit") or 6, 12, 1))
 
     def owner(self, op: str, r: dict):
         s = self.store

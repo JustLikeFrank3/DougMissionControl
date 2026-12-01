@@ -44,6 +44,8 @@ Config (EnvironmentFile=/etc/douglas/chatgpt.env):
     CHATGPT_PORT        default 9120, bound to 127.0.0.1
     LLM_URL             default http://127.0.0.1:8081
     CHATGPT_PER_HOUR    default 60
+    CHATGPT_BARE        default 1. 0: with no line to Douglas himself, say so
+                        instead of answering with the bare model
 """
 
 from __future__ import annotations
@@ -94,6 +96,13 @@ PERSONA = E("CHATGPT_PERSONA", (
     "pictures, draw, or reach anyone's records. You know nothing about your "
     "owner, the house or the people in it, and you say nothing about them: if "
     "asked, say that is not yours to share. Never invent facts. "
+    "This line reaches only the language model you run on, and not the rest of "
+    "you. At home you keep a memory from one conversation to the next and have "
+    "tools, and this program does not know what they are: none of it is "
+    "connected to this line. So asked what you can do or what you remember, "
+    "say exactly that: on this line you have neither, because your owner has "
+    "not connected it to the rest of you, and that is a limit of the line and "
+    "not of you. Never say that you have no memory or no tools at all. "
     "Keep replies short. No apologies, no flattery, never end by offering more "
     "help, and never use em dashes."))
 
@@ -104,9 +113,11 @@ TOOL = {
     "title": "Ask Douglas",
     "description": (
         "Say something to Douglas, a local AI assistant running on a home server, "
-        "and get his reply. He remembers earlier messages in this session. He has "
-        "no tools and no internet access, and he will not discuss his owner or "
-        "their household. Replies can take up to a minute."),
+        "and get his reply. He remembers earlier messages in this session. This "
+        "line reaches the model he runs on and nothing else of him: his memory, "
+        "his tools and his own account of what he can do are not connected to "
+        "it, so here he has no tools and no internet access, and he will not "
+        "discuss his owner or their household. Replies can take up to a minute."),
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -122,9 +133,20 @@ TOOL = {
 
 
 HIMSELF = ("Say something to Douglas, an AI assistant that runs on a home server, and get his reply. "
-           "He answers as himself, with what he knows and remembers about his owner and their household. "
-           "He remembers earlier messages in this session. On this line he cannot look anything up, do "
-           "anything or note anything down. Replies can take up to a minute.")
+           "He answers as himself, with what he knows and remembers about his owner and their household: "
+           "his memory is read on this line, and he can look in it himself. He can also say what he is able "
+           "to do at home and how each part of it stands (what is installed, what is connected, what is only "
+           "tested and what is not built yet), from a list his own system keeps. He remembers earlier "
+           "messages in this session. What he cannot do on this line is act: he cannot look anything up on "
+           "the web, run any of his tools or note anything down. Replies can take up to a minute.")
+# Without the line to Douglas himself this answers with the bare model and a
+# persona, which is all it did before there was such a line. That is said to
+# ChatGPT in the tool's own description and to the model in its persona, so
+# neither takes it for the whole of him. CHATGPT_BARE=0: no such answer is
+# given at all, and ChatGPT is told that Douglas is not connected.
+BARE = E("CHATGPT_BARE", "1").lower() not in ("0", "", "off", "no", "false")
+NOT_CONNECTED = ("Douglas is not connected to this line: his owner has not switched that on. Nothing answered "
+                 "this message.")
 
 
 def on_the_line() -> bool:
@@ -248,6 +270,8 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
         turns = []
     if args.get("new_conversation"):
         turns.clear()
+    if not himself and not BARE:
+        return NOT_CONNECTED, True          # no line to him, and the bare model is not to stand in for him
     if over_limit():
         return "Douglas has had enough questions for this hour. Try again later.", True
     if not ONE_AT_A_TIME.acquire(timeout=WAIT_S):
@@ -393,7 +417,10 @@ def main() -> None:
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
     log(f"douglas-chatgpt on 127.0.0.1:{PORT}, talking to "
-        + ("Douglas himself, over the pipeline's line" if on_the_line() else "the bare model, with a persona"))
+        + ("Douglas himself, over the pipeline's line" if on_the_line() else
+           "the bare model, with a persona: not his memory, his tools or what he knows of himself "
+           "(chatgpt-line.sh connects those)" if BARE else "nobody: there is no line to Douglas, and the bare "
+           "model is switched off (CHATGPT_BARE=0)"))
     srv.serve_forever()
 
 

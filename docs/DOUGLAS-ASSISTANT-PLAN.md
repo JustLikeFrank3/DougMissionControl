@@ -364,6 +364,13 @@ own page was not seen, since that takes the owner's sign-in: what was sent
 to the line was what Open WebUI sends. The MCP server answered the official
 client library from the workstation, over the tailnet.
 
+*Since (2026-11-30).* One Douglas on every interface turned out to mean one
+set of instructions and not one account of himself: what he could do was in
+paragraphs written by hand and behind tools that ChatGPT's line does not
+run. He now has a list of it, kept from what is found, on every line, and
+can look into his memory more closely on each. What was wrong and what was
+built is in [DOUGLAS-CAPABILITIES.md](DOUGLAS-CAPABILITIES.md).
+
 ### Phase 6: the house (designed, nothing granted)
 
 In three steps, each proved before the next, and the last one never

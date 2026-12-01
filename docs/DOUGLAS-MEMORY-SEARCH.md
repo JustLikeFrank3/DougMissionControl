@@ -140,3 +140,20 @@ used limit 6 and a 900-character budget, as the voice pipeline asks.
 - The old program and settings are in `~/douglas-memory.py.before-embed` and
   `~/memory.env.before-embed` on Douglas. Schema v3 only adds a table and a
   column, so the old program still runs on the new database.
+
+## Looking closer (added 2026-11-30)
+
+Recall answers "what bears on this?". Four more questions are answered by
+the same service, from the same tables and the same vectors, at Douglas's
+own door and at the readers' door: `record` (one memory with where it came
+from, what it replaced and what replaced it), `related` (what goes with it:
+the same subject, close in sense, shared words, the same conversation),
+`timeline` (what was noted when) and `conflicts` (pairs that may be at odds,
+and which stands). `recall` can be narrowed by kind and by time. Nothing was
+added to the schema. `related` and `conflicts` use the vectors memory
+against memory, which sits closer than a question does to its answer, so
+they have thresholds of their own (`MEMORY_RELATED_MIN=0.55`,
+`MEMORY_CONFLICT_NEAR=0.80`); these are first guesses and have not been
+measured with `embed-eval.py`. See
+[DOUGLAS-CAPABILITIES.md](DOUGLAS-CAPABILITIES.md), "His memory, looked
+into".
