@@ -1028,7 +1028,10 @@ class Store:
         jac = lambda x, y: len(x & y) / len(x | y) if x | y else 0.0        # noqa: E731
         va, vb = vecs.get(a["id"]), vecs.get(b["id"])
         sim = math.sumprod(va, vb) if va is not None and vb is not None else None
-        subject, shared = jac(ka, kb) >= 0.5, jac(ga - DENIES, gb - DENIES)
+        # The same subject: most of its words, and more than one of them ("shed roof" and "the
+        # shed" share a shed, and are a roof and a door).
+        subject = jac(ka, kb) >= 0.5 and (len(ka & kb) >= 2 or ka == kb)
+        shared = jac(ga - DENIES, gb - DENIES)
         close = sim is not None and sim >= CONFLICT_NEAR
         if not (subject or shared >= 0.5 or close):
             return []
@@ -1038,7 +1041,7 @@ class Store:
             why.append("they give different numbers or dates")
         if bool(ga & DENIES) != bool(gb & DENIES) and (subject or shared >= 0.5):
             why.append("one says it is so and the other that it is not")
-        if not why and (subject or shared >= 0.5):
+        if not why and a["kind"] == b["kind"] and shared >= 0.6:
             why.append("they are about the same thing and say it differently")
         if not why and close and a["kind"] == b["kind"]:
             why.append("they are close in sense and worded differently: they may be about one thing or two")

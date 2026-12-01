@@ -15,8 +15,15 @@ Two ways of running it:
              the machine's vitals are stand-ins that can be changed between
              questions (a drive plugged in, Retro Lab not installed, the list
              broken). For a change that is not deployed yet, and for proving
-             that what he says follows what is so. Run from anywhere that can
-             reach the model server:
+             that what he says follows what is so. Each line is asked the way
+             that line is reached: the chat page and the editor over the
+             pipeline's own /v1 route with that line's token; ChatGPT through
+             douglas-chatgpt's own ask_douglas, which hands it to /v1 with
+             ChatGPT's token; the panel and the phone by POST /say, as
+             douglas-agent relays a typed turn, the reply read from the
+             transcript as their screens read it. DougVoice is a typed turn
+             marked as his: no microphone, recogniser or speaker is in it.
+             Run from anywhere that can reach the model server:
 
                  LLM_URL=http://douglas:8081 python3 tools/douglas-eval.py
 
@@ -53,6 +60,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -226,7 +234,8 @@ class Bench:
             "DOUGLAS_CHATGPT_TOKEN": "c" * 30, "MEMORY_DB": os.path.join(self.tmp, "memory.db"),
             "MEMORY_RUN": os.path.join(self.tmp, "mrun"), "EMBED_SOCKET": "", "SEARCH_KEY": "", "REDDIT_CLIENT_ID": "",
             "DOUGLAS_SWITCHES": os.path.join(self.tmp, "switches"), "DOUGLAS_OWNER": "Sam",
-            "DOUGLAS_INSTRUCTIONS_DIR": os.path.join(self.tmp, "none"), "TONE_FILE": os.path.join(self.tmp, "none.md")})
+            "DOUGLAS_INSTRUCTIONS_DIR": os.path.join(self.tmp, "none"), "TONE_FILE": os.path.join(self.tmp, "none.md"),
+            "VOICE_PTT_TOKEN": "p" * 30, "CHATGPT_SECRET": "s" * 30, "CHATGPT_PER_HOUR": "100000"})
         for d in ("run", "lib"):
             os.makedirs(os.path.join(self.tmp, d))
         self.stamp("1111111aaaaaaa")
@@ -251,6 +260,16 @@ class Bench:
             self.calls.append((name, args if isinstance(args, dict) else {"raw": str(args)[:200]}))
             return real(name, args, quiet, theirs)
         v.run_tool = run_tool
+        # His lines, as other programs reach them: the pipeline's own handler on a port of this
+        # machine's, and ChatGPT's connector in front of it with ChatGPT's token.
+        from http.server import ThreadingHTTPServer
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), v.Handler)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.port = self.srv.server_address[1]
+        os.environ.update({"DOUGLAS_LINE_URL": f"http://127.0.0.1:{self.port}/v1", "DOUGLAS_LINE_TOKEN": "c" * 30})
+        self.connector = load("connector", os.path.join(REPO, "douglas", "douglas-chatgpt.py"))
+        self.connector.log = lambda *a: None
 
     def stamp(self, commit: str) -> None:
         with open(self.build, "w") as f:
@@ -330,22 +349,70 @@ class Bench:
         snap["_changes"] = self.voice.REGISTRY.changed(limit=60) if self.voice.REGISTRY is not None else []
         return snap
 
+    PATHS = {"webui": "POST /v1/chat/completions, with the chat page's token",
+             "editor": "POST /v1/chat/completions, with the editor's token",
+             "chatgpt": "douglas-chatgpt's ask_douglas, which hands it to /v1 with ChatGPT's token",
+             "deck": "POST /say as douglas-agent relays a typed turn; the reply read from the transcript",
+             "phone": "POST /say as douglas-agent relays a typed turn; the reply read from the transcript",
+             "voice": "a typed turn marked as DougVoice's: no microphone, recogniser or speaker"}
+
+    def _post(self, path: str, body: dict, token: str = "") -> dict:
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode(),
+                                     headers=dict({"Content-Type": "application/json"},
+                                                  **({"Authorization": "Bearer " + token} if token else {})))
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                return json.loads(r.read(4_000_000))
+        except urllib.error.HTTPError as e:
+            try:
+                return {"failed": json.loads(e.read(8192))}
+            except ValueError:
+                return {"failed": e.code}
+
+    def _lines(self) -> list[dict]:
+        try:
+            with open(os.environ["TRANSCRIPT_FILE"], encoding="utf-8") as f:
+                return [json.loads(x) for x in f if x.strip()]
+        except (OSError, ValueError):
+            return []
+
     def ask(self, line: str, text: str, unprompted: bool = False) -> tuple[str, list]:
-        """One fresh conversation on one line: his reply, and the tools he called."""
+        """One fresh conversation on one line, asked the way that line is
+        reached: his reply, and the tools he called."""
         v = self.voice
         v.CONVO.update(private=False, pending=None, news="", repo="", recalled=set(), links=set(), camera=False, caps=None)
         self.calls.clear()
-        p = v.Pipeline(v.StateFile(os.environ["VOICE_STATE_FILE"]), v.Transcript(os.environ["TRANSCRIPT_FILE"]),
-                       send=lambda *a: True, snd_format=lambda: (16000, 2, 1), stt=lambda a, f: "",
-                       tts=lambda t: (b"", (16000, 2, 1)))
+        p = v.PIPE = v.Pipeline(v.StateFile(os.environ["VOICE_STATE_FILE"]), v.Transcript(os.environ["TRANSCRIPT_FILE"]),
+                                send=lambda *a: True, snd_format=lambda: (16000, 2, 1), stt=lambda a, f: "",
+                                tts=lambda t: (b"", (16000, 2, 1)))
         was = v.recalled
         if unprompted:                      # nothing is put with the message: what he finds, he looked for
             v.recalled = lambda asked, via="": ""
         try:
-            ok, reply = p.ask(text, line, **({"turns": []} if line in v.APART else {}))
+            if line in ("webui", "editor"):
+                got = self._post("/v1/chat/completions", {"model": "douglas", "stream": False,
+                                                          "messages": [{"role": "user", "content": text}]},
+                                 ("w" if line == "webui" else "e") * 30)
+                reply = (got["choices"][0]["message"]["content"] if "choices" in got else f"(no answer: {got})")
+            elif line == "chatgpt":
+                reply, failed = self.connector.ask(None, {"message": text, "new_conversation": True})
+                reply = f"(no answer: {reply})" if failed else reply
+            elif line in ("deck", "phone"):
+                before = len(self._lines())
+                got = self._post(f"/say?token={'p' * 30}", {"text": text, "via": line})
+                reply, until = f"(no answer: {got})", time.time() + 900
+                while got.get("ok") and time.time() < until:
+                    said = [x for x in self._lines()[before:] if x.get("who") == "douglas"]
+                    if said and p.state == "idle":
+                        reply = " ".join(str(x.get("text") or "") for x in said)
+                        break
+                    time.sleep(0.3)
+            else:
+                ok, reply = p.ask(text, line)
+                reply = reply if ok else f"(no answer: {reply})"
         finally:
             v.recalled = was
-        return (reply if ok else f"(no answer: {reply})"), list(self.calls)
+        return reply, list(self.calls)
 
 
 def run_bench(a) -> dict:
@@ -424,6 +491,7 @@ def row(q: dict, line: str, reply: str, calls: list, t: dict, state: str) -> dic
     print(f"  {'PASS' if good else 'FAIL'}  {q['name']:16} {line:8} {reply[:110]!r}"
           + ("" if good else "  <- " + "; ".join(x["what"] for x in looks if not x["ok"])), flush=True)
     return {"question": q["name"], "asked": q["ask"], "line": line, "state": state, "reply": reply,
+            "path": Bench.PATHS.get(line, ""),
             "tools": [f"{n}:{(args or {}).get('do') or ''}".rstrip(":") for n, args in calls], "looks": looks, "ok": good,
             "truth": {k: v for k, v in t.items() if k in ("retro", "mac", "amiga", "drive", "memory", "search", "listed")}}
 
@@ -497,6 +565,9 @@ def written(report: dict, out: str) -> None:
         f.write(f"Model: `{report.get('model') or 'as deployed'}`. {sum(r['ok'] for r in rows)} of {len(rows)} answers "
                 "agree with what was so when they were given. Each answer is a fresh conversation with nothing said "
                 "before it. A check is a pattern read a sentence at a time: read the answers.\n\n")
+        if report["mode"] == "bench":
+            f.write("How each line was asked:\n\n" + "".join(
+                f"- **{L}**: {Bench.PATHS[L]}\n" for L in sorted({r["line"] for r in rows}) if L in Bench.PATHS) + "\n")
         f.write("## What he is given in every conversation\n\n```\n" + report.get("summary_he_is_given", "") + "\n```\n\n")
         f.write("## By question\n\n| question | " + " | ".join(sorted({r["line"] for r in rows})) + " |\n|---|"
                 + "---|" * len({r["line"] for r in rows}) + "\n")

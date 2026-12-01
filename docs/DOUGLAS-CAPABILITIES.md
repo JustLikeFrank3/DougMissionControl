@@ -155,10 +155,28 @@ what changed in the last fortnight. It is the same text until the list
 changes, because the model server keeps what it has read and starts again at
 the first word that differs.
 
-For more there is a tool, `capabilities`, with `do`: `list`, `about` (one
+For more there is a tool, `abilities` (not `capabilities`: that is the name of
+the file the owner's switches are kept in, and an older test holds that no
+tool of his is named for it), with `do`: `list`, `about` (one
 capability, or those a word matches), `changes`, `unverified`, `hardware`,
 `approvals`, `line`. It answers from the list in memory and asks nothing of
 any service.
+
+A question about himself ("what can you do", "which tools have you") was
+already settled by the program before he speaks: it takes the reading of
+his own machine (`self`) and hands it to him as all he is to answer from.
+That reading now carries three lines of the list (how far what he has is
+proven, which hardware is and is not connected, what changed lately), since
+without them he answered "the reading does not say which are verified" with
+the answer in his instructions. On a line where that reading may not be
+taken (ChatGPT's), he is handed the list as that line may have it instead
+of a refusal.
+
+"Changed lately" is the last thing that happened to each capability, and
+nothing about one that has since changed again or gone. Left as a plain
+log, "recovering Macintosh files is now verified on real hardware" stood
+there after Retro Lab had been taken away, and he read it as how things
+are.
 
 A conversation that was going on when the list changed is told so once, in
 the note under its next message. One that begins afterwards has it in the
@@ -183,7 +201,7 @@ in one shape for the list and keeps no second copy.
 | DougVoice (`voice`) | yes | read and written | all | counts |
 | Open WebUI (`webui`) | yes | read and written | all | does not: approved in Mission Control |
 | code editor (`editor`) | yes | read and written | all | does not |
-| ChatGPT (`chatgpt`) | yes, without the machine's particulars | read, never written | `memory` (to look) and `capabilities` | does not |
+| ChatGPT (`chatgpt`) | yes, without the machine's particulars | read, never written | `memory` (to look) and `abilities` | does not |
 | `douglas-mcp` (not a conversation) | `capabilities` reading | readings; a note only if the owner switches that on | none: readings | n/a |
 
 What the model is *offered* is the same on every line, so that the model
@@ -253,6 +271,18 @@ when they are not enough he looks himself, goes by what stands now, says
 that the other is older or less sure, and says so when nothing is noted.
 What he reads by looking closer counts as in the conversation, as what he
 recalled does: from then on he makes no web search in words of his own.
+
+The two ways of finding a memory are meant to cover for each other. The
+first look is made for him, by the message's own words, and gives each note
+once in a conversation; so it misses a question that shares no word with
+its answer, and anything asked a second time. His instructions used to say
+"say that you have nothing noted when none does", and asked about something
+no note came with, the model said exactly that without looking: in the
+first run of the questions below, six times out of six. Now the instructions
+say that no note coming with a message is not yet nothing being noted, and
+the program does not let such a reply stand: when he says nothing is noted,
+no note came with the message and nothing looked, it looks itself, with the
+person's words, and he answers again from what is there.
 
 `douglas-mcp` has `record`, `related`, `timeline`, `conflicts` and
 `capabilities` beside what it had, eleven readings, and `note` only where

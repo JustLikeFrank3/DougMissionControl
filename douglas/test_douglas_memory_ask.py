@@ -154,6 +154,12 @@ r = a(op="remember", kind="fact", subject="dentist visit", text="The dentist app
 check("noting something down says in the same breath what it may be at odds with",
       (r["what"], sorted({p["a"]["id"], p["b"]["id"]} - {r["id"]} for p in r["odds"])[0] <= {d1, d2}), ("kept", True))
 
+hinge = note("task", "the shed", "Oil the hinge on the shed door.")
+roof = note("fact", "shed gutter", "The shed gutter is blocked with leaves by the door.")
+check("two notes that only share a word of their subject, and say different things about different things, are "
+      "not picked out as at odds", [p for p in a(op="conflicts", id=roof)["pairs"]
+                                    if {p["a"]["id"], p["b"]["id"]} == {hinge, roof}], [])
+
 print("== a reader, and the one thing it may leave")
 check("a reader may not leave a note unless the owner has switched that on",
       (rd(op="note", kind="fact", subject="x", text="The shed roof leaks.")["ok"], rd(op="stats")["notes"]),

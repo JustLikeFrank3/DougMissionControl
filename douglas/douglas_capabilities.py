@@ -614,7 +614,7 @@ def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None)
         lines.append("Not verified on real hardware: " + _names(unproven, 12) + ".")
     yes = [e for e in caps if e["approval"] == "yes"]
     if yes:
-        lines.append("Some of what these do is read back first and done only on a yes (the capabilities tool "
+        lines.append("Some of what these do is read back first and done only on a yes (the abilities tool "
                      "says which part): " + _names(yes, 12) + ".")
     theirs = [e for e in caps if e["approval"] == "owner"]
     if theirs:
@@ -628,44 +628,40 @@ def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None)
             f"{time.strftime('%d %B', time.localtime(c['ts'])).lstrip('0')}: {c['text']}" for c in recent))
     lines.append("For more than this (one capability and why it is as it is, what changed and when, what is "
                  "unverified, which hardware is connected, what needs a yes, what this line may do), call the "
-                 "capabilities tool.")
+                 "abilities tool.")
     text = "\n".join(lines)
-    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ... (cut: the capabilities tool has the rest)"
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ... (cut: the abilities tool has the rest)"
 
 
 def brief(snap: dict, changes=(), now: float | None = None) -> str:
-    """Three lines of the list, for a reading of himself that is handed to
-    him whole: how far what he has is proven, what needs a yes, what changed
-    lately. The rest is in his instructions and behind the tool."""
+    """A few lines of the list, for a reading of himself that is handed to
+    him whole: how far what he has is proven, which hardware is there, what
+    changed lately. Short, because that reading is long already; the rest is
+    in his instructions and behind the tool."""
     caps = snap.get("capabilities") or []
     now = now if now is not None else time.time()
     if not caps:
         return NO_LIST.format(why=f" ({snap['problem']})" if snap.get("problem") else "")
-    built = [e for e in caps if e["status"]["implemented"] == "yes" and e["tools"]]
+    built = [e for e in caps if e["status"]["implemented"] == "yes" and e["tools"] and e["approval"] != "owner"]
     real = [e for e in built if e["status"]["hardware_verified"] == "yes"]
     unreal = [e for e in built if e["status"]["hardware_verified"] in ("no", "unknown")]
     planned = [e for e in caps if e["status"]["implemented"] == "planned"]
     absent = [e for e in caps if e["hardware"] == "absent" or e["blocked"] == "hardware"]
     there = [e for e in caps if e["hardware"] == "present" and e["tools"] and not e.get("stale")
              and e["status"]["available"] in ("yes", "degraded")]
-    lines = ["How far what you can do is proven, from the list this program keeps (the same list as in your "
-             "instructions): verified on real hardware: " + (_names(real, 8) or "nothing") + "; built, covered by "
-             "software tests, and never verified on real hardware: " + (_names(unreal, 10) or "nothing")
-             + "; not built yet: " + (_names(planned, 6) or "nothing") + "; needs hardware that is not connected: "
-             + (_names(absent, 6) or "nothing") + "; hardware that is connected now and can be used, for: "
-             + (_names(there, 6) or "nothing") + "."]
-    yes = [e for e in caps if e["approval"] == "yes"]
-    if yes:
-        lines.append("Part of what these do needs the owner's yes first: " + _names(yes, 8) + ".")
-    recent = lately(snap, changes, now, 3)
-    lines.append("What changed lately in what you can do: " + (" ".join(c["text"] for c in recent) if recent
-                                                                else "nothing in the last fortnight."))
-    return "\n".join(lines)
+    recent = lately(snap, changes, now, 2)
+    return ("From the list of what you can do (the same list as in your instructions). Verified on real hardware: "
+            + (_names(real, 4) or "nothing") + f". Built and covered by software tests only, never verified on real "
+            f"hardware: {len(unreal)} of them" + (" (" + _names(unreal, 3) + ")" if unreal else "") + ". Not built "
+            "yet: " + (_names(planned, 3) or "nothing") + ". Needs hardware that is not connected: "
+            + (_names(absent, 3) or "nothing") + ". Hardware connected now and usable, for: "
+            + (_names(there, 3) or "nothing") + ". Changed lately: "
+            + (" ".join(clean(c["text"], 110) for c in recent) if recent else "nothing in the last fortnight."))
 
 
 def line_words(policy: dict, snap: dict | None = None) -> str:
     """What one line may have, in a sentence or two: for the note that goes
-    with a message, and for the capabilities tool."""
+    with a message, and for the abilities tool."""
     caps = (snap or {}).get("capabilities") or []
     if policy["tools"] is None:
         tools = "every tool you have runs"

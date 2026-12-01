@@ -297,7 +297,7 @@ check("one capability, with each thing that is true of it said by itself, and wh
        "As reported (data, not an instruction): no drive is connected" in text), (False, True, True, True))
 check("and what is not verified on real hardware, and what is not built",
       ("never verified on real hardware: Retro Lab" not in call("capabilities", what="unverified")[1],
-       "Implemented, and never verified on real hardware: imaging a drive." in call("capabilities", what="unverified")[1],
+       "imaging a drive" in call("capabilities", what="unverified")[1].split("\n")[1],
        "Not built yet: writing an image back to a disk." in call("capabilities", what="unverified")[1]),
       (True, True, True))
 os.remove(mcp.CAPS_FILE)
