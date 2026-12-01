@@ -264,8 +264,8 @@ class Registry:
 
     @staticmethod
     def _empty() -> dict:
-        return {"version": VERSION, "rev": 0, "ts": 0.0, "since": 0.0, "settled": {}, "pending": {}, "sources": {},
-                "facts": {}}
+        return {"version": VERSION, "rev": 0, "ts": 0.0, "since": 0.0, "begun": 0.0, "settled": {}, "pending": {},
+                "sources": {}, "facts": {}}
 
     def load(self) -> None:
         """What was kept, read back and held to its shape again: a file that
@@ -294,6 +294,7 @@ class Registry:
                     state["rev"] = int(kept.get("rev") or 0)
                     state["ts"] = float(kept.get("ts") or 0)
                     state["since"] = float(kept.get("since") or 0)
+                    state["begun"] = float(kept.get("begun") or 0)
                     self.state = state
                 except (OSError, ValueError, TypeError) as e:
                     self.state = self._empty()
@@ -313,6 +314,8 @@ class Registry:
                                                      "text": clean(c.get("text"), 300)})
                 except OSError:
                     pass
+            if not self.state.get("begun"):         # a list kept before this was written down: its history says
+                self.state["begun"] = next((c["ts"] for c in self.changes if c["kind"] == "begun"), 0.0)
 
     def _save(self, new: list[dict]) -> None:
         if not self.path:
@@ -422,6 +425,7 @@ class Registry:
             if first and settled:
                 made = [("registry", "begun", f"The list of what he can do was begun, with {len(settled)} "
                                               "capabilities found.")]
+                st["begun"] = now
             if made or first:
                 st["rev"] += 1
                 st["since"] = now               # when the list last changed, as against when it was last looked at
@@ -438,7 +442,7 @@ class Registry:
             st = self.state
             down = {n for n, s in st["sources"].items() if s.get("ok") is False}
             return {"version": VERSION, "rev": st["rev"], "ts": st["ts"], "since": st.get("since") or 0.0,
-                    "problem": self.problem,
+                    "begun": st.get("begun") or 0.0, "problem": self.problem,
                     "facts": dict(st["facts"]),
                     "sources": {n: {"ok": s.get("ok"), "seen": s.get("seen") or 0.0, "label": s.get("label") or n,
                                     "refused": int(s.get("refused") or 0)} for n, s in st["sources"].items()},
@@ -551,6 +555,17 @@ def lately(snap: dict, changes, now: float, most: int = 5, days: float = 14.0) -
     return list(reversed(kept[:most]))
 
 
+def nothing_new(snap: dict, now: float, days: float = 14.0) -> str:
+    """What to say of what changed lately when nothing did. Left unsaid, he
+    was asked what was new and listed what he has, as if it had just come."""
+    begun = snap.get("begun") or 0.0
+    if begun and now - begun < days * 86400:
+        return (f"nothing since this list was begun, on {_when(begun)}. It does not record what you were given "
+                "before then: asked what is new, say that nothing has changed since it began, and that what "
+                "came before it you cannot date.")
+    return "nothing in the last fortnight. Asked what is new, say that nothing has changed lately."
+
+
 def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None) -> str:
     """The short account he is given in every conversation: what works, what
     does not and why, what is proven and what is only tested, what needs a
@@ -632,6 +647,8 @@ def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None)
     if recent:
         lines.append("Changed lately, to get to what is said above (which is how things stand): " + " ".join(
             f"{time.strftime('%d %B', time.localtime(c['ts'])).lstrip('0')}: {c['text']}" for c in recent))
+    else:
+        lines.append("Changed lately: " + nothing_new(snap, now))
     lines.append("For more than this (one capability and why it is as it is, what changed and when, what is "
                  "unverified, which hardware is connected, what needs a yes, what this line may do), call the "
                  "abilities tool.")
@@ -662,7 +679,7 @@ def brief(snap: dict, changes=(), now: float | None = None) -> str:
             "yet: " + (_names(planned, 3) or "nothing") + ". Needs hardware that is not connected: "
             + (_names(absent, 3) or "nothing") + ". Hardware connected now and usable, for: "
             + (_names(there, 3) or "nothing") + ". Changed lately: "
-            + (" ".join(clean(c["text"], 110) for c in recent) if recent else "nothing in the last fortnight."))
+            + (" ".join(clean(c["text"], 110) for c in recent) if recent else nothing_new(snap, now)))
 
 
 def line_words(policy: dict, snap: dict | None = None) -> str:
