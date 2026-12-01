@@ -2512,6 +2512,42 @@ check("the capability is there, shown against a stand-in", {x["id"]: (x["state"]
       ("ready", "simulated"))
 lab.stations.clear()
 
+print("== Douglas's own model measured: asked for here, done by a unit of its own, and what it came to read back")
+retro.EVAL_DIR = os.path.join(root, "no-eval")
+has("where it is not set up, that is said, with what sets it up and how to do it by hand", ask(op="evaluation")["text"]
+    + ask(True, op="evaluate")["text"], "is not set up on this machine", "sudo ./douglas/retro-setup.sh", "sudo python3 tools/retro-eval.py")
+retro.EVAL_DIR = os.path.join(root, "eval")
+os.makedirs(retro.EVAL_DIR)
+has("set up and never run: not measured yet", ask(op="evaluation")["text"], "It has not been measured yet")
+has("to have it measured is the owner's: it keeps him busy for some minutes", ask(op="evaluate")["text"], "That is the owner's to do")
+r = ask(True, op="evaluate")
+has("asked for at the owner's door: said what it is, that nothing is changed, and that he is slow meanwhile", r["text"],
+    "seventy-eight questions", "Nothing is changed and no job is started", "he answers slowly meanwhile")
+check("what asks for it is a file written in the archive, which is all this service does: the unit that watches for it does the rest",
+      (os.path.exists(lab.path("reports", "eval.request")), r["evaluation"]["waiting"], ask(op="evaluation")["text"][:46]),
+      (True, True, "It has been asked for, and has not started yet"))
+has("asked for twice, it is one measuring", ask(True, op="evaluate")["text"], "It is being measured already")
+put(retro.EVAL_DIR, "progress.json", json.dumps({"part": "asking the router", "done": 20, "of": 78, "over": False, "at": time.time()}).encode())
+e = ask(op="evaluation")
+has("while it goes on, how far it is", (e["text"], e["evaluation"]["running"], e["evaluation"]["done"]),
+    "It is being measured now: asking the router, 20 of 78", "True", "20")
+put(retro.EVAL_DIR, "progress.json", json.dumps({"part": "done", "over": True, "at": time.time()}).encode())
+put(retro.EVAL_DIR, "report.json", json.dumps({
+    "when": "2026-12-01 10:00:00", "model": "the-model", "verdict": "RETRO_ROUTE=on is worth setting in /etc/douglas/voice.env: ...",
+    "router": {"right": 57, "of": 60, "accuracy": 0.95, "wrongly_reached_for": 0, "of_others": 18, "rows": [{"said": "x" * 5000}]},
+    "tools": {"right": 49, "of": 60, "accuracy": 0.817, "rows": []}, "live": {"answered": 12, "of": 12, "rows": []}}).encode())
+e = ask(op="evaluation")
+has("when it is over, what it came to: the verdict, and how often each was right", e["text"], "Measured last on 2026-12-01 10:00:00, with the model the-model",
+    "RETRO_ROUTE=on is worth setting", "The router was right 57 times of 60, and reached for Retro Lab on 0 of 18",
+    "The model by itself, with his tools, was right 49 times of 60")
+check("and for the screens, the figures without the questions themselves",
+      (e["evaluation"]["running"], e["evaluation"]["parts"]["router"]["right"], "rows" in e["evaluation"]["parts"]["router"],
+       e["evaluation"]["parts"]["live"]), (False, 57, False, {"of": 12, "answered": 12}))
+has("and it can be measured again", ask(True, op="evaluate")["text"], "is being measured with Retro Lab")
+put(retro.EVAL_DIR, "report.json", b"{not json")
+check("a report that cannot be read is no report, and trips nothing", ask(op="evaluation")["evaluation"]["verdict"], "")
+os.unlink(lab.path("reports", "eval.request"))
+
 print("== a backup that restores by itself, and an export that can be carried away")
 retro.BACKUP_DIR = ""
 has("with nowhere to back up to: said, as a setting that is missing", ask(op="backup")["text"],
@@ -2619,6 +2655,65 @@ check("the export checks out by its own sums, and says where everything came fro
        man["sha256"] == hashlib.sha256(VOLUME).hexdigest(), man["files"][0]["path"].split(":")[0],
        os.path.exists(os.path.join(out, "files", "0-Performa HD", "School", "English", "._Fahrenheit 451 essay"))),
       (0, "", 47, "Performa HD (reference)", "Performa 6400", True, "Performa HD", True))
+
+print("== started the way it is really started: as a program, by hand and by systemd")
+import ast as _ast      # noqa: E402
+with open(os.path.join(here, "douglas-retro.py")) as f:
+    top = [t.id for node in _ast.parse(f.read()).body if isinstance(node, _ast.Assign) for t in node.targets
+           if isinstance(t, _ast.Name) and t.id.isupper()]
+check("no setting's name is used for a second thing further down, which would quietly take its place",
+      sorted({n for n in top if top.count(n) > 1}), [])
+import pwd as _pwd      # noqa: E402
+me = _pwd.getpwuid(os.getuid()).pw_name
+prog_env = dict(os.environ, RETRO_DIR=os.path.join(root, "served"), RETRO_RESERVE_GB="0", RETRO_CLIENTS=me, RETRO_OWNERS=me)
+
+
+def asked_of(path, line=b'{"op": "storage"}\n', limit=20):
+    end = time.time() + limit
+    while time.time() < end:
+        try:
+            c = socket.socket(socket.AF_UNIX)
+            c.settimeout(10)
+            c.connect(path)
+            c.sendall(line)
+            got = json.loads(c.makefile().readline())
+            c.close()
+            return got
+        except (OSError, ValueError):
+            time.sleep(0.2)
+    return {}
+
+
+by_hand = os.path.join(root, "run-by-hand")
+proc = subprocess.Popen([sys.executable, os.path.join(here, "douglas-retro.py"), "serve"], env=dict(prog_env, RETRO_RUN=by_hand),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+got = asked_of(os.path.join(by_hand, "assistant.sock"))
+proc.terminate()
+has("run by hand it makes its two doors and answers at them", (got.get("ok"), got.get("text", ""), proc.communicate()[1].decode()[-300:]),
+    "True", "The archive", never=("Traceback",))
+# As systemd starts it: the doors are made beforehand and handed over, already listening, as its third and fourth files.
+given = os.path.join(root, "run-given")
+os.makedirs(given)
+handed = []
+for name in ("assistant", "owner"):
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(os.path.join(given, name + ".sock"))
+    sock.listen(8)
+    handed.append(sock)
+launch = ("import os, sys; os.dup2(int(sys.argv[1]), 3); os.dup2(int(sys.argv[2]), 4); os.set_inheritable(3, True); "
+          "os.set_inheritable(4, True); os.environ.update(LISTEN_PID=str(os.getpid()), LISTEN_FDS='2', LISTEN_FDNAMES='assistant:owner'); "
+          "os.execv(sys.executable, [sys.executable, sys.argv[3], 'serve'])")
+proc = subprocess.Popen([sys.executable, "-c", launch, str(handed[0].fileno()), str(handed[1].fileno()), os.path.join(here, "douglas-retro.py")],
+                        env=dict(prog_env, RETRO_RUN=given), pass_fds=[x.fileno() for x in handed], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+got = asked_of(os.path.join(given, "assistant.sock"))
+theirs = asked_of(os.path.join(given, "owner.sock"), b'{"op": "attest", "what": "nothing"}\n')
+proc.terminate()
+said_err = proc.communicate()[1].decode()
+for sock in handed:
+    sock.close()
+has("handed its doors by systemd, it answers at them: it does not make its own, and it starts",
+    (got.get("ok"), got.get("text", ""), "doors: assistant, owner" in said_err, said_err[-300:]), "True", "The archive", "True", never=("Traceback",))
+has("and each door is the one its name says: what is the owner's is answered at the owner's", theirs.get("text", ""), "What can be attested")
 
 print("== the doors")
 os.makedirs(os.environ["RETRO_RUN"])

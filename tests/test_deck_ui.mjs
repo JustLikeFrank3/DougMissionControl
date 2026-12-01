@@ -821,6 +821,15 @@ test('a machine played from this screen: its keyboard, a controller and the soun
     'ST3491A · 107 MB of 428 MB · 4.0 KB could not be read');
   assert.equal(rl.stationLine({ what: 'ST3491A', phase: 'done', done: 1, total: 1, bad: 0 }, false), 'ST3491A');
   assert.equal(rl.stationLine({ drives: 'sdc (ST3491A, 428 MB)' }, true), 'sdc (ST3491A, 428 MB) · read there with tools/retro-acquire.py, and sent here');
+  const ev = { installed: true, running: false, waiting: false, when: '2026-12-01 10:00:00', parts: {
+    router: { right: 57, of: 60 }, tools: { right: 49, of: 60 }, live: { answered: 12, of: 12 } } };
+  assert.deepEqual([rl.evalTitle(ev), rl.evalLine(ev)],
+    ['Measured 2026-12-01 10:00:00', 'the router right 57 of 60 · by himself 49 of 60 · 12 of 12 lookups answered']);
+  assert.deepEqual([rl.evalTitle({ installed: true, running: true, done: 20, of: 78, part: 'asking the router' }),
+                    rl.evalLine({ installed: true, running: true, part: 'asking the router' })],
+    ['Being measured now · 20 of 78', 'asking the router']);
+  assert.deepEqual([rl.evalTitle({ installed: false }), rl.evalTitle({ installed: true }), rl.evalTitle({ installed: true, waiting: true })],
+    ['Not set up on Douglas', 'Not measured yet', 'Asked for: about to start']);
   assert.equal(rl.proofWord('played'), 'played in the real RetroArch on a game the test makes; no cartridge from the shelf yet');
 });
 
