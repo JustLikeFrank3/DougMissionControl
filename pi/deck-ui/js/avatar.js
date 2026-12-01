@@ -141,6 +141,14 @@ export function deckShows(mode, state, blocked) {
   return mode === 'always' || state !== 'idle';
 }
 
+/* The still and the loops are kept by a browser for an hour. Asked for by
+   which portrait they are of, a changed portrait is a different address
+   and is fetched at once. */
+export function byLook(path, look) {
+  if (!look || !/^[0-9a-f]{1,32}$/.test(look)) return path;
+  return path + (path.indexOf('?') < 0 ? '?' : '&') + 'v=' + look;
+}
+
 /* A touch puts the Flight Deck's face away; this says whether it is still
    away. Put away during a turn, it stays away until that turn is over. Put
    away while nothing was happening (it was being kept up), it stays away
@@ -172,7 +180,7 @@ export function createAvatar(opts) {
   loop.muted = true;                       // never a sound from here, whatever the file holds
   loop.defaultMuted = true;
 
-  var state = 'off', loops = [], up = false;
+  var state = 'off', loops = [], up = false, look = '';
   var epoch = 0;                           // every stop and every new speech advances it
   var cur = null;                          // the speech showing now
   var raf = 0;
@@ -187,7 +195,7 @@ export function createAvatar(opts) {
     }
     if (loop.dataset.name !== name) {
       loop.dataset.name = name;
-      loop.src = api('/api/avatar/loop?state=' + name);
+      loop.src = api(byLook('/api/avatar/loop?state=' + name, look));
     }
     var p = loop.play();
     if (p && p.catch) p.catch(function () { show(loop, false); });   // not allowed to: the still stands in
@@ -200,7 +208,7 @@ export function createAvatar(opts) {
     root.dataset.state = next;
     root.hidden = next === 'off';
     if (next === 'off') { stop(); return; }
-    if (!still.getAttribute('src')) still.src = api('/api/avatar/portrait');
+    if (!still.getAttribute('src')) still.src = api(byLook('/api/avatar/portrait', look));
     // While he speaks the loop underneath is the idle one: it is what shows
     // through if the frames are late, and what he returns to.
     setLoop(next === 'speaking' ? 'idle' : next);
@@ -209,6 +217,13 @@ export function createAvatar(opts) {
   function setStatus(st) {
     up = !!(st && st.up);
     loops = (st && st.loops) || [];
+    var now = (st && st.look) || '';
+    if (now !== look) {                    // a different portrait: what is on screen is the old one
+      look = now;
+      loop.dataset.name = '';
+      if (state !== 'off') still.src = api(byLook('/api/avatar/portrait', look));
+      else still.removeAttribute('src');
+    }
     if (!up) stop();
     if (state !== 'off') setLoop(state === 'speaking' ? 'idle' : state);
   }
