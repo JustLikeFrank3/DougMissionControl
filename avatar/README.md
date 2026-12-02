@@ -209,6 +209,13 @@ The same two lines in the voice pipeline's environment. Without them
 `douglas-voice` tells nobody anything. `douglas-agent` gains one small route,
 `/voice`, that the face's state is read from.
 
+They are also how Douglas knows that he has a face. With them, it is in the
+list of what he can do and in his instructions (what it is, that he has never
+seen it, that the picture and the switches are the owner's), and a reading of
+himself says whether the workstation is drawing it at that moment. Without
+them the list says his face is not set up, which is all this program can say:
+node1 can be given a face without Douglas being told.
+
 ### Rolling back
 
 Stop `douglas-avatar`; or remove `AVATAR_URL` from either env file; or leave
