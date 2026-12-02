@@ -1,5 +1,5 @@
-/* Push.tsx — whether this phone is told about a notice or a waiting yes
-   when the app is closed, and the switch for it. */
+/* Push.tsx — whether this phone is told about a notice, a waiting yes or a
+   page from Douglas when the app is closed, and the switch for it. */
 
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
@@ -45,9 +45,10 @@ export function PushCard() {
       <Head title="NOTICES ON THIS PHONE" pill={!on ? 'OFF' : ready ? 'ON' : 'ON · NODE1 NOT SET UP'}
             tone={!on ? '' : ready ? 'ok' : 'busy'} />
       <T size={12} tone="mut">
-        With the app closed: a new warning or critical notice, a change of Douglas's waiting for a yes, a machine that
-        has stopped answering. Sent by node1 through Apple. Of a change waiting for a yes, only its kind is sent; the
-        words are read here.
+        With the app closed: a new warning or critical notice, a change of Douglas's waiting for a yes, a page from
+        him about one where he is set up to page, a machine that has stopped answering. Sent by node1 through Apple.
+        Of a change waiting for a yes, only that it is waiting is sent; the words are read here. A tap on one opens
+        the change, and the number on the app's icon is how many are waiting.
       </T>
       {got && !got.configured ? (
         <T size={12} tone="warn">node1 cannot push yet: {got.why}. See phone/README.md.</T>

@@ -3359,6 +3359,55 @@ check("a yes from another device is not this person's yes",
 typed("I applied to Acme, log it")
 check("typed, ok will do", (typed("ok").startswith("Saved."), len(sent())), (True, 1))
 
+# With a doorbell (the whole of it is in test_douglas_page.py): a change he
+# puts forward himself, and a page called for in the same breath.
+voice.PAGE_ON = True
+voice.offer_tools()
+PAGE_CALL = {"id": "p1", "type": "function",
+             "function": {"name": "page_frank", "arguments": json.dumps({"reason": "They are out."})}}
+READ_BACK = ("Not saved yet. Applications, update: Create or update a tracked application.\n"
+             "Company: Acme\nRole: Senior Engineer\nStatus: applied\nReply yes to save it, or no to drop it.")
+MODEL["script"] = lambda text: ({"content": "Saved, and I paged them!", "tool_calls": [APPLIED, PAGE_CALL]}
+                                if "applied" in text else {"content": "Noted."})
+JOBS["calls"].clear()
+asks = MODEL["asks"]
+got = typed("Log that I applied to Acme for Senior Engineer")
+held = voice.CONVO["pending"]
+check("with a doorbell, a page he calls for in the same breath as a change is made once the change is waiting, "
+      "and said after the read-back, which is word for word what it was. The change is as it would be with no "
+      "page, he is not asked again, and nothing is sent",
+      (got, MODEL["asks"] - asks, sent(), sorted(held), voice.pending_shown()["page"]["why"],
+       list(voice.RUNG) == [held["id"]]),
+      (READ_BACK + "\n" + voice.PAGE_REPLY, 1, [], ["action", "area", "args", "id", "readback", "ts", "via"],
+       "They are out.", True))
+check("a yes still sends exactly what was read back, and no page does: what became of it is kept, with that "
+      "the owner was paged",
+      (typed("yes"), sent(), voice.CONVO["pending"], voice.settled_shown()[-1]["how"],
+       voice.settled_shown()[-1]["paged"] is not None),
+      ("Saved. Updated: Acme, Senior Engineer (applied)",
+       [("applications", {"action": "update", "company": "Acme", "role": "Senior Engineer", "status": "applied"})],
+       None, "approved", True))
+voice.PAGE_LOG.clear()
+MODEL["script"] = lambda text: ({"content": "", "tool_calls": [PAGE_CALL, APPLIED]}
+                                if "applied" in text else {"content": "Noted."})
+JOBS["calls"].clear()
+got = typed("Log that I applied to Acme for Senior Engineer")
+check("a page called for before there is a change to page about is refused, and the change that follows it is "
+      "read back with no page: he cannot ring for what is not yet waiting",
+      (got, voice.pending_shown()["page"], len(voice.PAGE_LOG), sent()), (READ_BACK, None, 0, []))
+typed("no")
+MODEL["script"] = script
+asks = MODEL["asks"]
+got = typed("Log that I applied to Acme for Senior Engineer")
+check("and where the yes can be given he is not asked whether to page: the turn costs what it always did",
+      (got, MODEL["asks"] - asks, voice.pending_shown()["page"]), (READ_BACK, 1, None))
+typed("no")
+voice.PAGE_ON = False
+voice.offer_tools()
+voice.RUNG.clear(), voice.PAGE_LOG.clear(), voice.SETTLED.clear()
+check("without the doorbell there is no such tool again",
+      ("page_frank" in voice.TOOLS, voice.run_tool("page_frank", {})), (False, "There is no tool called 'page_frank'."))
+
 JOBS["calls"].clear()
 got = spoke("I applied to Acme for Senior Engineer, log it.")
 check("aloud, the read-back is made for the ear",

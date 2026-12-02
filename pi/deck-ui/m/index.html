@@ -25,6 +25,10 @@
     <b>Doug Mission Control - Mobile</b>
     <span class="conn" id="conn">connecting…</span>
     <span class="clock" id="clock">--:--</span>
+    <!-- A change of Douglas's is waiting for a yes: at the top, which stays
+         on the screen, wherever the page is scrolled to. A touch goes to
+         the change; it answers nothing. -->
+    <button class="cue" id="dgl-cue" data-state="none" hidden></button>
   </header>
 
   <!-- Shown instead of everything else when deck-api refuses this phone. -->
@@ -87,7 +91,8 @@
       <div class="sub" id="dgl-model">—</div>
       <div class="meters" id="dgl-meters"></div>
       <!-- A change of his that is waiting for a yes: shown only while one
-           is, with the words that were read back. -->
+           is, with the words that were read back, whether he has paged
+           about it, and for a short while after, what became of it. -->
       <div id="dgl-apv" hidden></div>
       <!-- The job in his workshop, while there is one and for an hour after. -->
       <div id="dgl-job" hidden></div>

@@ -244,6 +244,19 @@ What the model is *offered* is the same on every line, so that the model
 server does not read his instructions again. What is *run* is decided in
 `run_tool()`, by the line, whatever the model asks for.
 
+**Paging the owner** (`page_frank`, in the list as "paging the owner") is
+registered like any tool and found the same way, but only where the owner
+has set it up: `DOUGLAS_PAGE=1` in `voice.env`, and both of its limits
+readable. Its `approval` is none, because it can do nothing that would want
+one: it asks for the owner's phone to be notified that a change he has just
+put forward is waiting, and its limits in the list say that a page is not a
+yes and does not hurry one. It is run on the owner's lines and refused on
+ChatGPT's. On the two lines where a yes does not count (`webui`, `editor`)
+the program asks him once, as the read-back goes out, whether to page; on
+the others he is not asked. The owner's switch for it is with the rest. The
+whole of it is under "A page: a doorbell, not a key" in the
+[README](../README.md).
+
 Still not the pipeline, on purpose or not yet:
 
 - **Open WebUI's bare model.** Open WebUI keeps its first connection, to

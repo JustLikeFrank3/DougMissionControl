@@ -12,9 +12,10 @@ import { FaceView } from '../FaceView';
 import { douglasHead, meters } from '../lib/ask';
 import { earlierLabel, earlierPath, mergeTurns, oldestTs, Turn, turnKey, whoLabel } from '../lib/convo';
 import { fmtClock } from '../lib/format';
-import { jobLine, jobRows, jobShort, left, waitingHead } from '../lib/owner';
+import { jobLine, jobRows, jobShort } from '../lib/owner';
 import { pick } from '../photo';
-import { Btn, C, Card, Head, Hold, s as ui, T, Tone, toneColor } from '../ui';
+import { Btn, C, Card, Head, s as ui, T, Tone, toneColor } from '../ui';
+import { Approval } from './Approval';
 
 /* ── a picture he drew ──────────────────────────────────────────────────── */
 // It comes as an id on his line. The image is kept by its address, so a log
@@ -130,49 +131,8 @@ function Log({ recent, chat, tall }: { recent: Turn[] | null; chat: string; tall
   );
 }
 
-/* ── a change of his that is waiting for a yes ──────────────────────────── */
-// A hold on APPROVE, bound to the number of exactly what was read back, or a
-// tap on REFUSE.
-function Approval({ pending }: { pending: any }) {
-  const { deck } = useDeck();
-  const p = pending && pending.id ? pending : null;
-  const [note, setNote] = useState('');
-  const [, tick] = useState(0);
-  const busy = useRef(false);
-  const id = p ? p.id : '';
-  useEffect(() => { setNote(''); }, [id]);
-  useEffect(() => {
-    if (!p) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!p) return null;
-  const answer = (yes: boolean) => {
-    if (busy.current) return;
-    busy.current = true;
-    setNote('');
-    // The number is the one that was on the screen when it was pressed.
-    deck.post('/api/douglas/approval', { id: p.id, yes, via: 'phone' }).then((a) => {
-      busy.current = false;
-      if (!a || !a.ok) setNote((a && (a.message || a.text)) || 'node1 did not answer');
-    });
-  };
-  return (
-    <View style={st.apv}>
-      <T size={11} ls={0.14} tone="acc">{waitingHead(p)}</T>
-      <T size={11} tone="mut">{left(p.until, Date.now() / 1000)}</T>
-      <ScrollView style={{ maxHeight: 280 }} nestedScrollEnabled><T selectable>{p.text || ''}</T></ScrollView>
-      <View style={ui.acts}>
-        <Hold onFire={() => answer(true)} aria="hold to approve" tone="acc"
-              style={{ flex: 1, minHeight: 44, borderColor: C.acc }}>
-          <T size={12} ls={0.12} tone="acc">HOLD TO APPROVE</T>
-        </Hold>
-        <Btn label="REFUSE" onPress={() => answer(false)} style={{ flex: 1 }} />
-      </View>
-      {note ? <T size={12} tone="bad">{note}</T> : null}
-    </View>
-  );
-}
+// A change of his that is waiting for a yes is in cards/Approval.tsx: the
+// same card here, among his other things, and on a page of its own.
 
 /* ── the job in his workshop, while there is one and for an hour after ──── */
 function Job({ job }: { job: any }) {
@@ -289,7 +249,7 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
           ))}
         </View>
       ) : null}
-      <Approval pending={voice ? voice.pending : null} />
+      <Approval pending={voice ? voice.pending : null} settled={voice ? voice.settled : null} refresh={dgl.refresh} />
       {talk ? (last ? (
         <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><TurnLine t={last} /></ScrollView>
       ) : null) : (
@@ -352,7 +312,6 @@ const st = StyleSheet.create({
   turn: { maxWidth: '88%', gap: 2 },
   txt: { paddingHorizontal: 10, paddingVertical: 8, backgroundColor: C.well, borderWidth: 1, borderColor: C.ln },
   pic: { alignSelf: 'stretch', marginTop: 4, backgroundColor: C.well, borderWidth: 1, borderColor: C.ln },
-  apv: { gap: 6, padding: 12, borderWidth: 1, borderColor: C.acc, backgroundColor: '#17141d' },
   job: { gap: 4, paddingVertical: 10, paddingHorizontal: 12, borderLeftWidth: 2, borderLeftColor: C.ln },
   shot: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 6, borderWidth: 1, borderColor: C.cy,
           backgroundColor: C.well },

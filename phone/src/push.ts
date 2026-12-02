@@ -1,22 +1,35 @@
-/* push.ts — notices and approvals on a phone whose app is closed.
+/* push.ts — notices, approvals and pages on a phone whose app is closed.
 
    The phone asks Apple for a device token and hands it to node1, which
    sends a notification through Apple's push service for each new warning or
-   critical notice, for a change of Douglas's that is waiting for a yes, and
-   for a machine that has stopped answering (pi/push-setup.sh). No Expo
-   account and no Expo server is involved: the token is Apple's own. */
+   critical notice, for a change of Douglas's that is waiting for a yes, for
+   a page of his about one, and for a machine that has stopped answering
+   (pi/push-setup.sh). No Expo account and no Expo server is involved: the
+   token is Apple's own.
+
+   What node1 sends about a change is its number and that it is waiting,
+   never its words: a locked screen shows a notification to whoever picks
+   the phone up. The words are read in the app, behind the deck's token. */
 
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 
 import type { Deck } from './deck';
+import { presentation } from './lib/pages';
 
 // One that arrives while the app is in front is still shown: the card it is
-// about may be a screen away.
+// about may be a screen away. A page sounds; one that only sets the badge
+// shows nothing (lib/pages.ts).
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false,
-                                     shouldSetBadge: false }),
+  handleNotification: async (n) => presentation((n.request.content.data || {}).kind),
 });
+
+/** The number on the app's icon. The app sets it from what is waiting while
+    it is in front; node1 sets it with each notification while it is not. A
+    phone that will not take one is left as it is. */
+export function setBadge(count: number): void {
+  Notifications.setBadgeCountAsync(Math.max(0, count | 0)).catch(() => { /* not allowed to badge */ });
+}
 
 function within<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error('slow')), ms))]);
