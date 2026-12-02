@@ -425,6 +425,22 @@ TONE_FILE = E("TONE_FILE", "/var/lib/douglas/tone.md")
 TONE_REFRESH_S = float(E("TONE_REFRESH_S", "21600"))
 TONE_SAMPLES = int(E("TONE_SAMPLES", "5"))
 TONE_MAX_CHARS = int(E("TONE_MAX_CHARS", "3200"))
+# The model server keeps what it read last and goes on from there, and with
+# this model it can go on only from where that ends or from one of a few
+# places it marked on the way: a turn that differs earlier than those is
+# read from its first word, instructions and tools and all, which is most
+# of a minute before he says anything. And what it read last
+# is not always the house's conversation. Another line has had a turn (the
+# chat page, the editor, ChatGPT), the date the model's own preamble carries
+# has changed at midnight, the list of what he can do has changed, or the
+# server has given the room to something else. So once nobody has been
+# answered for this long, and again every this long, it is handed what the
+# next turn of the house's begins with, to read while nobody waits. Where it
+# still has that, this costs a token or two. 0: only at start and when his
+# instructions change, as it was. (llama-server's --swa-full, which
+# provision.sh now sets, is the other half: with it only the part that
+# differs is read again.)
+WARM_EVERY_S = float(E("VOICE_WARM_EVERY_S", "300"))
 STYLE = {
     True: ("Your reply will be read aloud through a small speaker: one to "
            "three short spoken sentences, with no markdown, lists, code or emoji."),
@@ -1009,19 +1025,75 @@ def read_tone() -> str:
 
 
 WARMED = threading.Event()       # a warm-up has been started at least once
+WARMING = threading.Lock()       # held while one is with the model server
+WARM = {"at": time.monotonic()}  # when one was last begun, or this program was
+WARM_SLOW_S = 5.0                # one that took this long had a good deal to read: said, with how long
+WARM_WAIT_S = 240.0              # the longest a turn waits for one to end before it asks beside it
 
 
-def warm() -> None:
-    """Have the model server read the instructions once, so that the first
-    real turn does not pay for them - a quarter of a minute on a big model.
-    The server keeps what it has read, and none of it changes per turn."""
+def warm() -> bool:
+    """Have the model server read what the next turn of the house's begins
+    with, so that the turn does not pay for it: his instructions, the tools,
+    and the conversation in front of him. Most of a minute on a big model
+    when it has none of it, a token or two when it has it all.
+
+    The conversation goes with the instructions because the server keeps one
+    thing per slot, the last it read: handed the instructions alone it lets
+    go of the conversation, and the next turn reads that again. Not while a
+    turn is under way: that turn reads them itself, and two readings at once
+    take twice as long. True if it was asked and answered."""
     WARMED.set()
+    if not WARMING.acquire(blocking=False):
+        return False                # one is with the server already
     try:
-        complete([{"role": "system", "content": system_prompt()},
-                  {"role": "user", "content": "."}],
+        pipe = PIPE
+        if pipe is not None and not pipe.at_rest():
+            return False
+        WARM["at"] = began = time.monotonic()
+        opening = pipe.opening() if pipe is not None else [{"role": "system", "content": system_prompt()}]
+        complete(opening + [{"role": "user", "content": "."}],
                  TOOL_SPECS if TOOLS_ON else None, max_tokens=1)
+        took = time.monotonic() - began
+        if took >= WARM_SLOW_S:     # how long, never what: this is where a slow first answer would have gone
+            log(f"the model server read his instructions and the conversation again while nobody was "
+                f"waiting, in {took:.0f} s")
+        return True
     except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError) as e:
         log(f"warm-up skipped: {e}")
+        return False
+    finally:
+        WARMING.release()
+
+
+def warm_over() -> None:
+    """A turn that is about to ask the model something lets a warm-up that
+    is with the server finish first. The warm-up is reading what the turn
+    begins with: asked beside it, the turn would have the server read it all
+    a second time, in another slot, each at half the pace."""
+    if WARMING.acquire(timeout=WARM_WAIT_S):
+        WARMING.release()
+    else:
+        log(f"a warm-up was still with the model server after {WARM_WAIT_S:.0f} s: the turn goes on beside it")
+
+
+def warm_due(now: float, rested: float, warmed: float, every: float | None = None) -> bool:
+    """Is it time to hand the server the conversation again? When nobody has
+    been answered for `every` seconds and it has not been handed it in that
+    time either. Never while it is switched off."""
+    every = WARM_EVERY_S if every is None else every
+    return every > 0 and now - rested >= every and now - warmed >= every
+
+
+def warm_loop() -> None:
+    """Keep what the next turn begins with in front of the model server."""
+    while True:
+        time.sleep(max(1.0, min(30.0, WARM_EVERY_S / 4)))
+        pipe = PIPE
+        if pipe is not None and warm_due(time.monotonic(), pipe.rested, WARM["at"]):
+            try:
+                warm()
+            except Exception as e:      # noqa: BLE001 - this thread has to outlive a bad round
+                log(f"warm-up skipped: {type(e).__name__}: {e}")
 
 
 def tone_loop() -> None:
@@ -7393,6 +7465,7 @@ class Pipeline:
         self._house = 0                 # the house's exchanges under way, ones cut short included
         self._guest_on = False          # a guest's turn is running, the house's conversation put aside
         self._guest = 0                 # the number of the guest's turn, while it is the one in hand
+        self.rested = time.monotonic()  # when a turn last let go of the conversation, on any line
         self._audio = bytearray()
         self._fmt = (16000, 2, 1)
         self._via = "voice"
@@ -7436,7 +7509,23 @@ class Pipeline:
                     self._guest_on = False
                 else:
                     self._house -= 1
+                self.rested = time.monotonic()
                 self._going.notify_all()
+
+    def at_rest(self) -> bool:
+        """Nobody is being listened to or answered, on any line: the model
+        server is not about to be asked anything by a turn."""
+        return self.state not in ("listening", "thinking") and self._house == 0 and not self._guest_on
+
+    def opening(self) -> list[dict]:
+        """What a turn of the conversation in front of him begins with, as
+        the model server is sent it: his instructions, and what has been
+        said. A turn puts the person's message after this, and a warm-up a
+        full stop."""
+        gone = self.chat.get("summary") if not self._guesting else ""
+        return [{"role": "system", "content": system_prompt() + (
+            "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
+            f"the part you can see, summed up by this program: {gone}]" if gone else "")}] + self.history
 
     def ptt(self, action: str, via: str = "voice") -> tuple[bool, str]:
         via = via if via in VIAS else "voice"
@@ -8315,11 +8404,8 @@ class Pipeline:
             return {"role": "user",
                     "content": "\n\n".join([said, *filter(None, (told, *more)), here])}
 
-        gone = self.chat.get("summary") if not self._guesting else ""
-        msgs = [{"role": "system", "content": system_prompt() + (
-            "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
-            f"the part you can see, summed up by this program: {gone}]" if gone else "")}] \
-            + self.history + [put()]
+        msgs = self.opening() + [put()]
+        warm_over()             # a warm-up that is reading this very opening is let finish, not raced
         ctx = TURN.ctx = {"via": via, "spoken": spoken, "held": None, "lookups": 0,
                           "picture": "", "editing": False, "trace": [], "sent": bool(image),
                           "called": set(), "began": time.time(), "said": earlier + [asked],
@@ -9525,6 +9611,8 @@ def main() -> None:
         (tone_loop if MCP_URL and MCP_TOKEN else warm)()
 
     threading.Thread(target=first, daemon=True).start()
+    if WARM_EVERY_S > 0:
+        threading.Thread(target=warm_loop, daemon=True).start()
     if WORK_SOCKET and TOOLS_ON:
         threading.Thread(target=PIPE.pick_up_work, daemon=True).start()
     if MEMORY_SOCKET:

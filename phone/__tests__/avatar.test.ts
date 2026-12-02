@@ -1,7 +1,7 @@
 /* His face follows the voice, and never the other way. */
 
 import {
-  faceLabel, frameParser, loopFor, pickFrame, PREROLL_FRAMES, PREROLL_MAX_MS, prerollDone, presentation,
+  byLook, faceLabel, frameParser, loopFor, pickFrame, PREROLL_FRAMES, PREROLL_MAX_MS, prerollDone, presentation,
 } from '../src/lib/avatar';
 
 function record(index: number, pts: number, data: number[]): Uint8Array {
@@ -130,6 +130,15 @@ describe('what the face is doing', () => {
       .toEqual(['idle', 'thinking', '']);
     expect([loopFor('listening', ['idle'], false), loopFor('idle', all, true), loopFor('idle', undefined, false)])
       .toEqual(['', '', '']);
+  });
+  test('the portrait and the loops are asked for by which portrait they are of', () => {
+    expect(byLook('/api/avatar/portrait', '70592be3d5dd2470')).toBe('/api/avatar/portrait?v=70592be3d5dd2470');
+    expect(byLook('/api/avatar/loop?state=idle', 'abc123')).toBe('/api/avatar/loop?state=idle&v=abc123');
+    // An older service says nothing of it: the address is as it was.
+    expect([byLook('/api/avatar/portrait', ''), byLook('/api/avatar/portrait', undefined)])
+      .toEqual(['/api/avatar/portrait', '/api/avatar/portrait']);
+    // Only what a look can be goes into an address.
+    expect(byLook('/api/avatar/portrait', 'x&token=1')).toBe('/api/avatar/portrait');
   });
   test('the switch says what touching it will do, and is not offered without a workstation', () => {
     expect([faceLabel(false, null), faceLabel(true, { configured: false })]).toEqual(['', '']);

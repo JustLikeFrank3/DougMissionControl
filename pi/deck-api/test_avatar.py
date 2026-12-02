@@ -43,7 +43,8 @@ class Workstation(BaseHTTPRequestHandler):
             return self._reply(403, b'{"error":"forbidden"}')
         if self.path == "/health":
             return self._reply(200, json.dumps({"ok": True, "renderer": "ditto", "loops": ["idle", "thinking", "bogus"],
-                                                "size": 512, "fps": 25, "busy": False, "card_mem_mib": 4800}).encode())
+                                                "size": 512, "fps": 25, "busy": False, "card_mem_mib": 4800,
+                                                "look": "70592be3d5dd2470"}).encode())
         if self.path == "/portrait":
             return self._reply(200, JPEG, "image/jpeg")
         if self.path == "/loop?state=idle":
@@ -108,6 +109,7 @@ code, _, body, _ = call("/api/avatar")
 st = json.loads(body)
 check("it is up", (code, st["configured"], st["up"], st["renderer"]), (200, True, True, "ditto"))
 check("only the loops there are", st["loops"], ["idle", "thinking"])
+check("which portrait it is, for a screen to ask by", st["look"], "70592be3d5dd2470")
 check("and nothing of the card's is passed on", "card_mem_mib" in st, False)
 check("the token went in a header, not the address", (SEEN[-1][1], SEEN[-1][2]), ("/health", "Bearer FACE-TOKEN"))
 n = len(SEEN)
@@ -118,6 +120,8 @@ code, ctype, body, _ = call("/api/avatar/portrait")
 check("the portrait", (code, ctype, body), (200, "image/jpeg", JPEG))
 code, ctype, body, _ = call("/api/avatar/loop?state=idle")
 check("a loop", (code, ctype, body), (200, "video/mp4", b"mp4-of-idle"))
+code, ctype, body, _ = call("/api/avatar/loop?state=idle&v=70592be3d5dd2470")
+check("asked for by its look, it is the same loop", (code, body, SEEN[-1][1]), (200, b"mp4-of-idle", "/loop?state=idle"))
 check("a state that is not one", call("/api/avatar/loop?state=dancing")[0], 400)
 check("a loop not drawn yet", call("/api/avatar/loop?state=listening")[0], 404)
 

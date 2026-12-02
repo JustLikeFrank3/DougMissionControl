@@ -10,7 +10,7 @@ export const PREROLL_MAX_MS = 700;   // and the longest the voice is kept waitin
 const HOUSE_CLOCK = 0xFFFFFFFF;      // a record that carries a time, not a picture
 
 export type FaceState = 'off' | 'idle' | 'listening' | 'thinking' | 'speaking';
-export type FaceStatus = { configured?: boolean; up?: boolean; loops?: string[] } | null | undefined;
+export type FaceStatus = { configured?: boolean; up?: boolean; loops?: string[]; look?: string } | null | undefined;
 
 type On = {
   meta?: (m: any) => void;
@@ -120,6 +120,16 @@ export function loopFor(state: FaceState, loops: string[] | undefined, still: bo
   if (still || state === 'off') return '';
   const name = state === 'speaking' ? 'idle' : state;
   return (loops || []).indexOf(name) < 0 ? '' : name;
+}
+
+/** The still and the loops are kept by a phone once it has them: the
+    picture cache holds a picture by its address for days, and a loop is
+    fetched once per run of the app. Asked for by which portrait they are
+    of, a changed portrait is a different address and is fetched at once.
+    An older service says nothing of it: the address is as it was. */
+export function byLook(path: string, look: string | null | undefined): string {
+  if (!look || !/^[0-9a-f]{1,32}$/.test(look)) return path;
+  return path + (path.indexOf('?') < 0 ? '?' : '&') + 'v=' + look;
 }
 
 /** The words on the switch. '' when no workstation is set up to draw him:

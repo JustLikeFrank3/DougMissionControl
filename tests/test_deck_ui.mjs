@@ -975,6 +975,14 @@ test('a touch always puts the Flight Deck\'s face away, and it comes back for th
   assert.equal(av.deckShows('always', 'idle', av.stillAway(true, 'idle')), false);
 });
 
+test('the portrait and the loops are asked for by which portrait they are of', () => {
+  assert.equal(av.byLook('/api/avatar/portrait', '70592be3d5dd2470'), '/api/avatar/portrait?v=70592be3d5dd2470');
+  assert.equal(av.byLook('/api/avatar/loop?state=idle', 'abc123'), '/api/avatar/loop?state=idle&v=abc123');
+  assert.equal(av.byLook('/api/avatar/portrait', ''), '/api/avatar/portrait', 'an older service says nothing: as before');
+  assert.equal(av.byLook('/api/avatar/portrait', undefined), '/api/avatar/portrait');
+  assert.equal(av.byLook('/api/avatar/portrait', 'x&token=1'), '/api/avatar/portrait', 'only what a look can be goes in an address');
+});
+
 test('base64 of a reply longer than one call can take', () => {
   const big = new Uint8Array(100000).map((_, i) => i % 251);
   assert.equal(av.toBase64(big), Buffer.from(big).toString('base64'));
