@@ -176,6 +176,20 @@ Phases 1 and 2 are worth installing before the rest is built.
   share extension screen and no token in an App Group.
 - **`ptt` stays.** The app has two buttons: HOLD TO TALK through the phone,
   and a smaller one that has DougVoice listen in the house.
+- **A page from Douglas, and a page of its own for the change.** Where he
+  is set up to page (`page_frank`, off by default), deck-api sends one more
+  kind of notification, `page`, through the same service. It and the plain
+  "waiting for a yes" notice carry the number of the change beside their
+  words, and a tap on either opens WAITING FOR YOUR YES on that change:
+  who asks, what, when, why he paged, the read-back, SEEN, REFUSE, and
+  APPROVE as a hold and then a question. `dougdeck://approval/<number>`
+  opens the same page. The number on the app's icon is how many changes are
+  waiting. Everything still goes through `/api/douglas/approval` with the
+  deck's token; the app keeps no state of its own about a change.
+- **Still Expo and React Native.** The request for paging named Capacitor.
+  The app that exists is Expo (SDK 58) with `expo-notifications` and
+  Apple's own device token, so paging was built on that: no second app, no
+  second push path, no web view.
 
 ## Built
 

@@ -415,6 +415,15 @@ way.
   and nothing else.
 - Runs under `cage`, not a desktop: one fullscreen surface, no panels,
   nothing to blank the screen.
+- The strip carries the few things that must be seen from any surface: the
+  cockpit warning (red, pulsing), the ATC handoff (amber), and a change of
+  Douglas's waiting for a yes (amber: steady while it waits, pulsing while
+  a page of his has not been seen, steady again with SEEN, gone when it is
+  answered or out of time; the count is how long ago it was asked). Each is
+  a word as well as a colour, and with motion switched off a pulse is a
+  heavier edge. A touch on the last opens DOUGLAS and answers nothing. The
+  state behind it is kept on Douglas and comes in every frame as
+  `douglas.waiting`: a number and four times, none of the change's words.
 
 ## Thumb-drive posture
 
