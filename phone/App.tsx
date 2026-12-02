@@ -30,7 +30,7 @@ import { Gate } from './src/Gate';
 import { fmtClock } from './src/lib/format';
 import { cueText, pageState } from './src/lib/owner';
 import {
-  badge, badgeCount, linkTarget, menuMark, PageId, pageOf, PAGES, pushTarget, Target, titleOf, waitingOf,
+  badge, badgeCount, linkTarget, markOf, menuMark, PageId, pageOf, PAGES, pushTarget, Target, titleOf,
 } from './src/lib/pages';
 import { setBadge } from './src/push';
 import { ShareSheet } from './src/ShareSheet';
@@ -76,7 +76,8 @@ function Top({ conn, title, mark, onMenu }: { conn: Conn; title?: string; mark?:
     waits, pulsing while a page of his about it has not been seen, steady
     again once it has, and gone when the change is answered or runs out. A
     touch goes to the change; it answers nothing. The same words as the
-    panel's top bar and the phone page. */
+    panel's top bar and the phone page. With no change waiting it is the
+    mark for what his code editor has of his, which says it is there. */
 function Cue({ waiting, onPress }: { waiting: any; onPress: () => void }) {
   const [, tick] = useState(0);
   const state = pageState(waiting);
@@ -90,8 +91,10 @@ function Cue({ waiting, onPress }: { waiting: any; onPress: () => void }) {
   if (state === 'none') return null;
   return (
     <Pressable onPress={onPress} accessibilityRole="button"
-               accessibilityLabel={(state === 'paged' ? 'Douglas is paging you' : 'Douglas is waiting for your yes') +
-                                   ': open the change'}>
+               accessibilityLabel={waiting && waiting.what === 'editor'
+                 ? (state === 'paged' ? 'Douglas is paging you' : 'Douglas is waiting') +
+                   ': your code editor has calls of his. Open what is known of it'
+                 : (state === 'paged' ? 'Douglas is paging you' : 'Douglas is waiting for your yes') + ': open the change'}>
       <Animated.View style={[st.cue, { backgroundColor: pulse.v.interpolate({ inputRange: [0, 1], outputRange: ['#241d0c', '#6b4d1a'] }) },
                              state === 'paged' && pulse.still && { borderWidth: 3 }]}>
         <T size={12} ls={0.12} tone="warn" style={{ fontVariant: ['tabular-nums'] }}>{cueText(waiting, Date.now() / 1000)}</T>
@@ -195,7 +198,7 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
   // The number on the app's icon is how many changes are waiting, as far as
   // the app has heard, while it is in front. node1 sets it otherwise.
   const now = Date.now() / 1000;
-  const waiting = waitingOf(state, dgl.d, now);
+  const waiting = markOf(state, dgl.d, now);       // for the mark: a change, or what his code editor has
   const count = state ? badgeCount(state, dgl.d, now) : -1;
   useEffect(() => { if (count >= 0) setBadge(count); }, [count]);
   return (

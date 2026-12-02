@@ -144,6 +144,14 @@ change's number.
 - **With the app in front** a page still shows as a banner, and sounds. The
   mark under the top bar (`DOUGLAS PAGING · 0:42`) is on every page of the
   app while a change waits, and leads to it.
+- **What his code editor has is shown, and not answered.** When Douglas has
+  handed calls to the code editor's agent mode and the editor has not come
+  back (most likely it is asking, in the editor, whether to run them), the
+  mark reads `DOUGLAS WAITING · EDITOR · 0:42` and the same page says how
+  many calls and since when. The notification about it says only
+  "Something of his is waiting on you. Open the app to see what." There is
+  SEEN and no APPROVE or REFUSE: the answer is given in the editor. It is
+  not counted on the icon.
 
 The notification is marked time-sensitive. iOS honours that, and lets it
 through a Focus, only if the app has the Time Sensitive Notifications

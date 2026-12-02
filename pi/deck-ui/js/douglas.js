@@ -148,7 +148,7 @@ function paint(d) {
   var voice = d.voice || {};
   // A change of his that waits for a yes shows whichever tab is up; what he
   // may use has a tab of its own.
-  if (approval) approval.paint(agent ? voice.pending : null, agent ? voice.settled : null);
+  if (approval) approval.paint(agent ? voice.pending : null, agent ? voice.settled : null, agent ? voice.handed : null);
   if (job) job.paint(agent ? voice.job : null);
   if (chats) {
     chats.paint(agent ? voice.chats || null : null);

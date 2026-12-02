@@ -203,6 +203,20 @@ that for the one run.
 offers **SHOW HIS FACE**, and the DOUGLAS surface a **FACE · OFF** button
 (off → auto → always).
 
+In auto the face comes up for a turn the house is part of: one spoken to
+him, or asked at the panel, on the phone or in a chat window. A turn typed
+on the chat page, in a code editor or through ChatGPT is somebody working
+at a keyboard somewhere else, and the panel is left as it was while he
+thinks about it; kept up always, the face stays relaxed through it. Which
+lines the face is for is `DECK_FACE_LINES` in the same file, the lines'
+names with spaces between (as installed: `voice deck phone chat`; the
+others are `webui`, `editor`, `chatgpt` and `ops`). The pipeline says which
+line the turn in hand came in on, deck-api says only whether a face keeps
+out of it, and the faces on the phone page and in the app follow the same
+word. What he says aloud in the house is still mouthed on the panel
+whichever line it began on, and a pipeline too old to name the line is
+followed as before.
+
 ### Douglas (only for the Flight Deck to mirror what the house hears)
 
 The same two lines in the voice pipeline's environment. Without them

@@ -12,6 +12,10 @@
      auto     shown while there is a turn (listening, thinking, speaking),
               and the surface that was up comes back when it is over.
      always   kept up, relaxed when nothing is happening.
+   A turn is one the house is part of: spoken to him, or asked at this
+   panel or on the phone. One typed on a chat page or in a code editor is
+   somebody working at a keyboard somewhere else, and the panel is left as
+   it was while he thinks about it (deck-api says which, DECK_FACE_LINES).
    A question of his waiting for a yes, and a critical notice, have the
    screen first in every mode. A touch on the face always puts it away:
    for the rest of the turn, or, where it was being kept up with nothing
@@ -44,6 +48,7 @@ function state() {
     on: mode !== 'classic' && !!(status && status.up) && !!voice && voice.state !== 'absent',
     dropped: !voice,
     server: voice ? voice.state : '',
+    quiet: !!(voice && voice.quiet),        // a turn typed somewhere else: not this screen's to show
     mirror: true,                           // the house's speech is this screen's to show, silently
   });
 }

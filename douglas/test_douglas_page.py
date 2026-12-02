@@ -14,7 +14,10 @@ is held to here:
     neither can saying on a screen that it was seen;
   - the owner's limits (a gap between pages, so many an hour) are kept by
     the program and not by him;
-  - nothing said in a page reaches the journal or the record of what he did.
+  - nothing said in a page reaches the journal or the record of what he did;
+  - calls of his that his code editor has and has not come back with are
+    told of as what they are, and paged about by the program where he has
+    a doorbell: they are not a change, and no yes anywhere reaches them.
 
 The state file is read back the way douglas-agent reads it, as in
 test_douglas_voice.py, so that the two are held to each other.
@@ -63,7 +66,8 @@ os.environ.update({
     "DOUGLAS_AGENT_TOKEN": "t", "VOICE_PTT_URL": "", "DOUGLAS_SWITCHES": switches,
 })
 here = os.path.dirname(os.path.abspath(__file__))
-DOORBELL = ("DOUGLAS_PAGE", "DOUGLAS_PAGE_COOLDOWN_S", "DOUGLAS_PAGE_PER_HOUR")
+DOORBELL = ("DOUGLAS_PAGE", "DOUGLAS_PAGE_COOLDOWN_S", "DOUGLAS_PAGE_PER_HOUR",
+            "DOUGLAS_EDITOR_WAIT_S", "DOUGLAS_EDITOR_WAIT_FOR_S", "DOUGLAS_PAGE_EDITOR_S")
 
 
 def load(name, file="douglas-voice.py", **settings):
@@ -525,6 +529,226 @@ check("and the answer still has to come through the door answers come through: r
       (post("/approve", {"id": held15["id"], "yes": False, "via": "deck"}), until(lambda: pipe.state == "idle"),
        voice.CONVO["pending"], forgotten(), voice.settled_shown()[-1]["how"], voice.settled_shown()[-1]["via"]),
       ((200, "refused"), True, None, [], "refused", "deck"))
+
+print("-- what his code editor has of his, and has not come back with --")
+# In the editor's agent mode his turn ends by handing the editor calls to its
+# tools. The editor runs them, after asking the person where they have not
+# allowed it; this program is told nothing of that. What it knows is that
+# the editor has them and has not been back.
+ED_TOOLS = [{"type": "function", "function": {"name": "read_file", "description": "Read a file.", "parameters": {
+                "type": "object", "properties": {"filepath": {"type": "string"}}}}},
+            {"type": "function", "function": {"name": "run_terminal_command", "description": "Run a command.",
+                                              "parameters": {"type": "object",
+                                                             "properties": {"command": {"type": "string"}}}}}]
+ED_ASK = [{"role": "user", "content": "Make boil() return 100 and run the tests. The word is marmalade."}]
+ED_CALLS = [{"id": "call_a", "type": "function", "function": {"name": "read_file",
+                                                               "arguments": json.dumps({"filepath": "boil.py"})}},
+            {"id": "call_b", "type": "function", "function": {"name": "run_terminal_command",
+                                                               "arguments": json.dumps({"command": "pytest -q"})}}]
+ED_BACK = ED_ASK + [{"role": "assistant", "content": "", "tool_calls": ED_CALLS},
+                    {"role": "tool", "tool_call_id": "call_a", "content": "def boil():\n    return 99"},
+                    {"role": "tool", "tool_call_id": "call_b", "content": "1 passed"}]
+ED = {"script": [], "line": []}
+ED_WORDS = ("marmalade", "boil", "pytest", "read_file", "run_terminal_command")
+
+
+def editor_model(msgs, tools, most):
+    """The model server, for a turn in the editor's agent mode: the line the state file gives the turn is kept."""
+    with open(voice_file) as f:
+        ED["line"].append(json.load(f).get("line"))
+    return ED["script"].pop(0)
+
+
+pipe.agent_ask = editor_model
+
+
+def hands_over():
+    """A turn in the editor's agent mode that ends with two calls handed to the editor: how many it was handed,
+    and what the program noted."""
+    ED["script"] = [{"content": "", "tool_calls": copy.deepcopy(ED_CALLS)}]
+    ok, out = pipe.agent(ED_ASK, ED_TOOLS)
+    return (len(out.get("tool_calls") or []) if ok else out), voice.HANDED["now"]
+
+
+def comes_back(messages=ED_BACK, says="It returns 100 now."):
+    ED["script"] = [{"content": says}]
+    return pipe.agent(messages, ED_TOOLS)
+
+
+def had_for(seconds):
+    """As if the editor had had his calls for that much longer."""
+    voice.HANDED["now"]["ts"] -= seconds
+
+
+def beat():
+    """A heartbeat, as the program's own goes: what the editor has is looked at, and the state file written."""
+    voice.editor_tick()
+    pipe.st.heartbeat()
+
+
+def became_of(pid):
+    return [(s["kind"], s["how"], s["via"], s["paged"] is not None) for s in voice.settled_shown() if s["id"] == pid]
+
+
+later(3600)
+MODEL["script"] = lambda msgs: {"content": "Fine."}
+n, h = hands_over()
+with open(voice_file) as f:
+    line_after = json.load(f).get("line")
+check("a turn in the editor's agent mode that ends by handing the editor two calls: the program notes that it "
+      "has them, how many and since when, under a number of its own, and nothing of what they are. The state "
+      "file said which line the turn was on while he worked, and says none once it is over",
+      (n, sorted(h), h["calls"], bool(re.fullmatch(r"[0-9a-f]{8}", h["id"])), ED["line"], line_after),
+      (2, ["calls", "id", "ts"], 2, True, ["editor"], ""))
+check("it is not said at once: the person is most likely looking at the editor's question right now. It is not "
+      "a change, and nothing waits for a yes",
+      (voice.handed_shown(), on_screens()["handed"], agent.voice_brief()["waiting"], voice.CONVO["pending"],
+       voice.pending_shown()), (None, None, None, None, None))
+had_for(20)
+beat()
+seen, short = on_screens(), agent.voice_brief()
+check("once the editor has had them a while and not come back, the owner's screens are told: that it has two "
+      "calls of his, since when, and until when that will be said. Nobody is paged yet",
+      (sorted(seen["handed"]), seen["handed"]["id"] == h["id"], seen["handed"]["calls"], seen["handed"]["page"],
+       round(seen["handed"]["until"] - seen["handed"]["asked"]), h["id"] in voice.RUNG, voice.paging_shown()["hour"]),
+      (["asked", "calls", "id", "page", "until"], True, 2, None, round(voice.EDITOR_WAIT_FOR_S), False, 0))
+check("the short of it, which Mission Control asks for every few seconds, says it is the editor's and that no "
+      "change is pending. Neither has a word of what was asked or which tools were called",
+      (short["pending"], short["page"], sorted(short["waiting"]), short["waiting"]["what"], short["waiting"]["id"] == h["id"],
+       seen["pending"], [w for w in ED_WORDS if w in json.dumps(seen["handed"]) + json.dumps(short)]),
+      (False, "", ["asked", "id", "page", "until", "what"], "editor", True, None, []))
+MEM["calls"].clear()
+check("it cannot be answered: a yes with its number, on a screen or at the pipeline's door, is a yes to nothing; "
+      "and with no page there is nothing to have seen. It is still there after all of that",
+      (pipe.approve(h["id"], True, "phone"), pipe.approve(h["id"], False, "deck"),
+       post("/approve", {"id": h["id"], "yes": True, "via": "deck"}), pipe.acknowledge(h["id"], "phone"),
+       voice.CONVO["pending"], voice.HANDED["now"] is h, MEM["calls"]),
+      ((False, "That is no longer waiting for an answer."), (False, "That is no longer waiting for an answer."),
+       (409, "That is no longer waiting for an answer."), (False, "Nobody was paged about that."), None, True, []))
+
+had_for(71)
+beat()
+page = voice.handed_shown()["page"]
+check("when it has gone on longer, and he has a doorbell, the program pages the owner about it: once, with no "
+      "reason of his (he is not asked), and counted against the same limits as any page",
+      (sorted(page), page["why"], page["sent"], page["acked"], voice.paging_shown()["hour"],
+       agent.voice_brief()["page"], agent.voice_brief()["pending"], agent.voice_brief()["waiting"]["what"],
+       until(lambda: ("paged", True, f"editor {h['id']}", "editor") in record())),
+      (["acked", "acked_via", "at", "sent", "why"], "", None, None, 1, "due", False, "editor", True))
+beat()
+beat()
+check("looked at again with every heartbeat, there is still the one page", voice.paging_shown()["hour"], 1)
+check("how many phones it reached is noted as for any page, and so is that the owner saw it. Seeing it is not "
+      "an answer and there is none to give here: nothing that carries a yes is taken, and the editor still has "
+      "what it had",
+      (post("/page", {"id": h["id"], "do": "sent", "to": 1, "of": 1}), agent.voice_brief()["page"],
+       post("/page", {"id": h["id"], "do": "ack", "yes": True}),
+       post("/page", {"id": h["id"], "do": "ack", "via": "phone"}), agent.voice_brief()["page"],
+       voice.handed_shown()["page"]["acked_via"], voice.HANDED["now"] is h, voice.CONVO["pending"]),
+      ((200, "noted"), "sent", NOT_ONE, (200, "acknowledged"), "acked", "phone", True, None))
+ok, out = comes_back()
+check("the editor comes back with what its tools answered: nothing of his is waiting there any longer, the "
+      "screens are told that it came back, and a turn that ends in words leaves nothing handed over",
+      (ok, out.get("content"), voice.HANDED["now"], voice.handed_shown(), on_screens()["handed"],
+       agent.voice_brief()["waiting"], became_of(h["id"]),
+       [(s["kind"], s["how"]) for s in on_screens()["settled"] if s["id"] == h["id"]],
+       until(lambda: ("settled: returned", True, f"editor {h['id']}", "editor") in record())),
+      (True, "It returns 100 now.", None, None, None, None, [("editor", "returned", "editor", True)],
+       [("editor", "returned")], True))
+check("its number is no use afterwards", (pipe.acknowledge(h["id"], "phone"), pipe.approve(h["id"], True, "phone")),
+      ((False, "That is no longer waiting for an answer."), (False, "That is no longer waiting for an answer.")))
+
+n, h2 = hands_over()
+ok, out = comes_back()
+check("an editor that is allowed to run his calls comes back at once: nothing was ever said on a screen, and "
+      "nothing is said of what became of it", (ok, voice.HANDED["now"], became_of(h2["id"])), (True, None, []))
+n, h3 = hands_over()
+had_for(20)
+ok, out = comes_back([{"role": "user", "content": "Never mind that. What is two and two?"}], "Four.")
+check("the person saying something else in the editor is the editor on its line again too: it went on to "
+      "something else, and nobody was paged",
+      (ok, voice.HANDED["now"], became_of(h3["id"])), (True, None, [("editor", "left", "editor", False)]))
+n, h4 = hands_over()
+had_for(20)
+ok, got = pipe.ask("What is two and two?", "editor")
+check("and so is a plain message on the editor's line", (ok, voice.HANDED["now"], became_of(h4["id"])),
+      (True, None, [("editor", "left", "editor", False)]))
+n, h5 = hands_over()
+had_for(voice.EDITOR_WAIT_FOR_S - 1)
+still = voice.handed_shown() is not None
+had_for(2)
+gone = voice.handed_shown()
+beat()
+check("an editor that never comes back is not waited on for ever: after the time it is said for, it is no longer "
+      "said, and the screens are told that it did not come back",
+      (still, gone, voice.HANDED["now"], became_of(h5["id"])[-1][:2]), (True, None, None, ("editor", "expired")))
+
+print("-- the owner's limits hold for a page the program makes, as for one he asks for --")
+later(3600)
+voice.PAGE_LOG.append(time.time() - 30)                # the owner was paged half a minute ago
+n, h6 = hands_over()
+had_for(91)
+n_refused = len([r for r in record() if r == ("refused", False, "cooldown", "editor")])
+beat()
+beat()
+check("within the gap the owner set between pages, the editor's is not made: the screens still say what the "
+      "editor has, and that it was held back is written down once, not at every heartbeat",
+      (h6["id"] in voice.RUNG, voice.handed_shown()["page"], voice.handed_shown()["calls"],
+       until(lambda: len([r for r in record() if r == ("refused", False, "cooldown", "editor")]) - n_refused == 1)),
+      (False, None, 2, True))
+later(121)
+beat()
+check("and it is made when the gap has passed, if the editor still has not come back",
+      (h6["id"] in voice.RUNG, voice.handed_shown()["page"]["sent"]), (True, None))
+comes_back()
+later(121)
+voice.PAGE_LOG[:] = [time.time() - 600] * 3            # as many in the hour as the owner allows
+n, h7 = hands_over()
+had_for(91)
+beat()
+check("nor past how many an hour they allow",
+      (h7["id"] in voice.RUNG, until(lambda: ("refused", False, "hourly limit", "editor") in record())), (False, True))
+later(3600)
+with open(switches, "w") as f:
+    f.write("page_frank=off\n")
+n_refusals = len([r for r in record() if r[0] == "refused"])
+beat()
+check("with paging switched off in Mission Control nobody is paged and nothing is asked: the screens say what "
+      "the editor has all the same, since that is no page",
+      (h7["id"] in voice.RUNG, voice.handed_shown()["calls"], len([r for r in record() if r[0] == "refused"]) - n_refusals),
+      (False, 2, 0))
+os.remove(switches)
+was_after, voice.EDITOR_PAGE_S = voice.EDITOR_PAGE_S, 0.0
+beat()
+check("and where the owner has set that the editor is never paged about, it is not", h7["id"] in voice.RUNG, False)
+voice.EDITOR_PAGE_S = was_after
+
+MODEL["script"] = lambda msgs: {"content": "Fine."}
+got, held16 = puts_forward("phone")
+both, short = on_screens(), agent.voice_brief()
+check("a change that waits for a yes comes first, because it can be answered on a screen: the short of it is "
+      "the change's, and the screens are given both",
+      (short["pending"], short["waiting"]["id"] == held16["id"], "what" in short["waiting"],
+       both["pending"]["id"] == held16["id"], both["handed"]["id"] == h7["id"]), (True, True, False, True, True))
+check("and when that is answered, what the editor has is told of again",
+      (pipe.approve(held16["id"], False, "deck"), until(lambda: pipe.state == "idle"),
+       agent.voice_brief()["pending"], agent.voice_brief()["waiting"]["what"], agent.voice_brief()["waiting"]["id"] == h7["id"]),
+      ((True, "refused"), True, False, "editor", True))
+comes_back()
+
+check("with no doorbell the screens are told what the editor has, and nobody is paged: the mark needs no page",
+      (plain.editor_handed(2), plain.HANDED["now"].__setitem__("ts", time.time() - 100), plain.editor_tick(),
+       plain.handed_shown()["calls"], plain.RUNG, plain.PAGE_LOG), (None, None, None, 2, {}, []))
+plain.editor_back(True)
+never = [load(f"voice_editor{i}", DOUGLAS_PAGE="1", **s) for i, s in enumerate((
+    {"DOUGLAS_EDITOR_WAIT_S": "0"}, {"DOUGLAS_EDITOR_WAIT_S": "soon"}, {"DOUGLAS_EDITOR_WAIT_S": "nan"},
+    {"DOUGLAS_EDITOR_WAIT_FOR_S": "0"}, {"DOUGLAS_EDITOR_WAIT_FOR_S": "ever"}))]
+check("set to nothing, or to what cannot be read, none of it is kept or said: the editor's turns go as they "
+      "always did", [(m.editor_handed(2), m.HANDED["now"], m.handed_shown()) for m in never], [(None, None, None)] * 5)
+check("and the same of when to page: nothing, or what cannot be read, is never",
+      [load(f"voice_editor_page{i}", DOUGLAS_PAGE="1", DOUGLAS_PAGE_EDITOR_S=w).EDITOR_PAGE_S
+       for i, w in enumerate(("0", "later", "-5"))] + [voice.EDITOR_WAIT_S, voice.EDITOR_WAIT_FOR_S, voice.EDITOR_PAGE_S],
+      [0.0, 0.0, 0.0, 15.0, 600.0, 90.0])
 hs.shutdown()
 
 print("-- what is kept, and what is written down --")
@@ -551,17 +775,30 @@ check("the journal has that he was asked and what he chose, that a page was made
                            "what the owner was paged about is settled after ",
                            "a page was asked for and not made: nothing waiting")],
       [True] * 8)
-check("and never his reason, nor a word of what the change is",
+check("and of what the editor had: that the owner was paged, how many calls and for how long, that it was held "
+      "back and by which limit, and what became of it",
+      [bool(re.search(w, said)) for w in (r"the owner is paged: the editor has had 2 of his calls for \d+ s",
+                                          r"the owner is not paged about what the editor has: cooldown",
+                                          r"the owner is not paged about what the editor has: hourly limit",
+                                          r"what the owner was paged about is settled after \d+ s: the editor returned")],
+      [True] * 4)
+check("and never his reason, nor a word of what the change is, nor what was asked in the editor or which of its "
+      "tools he called",
       [w in said for w in ("sounded upset", "entry is wrong", "Mill Road", "book the dentist", "I would like a word",
-                           "It is urgent")], [False] * 6)
+                           "It is urgent") + ED_WORDS], [False] * 11)
 details = sorted({r[2] for r in record()})
 check("the record of what he did has each page asked for, made, refused, delivered, seen and settled, by the "
       "number of the change and in the program's own few words: nothing he wrote is in it",
       (sorted({r[0] for r in record()}),
        [d for d in details if not re.fullmatch(
-           r"nothing waiting|already asked|cooldown|hourly limit|line|off|approval [0-9a-f]{8}(, \d+ of \d+ phones)?", d)]),
+           r"nothing waiting|already asked|cooldown|hourly limit|line|off|"
+           r"(approval|editor) [0-9a-f]{8}(, \d+ of \d+ phones)?", d)]),
       (["acknowledged", "delivered", "not delivered", "paged", "refused", "settled: approved", "settled: dropped",
-        "settled: expired", "settled: refused"], []))
+        "settled: expired", "settled: refused", "settled: returned"], []))
+check("what was about the editor is written down as that, and what was about a change as that",
+      (sorted({r[0] for r in record() if r[2].startswith("editor ")}),
+       [r for r in record() if r[2].startswith("editor ") and r[3] not in ("editor", "phone", "")]),
+      (["acknowledged", "delivered", "paged", "settled: returned"], []))
 
 print()
 print("ALL PASS" if not FAILS else f"FAILED: {FAILS}")

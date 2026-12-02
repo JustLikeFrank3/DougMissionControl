@@ -123,6 +123,10 @@ describe('what the face is doing', () => {
   test('speech the house is hearing is not this phone\'s to mouth', () => {
     expect(presentation({ on: true, server: 'speaking' })).toBe('idle');
     expect(presentation({ on: true, server: 'speaking', mirror: true })).toBe('speaking');
+    // A turn typed somewhere else (a chat page, a code editor) is not this face's: it stays as it was.
+    expect([presentation({ on: true, server: 'thinking', quiet: true }), presentation({ on: true, server: 'listening', quiet: true })])
+      .toEqual(['idle', 'idle']);
+    expect(presentation({ on: true, awaiting: true, server: 'thinking', quiet: true })).toBe('thinking');   // its own turn is its own
   });
   test('the loop under him: idle while he speaks, none where there is none', () => {
     const all = ['idle', 'listening', 'thinking'];

@@ -92,16 +92,19 @@ export function pickFrame(count: number, fps: number, ms: number): number {
     screen has lost the link; this screen is recording; this screen is
     playing his voice; this screen is waiting for his reply; the server says
     thinking or listening; nothing. Speech the house is hearing is not this
-    phone's to mouth. */
+    phone's to mouth. A turn the server calls quiet came in on a line no
+    face is part of (a chat page, a code editor): he is busy and the face is
+    not in it, so it stays as it was. */
 export function presentation(s: {
   on?: boolean; dropped?: boolean; recording?: boolean; playing?: boolean; awaiting?: boolean;
-  server?: string; mirror?: boolean;
+  server?: string; mirror?: boolean; quiet?: boolean;
 } | null): FaceState {
   if (!s || !s.on) return 'off';
   if (s.dropped) return 'idle';
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
   if (s.awaiting) return 'thinking';
+  if (s.quiet && (s.server === 'thinking' || s.server === 'listening')) return 'idle';
   if (s.server === 'thinking' || s.server === 'listening') return s.server;
   if (s.server === 'speaking') return s.mirror ? 'speaking' : 'idle';
   return 'idle';

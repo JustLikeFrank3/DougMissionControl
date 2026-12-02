@@ -98,6 +98,16 @@ check("first write is idle, no satellite",
 check("agent reads it as idle", agent.voice_state()["state"], "idle")
 st.update(satellite=True)
 check("satellite change written", on_disk()["satellite"], True)
+st.update(state="thinking", line="editor")
+check("which line the turn in hand is on is written with it", (on_disk()["state"], on_disk()["line"]),
+      ("thinking", "editor"))
+st.update(state="speaking")
+check("and stays while the turn goes on", on_disk()["line"], "editor")
+st.update(state="idle")
+check("between turns there is no line", (on_disk()["state"], on_disk()["line"]), ("idle", ""))
+st.update(state="thinking", line="nonsense")
+check("and what is not a line is no line", on_disk()["line"], "")
+st.update(state="idle")
 before = on_disk()["ts"]
 time.sleep(0.02)
 st.heartbeat()

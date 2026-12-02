@@ -447,6 +447,7 @@ export function useDouglas(): Douglas {
     playing: !!speaking.current,
     awaiting: !!awaiting.current || !!(ask.current && ask.current.kind === 'voice'),
     server: voice.state || '',
+    quiet: !!voice.quiet,                   // a turn typed somewhere else: not this face's to show
   });
   const toggleFace = () => {
     setPrefs({ face: !faceOn });

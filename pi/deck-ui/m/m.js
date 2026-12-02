@@ -473,7 +473,8 @@ function paintDouglas(d) {
   var agent = !!d.agent;
   // What is waiting for a yes, and what he may use: both from his own state.
   var tools = agent && d.voice ? d.voice.tools : null;
-  approval.paint(agent && d.voice ? d.voice.pending : null, agent && d.voice ? d.voice.settled : null);
+  approval.paint(agent && d.voice ? d.voice.pending : null, agent && d.voice ? d.voice.settled : null,
+    agent && d.voice ? d.voice.handed : null);
   job.paint(agent && d.voice ? d.voice.job : null);
   switches.paint(tools);
   var off = tools ? Object.keys(tools).filter(function (k) { return tools[k] === 'off'; }).length : -1;
@@ -789,6 +790,7 @@ function paintFace() {
     playing: !!speaking,
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
     server: d.agent ? voice.state : '',
+    quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show
   }));
 }
 

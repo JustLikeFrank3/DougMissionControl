@@ -1163,6 +1163,8 @@ html, body {
 .apv-o.approved { color: var(--gr); }
 .apv-t { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; line-height: 1.35; max-height: 180px;
   overflow-y: auto; }
+/* What his code editor has: the words under it explain, they are not a read-back. */
+.apv.editor .apv-t { font-size: 14px; color: var(--mut); }
 .apv .mem-acts .go { color: var(--acc); border-color: var(--acc); touch-action: none; }
 .apv .mem-acts .go .hold { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--acc); opacity: .35; }
 .jobl { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; padding: 8px 14px;

@@ -1826,6 +1826,10 @@ def douglas_status() -> dict:
     if not isinstance(got, dict):
         return {"agent": False, "why": "douglas-agent did not answer"}
     got["agent"] = True
+    # For the faces on the phone page and in the app, which follow this and
+    # not /api/avatar/state: whether the turn in hand is one they keep out of.
+    if isinstance(got.get("voice"), dict):
+        got["voice"]["quiet"] = face_quiet(got["voice"].get("line"))
     return got
 
 
@@ -2028,12 +2032,29 @@ _avatar_state = {"at": 0.0, "got": None}
 AVATAR_STATES = ("idle", "listening", "thinking", "speaking")
 
 
+# Which lines the face on the panel is for. A turn that came in on any other
+# (the chat page, a code editor, ChatGPT: somebody at a keyboard somewhere
+# else) is not one the room is part of, and the panel is left as it was while
+# he works on it. DECK_FACE_LINES in boot.env: the lines' names, with spaces
+# between. A pipeline that does not say which line a turn is on (an older
+# one) is followed as before: every turn brings the face up.
+FACE_LINES = frozenset(cfg("DECK_FACE_LINES", "voice deck phone chat").split())
+
+
+def face_quiet(line: object) -> bool:
+    """Whether a face keeps out of the turn in hand: it came in on a line,
+    and that line is not one of the face's."""
+    return isinstance(line, str) and bool(line) and line not in FACE_LINES
+
+
 def avatar_state() -> dict:
-    """What Douglas is doing, in one word, and whether something of his is
-    waiting for a yes: all a face needs to follow him, and all it is given.
-    None of what was said. "absent" when he cannot be asked, which a screen
-    takes as no face. Asked of douglas-agent's /voice, which reads one
-    file; kept for 400 ms, so several screens are one question."""
+    """What Douglas is doing, in one word, whether something of his is
+    waiting for a yes, and whether the turn in hand is one a face in the
+    house keeps out of ("quiet"): all a face needs to follow him, and all
+    it is given. None of what was said, and not which line it is.
+    "absent" when he cannot be asked, which a screen takes as no face.
+    Asked of douglas-agent's /voice, which reads one file; kept for 400 ms,
+    so several screens are one question."""
     now = time.monotonic()
     if _avatar_state["got"] is not None and now - _avatar_state["at"] < 0.4:
         return _avatar_state["got"]
@@ -2042,7 +2063,7 @@ def avatar_state() -> dict:
         got = _ws_json(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/voice?token={DOUGLAS_AGENT_TOKEN}",
                        timeout=2, most=2000)
         if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
-            out = {"state": got["state"], "pending": bool(got.get("pending"))}
+            out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
     _avatar_state.update(at=now, got=out)
     return out
 
@@ -2818,6 +2839,9 @@ def push_watch() -> None:
 # A limit that cannot be read is taken as "send none".
 APPROVAL_ID = re.compile(r"[0-9a-f]{4,32}")
 PAGE_TITLE, PAGE_TEXT = "Douglas is paging you", "He is waiting for your yes. Open the app to read it and answer."
+# A page about what his code editor has of his: there is nothing to answer in
+# the app, and a locked screen is not told where the waiting is.
+PAGE_TEXT_ELSEWHERE = "Something of his is waiting on you. Open the app to see what."
 PAGE_TRIES = 4                                    # sendings of one page, when Apple is not reached
 
 
@@ -2875,7 +2899,11 @@ def page_send(waiting: dict, book: dict, now: float) -> dict:
     """Ring: the page about this change, to every registered phone. What
     became of it is written in `book`, counted, said in the deck's events
     and returned: {to, of, why}."""
-    got = push(PAGE_TITLE, PAGE_TEXT, "page", "approval", approval=waiting["id"], badge=1, urgent=True)
+    # What his code editor has is not something the app can answer: the
+    # page says so in other words, and puts no number on the app's icon.
+    elsewhere = waiting.get("what") == "editor"
+    got = push(PAGE_TITLE, PAGE_TEXT_ELSEWHERE if elsewhere else PAGE_TEXT, "page", "approval",
+               approval=waiting["id"], badge=None if elsewhere else 1, urgent=True)
     to, of = got["sent"], got["sent"] + got["failed"]
     mine = book["by"].setdefault(waiting["id"], {"tries": 0, "last": 0.0, "done": False})
     mine.update(tries=mine["tries"] + 1, last=now, done=to > 0, got={"to": to, "of": of})
@@ -2883,8 +2911,9 @@ def page_send(waiting: dict, book: dict, now: float) -> dict:
         del book["by"][old]
     if to:
         book["sent"] = [t for t in book["sent"] if now - t < 3600] + [now]
-        _told["asked"].add(waiting["id"])         # the phones know of it now: no second, plainer notification
-        _told["badged"] = waiting["id"]
+        if not elsewhere:
+            _told["asked"].add(waiting["id"])     # the phones know of it now: no second, plainer notification
+            _told["badged"] = waiting["id"]
         PAGE_STATS["sent"] += 1
     else:
         PAGE_STATS["failed"] += 1
@@ -2922,11 +2951,16 @@ def douglas_waiting() -> dict | None:
     count = lambda x: x if isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 64 else 0   # noqa: E731
     page = w.get("page") if isinstance(w.get("page"), dict) and num(w["page"].get("at")) else None
     sent = page.get("sent") if page and isinstance(page.get("sent"), dict) else None
-    return {"id": w["id"], "asked": num(w.get("asked")), "until": w["until"],
-            "page": {"at": page["at"], "sent": {"to": count(sent.get("to")), "of": count(sent.get("of"))} if sent else None,
-                     "acked": num(page.get("acked")),
-                     "acked_via": page.get("acked_via") if page.get("acked_via") in ("deck", "phone") else ""}
-                    if page else None}
+    out = {"id": w["id"], "asked": num(w.get("asked")), "until": w["until"],
+           "page": {"at": page["at"], "sent": {"to": count(sent.get("to")), "of": count(sent.get("of"))} if sent else None,
+                    "acked": num(page.get("acked")),
+                    "acked_via": page.get("acked_via") if page.get("acked_via") in ("deck", "phone") else ""}
+                   if page else None}
+    if w.get("what") == "editor":
+        # Not a change: calls of his that his code editor has and has not
+        # come back with. The mark says so, and nothing here answers it.
+        out["what"] = "editor"
+    return out
 
 
 def page_look(book: dict, now: float | None = None) -> str:

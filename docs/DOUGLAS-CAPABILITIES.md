@@ -257,6 +257,13 @@ the others he is not asked. The owner's switch for it is with the rest. The
 whole of it is under "A page: a doorbell, not a key" in the
 [README](../README.md).
 
+One page is not his to ask for. When a turn of his in an editor's agent
+mode has handed the editor calls and the editor has not come back, the
+program itself pages the owner after a while, where he has this tool and it
+is switched on, within the same limits. It is counted and recorded with
+his pages (`editor <number>` where a change's would say `approval
+<number>`), and he is told nothing of it: the turn it follows is over.
+
 Still not the pipeline, on purpose or not yet:
 
 - **Open WebUI's bare model.** Open WebUI keeps its first connection, to

@@ -100,11 +100,32 @@ export function presentation(kind: unknown):
 export function waitingOf(state: any, d: any, now: number): any {
   const w = d && d.agent && d.voice ? d.voice.pending
     : state && state.douglas && state.douglas.up ? state.douglas.waiting : null;
-  return w && w.id && !(w.until <= now) ? w : null;
+  // What his code editor has is not a change: nothing here answers it.
+  return w && w.id && w.what !== 'editor' && !(w.until <= now) ? w : null;
+}
+
+/** What his code editor has of his and has not come back with, as far as
+    this app has heard, marked as what it is (`what: 'editor'`); null for
+    none, and null while a change waits, which comes first because it can
+    be answered here. It is shown and can be said seen. It is not counted
+    on the app's icon, and nothing here answers it. */
+export function handedOf(state: any, d: any, now: number): any {
+  if (waitingOf(state, d, now)) return null;
+  const read = !!(d && d.agent && d.voice);
+  const h = read ? d.voice.handed : state && state.douglas && state.douglas.up ? state.douglas.waiting : null;
+  if (!h || !h.id || h.until <= now || (!read && h.what !== 'editor')) return null;
+  return { ...h, what: 'editor' };
+}
+
+/** What the mark under the top bar is about: the change that is waiting,
+    or, with none, what his code editor has. */
+export function markOf(state: any, d: any, now: number): any {
+  return waitingOf(state, d, now) || handedOf(state, d, now);
 }
 
 /** The number on the app's icon: the changes waiting for a yes. He holds
-    one at a time, so it is one or none. */
+    one at a time, so it is one or none. What his code editor has is not
+    one: the app cannot answer it, and it puts no number there. */
 export function badgeCount(state: any, d: any, now: number): number {
   return waitingOf(state, d, now) ? 1 : 0;
 }
@@ -116,8 +137,10 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
   const waiting = state ? waitingOf(state, d, now) : null;
   if (id === 'approval') {
     const st = pageState(waiting);
-    return st === 'none' ? null
-      : { text: st === 'paged' ? 'PAGING YOU' : st === 'seen' ? 'WAITING · SEEN' : 'WAITING', tone: 'busy' };
+    if (st !== 'none') return { text: st === 'paged' ? 'PAGING YOU' : st === 'seen' ? 'WAITING · SEEN' : 'WAITING', tone: 'busy' };
+    const at = state ? pageState(handedOf(state, d, now)) : 'none';
+    return at === 'none' ? null
+      : { text: at === 'paged' ? 'PAGING · EDITOR' : at === 'seen' ? 'EDITOR · SEEN' : 'AT THE EDITOR', tone: 'busy' };
   }
   if (id === 'workstation' && state) {
     const v = wsView(s);
@@ -152,6 +175,6 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
 export function menuMark(state: any, d: any, now: number = Date.now() / 1000): Tone {
   const n = state && state.douglas && state.douglas.notices;
   if (n && n.new > 0 && n.worst === 'critical') return 'bad';
-  if (waitingOf(state, d, now)) return 'busy';
+  if (markOf(state, d, now)) return 'busy';
   return n && n.new > 0 ? 'busy' : '';
 }

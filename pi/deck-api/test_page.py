@@ -2,8 +2,10 @@
 """Douglas's pages, as Mission Control on the Pi sends them: when one is rung
 and when it is held back, that a change is rung for once, what happens when
 Apple is not reached, what goes onto a locked screen, and that saying a page
-was seen is never an answer. No Pi, no Douglas and no Apple needed: his agent
-is stood in for by a small server, and the one call to Apple by a function."""
+was seen is never an answer. And a page about what his code editor has of
+his: rung in other words, with no number on the icon and nothing to answer.
+No Pi, no Douglas and no Apple needed: his agent is stood in for by a small
+server, and the one call to Apple by a function."""
 import io, json, os, pathlib, sys, tempfile, threading, time, urllib.error, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 tmp = pathlib.Path(tempfile.mkdtemp())
@@ -105,7 +107,7 @@ check("as installed: a look every five seconds, a minute between pages, twelve a
       (d.PAGE_EVERY_S, d.PAGE_COOLDOWN_S, d.PAGE_PER_HOUR), (5.0, 60.0, 12.0))
 
 # -- Douglas's agent, and Apple --
-D = {"pending": None, "deaf": False, "asked": [], "status": "ok"}
+D = {"pending": None, "handed": None, "deaf": False, "asked": [], "status": "ok"}
 class Agent(d.BaseHTTPRequestHandler):
     """Douglas's agent, as far as a page goes: /voice in a word, /status in
     full, and what it is told at /page and /approval."""
@@ -117,24 +119,30 @@ class Agent(d.BaseHTTPRequestHandler):
         u = d.urlparse(self.path)
         D["asked"].append(("GET", u.path, d.parse_qs(u.query).get("token", [""])[0], None))
         p = D["pending"]
-        page = (p or {}).get("page") or {}
+        h = None if p else D["handed"]              # what his code editor has: told of when no change waits
+        w = p or h
+        page = (w or {}).get("page") or {}
         if D["status"] != "ok":
             return self.reply(b"<html>not JSON at all</html>")
         if u.path == "/voice":
             return self.reply({"state": "idle", "pending": bool(p),
                                "page": "" if not page else "acked" if page.get("acked") else
                                        "sent" if (page.get("sent") or {}).get("to") else "due",
-                               "waiting": {"id": p["id"], "asked": p["asked"], "until": p["until"],
-                                           "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")}
-                                                   if page else None} if p else None})
-        self.reply({"voice": {"state": "idle", "pending": p}})
+                               "waiting": dict({"id": w["id"], "asked": w["asked"], "until": w["until"],
+                                                "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")}
+                                                        if page else None},
+                                               **({"what": "editor"} if h else {})) if w else None})
+        self.reply({"voice": {"state": "idle", "pending": p, "handed": D["handed"]}})
     def do_POST(self):
         u = d.urlparse(self.path)
         got = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         D["asked"].append(("POST", u.path, d.parse_qs(u.query).get("token", [""])[0], got))
-        if u.path == "/page" and got.get("do") == "sent" and D["pending"] and not D["deaf"]:
-            D["pending"]["page"]["sent"] = {"to": got["to"], "of": got["of"], "at": time.time()}
-        self.reply({"ok": bool(D["pending"]) and got.get("id") == D["pending"]["id"],
+        paged = D["pending"] or D["handed"]        # what a page can be about
+        if u.path == "/page" and got.get("do") == "sent" and paged and not D["deaf"]:
+            paged["page"]["sent"] = {"to": got["to"], "of": got["of"], "at": time.time()}
+        # A page is about either; an answer is only ever to a change.
+        about = paged if u.path == "/page" else D["pending"]
+        self.reply({"ok": bool(about) and got.get("id") == about["id"],
                     "message": "acknowledged" if got.get("do") == "ack" else "noted"})
 agent = d.ThreadingHTTPServer(("127.0.0.1", 0), Agent)
 threading.Thread(target=agent.serve_forever, daemon=True).start()
@@ -362,6 +370,60 @@ check("the deck says how his pages have gone: sent, failed, held back, the last 
       (code, sorted(out["pages"]), out["pages"]["sent"], out["pages"]["failed"], out["pages"]["held"] >= 3,
        out["pages"]["cooldown_s"], out["pages"]["per_hour"]),
       (200, ["cooldown_s", "failed", "held", "last", "per_hour", "sent", "why"], 4, 5, True, 60.0, 12.0))
+
+print("-- what his code editor has of his: rung for in other words, and nothing to answer --")
+# Calls of his that his code editor has and has not come back with. Douglas's
+# pipeline makes the page about it itself; here it is rung like any page.
+def handed(pid="c0ffee11", **page):
+    return {"id": pid, "asked": NOW - 100, "until": time.time() + 500, "calls": 2,
+            "page": dict({"at": NOW - 10, "why": "", "sent": None, "acked": None, "acked_via": ""}, **page)}
+D["pending"], D["handed"] = None, handed()
+D["asked"].clear(); sent.clear()
+told_before = (set(d._told["asked"]), d._told["badged"])
+n_sent = d.PAGE_STATS["sent"]
+did, log = look(NOW + 40000)
+ELSEWHERE = {"aps": {"alert": {"title": "Douglas is paging you",
+                               "body": "Something of his is waiting on you. Open the app to see what."},
+                     "sound": "default", "interruption-level": "time-sensitive"},
+             "kind": "page", "approval": "c0ffee11"}
+check("a page about what his code editor has is rung like any page, to each phone, within this Pi's limits, and "
+      "counted. It says other words, since there is no yes to give in the app, and puts no number on the icon",
+      (did, [s[0] for s in sent], [s[1] == ELSEWHERE for s in sent], ["badge" in s[1]["aps"] for s in sent],
+       d.PAGE_STATS["sent"] - n_sent),
+      ("sent", ["a", "b"], [True, True], [False, False], 1))
+on_wire = json.dumps([s[1] for s in sent]).lower()
+check("a locked screen is not told where the waiting is, or of what: no word of an editor, of code, of calls or "
+      "tools, and none of a yes",
+      [w in on_wire for w in ("editor", "code", "call", "tool", "yes", "approve", "answer")], [False] * 7)
+check("Douglas is told how many phones it reached, and nothing else is said to him. The phones are not taken to "
+      "have been told of a change: the plainer notice and the icon's number are for those alone",
+      (asked("/page"), asked("/approval"), (set(d._told["asked"]), d._told["badged"]) == told_before,
+       d.waiting_now(d.douglas_status()), d.waiting_told(d.waiting_now(d.douglas_status()), {"asked": set(), "badged": ""})),
+      ([{"id": "c0ffee11", "do": "sent", "to": 2, "of": 2}], [], True, None, ""))
+sent.clear()
+check("it is rung once", (look(NOW + 40100)[0], sent), ("", []))
+frame = d.douglas_waiting()
+check("the frame every screen is sent says it is the editor's, with its number, its times and how its page "
+      "stands, and nothing of how many calls or what they are",
+      (frame["what"], sorted(frame), frame["id"], frame["page"]["sent"]),
+      ("editor", ["asked", "id", "page", "until", "what"], "c0ffee11", {"to": 2, "of": 2}))
+D["asked"].clear()
+code, out, log = call("/api/douglas/approval", {"id": "c0ffee11", "ack": True, "via": "phone"})
+check("that it was seen goes to the door that answers nothing, like any seen",
+      (code, out, asked("/page"), asked("/approval")),
+      (200, {"ok": True, "message": "acknowledged"}, [{"id": "c0ffee11", "do": "ack", "via": "phone"}], []))
+code, out, log = call("/api/douglas/approval", {"id": "c0ffee11", "yes": True, "via": "phone"})
+check("a yes with its number is passed, like any yes, to the door answers go through, where there is no such "
+      "change: this Pi has no way of its own to answer the editor",
+      (out["ok"], asked("/approval")), (False, [{"id": "c0ffee11", "yes": True, "via": "phone"}]))
+D["pending"] = waiting("0123abcd", at=0)
+check("with a change waiting as well, the frame is the change's: that one can be answered here",
+      (d.douglas_waiting()["id"], "what" in d.douglas_waiting()), ("0123abcd", False))
+D["pending"] = None
+D["handed"] = dict(handed(), until=time.time() - 1)
+check("and what is no longer said to be waiting there is not in the frame, and is not rung for",
+      (d.douglas_waiting(), look(NOW + 50000)[0]), (None, ""))
+D["handed"] = None
 
 print("-- the watch --")
 looks = []
