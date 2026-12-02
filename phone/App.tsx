@@ -126,7 +126,8 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
       <ScrollView key={page} contentContainerStyle={[st.main, { paddingBottom: inset.bottom + 24 }]}
                   keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         {page === 'workstation' ? <><WorkstationCard /><NowPlayingCard /></> : null}
-        {page === 'douglas' ? <DouglasCard dgl={dgl} /> : null}
+        {page === 'douglas' ? <DouglasCard dgl={dgl} part="chat" /> : null}
+        {page === 'voice' ? <DouglasCard dgl={dgl} part="voice" /> : null}
         {page === 'notices' ? <NoticesCard /> : null}
         {page === 'memory' ? <MemoryCard alone /> : null}
         {page === 'chats' ? <ChatsCard alone chats={voice ? voice.chats || null : null} changed={dgl.refresh} /> : null}

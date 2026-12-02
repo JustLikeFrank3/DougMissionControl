@@ -8,13 +8,14 @@
 import { douglasHead } from './ask';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
+export type PageId = 'workstation' | 'douglas' | 'voice' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
 export type Tone = '' | 'ok' | 'busy' | 'bad';
 export type Page = { id: PageId; title: string; says: string };
 
 export const PAGES: Page[] = [
   { id: 'workstation', title: 'WORKSTATION', says: 'start it, stop it, what is playing' },
-  { id: 'douglas', title: 'DOUGLAS', says: 'talk to him, see what he said' },
+  { id: 'douglas', title: 'DOUGLAS', says: 'write to him, see what he said' },
+  { id: 'voice', title: 'TALK TO DOUGLAS', says: 'hold to talk, and his face' },
   { id: 'notices', title: 'NOTICES', says: 'what the watch on Douglas has raised' },
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
   { id: 'chats', title: 'CONVERSATIONS', says: 'the one in front of him, and the ones kept' },

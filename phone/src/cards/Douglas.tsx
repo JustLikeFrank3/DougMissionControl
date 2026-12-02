@@ -8,6 +8,7 @@ import { Image } from 'expo-image';
 
 import { useDeck } from '../deck';
 import type { Douglas } from '../douglas';
+import { FaceView } from '../FaceView';
 import { douglasHead, meters } from '../lib/ask';
 import { earlierLabel, earlierPath, mergeTurns, oldestTs, Turn, turnKey, whoLabel } from '../lib/convo';
 import { fmtClock } from '../lib/format';
@@ -71,7 +72,7 @@ function TurnLine({ t }: { t: Turn }) {
 // it shows and puts them above. It scrolls in its own box, so the page
 // around it stays put while the conversation is read back; only a log
 // already at the bottom follows a new line down.
-function Log({ recent, chat }: { recent: Turn[] | null; chat: string }) {
+function Log({ recent, chat, tall }: { recent: Turn[] | null; chat: string; tall: number }) {
   const { deck } = useDeck();
   const { height } = useWindowDimensions();
   const [, redraw] = useState(0);
@@ -113,7 +114,7 @@ function Log({ recent, chat }: { recent: Turn[] | null; chat: string }) {
 
   if (!shown.length) return null;
   return (
-    <ScrollView ref={scroll} style={{ maxHeight: height * 0.55 }} contentContainerStyle={{ gap: 8 }} nestedScrollEnabled
+    <ScrollView ref={scroll} style={{ maxHeight: height * tall }} contentContainerStyle={{ gap: 8 }} nestedScrollEnabled
                 scrollEventThrottle={64} maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
                 onContentSizeChange={() => { if (m.stuck) scroll.current?.scrollToEnd({ animated: false }); }}
                 onScroll={(e) => {
@@ -240,7 +241,10 @@ function Talk({ title, sub, where, state, big, disabled, onIn, onOut }:
 
 /* ── the card ───────────────────────────────────────────────────────────── */
 
-export function DouglasCard({ dgl }: { dgl: Douglas }) {
+// Writing to him and talking to him are a page each, so neither is scrolled
+// past to reach the other: 'chat' is the log and the box, 'voice' is his
+// face and the two buttons. A change waiting for a yes shows on both.
+export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice' }) {
   const { state } = useDeck();
   const head = douglasHead(state && state.douglas);
   const d = dgl.d || {};
@@ -249,6 +253,11 @@ export function DouglasCard({ dgl }: { dgl: Douglas }) {
   const chats = voice ? voice.chats || null : null;
   const v = dgl.view;
   const g = (state && state.douglas) || {};
+  const talk = part === 'voice';
+  // On the page for talking, the last thing he said stands in for the log:
+  // a reply whose sound did not come is still there to read.
+  const lines: Turn[] = agent ? d.transcript || [] : [];
+  const last = lines.filter((t) => t.who !== 'user').slice(-1)[0];
 
   const camera = () => {
     ActionSheetIOS.showActionSheetWithOptions(
@@ -265,8 +274,9 @@ export function DouglasCard({ dgl }: { dgl: Douglas }) {
   return (
     <Card>
       <Head title="DOUGLAS" pill={head.pill} tone={head.cls} />
-      <T size={13} tone={head.subCls || 'mut'}>{head.sub}</T>
-      {agent ? (
+      {talk ? null : <T size={13} tone={head.subCls || 'mut'}>{head.sub}</T>}
+      {talk ? <FaceView face={dgl.face.driver} state={dgl.face.state} loops={dgl.face.loops} still={dgl.face.still} /> : null}
+      {agent && !talk ? (
         <View style={st.meters}>
           {meters(d).map((m) => (
             <View key={m[0]} style={st.m}>
@@ -279,9 +289,15 @@ export function DouglasCard({ dgl }: { dgl: Douglas }) {
         </View>
       ) : null}
       <Approval pending={voice ? voice.pending : null} />
-      <Job job={voice ? voice.job : null} />
-      <Log recent={agent ? d.transcript || [] : null} chat={chats ? chats.id : ''} />
-      {dgl.shot ? (
+      {talk ? (last ? (
+        <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><TurnLine t={last} /></ScrollView>
+      ) : null) : (
+        <>
+          <Job job={voice ? voice.job : null} />
+          <Log recent={agent ? d.transcript || [] : null} chat={chats ? chats.id : ''} tall={0.42} />
+        </>
+      )}
+      {!talk && dgl.shot ? (
         <View style={st.shot}>
           <Image source={{ uri: dgl.shot.uri }} style={{ width: 56, height: 56 }} contentFit="cover"
                  accessibilityLabel="the photo about to be sent" />
@@ -291,6 +307,7 @@ export function DouglasCard({ dgl }: { dgl: Douglas }) {
           ) : null}
         </View>
       ) : null}
+      {talk ? null : (
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {dgl.eyes ? (
           <Btn label="PHOTO" aria="show Douglas a photo" tone="cy" onPress={camera} disabled={v.locked}
@@ -302,6 +319,7 @@ export function DouglasCard({ dgl }: { dgl: Douglas }) {
                    style={[ui.input, { flex: 1, minWidth: 0 }, v.locked && { opacity: 0.4 }]} />
         <Btn label={v.go} tone="acc" onPress={dgl.send} style={{ backgroundColor: C.well, paddingHorizontal: 16 }} />
       </View>
+      )}
       {/* Why a question is waiting, how a send is going, or what went wrong:
           directly under the box, where it is still on screen with the
           keyboard up. The line keeps its height when empty, so the talk
@@ -309,15 +327,20 @@ export function DouglasCard({ dgl }: { dgl: Douglas }) {
       <View style={{ minHeight: 17 }} accessibilityLiveRegion="polite">
         <T size={12} tone={dgl.bad ? 'bad' : 'mut'}>{v.note}</T>
       </View>
+      {talk ? (
+        <>
       <Talk big title="HOLD TO TALK" sub={v.ptt.sub} state={v.ptt.state}
             where="this phone's microphone and speaker" onIn={dgl.pttIn} onOut={dgl.pttOut} />
       <Talk title="HOLD · DOUGVOICE LISTENS" sub={v.house.sub} state={v.house.state} disabled={v.house.disabled}
             where="in the house, not this phone"
             onIn={dgl.houseIn} onOut={(sent) => dgl.houseOut(sent ? 'stop' : 'cancel')} />
-      {g.up && g.chat ? (
+        </>
+      ) : null}
+      {!talk && g.up && g.chat ? (
         <Btn label="OPEN CHAT" tone="cy" style={{ backgroundColor: C.well, minHeight: 52 }}
              onPress={() => { Linking.openURL('http://' + (g.host || 'douglas') + ':8080/').catch(() => {}); }} />
       ) : null}
+      {talk && dgl.face.label ? <Btn small label={dgl.face.label} tone="cy" onPress={dgl.face.toggle} /> : null}
     </Card>
   );
 }

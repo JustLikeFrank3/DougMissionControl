@@ -71,6 +71,20 @@ export class Deck {
     });
   }
 
+  /** A whole file, as bytes: one of the loops of his face. Null for no
+      answer, a refusal, or none to give. */
+  bytes(path: string): Promise<Uint8Array | null> {
+    return this.ask(path, {}, 30000, async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null));
+  }
+
+  /** A reply to be read as it comes, with no deadline of its own: the
+      caller holds the way to stop it. Null for a 403. */
+  async open(path: string, init: Init, signal: AbortSignal) {
+    const r = await fetch(this.base + path, { ...init, headers: this.headers(init.headers), signal });
+    if (r.status === 403) { this.forbidden(); return null; }
+    return r;
+  }
+
   /** A picture from a camera, taken now. Lives in the app's memory until it
       is closed, and is never saved. */
   async picture(body: object, toBase64: (b: Uint8Array) => string): Promise<Picture> {
