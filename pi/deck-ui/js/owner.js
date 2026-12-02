@@ -14,6 +14,13 @@
    beside it do. What became of a change that was on this screen, answered
    here or anywhere else, stays up for a short while after.
 
+   What his code editor has. In the editor's agent mode he hands the editor
+   calls to its tools and the editor asks the owner, in the editor, before
+   it runs what they have not allowed. When it has had them a while and not
+   come back, the card says so, and where he has a doorbell the owner is
+   paged. It has SEEN and nothing else: the answer is given in the editor,
+   and no button here can give it.
+
    A switch. Each thing he could use, and whether he has it. A tap switches
    it off; switching it on again takes a hold. It is written down on
    Douglas by a program of its own that he cannot reach, and he finds out
@@ -33,6 +40,12 @@ var GIVEN = { phone: 'ON THE PHONE', deck: 'ON THE PANEL', voice: 'BY VOICE', ch
 /* What became of a change that waited. */
 var HOW = { approved: 'APPROVED', refused: 'REFUSED', expired: 'NOT ANSWERED IN TIME · NOTHING WAS CHANGED',
             dropped: 'SET ASIDE · NOTHING WAS CHANGED' };
+/* What became of what his code editor had. */
+var HOW_EDITOR = { returned: 'THE EDITOR CAME BACK', left: 'THE EDITOR WENT ON TO SOMETHING ELSE',
+                   expired: 'THE EDITOR DID NOT COME BACK · NO LONGER WAITED ON' };
+/* Under what the editor has: where the answer is, and that this is a guess. */
+var HANDED_SAYS = 'If the editor is asking you whether to run them, the answer is given there: nothing on this ' +
+  'screen can give it. A tool that is still running looks the same from here.';
 /* For how long an outcome stays on the screen that was showing the change. */
 var OUTCOME_S = 30;
 /* A page that no phone has been told of after this long is said to be late. */
@@ -75,6 +88,13 @@ export function left(until, now) {
 /** The line over a change that is waiting: what it is and where it was asked for. */
 export function waitingHead(p) {
   return (WHAT[p && p.kind] || 'A CHANGE') + ' · asked on ' + (WHERE[p && p.via] || 'another line');
+}
+
+/** The line over what his code editor has of his: how many calls, and
+    that it has not come back with them. Never which calls. */
+export function handedHead(h) {
+  var n = h && h.calls > 0 ? h.calls : 0;
+  return 'YOUR CODE EDITOR HAS ' + (n ? n + (n === 1 ? ' CALL' : ' CALLS') : 'CALLS') + ' OF HIS · IT HAS NOT COME BACK';
 }
 
 /** For how long something has been so, as a count that can tick: 0:07,
@@ -122,12 +142,18 @@ export function cueText(w, now) {
   var st = pageState(w);
   if (st === 'none') return '';
   var t = waited(w.asked, now);
-  return (st === 'paged' ? 'DOUGLAS PAGING' : 'DOUGLAS WAITING') + (st === 'seen' ? ' · SEEN' : '') + (t ? ' · ' + t : '');
+  // What waits at his code editor is said to be there: it is not answered here.
+  return (st === 'paged' ? 'DOUGLAS PAGING' : 'DOUGLAS WAITING') + (w.what === 'editor' ? ' · EDITOR' : '') +
+    (st === 'seen' ? ' · SEEN' : '') + (t ? ' · ' + t : '');
 }
 
 /** The same, in the two or three words there is room for under his name. */
 export function cueShort(w) {
-  return { none: '', waiting: 'waiting for a yes', paged: 'paging you', seen: 'waiting · seen' }[pageState(w)];
+  var st = pageState(w);
+  if (st !== 'none' && w.what === 'editor') {
+    return { waiting: 'waiting at the editor', paged: 'paging you · the editor', seen: 'at the editor · seen' }[st];
+  }
+  return { none: '', waiting: 'waiting for a yes', paged: 'paging you', seen: 'waiting · seen' }[st];
 }
 
 /** What became of the change with this number, from the last few his
@@ -140,6 +166,7 @@ export function settledFor(settled, id) {
 /** What became of a change, in a line: approved or refused and where, or
     that nobody answered in time, or that it was set aside. */
 export function settledLine(row) {
+  if (row && row.kind === 'editor') return HOW_EDITOR[row.how] || '';
   if (!row || !HOW[row.how]) return '';
   var answered = row.how === 'approved' || row.how === 'refused';
   return HOW[row.how] + (answered && GIVEN[row.via] ? ' ' + GIVEN[row.via] : '');
@@ -297,8 +324,11 @@ export function cueView(cue) {
  * The change that is waiting, in `host` (hidden when there is none).
  *   opts.post(path, body), opts.via ('phone' or 'deck'); opts.changed():
  *   called when the owner has said they saw his page, to read his state again
- * Returns { paint(pending, settled) }: call it with every frame of his state.
- * `settled` is what became of the last few changes, as his status has it.
+ * Returns { paint(pending, settled, handed) }: call it with every frame of
+ * his state. `settled` is what became of the last few changes, as his
+ * status has it. `handed` is what his code editor has of his and has not
+ * come back with: shown where no change is waiting, with SEEN and no way
+ * to answer, since the answer is the editor's to take.
  */
 export function approvalView(host, opts) {
   var shown = null, timer = null, busy = false, was = '';
@@ -322,7 +352,7 @@ export function approvalView(host, opts) {
   host.hidden = true;
 
   function answer(ok) {
-    if (!shown || busy) return;
+    if (!shown || busy || shown.editor) return;      // what the editor has is not answered here
     busy = true;
     note.textContent = '';
     // The number is the one that was on the screen when it was pressed.
@@ -343,10 +373,13 @@ export function approvalView(host, opts) {
     if (!shown || busy) return;
     busy = true;
     note.textContent = '';
+    var elsewhere = !!shown.editor;
     opts.post('/api/douglas/approval', { id: shown.id, ack: true, via: opts.via }).then(function (a) {
       busy = false;
       note.classList.toggle('bad', !(a && a.ok));
-      note.textContent = a && a.ok ? 'He knows you have seen it. It still waits for your answer.'
+      note.textContent = a && a.ok
+        ? (elsewhere ? 'He knows you have seen it. The answer is still the editor\'s to take.'
+          : 'He knows you have seen it. It still waits for your answer.')
         : (a && (a.message || a.text)) || 'node1 did not answer';
       if (a && a.ok && opts.changed) opts.changed();
     });
@@ -355,24 +388,31 @@ export function approvalView(host, opts) {
   function tick() {
     if (!shown) return;
     var now = Date.now() / 1000;
-    until.textContent = (shown.asked ? 'asked ' + waited(shown.asked, now) + ' ago · ' : '') + left(shown.until, now);
+    until.textContent = shown.editor ? 'handed over ' + waited(shown.asked, now) + ' ago'
+      : (shown.asked ? 'asked ' + waited(shown.asked, now) + ' ago · ' : '') + left(shown.until, now);
     page.textContent = pageLine(shown, now);
   }
 
   return {
-    paint: function (p, settled) {
-      p = p && p.id ? p : null;
+    paint: function (change, settled, handed) {
+      change = change && change.id ? change : null;
+      // With no change to answer: what his code editor has of his, if it
+      // has anything. A change comes first, because it can be answered here.
+      var h = !change && handed && handed.id ? handed : null;
+      var p = change || (h ? { id: h.id, asked: h.asked, until: h.until, page: h.page, calls: h.calls, editor: true }
+        : null);
       if ((p && p.id) !== (shown && shown.id)) {
         note.textContent = '';
         note.classList.remove('bad');
         if (p) {
-          head.textContent = waitingHead(p);
-          text.textContent = p.text || '';
+          head.textContent = p.editor ? handedHead(p) : waitingHead(p);
+          text.textContent = p.editor ? HANDED_SAYS : p.text || '';
         }
       }
       if (p) was = p.id;
       shown = p;
       var st = pageState(p);
+      host.classList.toggle('editor', !!(p && p.editor));
       host.classList.toggle('paged', st === 'paged');
       host.classList.toggle('seen', st === 'seen');
       // His reason is his own words, and is headed as his.
@@ -391,6 +431,9 @@ export function approvalView(host, opts) {
       page.hidden = st !== 'paged' && st !== 'seen';
       why.hidden = !why.textContent;
       seen.hidden = st !== 'paged';
+      // Nothing here answers the editor: the two buttons that answer are not there.
+      yes.hidden = no.hidden = !p || !!p.editor;
+      acts.hidden = !p || (p.editor && st !== 'paged');
       host.classList.toggle('done', !p && !!gone);
       host.hidden = !p && !gone;
       if (p && !timer) timer = setInterval(tick, 1000);

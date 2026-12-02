@@ -265,6 +265,8 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
   .apv.paged { animation: none; border-width: 3px; border-left-width: 4px; }
 }
 .apv-t { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+/* What his code editor has: the words under it explain, they are not a read-back. */
+.apv.editor .apv-t { font-size: 13px; color: var(--mut); }
 .apv .mem-acts .go { touch-action: none; }
 .apv .mem-acts .go .hold { opacity: .35; }
 .jobl { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; padding: 10px 12px;

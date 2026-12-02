@@ -98,7 +98,10 @@ export function pickFrame(count, fps, ms) {
    screen is playing his voice (the server calls itself idle by then, and is
    not the judge of that); the server says thinking / listening / speaking;
    nothing. A typed turn that is answered in writing never reaches
-   'speaking' here, because nothing is playing. */
+   'speaking' here, because nothing is playing. A turn the server calls
+   quiet came in on a line this screen is no part of (a chat page, a code
+   editor): he is busy and the face is not in it, so it stays as it was.
+   What he says aloud in the house is still mouthed. */
 export function presentation(s) {
   if (!s || !s.on) return 'off';
   if (s.dropped) return 'idle';
@@ -106,6 +109,7 @@ export function presentation(s) {
   if (s.playing) return 'speaking';
   if (s.awaiting) return 'thinking';
   var server = s.server;
+  if (s.quiet && (server === 'thinking' || server === 'listening')) return 'idle';
   if (server === 'thinking' || server === 'listening') return server;
   if (server === 'speaking') return s.mirror ? 'speaking' : 'idle';   // heard elsewhere: not this screen's to mouth
   return 'idle';

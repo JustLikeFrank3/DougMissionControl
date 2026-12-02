@@ -708,6 +708,59 @@ test('the mark: steady, pulsing while a page is unseen, steady with "seen", and 
   } finally { view.paint(null); }
 });
 
+test('what his code editor has: said on the card and the mark, seen, and never answered here', () => {
+  const doc = globalThis.document = standIn();
+  try {
+    const host = doc.createElement('div'), posts = [];
+    const view = own.approvalView(host, {
+      via: 'deck', changed: () => {},
+      post: (path, body) => { posts.push([path, body]); return { then: f => f({ ok: true }) }; },
+    });
+    const part = c => host.children.find(e => e.cls.has(c));
+    const [yes, no, seen] = part('mem-acts').children;
+    const now = Date.now() / 1000;
+    const has = { id: 'e0e0e0e0', asked: now - 40, until: now + 560, calls: 2, page: null };
+
+    view.paint(null, [], has);
+    assert.deepEqual([host.hidden, host.cls.has('editor'), part('apv-h').textContent, yes.hidden, no.hidden, seen.hidden,
+                      part('mem-acts').hidden],
+      [false, true, 'YOUR CODE EDITOR HAS 2 CALLS OF HIS · IT HAS NOT COME BACK', true, true, true, true],
+      'said as what it is, with nothing to press: the answer is the editor\'s to take');
+    assert.match(part('apv-u').textContent, /^handed over 0:4[01] ago$/);
+    assert.match(part('apv-t').textContent, /the answer is given there/);
+    no.click();
+    assert.deepEqual(posts, [], 'and a button that answers, pressed all the same, sends nothing');
+
+    view.paint(null, [], { ...has, page: { at: now - 5, why: '', sent: { to: 1, of: 1 }, acked: null, acked_via: '' } });
+    assert.deepEqual([host.cls.has('paged'), seen.hidden, part('mem-acts').hidden, yes.hidden, no.hidden, part('apv-w').hidden],
+      [true, false, false, true, true, true], 'paged about it: SEEN, and nothing else');
+    seen.click();
+    assert.deepEqual(posts, [['/api/douglas/approval', { id: 'e0e0e0e0', ack: true, via: 'deck' }]]);
+    assert.equal(part('mem-note').textContent, 'He knows you have seen it. The answer is still the editor\'s to take.');
+
+    view.paint(WAITS, [], has);
+    assert.deepEqual([host.cls.has('editor'), yes.hidden, no.hidden, part('apv-t').textContent],
+      [false, false, false, 'This would forget 2 things.'], 'a change that can be answered here comes first');
+
+    view.paint(null, [], has);
+    view.paint(null, [{ id: 'e0e0e0e0', kind: 'editor', how: 'returned', via: 'editor', at: now - 1 }], null);
+    assert.deepEqual([host.hidden, part('apv-o').textContent, part('mem-acts').hidden], [false, 'THE EDITOR CAME BACK', true],
+      'and when the editor is back, the screen that showed it says so for a moment');
+  } finally { delete globalThis.document; }
+
+  assert.equal(own.handedHead({ calls: 1 }), 'YOUR CODE EDITOR HAS 1 CALL OF HIS · IT HAS NOT COME BACK');
+  assert.equal(own.handedHead({}), 'YOUR CODE EDITOR HAS CALLS OF HIS · IT HAS NOT COME BACK');
+  const w = { id: 'e0e0e0e0', asked: 1000, until: 1600, what: 'editor', page: null };
+  assert.equal(own.cueText(w, 1042), 'DOUGLAS WAITING · EDITOR · 0:42');
+  assert.equal(own.cueText({ ...w, page: { at: 1030 } }, 1042), 'DOUGLAS PAGING · EDITOR · 0:42');
+  assert.equal(own.cueText({ ...w, page: { at: 1030, acked: 1040 } }, 1042), 'DOUGLAS WAITING · EDITOR · SEEN · 0:42');
+  assert.deepEqual([w, { ...w, page: { at: 1030 } }, { ...w, page: { at: 1030, acked: 1040 } }].map(own.cueShort),
+    ['waiting at the editor', 'paging you · the editor', 'at the editor · seen']);
+  assert.equal(own.settledLine({ kind: 'editor', how: 'left' }), 'THE EDITOR WENT ON TO SOMETHING ELSE');
+  assert.equal(own.settledLine({ kind: 'editor', how: 'expired' }), 'THE EDITOR DID NOT COME BACK · NO LONGER WAITED ON');
+  assert.equal(own.settledLine({ kind: 'editor', how: 'approved' }), '', 'what the editor had is never said to be approved');
+});
+
 test('the job in his workshop is a line: under way and for how long, or ended and how long ago', () => {
   assert.equal(own.jobLine({ running: true, began: 1000 - 240 }, 1000), 'IN THE WORKSHOP · under way for 4 m');
   assert.equal(own.jobLine({ running: true }, 1000), 'IN THE WORKSHOP · under way');
@@ -1125,6 +1178,17 @@ test('what the face does: this screen first, the server after', () => {
   assert.equal(p({ on: true, dropped: true, playing: true, server: 'speaking' }), 'idle',
     'no link: nothing is pretended');
   assert.equal(p({ on: true, server: 'idle' }), 'idle', 'a typed turn answered in writing never moves the mouth');
+  assert.equal(p({ on: true, server: 'thinking', quiet: true }), 'idle',
+    'a turn typed somewhere else (a chat page, a code editor) is not this screen\'s: the face stays as it was');
+  assert.equal(p({ on: true, server: 'listening', quiet: true }), 'idle');
+  assert.equal(p({ on: true, server: 'speaking', quiet: true, mirror: true }), 'speaking',
+    'what he says aloud in the house is still mouthed');
+  assert.equal(p({ on: true, awaiting: true, server: 'thinking', quiet: true }), 'thinking',
+    'and what this screen asked itself is this screen\'s, whatever is said of the line');
+  assert.equal(av.deckShows('auto', p({ on: true, server: 'thinking', quiet: true }), false), false,
+    'so on the panel, in auto, such a turn does not bring the face up');
+  assert.equal(av.deckShows('always', p({ on: true, server: 'thinking', quiet: true }), false), true,
+    'and where it is kept up always, it stays up and relaxed');
 });
 
 test('the Flight Deck shows the face for a turn, and gives the surface back', () => {
