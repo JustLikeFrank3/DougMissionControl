@@ -249,7 +249,8 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
           ))}
         </View>
       ) : null}
-      <Approval pending={voice ? voice.pending : null} settled={voice ? voice.settled : null} refresh={dgl.refresh} />
+      <Approval pending={voice ? voice.pending : null} settled={voice ? voice.settled : null}
+                handed={voice ? voice.handed : null} refresh={dgl.refresh} />
       {talk ? (last ? (
         <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><TurnLine t={last} /></ScrollView>
       ) : null) : (

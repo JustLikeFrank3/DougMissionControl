@@ -4,9 +4,12 @@
    (tests/test_deck_ui.mjs has the same lines for pi/deck-ui/js/owner.js). */
 
 import {
-  approvalRows, confirmWords, cueText, goneWords, pageLine, pageState, settledFor, settledLine, switchRows, waited,
+  approvalRows, confirmWords, cueText, goneWords, HANDED_SAYS, handedHead, handedRows, pageLine, pageState, settledFor,
+  settledLine, switchRows, waited,
 } from '../src/lib/owner';
-import { badge, badgeCount, linkTarget, menuMark, presentation, pushTarget, waitingOf } from '../src/lib/pages';
+import {
+  badge, badgeCount, handedOf, linkTarget, markOf, menuMark, presentation, pushTarget, waitingOf,
+} from '../src/lib/pages';
 
 const WAITS = { id: 'a1b2c3d4', kind: 'forget', via: 'webui', text: 'This would forget 2 things.',
                 asked: 1000, until: 1180, page: null as any };
@@ -195,5 +198,88 @@ describe('a change that was come for and is no longer waiting', () => {
             settledLine({ id: 'x', how: 'approved', via: 'phone' }), settledLine({ id: 'x', how: 'paged' }), settledLine(null)])
       .toEqual(['APPROVED ON THE PANEL', 'REFUSED BY VOICE', 'NOT ANSWERED IN TIME · NOTHING WAS CHANGED',
                 'SET ASIDE · NOTHING WAS CHANGED', 'APPROVED ON THE PHONE', '', '']);
+  });
+});
+
+describe('what his code editor has of his: shown, said seen, and never answered here', () => {
+  const HAS = { id: 'c0ffee11', asked: 1000, until: 1600, calls: 2, page: null as any };
+  const rung = (over?: object) => ({ ...HAS, page: { at: 1090, why: '', sent: { to: 1, of: 1 }, acked: null,
+                                                     acked_via: '', ...over } });
+  const frame = (waiting: any, up = true) => ({ douglas: { up, model: { state: 'running' }, waiting } });
+  const read = (pending: any, handed: any) => ({ agent: true, voice: { pending, handed } });
+  const short = { id: 'c0ffee11', asked: 1000, until: 1600, page: null as any, what: 'editor' };
+
+  test('the words over it say how many calls, and none of what they are', () => {
+    expect([handedHead(HAS), handedHead({ ...HAS, calls: 1 }), handedHead({ ...HAS, calls: 0 }), handedHead(null)])
+      .toEqual(['YOUR CODE EDITOR HAS 2 CALLS OF HIS · IT HAS NOT COME BACK',
+                'YOUR CODE EDITOR HAS 1 CALL OF HIS · IT HAS NOT COME BACK',
+                'YOUR CODE EDITOR HAS CALLS OF HIS · IT HAS NOT COME BACK',
+                'YOUR CODE EDITOR HAS CALLS OF HIS · IT HAS NOT COME BACK']);
+    expect(HANDED_SAYS).toMatch(/the answer is given there: nothing on this screen can give it/);
+    expect(HANDED_SAYS).toMatch(/still running looks the same/);                 // it is a guess, and says so
+  });
+  test('the mark says it is at the editor, in the panel\'s words', () => {
+    expect([cueText(short, 1042), cueText({ ...rung(), what: 'editor' }, 1100),
+            cueText({ ...rung({ acked: 1095 }), what: 'editor' }, 1100)])
+      .toEqual(['DOUGLAS WAITING · EDITOR · 0:42', 'DOUGLAS PAGING · EDITOR · 1:40', 'DOUGLAS WAITING · EDITOR · SEEN · 1:40']);
+  });
+  test('it is not a change: it is never what is waiting for a yes, and puts no number on the icon', () => {
+    for (const d of [undefined, null, { agent: false }]) {
+      expect(waitingOf(frame(short), d, 1100)).toBeNull();
+      expect(badgeCount(frame(short), d, 1100)).toBe(0);
+      expect(handedOf(frame(short), d, 1100)).toEqual(short);
+      expect(markOf(frame(short), d, 1100)).toEqual(short);
+    }
+    expect(waitingOf(frame(null), read(null, HAS), 1100)).toBeNull();
+    expect(badgeCount(frame(null), read(null, HAS), 1100)).toBe(0);
+    expect(handedOf(frame(null), read(null, HAS), 1100)).toEqual({ ...HAS, what: 'editor' });
+  });
+  test('a change that can be answered comes first', () => {
+    const change = { id: 'a1b2c3d4', kind: 'forget', via: 'phone', text: 'x', asked: 1050, until: 1230, page: null as any };
+    expect(handedOf(frame(null), read(change, HAS), 1100)).toBeNull();
+    expect(markOf(frame(null), read(change, HAS), 1100)).toBe(change);
+    expect(badgeCount(frame(null), read(change, HAS), 1100)).toBe(1);
+  });
+  test('gone when it is no longer said, when the machine is down, and from his own state where that is read', () => {
+    expect([handedOf(frame(short), null, 1600), handedOf(frame(short, false), null, 1100), handedOf(null, null, 1100),
+            handedOf(frame(short), read(null, null), 1100)])
+      .toEqual([null, null, null, null]);
+    // A frame's plain change is not taken for what the editor has.
+    expect(handedOf(frame({ id: 'a1b2c3d4', asked: 1000, until: 1180, page: null }), null, 1181)).toBeNull();
+  });
+  test('the menu says where it is, and marks that something wants looking at', () => {
+    expect(badge('approval', frame(short), null, 1100)).toEqual({ text: 'AT THE EDITOR', tone: 'busy' });
+    expect(badge('approval', frame(null), read(null, rung()), 1100)).toEqual({ text: 'PAGING · EDITOR', tone: 'busy' });
+    expect(badge('approval', frame(null), read(null, rung({ acked: 1095, acked_via: 'phone' })), 1100))
+      .toEqual({ text: 'EDITOR · SEEN', tone: 'busy' });
+    expect(menuMark(frame(short), null, 1100)).toBe('busy');
+    expect(badge('douglas', frame(short), null, 1100)).not.toEqual({ text: 'WAITING FOR A YES', tone: 'busy' });
+  });
+  test('the page a tapped notification leads to: where, what, since when, the page; nothing to answer', () => {
+    const rows = handedRows(rung(), 1100);
+    expect(rows.map((r) => r[0])).toEqual(['WHERE', 'WHAT IT IS', 'WHEN', 'HIS PAGE']);
+    expect(rows[0][1]).toBe('IN YOUR CODE EDITOR · not on this screen');
+    expect(rows[2][1]).toMatch(/^handed over at \d\d:\d\d · 1:40 ago$/);
+    expect(rows[3][1]).toBe('HE PAGED YOU 0:10 AGO · IT REACHED YOUR PHONE');
+    expect(handedRows(HAS, 1100).map((r) => r[0])).toEqual(['WHERE', 'WHAT IT IS', 'WHEN']);
+    expect(handedRows(null, 1100)).toEqual([]);
+    // A page about it leads where every page leads, and says it was seen: that is not an answer.
+    expect(pushTarget({ kind: 'page', approval: 'c0ffee11' })).toEqual({ page: 'approval', approval: 'c0ffee11', ack: true });
+  });
+  test('what became of it, in the panel\'s words and in a sentence', () => {
+    const row = (how: string) => ({ id: 'c0ffee11', kind: 'editor', how, via: 'editor', at: 940 });
+    expect([settledLine(row('returned')), settledLine(row('left')), settledLine(row('expired')), settledLine(row('approved'))])
+      .toEqual(['THE EDITOR CAME BACK', 'THE EDITOR WENT ON TO SOMETHING ELSE',
+                'THE EDITOR DID NOT COME BACK · NO LONGER WAITED ON', '']);
+    expect(goneWords('c0ffee11', null, [row('returned')], 1000))
+      .toBe('What you came for is over: your code editor came back to him, 60 s ago. There was nothing to answer here.');
+    expect(goneWords('c0ffee11', null, [row('left')], 1000))
+      .toBe('What you came for is over: your code editor went on to something else, 60 s ago. There was nothing to answer here.');
+    expect(goneWords('c0ffee11', null, [row('expired')], 1000))
+      .toBe('What you came for is no longer waited on: your code editor did not come back, 60 s ago. ' +
+            'There was nothing to answer here.');
+    expect(goneWords('c0ffee11', { ...HAS, what: 'editor' }, [], 1000)).toBe('');     // it is the one on the screen
+    expect(goneWords('ffff0000', { ...HAS, what: 'editor' }, [], 1000))
+      .toMatch(/no longer waiting.* His code editor has other calls of his now, below\.$/);
   });
 });

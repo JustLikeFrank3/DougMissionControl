@@ -19,7 +19,14 @@
    was answered elsewhere, or has run out of time, is refused there, and the
    refusal is shown in node1's words. Where Douglas cannot be read there is
    nothing to press: an answer is only sent for a change this screen can
-   show. */
+   show.
+
+   What his code editor has. In the editor's agent mode he hands the editor
+   calls to its tools, and the editor asks the owner, in the editor, before
+   it runs what they have not allowed. When it has had them a while and has
+   not come back, that is shown here in the same place, with SEEN and
+   nothing else: the answer is given in the editor, no button here can give
+   it, and nothing is sent that could. */
 
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, ScrollView, StyleSheet, View } from 'react-native';
@@ -27,7 +34,8 @@ import { Alert, Animated, ScrollView, StyleSheet, View } from 'react-native';
 import { useDeck } from '../deck';
 import type { Douglas } from '../douglas';
 import {
-  approvalRows, confirmWords, goneWords, left, pageLine, pageState, settledFor, settledLine, waited, waitingHead,
+  approvalRows, confirmWords, goneWords, HANDED_SAYS, handedHead, handedRows, left, pageLine, pageState, settledFor,
+  settledLine, waited, waitingHead,
 } from '../lib/owner';
 import { Btn, C, Card, Empty, Head, Hold, s as ui, T, usePulse } from '../ui';
 
@@ -39,11 +47,17 @@ const OUTCOME_S = 30;
  * it. `settled` is what became of the last few, as his status has it;
  * `refresh` reads his state again at once after anything is sent; `full`
  * lays it out as the page of its own does, a heading over each part.
+ * `handed` is what his code editor has of his and has not come back with:
+ * shown where no change is waiting, with SEEN and no way to answer.
  */
-export function Approval({ pending, settled, refresh, full }:
-  { pending: any; settled?: unknown; refresh?: () => void; full?: boolean }) {
+export function Approval({ pending, settled, handed, refresh, full }:
+  { pending: any; settled?: unknown; handed?: any; refresh?: () => void; full?: boolean }) {
   const { deck } = useDeck();
-  const p = pending && pending.id ? pending : null;
+  const change = pending && pending.id ? pending : null;
+  // With no change to answer: what his code editor has, if it has anything.
+  // A change comes first, because it can be answered here.
+  const h = !change && handed && handed.id ? handed : null;
+  const p = change || h;
   const [note, setNote] = useState({ text: '', bad: false });
   const [, tick] = useState(0);
   const busy = useRef(false);
@@ -95,6 +109,34 @@ export function Approval({ pending, settled, refresh, full }:
   };
 
   const line = pageLine(p, now);
+  if (h) {
+    // What the editor has: where it is, since when, and SEEN once he has
+    // rung about it. The two buttons that answer a change are not here.
+    return (
+      <Animated.View style={[st.apv,
+                             { backgroundColor: pulse.v.interpolate({ inputRange: [0, 1], outputRange: ['#1b160c', '#3d2e10'] }) },
+                             state === 'paged' && pulse.still && { borderWidth: 3 }]}>
+        {full ? handedRows(h, now).map((r) => (
+          <View key={r[0]} style={{ gap: 2 }}>
+            <T size={10} ls={0.14} tone="mut">{r[0]}</T>
+            <T size={13} tone={r[0] === 'HIS PAGE' ? 'warn' : undefined}>{r[1]}</T>
+          </View>
+        )) : (
+          <>
+            <T size={11} ls={0.14} tone="warn">{handedHead(h)}</T>
+            <T size={11} tone="mut">{'handed over ' + waited(h.asked, now) + ' ago'}</T>
+            {line ? <T size={11} ls={0.1} tone="warn">{line}</T> : null}
+          </>
+        )}
+        <T size={12} tone="mut">{HANDED_SAYS}</T>
+        {state === 'paged' ? (
+          <Btn label="SEEN" tone="warn" aria="say you have seen his page: this is not an answer"
+               onPress={() => send({ ack: true }, "He knows you have seen it. The answer is still the editor's to take.")} />
+        ) : null}
+        {note.text ? <T size={12} tone={note.bad ? 'bad' : 'mut'} accessibilityRole={note.bad ? 'alert' : undefined}>{note.text}</T> : null}
+      </Animated.View>
+    );
+  }
   return (
     <Animated.View style={[st.apv,
                            { backgroundColor: pulse.v.interpolate({ inputRange: [0, 1], outputRange: ['#1b160c', '#3d2e10'] }) },
@@ -139,15 +181,19 @@ export function ApprovalCard({ dgl, want }: { dgl: Douglas; want: string }) {
   const agent = !!(d && d.agent);
   const voice = agent && d.voice ? d.voice : null;
   const p = voice && voice.pending && voice.pending.id ? voice.pending : null;
-  const state = pageState(p);
+  // What his code editor has, where no change waits: shown here too, since
+  // this is where a page about it leads. Nothing here answers it.
+  const h = voice && !p && voice.handed && voice.handed.id ? { ...voice.handed, what: 'editor' } : null;
+  const state = pageState(p || h);
   // What was come for and is not the one waiting: what became of it, where
   // that is still known. Said only once his state has been read.
-  const gone = voice ? goneWords(want, p, voice.settled, Date.now() / 1000) : '';
+  const gone = voice ? goneWords(want, p || h, voice.settled, Date.now() / 1000) : '';
   return (
     <Card>
       <Head title="WAITING FOR YOUR YES"
-            pill={!voice ? '—' : state === 'paged' ? 'PAGING YOU' : state === 'seen' ? 'SEEN' : p ? 'WAITING' : 'NOTHING'}
-            tone={!voice ? '' : p ? 'busy' : 'ok'} />
+            pill={!voice ? '—' : state === 'paged' ? 'PAGING YOU' : state === 'seen' ? 'SEEN' : p ? 'WAITING'
+              : h ? 'AT THE EDITOR' : 'NOTHING'}
+            tone={!voice ? '' : p || h ? 'busy' : 'ok'} />
       {d === undefined ? <Empty text="Asking Douglas what is waiting…" /> : null}
       {d !== undefined && !voice ? (
         <T size={13} tone="warn" accessibilityRole="alert">
@@ -156,8 +202,9 @@ export function ApprovalCard({ dgl, want }: { dgl: Douglas; want: string }) {
         </T>
       ) : null}
       {gone ? <T size={13} tone="mut" accessibilityLiveRegion="polite">{gone}</T> : null}
-      {voice && !p && !gone ? <Empty text="Nothing of his is waiting for a yes." /> : null}
-      {voice ? <Approval pending={p} settled={voice.settled} refresh={dgl.refresh} full /> : null}
+      {voice && !p && !h && !gone ? <Empty text="Nothing of his is waiting for a yes." /> : null}
+      {voice && h ? <T size={13} tone="mut">Nothing of his is waiting for a yes here. This is in your code editor:</T> : null}
+      {voice ? <Approval pending={p} settled={voice.settled} handed={h} refresh={dgl.refresh} full /> : null}
       <T size={11} tone="mut">
         A page is a doorbell. Seeing it, or not seeing it, changes nothing: only APPROVE and REFUSE answer a change,
         here, on the panel, or said to him on the line it was asked on.
