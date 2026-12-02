@@ -54,10 +54,13 @@ image model on this machine (IMAGE_URL) he can draw: the picture is kept
 here and its id goes out with his line in the transcript.
 
 It honours the contract douglas-agent.py documents:
-    VOICE_STATE_FILE   {"state", "satellite", "eyes", "shot", "ts", "last_turn", "heard"},
+    VOICE_STATE_FILE   {"state", "line", "satellite", "eyes", "shot", "ts", "last_turn", "heard"},
                        rewritten atomically on every change and every
                        HEARTBEAT_S. "heard" is the last listen: its length,
-                       level and word count, never the words.
+                       level and word count, never the words. "line" is
+                       which line the turn in hand came in on ("" between
+                       turns): a screen in the house can tell a turn it is
+                       part of from one typed at a keyboard somewhere else.
     TRANSCRIPT_FILE    one JSONL line per turn: {"ts", "who", "text", "via"},
                        and "image" (an id for GET /picture) on a line of his
                        that came with a picture.
@@ -544,6 +547,7 @@ class StateFile:
     def __init__(self, path: str) -> None:
         self.path = path
         self.state = "idle"
+        self.line = ""                  # which line the turn in hand is on; none between turns
         self.satellite = False
         self.last_turn: float | None = None
         self.eyes = False               # a vision model is configured
@@ -559,13 +563,19 @@ class StateFile:
                 more = dict(self.more())
             except Exception as e:      # noqa: BLE001 - the heartbeat outlives whatever that was
                 log(f"what the screens are shown could not be worked out: {type(e).__name__}")
-        return {**more, "state": self.state, "satellite": self.satellite, "eyes": self.eyes,
+        return {**more, "state": self.state, "line": self.line, "satellite": self.satellite, "eyes": self.eyes,
                 "shot": self.shot,
                 "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard}
 
     def update(self, **kw) -> None:
-        """Change any of state / satellite / last_turn; writes if anything
-        changed. heartbeat() writes regardless."""
+        """Change any of state / line / satellite / last_turn; writes if
+        anything changed. heartbeat() writes regardless."""
+        # A line is a turn's: with nothing in hand there is none, whoever
+        # forgot to say so. And one that is not a line is no line.
+        if kw.get("state") == "idle" and "line" not in kw:
+            kw["line"] = ""
+        if "line" in kw and kw["line"] not in VIAS:
+            kw["line"] = ""
         with self._lock:
             changed = False
             for k, v in kw.items():
@@ -7215,6 +7225,13 @@ def paged(waiting: dict, asked: dict) -> bool:
     return True
 
 
+def page_about(pid) -> str:
+    """What a page with this number is about, for the record: a change that
+    waits for a yes ("approval"), or what his code editor has ("editor")."""
+    h = HANDED["now"]
+    return "editor" if h and h["id"] == str(pid) else "approval"
+
+
 def page_shown(pid: str) -> dict | None:
     """The page about a change, for the owner's screens: when, his reason,
     whether Mission Control has sent it and to how many phones, and whether
@@ -7271,12 +7288,135 @@ def paging_shown() -> dict:
             "cooldown_s": PAGE_COOLDOWN_S, "per_hour": PAGE_PER_HOUR, "hour": hour, **PAGE_STATS}
 
 
+# -- what his code editor has of his, and has not come back with --
+#
+# In an editor's agent mode his turn ends by handing the editor calls to its
+# tools, and the editor runs them on the owner's computer: at once where the
+# owner has allowed that, and otherwise after asking them, in the editor.
+# Nothing tells this program which. It knows what it handed over and when,
+# and that the editor has not been back since. When that has gone on for a
+# while the likeliest reason is that the editor is asking and nobody has
+# answered it.
+#
+# So that much is said on the owner's screens, as what it is: the editor has
+# so many calls of his and has not come back. Where he has a doorbell and it
+# has gone on longer still, the owner is paged about it, once, by this
+# program and within the same two limits as any page. It is a guess and is
+# worded as one: a tool that takes minutes to run looks the same from here,
+# and so does a chat the person has walked away from.
+#
+# Nothing here can answer the editor: that is done in the editor and nowhere
+# else. What is noted has a number only so that a page can be about it and
+# be said to be seen. It is not a change, it is never in CONVO["pending"],
+# and a yes with its number is a yes to nothing.
+#
+#   DOUGLAS_EDITOR_WAIT_S       seconds the editor has had his calls before the screens say so (15; 0: never said)
+#   DOUGLAS_EDITOR_WAIT_FOR_S   and for how long it is said, at most (600)
+#   DOUGLAS_PAGE_EDITOR_S       with a doorbell: seconds before the owner is paged about it (90; 0: never)
+#
+# One that cannot be read is taken as 0: not said, not paged about.
+EDITOR_WAIT_S = page_number("DOUGLAS_EDITOR_WAIT_S", "15", 0) or 0.0
+EDITOR_WAIT_FOR_S = page_number("DOUGLAS_EDITOR_WAIT_FOR_S", "600", 1) or 0.0
+EDITOR_PAGE_S = page_number("DOUGLAS_PAGE_EDITOR_S", "90", 0) or 0.0
+HANDED: dict = {"now": None}    # {"id", "ts", "calls"}: what the editor has; nothing of what the calls are
+
+
+def editor_handed(calls: int) -> None:
+    """His turn in the editor's agent mode has ended by handing it this many
+    calls to its tools. How many and when: never which, or to do what."""
+    if EDITOR_WAIT_S <= 0 or EDITOR_WAIT_FOR_S <= 0 or calls < 1:
+        return
+    with PAGE_LOCK:
+        HANDED["now"] = {"id": os.urandom(4).hex(), "ts": time.time(), "calls": min(int(calls), 64)}
+
+
+def editor_back(results: bool) -> None:
+    """The editor is on its line again: with what its tools answered
+    (`results`), or with something else the person said. Either way nothing
+    of his is waiting there any longer."""
+    with PAGE_LOCK:
+        was, HANDED["now"] = HANDED["now"], None
+    if was:
+        editor_settled(was, "returned" if results else "left")
+
+
+def editor_settled(was: dict, how: str) -> None:
+    """Note what became of what the editor had: it came back with what its
+    tools answered ("returned"), the person went on to something else
+    ("left"), or nobody came back in the time it is said for ("expired").
+    Only where a screen was told of it, or the owner was paged."""
+    now = time.time()
+    with PAGE_LOCK:
+        page = RUNG.get(was["id"])
+        if page or now - was["ts"] >= EDITOR_WAIT_S:
+            SETTLED.append({"id": was["id"], "kind": "editor", "how": how, "at": now, "via": EDITOR_VIA,
+                            "asked": was["ts"], "paged": page["at"] if page else None})
+            del SETTLED[:-PAGE_KEPT]
+    if page:
+        took = max(0.0, now - page["at"])
+        PAGE_STATS["settled"] += 1
+        PAGE_STATS["answer_s"] = round(took, 1)
+        log(f"what the owner was paged about is settled after {took:.0f} s: the editor {how}")
+        audit("tool", "page_frank", f"settled: {how}", True, took * 1000, f"editor {was['id']}", via=EDITOR_VIA)
+
+
+def editor_tick(now: float | None = None) -> None:
+    """Looked at with every heartbeat. What the editor has had for longer
+    than it is said for is no longer said to be waiting. Where the owner has
+    given him a doorbell and it has gone on long enough, they are paged
+    about it: once, and not past either of their limits."""
+    now = time.time() if now is None else now
+    with PAGE_LOCK:
+        h = HANDED["now"]
+        over = bool(h) and now - h["ts"] > EDITOR_WAIT_FOR_S
+        if over:
+            HANDED["now"] = None
+    if not h:
+        return
+    if over:
+        return editor_settled(h, "expired")
+    if EDITOR_PAGE_S <= 0 or now - h["ts"] < EDITOR_PAGE_S or h["id"] in RUNG or not page_open(EDITOR_VIA):
+        return
+    word, _ = page_limit(now)
+    if word:
+        if not h.get("refused"):                # said once, and looked at again at the next heartbeat
+            h["refused"] = True
+            PAGE_STATS["refused"] += 1
+            log(f"the owner is not paged about what the editor has: {word}")
+            audit("tool", "page_frank", "refused", False, 0, word, via=EDITOR_VIA)
+        return
+    with PAGE_LOCK:
+        if HANDED["now"] is not h:
+            return                              # the editor came back meanwhile
+        PAGE_LOG[:] = [t for t in PAGE_LOG if now - t < 3600] + [now]
+        RUNG[h["id"]] = {"at": now, "why": "", "sent": None, "acked": None, "acked_via": ""}
+        for old in list(RUNG)[:-PAGE_KEPT]:
+            del RUNG[old]
+    PAGE_STATS["made"] += 1
+    # How many and for how long: never which calls, or to what.
+    log(f"the owner is paged: the editor has had {h['calls']} of his calls for {now - h['ts']:.0f} s")
+    audit("tool", "page_frank", "paged", True, 0, f"editor {h['id']}", via=EDITOR_VIA)
+
+
+def handed_shown() -> dict | None:
+    """For the owner's screens: that the editor has calls of his and has not
+    come back with them, since when, until when that is said, and the page
+    about it if there is one. Not before it has gone on for a while: the
+    person is most likely looking at the editor's question at that moment."""
+    h, now = HANDED["now"], time.time()
+    if not h or now - h["ts"] < EDITOR_WAIT_S or now - h["ts"] > EDITOR_WAIT_FOR_S:
+        return None
+    return {"id": h["id"], "asked": h["ts"], "until": h["ts"] + EDITOR_WAIT_FOR_S, "calls": h["calls"],
+            "page": page_shown(h["id"])}
+
+
 def state_more() -> dict:
     """What the owner's screens are shown beside his state, worked out
     afresh at every write of the state file: what is waiting and the page
-    about it, his tools, the job in his workshop, his conversations, what
-    became of the changes that waited, and how his doorbell stands."""
-    return {"pending": pending_shown(), "tools": tools_shown(), "job": job_shown(),
+    about it, what his code editor has of his, his tools, the job in his
+    workshop, his conversations, what became of what waited, and how his
+    doorbell stands."""
+    return {"pending": pending_shown(), "handed": handed_shown(), "tools": tools_shown(), "job": job_shown(),
             "chats": PIPE.chats_shown() if PIPE else None,
             "settled": settled_shown(), "paging": paging_shown()}
 
@@ -7942,7 +8082,7 @@ class Pipeline:
                 self._audio = bytearray()
                 self._via = via
                 self._listen_started = time.time()
-                self.st.update(state="listening")
+                self.st.update(state="listening", line=via)
                 self.send("voice-started", {"timestamp": 0})
                 return True, "listening"
             if action == "stop":
@@ -7987,7 +8127,7 @@ class Pipeline:
             self._played.set()
             self._hush()
             turn = self._turn
-            self.st.update(state="thinking")
+            self.st.update(state="thinking", line=via)
         threading.Thread(target=self.run_text, args=(text, via, turn,
                          speak and self.linked(), image), daemon=True).start()
         return True, "thinking"
@@ -8030,7 +8170,7 @@ class Pipeline:
             self._played.set()
             self._hush()
             turn = self._turn
-            self.st.update(state="thinking")
+            self.st.update(state="thinking", line=via)
         threading.Thread(target=self._approved, args=(waiting, bool(yes), via, turn), daemon=True).start()
         return True, "approved" if yes else "refused"
 
@@ -8042,10 +8182,12 @@ class Pipeline:
         the first time."""
         via = via if via in ("deck", "phone") else "deck"
         with self._lock:
-            waiting = CONVO["pending"]
-            if not waiting or not pid or waiting.get("id") != str(pid):
+            waiting, handed = CONVO["pending"], HANDED["now"]
+            if handed and pid and handed["id"] == str(pid):
+                pass                             # the page about what the editor has: seen, and nothing else
+            elif not waiting or not pid or waiting.get("id") != str(pid):
                 return False, "That is no longer waiting for an answer."
-            if time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
+            elif time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
                 return False, "That waited too long for a yes: nothing was done."
             with PAGE_LOCK:
                 page = RUNG.get(str(pid))
@@ -8059,7 +8201,7 @@ class Pipeline:
             PAGE_STATS["acked"] += 1
             PAGE_STATS["ack_s"] = round(took, 1)
         log(f"a page was acknowledged after {took:.0f} s")
-        audit("tool", "page_frank", "acknowledged", True, took * 1000, f"approval {pid}", via=via)
+        audit("tool", "page_frank", "acknowledged", True, took * 1000, f"{page_about(pid)} {pid}", via=via)
         self.st.heartbeat()                      # the screens are told at once
         return True, "acknowledged"
 
@@ -8081,7 +8223,7 @@ class Pipeline:
             log(f"a page reached {to} of {of} phones after {took:.0f} s" if to > 0 else
                 f"a page reached no phone ({of} registered): the screens say so")
             audit("tool", "page_frank", "delivered" if to > 0 else "not delivered", to > 0, took * 1000,
-                  f"approval {pid}, {to} of {of} phones")
+                  f"{page_about(pid)} {pid}, {to} of {of} phones")
         self.st.heartbeat()
         return True, "noted"
 
@@ -8334,6 +8476,8 @@ class Pipeline:
         if not text:
             return False, "nothing to say"
         via = via if via in VIAS else API_VIA
+        if via == EDITOR_VIA:
+            editor_back(False)                   # the person is at the editor, and has gone on to something else
         guest = via in APART
         until = time.time() + (API_WAIT_S if wait is None else wait)
         while True:
@@ -8348,7 +8492,7 @@ class Pipeline:
                     else:
                         self._played.set()
                         self._hush()
-                    self.st.update(state="thinking")
+                    self.st.update(state="thinking", line=via)
                     break
                 busy = self.state
             if time.time() >= until:
@@ -8396,7 +8540,7 @@ class Pipeline:
             self._played.set()
             self._hush()
             turn = self._turn
-            self.st.update(state="thinking")
+            self.st.update(state="thinking", line=via)
         self._outcome(ask_id, "thinking")
         threading.Thread(target=self.run_heard, args=(audio, (rate, 2, 1), via, turn, ask_id),
                          daemon=True).start()
@@ -8463,7 +8607,7 @@ class Pipeline:
         if len(audio) < MIN_LISTEN_S * rate * width * channels:
             self.st.update(state="idle")
             return "too short"
-        self.st.update(state="thinking")
+        self.st.update(state="thinking", line=via)
         threading.Thread(target=self.run_turn, args=(audio, fmt, via, turn),
                          daemon=True).start()
         return "thinking"
@@ -8566,6 +8710,12 @@ class Pipeline:
         False and why, where there is nothing to answer or he is busy."""
         system, convo = editor_convo(messages)
         specs = editor_tools(tools)
+        # Whatever it has come with, the editor is back: nothing of his is
+        # waiting there now. With what its tools answered, if that is what
+        # it sent last (as it sent it: a call nobody allowed is answered
+        # "not run" by this program further down, and is not an answer).
+        last = messages[-1] if isinstance(messages, list) and messages else None
+        editor_back(isinstance(last, dict) and last.get("role") == "tool")
         if not convo or not convo[-1]["content"].strip():
             # Which kind it was, for whoever looks into it: never the words.
             log("a turn in the editor's agent mode was turned away: "
@@ -8585,7 +8735,7 @@ class Pipeline:
                     turn = self._turn
                     self._played.set()
                     self._hush()
-                    self.st.update(state="thinking")
+                    self.st.update(state="thinking", line=EDITOR_VIA)
                     break
                 busy = self.state
             if time.time() >= until:
@@ -8616,6 +8766,8 @@ class Pipeline:
         log(f"a turn in the editor's agent mode: "
             + (f"{len(out['tool_calls'])} of the editor's tools called" if out.get("tool_calls") else "answered")
             + f" in {time.time() - began:.1f} s")
+        if out.get("tool_calls"):
+            editor_handed(len(out["tool_calls"]))    # the editor has them now, and may be asking the person
         return True, out
 
     def _agent_turn(self, system: str, convo: list[dict], specs: list[dict]) -> dict:
@@ -10074,6 +10226,10 @@ def main() -> None:
     def beat() -> None:
         while True:
             time.sleep(HEARTBEAT_S)
+            try:
+                editor_tick()
+            except Exception as e:      # noqa: BLE001 - the heartbeat outlives whatever that was
+                log(f"what the editor has could not be looked at: {type(e).__name__}")
             state.heartbeat()
 
     threading.Thread(target=beat, daemon=True).start()

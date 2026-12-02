@@ -525,13 +525,20 @@ def voice_brief() -> dict:
     # (its number), since when and until when, and how the page stands.
     # Never what the change is, or why he rang.
     p = v.get("pending") or None
-    page = (p or {}).get("page") or {}
-    return {"state": v["state"], "pending": bool(p),
+    # What his code editor has of his and has not come back with is told of
+    # in the same few words, and marked as what it is ("what": "editor"): it
+    # is not a change and "pending" is not true for it. A change that can be
+    # answered comes first; the other is told of when that is settled.
+    h = None if p else (v.get("handed") or None)
+    w = p or h
+    page = (w or {}).get("page") or {}
+    return {"state": v["state"], "line": v.get("line") or "", "pending": bool(p),
             "page": "" if not page else "acked" if page.get("acked") else
                     "sent" if (page.get("sent") or {}).get("to") else "due",
-            "waiting": {"id": p["id"], "asked": p["asked"], "until": p["until"],
-                        "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None}
-                       if p else None}
+            "waiting": dict({"id": w["id"], "asked": w["asked"], "until": w["until"],
+                             "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None},
+                            **({"what": "editor"} if h else {}))
+                       if w else None}
 
 
 def voice_state() -> dict:
@@ -546,8 +553,12 @@ def voice_state() -> dict:
         return {"state": "absent", "satellite": False}
     if time.time() - float(v.get("ts") or 0) > VOICE_STALE_S:
         return {"state": "absent", "satellite": False}
-    heard, shot = v.get("heard"), v.get("shot")
+    heard, shot, line = v.get("heard"), v.get("shot"), v.get("line")
     return {"state": str(v.get("state") or "absent"),
+            # Which line the turn in hand came in on, as a short word or
+            # nothing: for a screen in the house to tell a turn it is part
+            # of from one typed somewhere else.
+            "line": line if isinstance(line, str) and re.fullmatch(r"[a-z]{1,16}", line) else "",
             "satellite": bool(v.get("satellite")),
             "eyes": bool(v.get("eyes")),          # he can be sent a picture
             # The long side of a photo he can make use of, where that is more
@@ -562,6 +573,9 @@ def voice_state() -> dict:
             # were read back, and which of his tools are on, off or not set
             # up. Passed on only in the shape they are known to have.
             "pending": _pending(v.get("pending")),
+            # Calls of his that his code editor has and has not come back
+            # with: how many and since when, never which.
+            "handed": _handed(v.get("handed")),
             # What became of the last few changes that waited (a number and
             # an outcome each, never their words), and how his doorbell
             # stands: whether he has it, its limits and its counts.
@@ -600,16 +614,30 @@ def _page(g) -> dict | None:
             "acked_via": g.get("acked_via") if g.get("acked_via") in ("deck", "phone") else ""}
 
 
+def _handed(h) -> dict | None:
+    """What his code editor has of his and has not come back with, as the
+    pipeline says: a number, since when and until when it is said, how many
+    calls, and the page about it. Passed on only in that shape. It is not a
+    change and nothing answers it here."""
+    if not isinstance(h, dict) or not isinstance(h.get("id"), str) or not h["id"]:
+        return None
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    calls = h.get("calls")
+    return {"id": h["id"][:32], "asked": num(h.get("asked")), "until": num(h.get("until")),
+            "calls": calls if isinstance(calls, int) and not isinstance(calls, bool) and 0 < calls <= 64 else 0,
+            "page": _page(h.get("page"))}
+
+
 def _settled(rows) -> list[dict]:
-    """What became of the last few changes that waited: passed on only in
-    the shape it is known to have."""
+    """What became of the last few changes that waited, and of what his
+    code editor had: passed on only in the shape it is known to have."""
     num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
     return [{"id": r["id"][:32], "kind": str(r.get("kind") or "")[:24],
              "how": r["how"], "at": num(r.get("at")), "via": str(r.get("via") or "")[:12],
              "asked": num(r.get("asked")), "paged": num(r.get("paged"))}
             for r in (rows if isinstance(rows, list) else [])[-8:]
             if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]
-            and r.get("how") in ("approved", "refused", "expired", "dropped")]
+            and r.get("how") in ("approved", "refused", "expired", "dropped", "returned", "left")]
 
 
 def _paging(g) -> dict | None:

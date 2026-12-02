@@ -126,7 +126,63 @@ with open(voice_file, "w") as f:
     json.dump({"state": "listening", "satellite": True, "ts": time.time()}, f)
 check("fresh heartbeat", agent.voice_state()["state"], "listening")
 check("in brief, for a face to follow: one word and no more",
-      agent.voice_brief(), {"state": "listening", "pending": False, "page": "", "waiting": None})
+      agent.voice_brief(), {"state": "listening", "line": "", "pending": False, "page": "", "waiting": None})
+
+
+def brief_line(line):
+    with open(voice_file, "w") as f:
+        json.dump({"state": "thinking", "line": line, "satellite": True, "ts": time.time()}, f)
+    return agent.voice_brief()["line"], agent.voice_state()["line"]
+
+
+check("which line the turn in hand came in on goes with it, for a screen in the house to know whose turn it is",
+      [brief_line(l) for l in ("editor", "voice")], [("editor", "editor"), ("voice", "voice")])
+check("what is not a short word is no line", [brief_line(l)[0] for l in ("The Editor!", 7, ["editor"], "x" * 40, None)],
+      [""] * 5)
+
+
+def with_handed(handed, pending=None, settled=None):
+    with open(voice_file, "w") as f:
+        json.dump({"state": "idle", "satellite": True, "ts": time.time(), "handed": handed, "pending": pending,
+                   "settled": settled or []}, f)
+    return agent.voice_state(), agent.voice_brief()
+
+
+HAS = {"id": "c0ffee11", "asked": 1000.0, "until": 1600.0, "calls": 2, "page": None,
+       "tools": ["run_terminal_command"], "text": "pytest -q"}
+full, brief = with_handed(HAS)
+check("what his code editor has of his and has not come back with is passed on in the shape it is known to "
+      "have: a number, since when, until when, how many calls, the page. Nothing else that came with it",
+      full["handed"], {"id": "c0ffee11", "asked": 1000.0, "until": 1600.0, "calls": 2, "page": None})
+check("in brief it is told of as what it is, and not as a change: nothing is pending",
+      brief, {"state": "idle", "line": "", "pending": False, "page": "",
+              "waiting": {"id": "c0ffee11", "asked": 1000.0, "until": 1600.0, "page": None, "what": "editor"}})
+rung = dict(HAS, page={"at": 1090.0, "why": "", "sent": {"to": 1, "of": 1, "at": 1091.0}, "acked": None,
+                       "acked_via": ""})
+check("with a page about it, how the page stands is said in the same word as for any page",
+      [with_handed(dict(HAS, page=dict(rung["page"], **over)))[1]["page"]
+       for over in ({"sent": None}, {}, {"acked": 1100.0, "acked_via": "phone"})], ["due", "sent", "acked"])
+CHANGE = {"id": "a1b2c3d4", "kind": "forget", "via": "phone", "text": "This would forget 2 things.",
+          "asked": 1050.0, "until": 1230.0, "page": None}
+full, brief = with_handed(rung, CHANGE)
+check("a change that waits for a yes comes first, since it can be answered on a screen: the short of it is the "
+      "change's, and the full state has both",
+      (brief["pending"], brief["page"], brief["waiting"], full["handed"]["id"], full["pending"]["id"]),
+      (True, "", {"id": "a1b2c3d4", "asked": 1050.0, "until": 1230.0, "page": None}, "c0ffee11", "a1b2c3d4"))
+check("what is not in that shape is nothing: no number, a number that is not one, or not a thing at all",
+      [with_handed(h)[0]["handed"] for h in ({}, {"id": ""}, {"id": 7, "calls": 2}, "c0ffee11", ["c0ffee11"], None)],
+      [None] * 6)
+check("and a count of calls that makes no sense is no count",
+      [with_handed(dict(HAS, calls=c))[0]["handed"]["calls"] for c in (0, -1, 65, True, "2", None, 1, 64)],
+      [0, 0, 0, 0, 0, 0, 1, 64])
+rows = [{"id": "c0ffee11", "kind": "editor", "how": how, "at": 1700.0, "via": "editor", "asked": 1000.0,
+         "paged": None} for how in ("returned", "left", "expired", "approved-by-editor")]
+check("what became of it is passed on with what became of the changes: it came back, it went on to something "
+      "else, or it was no longer waited on. A word that is none of those is not",
+      [(r["kind"], r["how"]) for r in with_handed(None, None, rows)[0]["settled"]],
+      [("editor", "returned"), ("editor", "left"), ("editor", "expired")])
+with open(voice_file, "w") as f:
+    json.dump({"state": "listening", "satellite": True, "ts": time.time()}, f)
 check("no transcript file = empty", agent.transcript(), [])
 with open(transcript_file, "w") as f:
     for i in range(5):
@@ -244,7 +300,8 @@ check("how his doorbell stands is passed on as a yes or no and numbers, and noth
       (got["paging"]["on"], got["paging"]["cooldown_s"], got["paging"]["per_hour"], got["paging"]["hour"],
        got["paging"]["made"], got["paging"]["ack_s"], got["paging"]["sent"], "why" in got["paging"],
        agent.voice_brief()),
-      (True, 120, 6, 1, 2, 4.5, None, False, {"state": "idle", "pending": False, "page": "", "waiting": None}))
+      (True, 120, 6, 1, 2, 4.5, None, False,
+       {"state": "idle", "line": "", "pending": False, "page": "", "waiting": None}))
 with open(voice_file, "w") as f:
     json.dump({"state": "idle", "ts": time.time(), "paging": {"on": 1}, "settled": "all of it"}, f)
 check("a doorbell is on only where the pipeline says so in as many words, and a list that is not one is empty",
