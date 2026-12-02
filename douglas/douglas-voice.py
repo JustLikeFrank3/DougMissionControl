@@ -1386,6 +1386,18 @@ def system_prompt() -> str:
             "up, down, hot or fine. You can look and you cannot touch: you cannot switch on, restart, "
             "shut down or change any machine or service, run a command, or control anything in the "
             "house, and you say so plainly when asked to.")
+    if TOOLS_ON and "page_frank" in TOOLS:
+        # What it is for and what it is not. When to use it is said in the
+        # one turn that can (PAGE_OFFER): told here to page whenever
+        # something waits, he would ring for every change.
+        parts.append(
+            f"You can page {OWNER}, with the page_frank tool, about a change of yours that has just "
+            "been read back and is waiting for their yes: their phone is notified that you are "
+            "waiting. That is all a page does. It is not a yes and cannot stand in for one, it "
+            "does not change what was read back, and what is waiting waits no longer for it. You "
+            "cannot page about anything else, or twice about the same change, and this program "
+            "says when a page was not made. Never say that the owner was paged, has seen a page "
+            "or has approved something unless a message in this conversation says so.")
     if TOOLS_ON and "retro" in TOOLS:
         # What it is, and that what it can do is asked and not remembered:
         # parts of it arrive with each milestone, a program at a time.
@@ -4029,13 +4041,15 @@ def model_name() -> str:
     return MODEL_NAME[0] or LLM_MODEL
 
 
-def audit(kind: str, name: str, action: str = "", ok: bool = True, ms: float = 0, detail: str = "") -> None:
+def audit(kind: str, name: str, action: str = "", ok: bool = True, ms: float = 0, detail: str = "",
+          via: str = "") -> None:
     """One line in the log of what he did, kept by the memory service where
     he can add to it and not read or change it: which tool, to do what,
-    whether it was done, how long it took. Never the words."""
+    whether it was done, how long it took. Never the words. `via` is for a
+    line that is written outside any turn (an answer given on a screen)."""
     if not MEMORY_SOCKET:
         return
-    via = str((getattr(TURN, "ctx", None) or {}).get("via") or "")
+    via = str((getattr(TURN, "ctx", None) or {}).get("via") or via or "")
     # Off the turn's own thread, so it may wait for a slow disk: a line that
     # gives up after a second is a call missing from the record.
     threading.Thread(target=memory, daemon=True, args=("log", 5.0), kwargs={
@@ -4795,6 +4809,9 @@ TOOL_FACTS = {
              "connected, have one read into the archive (a drive is only read), bring in image files, "
              "say what is on an image, follow jobs, check the archive. Removing an image is the "
              "owner's, in Mission Control.",
+    "page_frank": "pages the owner (a notification on their phone, a mark on their screens) about a change "
+                  "of yours that is waiting for their yes. It says that you are waiting and nothing more. It is "
+                  "not a yes and cannot become one: nothing is done until they answer.",
 }
 SIGHT_LIMITS = (
     "What you cannot do, whoever asks:\n"
@@ -6306,6 +6323,12 @@ TOOL_META = {
     # Named for what it tells, and not "capabilities": that is the name of the file the owner's
     # switches are kept in, and no tool of his is to be taken for a way to that.
     "abilities": {"name": "this list of what you can do", "category": "other"},
+    # The doorbell. It needs no yes because it can do nothing that would want one.
+    "page_frank": {"name": "paging the owner", "category": "other",
+                   "limits": ["Only about a change of yours that has just been read back and is waiting for a "
+                              "yes, once for each, and no more often than the owner allows.",
+                              "A page is not a yes. It cannot approve, change or hurry what is waiting, and it "
+                              "does not make it wait any longer."]},
 }
 RETRO_STATES = {"ready": ("yes", "yes", "yes", ""), "no_software": ("yes", "no", "no", "software"),
                 "no_hardware": ("yes", "yes", "no", "hardware"), "no_permission": ("yes", "yes", "no", "permission"),
@@ -6964,6 +6987,12 @@ def offer_tools() -> None:
             "days": {"type": "integer", "description": "For changes: how many days back (30)."}}, ["do"])
     else:
         TOOLS.pop("abilities", None)
+    if PAGE_ON:                          # the doorbell: there only when the owner has set it up
+        TOOLS["page_frank"] = (tool_page_frank, PAGE_TOOL, {
+            "reason": {"type": "string", "description": "Why the owner should look now, in a few plain words. "
+                       "Only they read it."}}, [])
+    else:
+        TOOLS.pop("page_frank", None)
     if "news" in TOOLS:                  # what the news is for depends on what else there is
         fn, _desc, props, need = TOOLS["news"]
         TOOLS["news"] = (fn, NEWS_TOOL + (NEWS_FOR_SEARCH if now_tool("search") == "news" else ""),
@@ -7030,16 +7059,243 @@ def tools_shown() -> dict:
     return {name: "off" if name in off else "on" if name in TOOLS and TOOLS_ON else "absent" for name in TOOL_FACTS}
 
 
+# ── the doorbell: a page to the owner about what is waiting ───────────────
+#
+# A change of his that needs a yes is read back and then waits, and on a
+# line a yes cannot come from (a chat page, the editor) it waits for an
+# answer on one of the owner's own screens. With this switched on he has one
+# more tool, page_frank: it asks for the owner to be paged about the change
+# he has just put forward, and that is all he can do about it. A page is one
+# notification on the owner's phone and a mark on their screens. Mission
+# Control on the Pi sends it, having read from this program's state that one
+# was asked for; this program reaches nobody. What is sent says that he is
+# waiting, and nothing of what for.
+#
+# He is given a doorbell, not a key. A page is not a yes and nothing in this
+# part can make one: it never touches the change that is waiting, which is
+# kept where it always was (CONVO["pending"]) and answered as it always was
+# (a yes on the line it was asked on, or Pipeline.approve from a screen).
+# What is kept here is kept beside it, by its number. A page does not make a
+# change wait longer, and saying on a screen that a page has been seen is
+# not an answer to it either.
+#
+# Off unless the owner sets it up, and theirs to take away again in Mission
+# Control like any other tool:
+#   DOUGLAS_PAGE              1 to give him the tool (unset: he has none)
+#   DOUGLAS_PAGE_COOLDOWN_S   seconds between one page and the next, whatever each is about (120)
+#   DOUGLAS_PAGE_PER_HOUR     and no more than this many in any hour (6)
+# A change is paged about once: asked again about the same one, he is told
+# that it was done. A limit that cannot be read is not a limit, so with
+# either number unreadable he has no page tool at all.
+
+
+def page_number(name: str, default: str, least: float) -> float | None:
+    """One of the two limits as a number, or None for what is not one."""
+    try:
+        v = float(E(name, default))
+    except ValueError:
+        return None
+    return v if least <= v < 1e9 else None
+
+
+PAGE_COOLDOWN_S = page_number("DOUGLAS_PAGE_COOLDOWN_S", "120", 0)
+PAGE_PER_HOUR = page_number("DOUGLAS_PAGE_PER_HOUR", "6", 1)
+PAGE_ON = (E("DOUGLAS_PAGE", "").lower() in ("1", "on", "yes", "true")
+           and PAGE_COOLDOWN_S is not None and PAGE_PER_HOUR is not None)
+PAGE_WHY_MAX = 200              # of his reason, which only the owner's screens are shown
+PAGE_KEPT = 8                   # how many changes' pages, and how many outcomes, are kept
+SETTLED_SHOWN_S = 3600.0        # how long the screens are told what became of a change
+PAGE_TOOL = ("Page your owner: have their phone notified that a change you have put forward is waiting for "
+             "their yes. Call it only right after a change of yours has been put forward in this turn, and only "
+             "when the person who has to say yes may not see it where it was asked. The page says that you are "
+             "waiting and nothing else. It is not a yes and does not hurry one: nothing is done until the owner "
+             "answers.")
+# Said to him with the result of the call that put a change forward, on a
+# line where no yes can be given: the one moment he is waiting on somebody
+# who is somewhere else, and so the one moment he is asked.
+PAGE_OFFER = (" [On this line a yes does not count: the owner has to give it in Mission Control, on their phone or "
+              "the panel. If they may not see it there in time, call page_frank now, once, with why in a few "
+              "words. Call nothing else. Whatever you write now is not shown: the read-back is the reply.]")
+PAGE_ASKED = ("The owner will be paged as the read-back goes out: a notification on their phone and a mark on "
+              "their screens that you are waiting. It says nothing of what the change is. It is not a yes: "
+              "nothing is done until they answer, and it waits no longer than it would have.")
+PAGE_REPLY = "I have paged the owner about it."
+PAGE_NO = {
+    "off": "Not paged: paging is not set up on this machine.",
+    "line": "Not paged: a page is rung for the owner's own business, and this line is not theirs.",
+    "nothing waiting": "Not paged: a page is only ever about a change of yours that has just been put forward "
+                       "and is waiting for a yes, and there is none in this turn. Nothing was sent.",
+    "already asked": "The owner is already being paged about this change, once, which is all a change gets.",
+    "cooldown": "Not paged: the owner was paged {ago} ago and is not paged again within {gap}. The change waits "
+                "for their yes as it did: say that it is waiting in Mission Control.",
+    "hourly limit": "Not paged: the owner has been paged {n} times in the last hour, which is as often as they "
+                    "allow. The change waits for their yes as it did: say that it is waiting in Mission Control.",
+}
+RUNG: dict = {}                 # a change's number -> the page about it; never the change itself
+PAGE_LOG: list = []             # when pages were made, for the two limits
+SETTLED: list = []              # what became of the last few changes that waited, the newest last
+PAGE_STATS: dict = {"asked": 0, "made": 0, "refused": 0, "sent": 0, "unsent": 0, "acked": 0, "settled": 0,
+                    "ack_s": None, "answer_s": None}
+PAGE_LOCK = threading.Lock()
+
+
+def page_limit(now: float) -> tuple[str, str]:
+    """Which of the owner's two limits a page made now would break: a word
+    for the record and the words for him, or two empty strings for neither."""
+    if not PAGE_ON:
+        return "off", PAGE_NO["off"]
+    with PAGE_LOCK:
+        made = [t for t in PAGE_LOG if now - t < 3600]
+    if made and now - made[-1] < PAGE_COOLDOWN_S:
+        return "cooldown", PAGE_NO["cooldown"].format(ago=span(now - made[-1]), gap=span(PAGE_COOLDOWN_S))
+    if len(made) >= PAGE_PER_HOUR:
+        return "hourly limit", PAGE_NO["hourly limit"].format(n=len(made))
+    return "", ""
+
+
+def tool_page_frank(reason: str = "") -> str:
+    """Ask for the owner to be paged about the change this turn has put
+    forward. Nothing is sent from here and no page exists yet: the asking is
+    noted on the turn, and the page is made by this program once the change
+    is in fact waiting, with a number of its own (see paged). He names no
+    change and no number, so there is nothing else a page can be about."""
+    ctx = getattr(TURN, "ctx", None)
+    PAGE_STATS["asked"] += 1
+
+    def no(word: str, said: str = "") -> str:
+        PAGE_STATS["refused"] += 1
+        log(f"a page was asked for and not made: {word}")
+        audit("tool", "page_frank", "refused", False, 0, word)
+        return said or PAGE_NO[word]
+
+    if not PAGE_ON:
+        return no("off")
+    if ctx is not None and ctx.get("via") in NOT_THE_OWNER:
+        return no("line")
+    if ctx is None or not ctx.get("held"):
+        return no("nothing waiting")
+    if ctx.get("page"):
+        return no("already asked")
+    word, said = page_limit(time.time())
+    if word:
+        return no(word, said)
+    # His reason is the owner's to read on their own screens and goes nowhere
+    # else: not into what is sent to the phone, the journal or the record.
+    ctx["page"] = {"why": as_data(reason, PAGE_WHY_MAX)}
+    return PAGE_ASKED
+
+
+def paged(waiting: dict, asked: dict) -> bool:
+    """Make the page that was asked for in the turn that put this change
+    forward, now that it is waiting and has its number. The limits are
+    looked at again here, where the page is made. The change itself is not
+    touched: the page is kept beside it, by its number."""
+    pid, now = str(waiting.get("id") or ""), time.time()
+    line = str(waiting.get("via") or "")        # the turn's own note of its line is gone by now
+    if not pid or pid in RUNG:
+        return False
+    word, _ = page_limit(now)
+    if word:
+        PAGE_STATS["refused"] += 1
+        log(f"a page was asked for and not made: {word}")
+        audit("tool", "page_frank", "refused", False, 0, word, via=line)
+        return False
+    with PAGE_LOCK:
+        PAGE_LOG[:] = [t for t in PAGE_LOG if now - t < 3600] + [now]
+        RUNG[pid] = {"at": now, "why": str(asked.get("why") or "")[:PAGE_WHY_MAX], "sent": None,
+                     "acked": None, "acked_via": ""}
+        for old in list(RUNG)[:-PAGE_KEPT]:
+            del RUNG[old]
+    PAGE_STATS["made"] += 1
+    # That there was one, about which kind of change, and how long the reason
+    # was: never the reason, and never what the change is.
+    log(f"the owner is paged about {held_name(waiting)}, which is waiting for a yes "
+        f"(a reason of {len(RUNG[pid]['why'])} characters)")
+    audit("tool", "page_frank", "paged", True, 0, f"approval {pid}", via=line)
+    return True
+
+
+def page_shown(pid: str) -> dict | None:
+    """The page about a change, for the owner's screens: when, his reason,
+    whether Mission Control has sent it and to how many phones, and whether
+    the owner has said they saw it."""
+    p = RUNG.get(pid)
+    if not p:
+        return None
+    return {"at": p["at"], "why": p["why"], "sent": dict(p["sent"]) if p["sent"] else None,
+            "acked": p["acked"], "acked_via": p["acked_via"]}
+
+
+def settled(waiting: dict | None, how: str, via: str = "") -> None:
+    """Note what became of a change that was waiting: approved, refused,
+    expired or dropped, and on which screen or line. For the screens, which
+    may be opened on it after it is over, and for the record where the owner
+    was paged about it. It decides nothing: it is called where the change
+    has just been settled, by the code that settled it."""
+    pid = str((waiting or {}).get("id") or "")
+    if not pid or how not in ("approved", "refused", "expired", "dropped"):
+        return
+    now = time.time()
+    with PAGE_LOCK:
+        if any(s["id"] == pid for s in SETTLED):
+            return                              # said once: what it came to first is what it came to
+        page = RUNG.get(pid)
+        SETTLED.append({"id": pid, "kind": waiting.get("kind") or "records", "how": how, "at": now,
+                        "via": via if via in VIAS else "", "asked": waiting.get("ts"),
+                        "paged": page["at"] if page else None})
+        del SETTLED[:-PAGE_KEPT]
+    if page:
+        took = max(0.0, now - page["at"])
+        PAGE_STATS["settled"] += 1
+        PAGE_STATS["answer_s"] = round(took, 1)
+        log(f"what the owner was paged about is settled after {took:.0f} s: {how}")
+        audit("tool", "page_frank", f"settled: {how}", True, took * 1000, f"approval {pid}", via=via)
+
+
+def settled_shown() -> list[dict]:
+    """For the owner's screens: what became of the last few changes that
+    waited, for an hour. Their numbers and outcomes, never their words."""
+    now = time.time()
+    with PAGE_LOCK:
+        return [dict(s) for s in SETTLED if now - s["at"] < SETTLED_SHOWN_S]
+
+
+def paging_shown() -> dict:
+    """For the owner's screens and whoever looks after the machine: whether
+    he has the doorbell, the limits it is held to, and the counts since this
+    program started."""
+    now = time.time()
+    with PAGE_LOCK:
+        hour = sum(1 for t in PAGE_LOG if now - t < 3600)
+    return {"on": bool(PAGE_ON and "page_frank" in TOOLS and "page_frank" not in switched_off()),
+            "cooldown_s": PAGE_COOLDOWN_S, "per_hour": PAGE_PER_HOUR, "hour": hour, **PAGE_STATS}
+
+
+def state_more() -> dict:
+    """What the owner's screens are shown beside his state, worked out
+    afresh at every write of the state file: what is waiting and the page
+    about it, his tools, the job in his workshop, his conversations, what
+    became of the changes that waited, and how his doorbell stands."""
+    return {"pending": pending_shown(), "tools": tools_shown(), "job": job_shown(),
+            "chats": PIPE.chats_shown() if PIPE else None,
+            "settled": settled_shown(), "paging": paging_shown()}
+
+
 def pending_shown() -> dict | None:
     """For the owner's screens: the change that is waiting for a yes, in the
-    words that were read back, with where it was asked for and until when."""
+    words that were read back, with where it was asked for and until when,
+    and the page about it if he asked for one."""
     w = CONVO["pending"]
-    if not w or not w.get("id") or time.time() - w["ts"] > JOBCONTEXT_CONFIRM_S:
+    if not w or not w.get("id"):
+        return None
+    if time.time() - w["ts"] > JOBCONTEXT_CONFIRM_S:
+        settled(w, "expired")           # noted, and left where it is: the next turn or answer finds it void
         return None
     # Whole: a yes given on a screen is a yes to all of it, and a job read back with its
     # requirements is longer than a push.
     return {"id": w["id"], "kind": w.get("kind") or "records", "text": str(w.get("readback") or "")[:8000],
-            "via": w.get("via"), "asked": w["ts"], "until": w["ts"] + JOBCONTEXT_CONFIRM_S}
+            "via": w.get("via"), "asked": w["ts"], "until": w["ts"] + JOBCONTEXT_CONFIRM_S,
+            "page": page_shown(w["id"])}
 
 
 def job_shown() -> dict | None:
@@ -7228,7 +7484,7 @@ def run_tool(name: str, args, quiet: bool = False, theirs: bool = False) -> str:
         keep = args
     else:
         if name not in ("draw", "edit", "search", "reddit", "repo", "memory", "camera", "retro",
-                        "abilities") and not quiet:    # those say what they did, never the words
+                        "abilities", "page_frank") and not quiet:    # those say what they did, never the words
             log(f"tool {name} {json.dumps({k: str(v)[:80] for k, v in args.items()})}")
         keep = {k: v for k, v in args.items() if k in props}
     began = time.time()
@@ -7310,12 +7566,72 @@ def remember(call: dict, found: str) -> None:
         {"role": "tool", "tool_call_id": cid, "name": f.get("name") or "", "content": found}]
 
 
+def page_open(via) -> bool:
+    """Has he a doorbell to ring on this line, as things are switched now?"""
+    return bool(PAGE_ON and TOOLS_ON and "page_frank" in TOOLS and "page_frank" not in switched_off()
+                and via not in NOT_THE_OWNER and (via not in LINE_TOOLS or "page_frank" in LINE_TOOLS[via]))
+
+
+def page_turn(msgs: list[dict], ask, rest: list | None = None) -> None:
+    """With a change just put forward, let him ring the doorbell about it,
+    and do nothing else. If he asked for the page in the same breath as the
+    change (`rest`: the calls that came after it in one message), that call
+    is run. Otherwise, on a line where no yes can be given (so the owner has
+    to answer somewhere else), he is asked once whether to page them. Any
+    other call he makes now is not run, and nothing he writes is shown.
+    Where he has no doorbell this does nothing and asks nothing: the turn
+    costs what it always did."""
+    ctx = getattr(TURN, "ctx", None) or {}
+    via = ctx.get("via")
+    if not page_open(via) or not ctx.get("held") or ctx.get("page"):
+        return
+
+    def ring(c: dict) -> None:
+        found = run_tool("page_frank", (c.get("function") or {}).get("arguments"))
+        remember(c, found)
+
+    named = lambda calls: next((c for c in calls or []                                      # noqa: E731
+                                if (c.get("function") or {}).get("name") == "page_frank"), None)
+    asked = named(rest)
+    if asked is not None:
+        return ring(asked)
+    if via not in NO_YES or not msgs or ctx.get("page_put"):
+        return                          # the person is where the yes is given: nobody to fetch
+    ctx["page_put"] = True              # put to him once a turn, whatever he makes of it
+    word, _ = page_limit(time.time())
+    if word:
+        # A page the owner's limits would refuse is not worth a round of
+        # his: the read-back is not kept waiting for a question that has
+        # one answer.
+        log(f"not asked whether to page the owner about what is waiting: {word}")
+        return
+    last = dict(msgs[-1])
+    last["content"] = str(last.get("content") or "") + PAGE_OFFER
+    began = time.time()
+    try:
+        asked = named((ask(msgs[:-1] + [last], TOOL_SPECS).get("tool_calls") or [])[:3])
+    except Exception as e:              # noqa: BLE001 - no page; the change is read back all the same
+        log(f"he could not be asked whether to page the owner: {type(e).__name__}")
+        return
+    # That he was asked, what he chose and how long it took: the turn waited for it.
+    log("asked whether to page the owner about what is waiting: "
+        f"{'yes' if asked is not None else 'no'}, in {time.time() - began:.1f} s")
+    if asked is not None:
+        ring(asked)
+
+
 def llm(messages: list[dict], ask=None) -> str:
     """The model's reply, after any lookups it asks for. `ask` is the call to
     the model server, replaceable in tests."""
     ask = ask or complete
     if not TOOLS_ON:
         return str(ask(messages).get("content") or "")
+    if held():
+        # The program put a change forward itself and the read-back is the
+        # reply, so there is nothing for him to say. He is here for the
+        # doorbell alone (see page_turn), and whatever else he does is dropped.
+        page_turn(list(messages), ask)
+        return ""
     # What the turn was handed before he spoke (a lookup the program made for
     # him) is part of its allowance, of rounds and of reading.
     used = looked = 0
@@ -7359,7 +7675,11 @@ def llm(messages: list[dict], ask=None) -> str:
                          "name": f.get("name") or "", "content": found})
             remember(c, found)
             if held():
-                return ""       # a change waits for a yes: its read-back is the reply
+                # A change waits for a yes: its read-back is the reply. The
+                # one thing left to him this turn is the doorbell, where he
+                # has it.
+                page_turn(msgs, ask, calls[:3][calls[:3].index(c) + 1:])
+                return ""
     # Enough looking up: answer. He is told so with the last result, since
     # otherwise he may write one more call out as words.
     last = dict(msgs[-1])
@@ -7700,10 +8020,12 @@ class Pipeline:
                 return False, "That is no longer waiting for an answer."
             if time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
                 CONVO["pending"] = None
+                settled(waiting, "expired")
                 return False, "That waited too long for a yes: nothing was done."
             if self._taken():
                 return False, f"Douglas is busy ({self.state}): try again in a moment"
             CONVO["pending"] = None
+            settled(waiting, "approved" if yes else "refused", via)
             self._turn += 1
             self._played.set()
             self._hush()
@@ -7711,6 +8033,57 @@ class Pipeline:
             self.st.update(state="thinking")
         threading.Thread(target=self._approved, args=(waiting, bool(yes), via, turn), daemon=True).start()
         return True, "approved" if yes else "refused"
+
+    def acknowledge(self, pid: str, via: str = "deck") -> tuple[bool, str]:
+        """The owner saying, on one of their own screens, that a page about
+        the change that is waiting has reached them. That is all it says. It
+        is not an answer: the change waits exactly as it did, for exactly as
+        long, and is neither read nor touched here. Said twice, it was said
+        the first time."""
+        via = via if via in ("deck", "phone") else "deck"
+        with self._lock:
+            waiting = CONVO["pending"]
+            if not waiting or not pid or waiting.get("id") != str(pid):
+                return False, "That is no longer waiting for an answer."
+            if time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
+                return False, "That waited too long for a yes: nothing was done."
+            with PAGE_LOCK:
+                page = RUNG.get(str(pid))
+                if not page:
+                    return False, "Nobody was paged about that."
+                if page["acked"]:
+                    return True, "acknowledged"
+                now = time.time()
+                page.update(acked=now, acked_via=via)
+                took = max(0.0, now - page["at"])
+            PAGE_STATS["acked"] += 1
+            PAGE_STATS["ack_s"] = round(took, 1)
+        log(f"a page was acknowledged after {took:.0f} s")
+        audit("tool", "page_frank", "acknowledged", True, took * 1000, f"approval {pid}", via=via)
+        self.st.heartbeat()                      # the screens are told at once
+        return True, "acknowledged"
+
+    def page_sent(self, pid: str, to: int, of: int) -> tuple[bool, str]:
+        """Mission Control on the Pi saying what became of a page it read
+        here: how many of the owner's phones Apple took it for, of how many.
+        None is a failure, and is counted as one; it may try again and say
+        so again. Nothing but the page's own record is touched."""
+        with PAGE_LOCK:
+            page = RUNG.get(str(pid))
+            if not page:
+                return False, "Nobody was paged about that."
+            now = time.time()
+            first = page["sent"] is None or (to > 0 and not page["sent"]["to"])
+            page["sent"] = {"to": to, "of": of, "at": now}
+            took = max(0.0, now - page["at"])
+        if first:
+            PAGE_STATS["sent" if to > 0 else "unsent"] += 1
+            log(f"a page reached {to} of {of} phones after {took:.0f} s" if to > 0 else
+                f"a page reached no phone ({of} registered): the screens say so")
+            audit("tool", "page_frank", "delivered" if to > 0 else "not delivered", to > 0, took * 1000,
+                  f"approval {pid}, {to} of {of} phones")
+        self.st.heartbeat()
+        return True, "noted"
 
     def _approved(self, waiting: dict, yes: bool, via: str, turn: int) -> None:
         said = "[Approved in Mission Control]" if yes else "[Refused in Mission Control]"
@@ -7836,6 +8209,7 @@ class Pipeline:
                         if not chat:
                             return False, "There is no such conversation."
                         self._keep()
+                        settled(CONVO["pending"], "dropped")     # it does not come along (see _open)
                         self._open(chat)
                         self.st.update(last_turn=time.time())
                         log("another conversation was put in front of him on a screen")
@@ -8427,20 +8801,24 @@ class Pipeline:
             name = held_name(waiting)
             if time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
                 log(f"{name} dropped: no answer in time")
+                settled(waiting, "expired")
                 lead, note = words["late"], words["late_note"]
             elif answer == "yes" and via in NO_YES:
                 CONVO["pending"] = waiting              # still waiting: for a yes on one of the owner's screens
                 return self._answered(said, NO_YES_AGAIN, via, turn)
             elif answer == "yes":
+                settled(waiting, "approved", via)
                 return self._answered(said, clean(self._made(waiting, via)), via, turn, always=True)
             elif answer == "no":
                 log(f"{name} dropped: the answer was no")
+                settled(waiting, "refused", via)
                 return self._answered(said, words["no"], via, turn)
             elif answer == "unclear":
                 CONVO["pending"] = waiting              # still waiting, on the same clock
                 return self._answered(said, words["unclear"], via, turn)
             else:
                 log(f"{name} dropped: the answer was not a yes")
+                settled(waiting, "dropped", via)
                 lead, note = words["other"], words["other_note"]
         earlier = said_before(self.history)     # what the person has been saying, for a look
         if image:
@@ -8751,7 +9129,12 @@ class Pipeline:
                                "content": found}]
                     break
             # What the program has just held for a yes is this turn's reply,
-            # word for word: he is not asked.
+            # word for word: he is not asked. Except, where he has a doorbell
+            # and the yes has to come from somewhere else, whether to ring
+            # it: that question and no other (see page_turn), and whatever
+            # he answers the read-back stands.
+            if ctx["held"] and looked and via in NO_YES and page_open(via):
+                self.llm(msgs + looked)
             answer = "" if ctx["held"] else self.llm(msgs + looked)
             if (TOOLS_ON and JC["areas"] and not ctx["lookups"]
                     and about_records(asked, CONVO["private"])
@@ -8856,6 +9239,12 @@ class Pipeline:
             # this, and to nothing that took its place.
             reply = no_dashes(change["readback"]) + ("\n" + NO_YES_SAID if via in NO_YES else "")
             CONVO["pending"] = dict(change, ts=time.time(), via=via, id=os.urandom(4).hex())
+            # Now that it is waiting and has its number, the page he asked
+            # for in this turn is made, if the owner's limits still allow it.
+            # The person is told that it was, after the read-back: what they
+            # are asked to say yes to is said first and is not added to.
+            if ctx.get("page") and paged(CONVO["pending"], ctx["page"]):
+                reply += "\n" + PAGE_REPLY
         elif lead:
             reply = f"{lead} {reply}".strip()
         return self._answered(said, reply or "Sorry, I lost my train of thought.", via, turn,
@@ -9045,6 +9434,7 @@ class Pipeline:
         self._keep()                    # where conversations are kept, this one can be come back to
         self.history = []
         SEEN.update(image=b"", full=b"")
+        settled(CONVO["pending"], "dropped")     # for a screen that is opened on it afterwards
         CONVO.update(private=False, pending=None, news="", epoch=CONVO["epoch"] + 1, repo="",
                      recalled=set(), links=set(), camera=False)
         self.chat = self._fresh()
@@ -9582,7 +9972,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat"):
+        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat", "/page"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -9601,6 +9991,24 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body.get("yes"), bool):
                 return self._send(400, {"ok": False, "message": "yes must be true or false"})
             ok, msg = PIPE.approve(str(body.get("id") or "")[:32], body["yes"], str(body.get("via") or "deck"))
+            return self._send(200 if ok else 409, {"ok": ok, "message": msg, "state": PIPE.state})
+        if u.path == "/page":
+            # What the owner's screens and Mission Control say about a page:
+            # that it was seen ("ack"), or what became of sending it
+            # ("sent"). A door of its own, which leads to nothing that can
+            # answer the change: an acknowledgment that came in as a yes, or
+            # beside one, is not taken for either.
+            do, pid = body.get("do"), str(body.get("id") or "")[:32]
+            if "yes" in body or do not in ("ack", "sent"):
+                return self._send(400, {"ok": False, "message": "a page is acknowledged (ack) or reported (sent)"})
+            if do == "ack":
+                ok, msg = PIPE.acknowledge(pid, str(body.get("via") or "deck"))
+            else:
+                to, of = body.get("to"), body.get("of")
+                if not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 64 for n in (to, of)) \
+                        or to > of:
+                    return self._send(400, {"ok": False, "message": "sent to how many phones, of how many"})
+                ok, msg = PIPE.page_sent(pid, to, of)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg, "state": PIPE.state})
         if u.path == "/chat":
             # The owner's screens: a new conversation, another one put in
@@ -9658,8 +10066,7 @@ def main() -> None:
                     face=Face(AVATAR_URL, AVATAR_TOKEN) if AVATAR_URL else None)
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
     PIPE.resume()
-    state.more = lambda: {"pending": pending_shown(), "tools": tools_shown(), "job": job_shown(),
-                          "chats": PIPE.chats_shown() if PIPE else None}
+    state.more = state_more
     state.eyes = bool(EYES_URL)
     state.shot = EYES_SHOT if EYES_URL and PILImage is not None and EYES_SHOT > EYES_EDGE else 0
     state.heartbeat()
