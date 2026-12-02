@@ -14,21 +14,23 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { Deck, useDeck } from './deck';
 import type { Face } from './face';
-import { FaceState, loopFor } from './lib/avatar';
+import { byLook, FaceState, loopFor } from './lib/avatar';
 
 /* A loop is fetched whole and played from the phone: a player given
    deck-api's address would ask for it in ranges, which deck-api does not
-   serve. Each is fetched once per run of the app. */
+   serve. Each is fetched once per run of the app and per portrait: `look`
+   is which portrait it is of, so a new portrait is a new loop, in a file
+   of its own (a player keeps to the file it was given). */
 const fetched = new Map<string, Promise<string>>();
 
-function loopFile(deck: Deck, name: string): Promise<string> {
-  const key = deck.base + ' ' + name;
+function loopFile(deck: Deck, name: string, look: string): Promise<string> {
+  const key = deck.base + ' ' + name + ' ' + look;
   let got = fetched.get(key);
   if (!got) {
-    got = deck.bytes('/api/avatar/loop?state=' + name).then((bytes) => {
+    got = deck.bytes(byLook('/api/avatar/loop?state=' + name, look)).then((bytes) => {
       if (!bytes || !bytes.length) { fetched.delete(key); return ''; }   // asked for again next time
       try {
-        const file = new File(Paths.cache, 'douglas-face-' + name + '.mp4');
+        const file = new File(Paths.cache, 'douglas-face-' + name + (look ? '-' + look : '') + '.mp4');
         if (file.exists) file.delete();
         file.create();
         file.write(bytes);
@@ -62,23 +64,23 @@ function Speaking({ face }: { face: Face }) {
                 transition={0} />;
 }
 
-export function FaceView({ face, state, loops, still }:
-  { face: Face; state: FaceState; loops: string[]; still: boolean }) {
+export function FaceView({ face, state, loops, look, still }:
+  { face: Face; state: FaceState; loops: string[]; look: string; still: boolean }) {
   const { deck } = useDeck();
-  const portrait = useMemo(() => deck.image('/api/avatar/portrait'), [deck]);
+  const portrait = useMemo(() => deck.image(byLook('/api/avatar/portrait', look)), [deck, look]);
   const name = loopFor(state, loops, still);
-  const [loop, setLoop] = useState({ name: '', uri: '' });
+  const [loop, setLoop] = useState({ name: '', look: '', uri: '' });
   useEffect(() => {
     if (!name) return;
     let over = false;
-    loopFile(deck, name).then((uri) => { if (!over) setLoop({ name, uri }); });
+    loopFile(deck, name, look).then((uri) => { if (!over) setLoop({ name, look, uri }); });
     return () => { over = true; };
-  }, [deck, name]);
+  }, [deck, name, look]);
   if (state === 'off') return null;
   return (
     <View style={st.face} accessible accessibilityRole="image" accessibilityLabel={'Douglas, ' + state}>
       <Image source={portrait} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
-      {name && loop.name === name && loop.uri ? <Loop key={loop.uri} uri={loop.uri} /> : null}
+      {name && loop.name === name && loop.look === look && loop.uri ? <Loop key={loop.uri} uri={loop.uri} /> : null}
       <Speaking face={face} />
     </View>
   );

@@ -56,7 +56,8 @@ export type Douglas = {
   houseIn: () => void;
   houseOut: (action: 'stop' | 'cancel') => void;
   // His face: off until asked for, and kept that way on this phone.
-  face: { driver: Face; state: FaceState; loops: string[]; still: boolean; label: string; toggle: () => void };
+  face: { driver: Face; state: FaceState; loops: string[]; look: string; still: boolean; label: string;
+          toggle: () => void };
 };
 
 function playback(): Promise<void> {
@@ -454,7 +455,8 @@ export function useDouglas(): Douglas {
   };
 
   return {
-    face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [], still,
+    face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [],
+            look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
             label: faceLabel(faceOn, faceSt), toggle: toggleFace },
     d: k.d, view, bad: !!held, eyes: sight.current.eyes, edge: sight.current.edge,
     text, setText, shot, setShot, send, queue, say, refresh: () => tick(true),
