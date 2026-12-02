@@ -1,9 +1,14 @@
 /* douglas.js — Douglas, the AI, on the panel.
 
-   Three things live here:
+   Four things live here:
      - the DOUGLAS status line under the DECK boot tiles, painted from the SSE
        frame's fleet probe (s.douglas), which runs whether or not anyone is
        looking;
+     - the mark in the top bar while a change of his waits for a yes, from
+       the same frame: amber and steady while it waits, pulsing while a page
+       of his about it has not been seen, steady again once it has, and gone
+       when the change is answered or runs out. It is in the bar because the
+       bar is on every surface, and above his face when that has the screen;
      - the DOUGLAS surface, painted from /api/douglas (douglas-agent's /status
        passed through), polled only while that surface shows;
      - push-to-talk. The panel has no microphone, so a press asks Douglas to
@@ -22,7 +27,7 @@ import { memoryView, didView } from './memory.js';
 import { servicesLine, diskPct } from './fleet.js';
 import { noticesView, navNotices } from './notices.js';
 import { retroView } from './retro.js';
-import { approvalView, switchesView, jobView, chatsView, chatsCount } from './owner.js';
+import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
 
@@ -30,7 +35,7 @@ var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
-var approval = null, switches = null, job = null, cameras = null, chats = null;
+var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null;
 
 /* ── DECK status line + nav subtitle (SSE frame) ──────────────────────── */
 
@@ -52,11 +57,18 @@ export function paintDouglasTile(dgl) {
     bar.dataset.state = state;
     $('dgl-tile-sub').textContent = text + (ntc ? ' · ' + ntc.text.toUpperCase() : '');
   }
+  // A change of his that waits for a yes is said under his name too; only
+  // a critical notice is said before it.
+  // The mark for it is in the top bar: a touch on it opens DOUGLAS, where
+  // the change is read and answered. The touch itself answers nothing.
+  if (!cue && $('dgl-cue')) cue = cueView($('dgl-cue'));
+  var waiting = cue ? cue.paint(dgl.up ? dgl.waiting : null) : null;
   var nav = $('nav-douglas');
   if (nav) {
     nav.textContent = !dgl.up ? 'offline' : state === 'loading' ? 'loading'
-      : state !== 'running' ? 'no model' : ntc ? ntc.text : 'online';
-    nav.parentNode.classList.toggle('alert', state !== 'running' || !!ntc);
+      : state !== 'running' ? 'no model' : ntc && ntc.critical ? ntc.text
+      : waiting ? cueShort(waiting) : ntc ? ntc.text : 'online';
+    nav.parentNode.classList.toggle('alert', state !== 'running' || !!ntc || !!waiting);
     nav.parentNode.classList.toggle('grave', !!ntc && ntc.critical);
   }
 }
@@ -136,7 +148,7 @@ function paint(d) {
   var voice = d.voice || {};
   // A change of his that waits for a yes shows whichever tab is up; what he
   // may use has a tab of its own.
-  if (approval) approval.paint(agent ? voice.pending : null);
+  if (approval) approval.paint(agent ? voice.pending : null, agent ? voice.settled : null);
   if (job) job.paint(agent ? voice.job : null);
   if (chats) {
     chats.paint(agent ? voice.chats || null : null);
@@ -307,7 +319,7 @@ export function wireDouglas() {
     type: function (title, text, save) { openKeyboard(title, save, text); },
   });
   did = didView($('dgl-did'), { get: getJSON, rows: 40 });
-  approval = approvalView($('dgl-apv'), { post: post, via: 'deck' });
+  approval = approvalView($('dgl-apv'), { post: post, via: 'deck', changed: tick });
   switches = switchesView($('dgl-sw'), { post: post });
   chats = chatsView($('dgl-ch'), {
     post: post, changed: tick,

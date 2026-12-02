@@ -7,6 +7,13 @@
    was read back, or a tap on REFUSE. From the chat page a typed yes does
    not count at all, and here is the only place to give one.
 
+   A page. Where he is set up to, he can ring the owner's phone about a
+   change that is waiting. The card says so, and the owner can say they
+   have seen it: SEEN is a tap, and it is not an answer. Nothing about a
+   page approves, changes or refuses what is waiting; only the two buttons
+   beside it do. What became of a change that was on this screen, answered
+   here or anywhere else, stays up for a short while after.
+
    A switch. Each thing he could use, and whether he has it. A tap switches
    it off; switching it on again takes a hold. It is written down on
    Douglas by a program of its own that he cannot reach, and he finds out
@@ -20,6 +27,16 @@ import { fmtAgo } from './format.js';
 
 var WHERE = { webui: 'the chat page', editor: 'the code editor', phone: 'the phone', deck: 'the panel', voice: 'by voice', chat: 'a chat window' };
 var WHAT = { push: 'A PUSH', job: 'A JOB', forget: 'FORGETTING', records: 'A CHANGE TO YOUR RECORDS' };
+/* Where an answer or a "seen" was given, as it reads after the verb. */
+var GIVEN = { phone: 'ON THE PHONE', deck: 'ON THE PANEL', voice: 'BY VOICE', chat: 'IN A CHAT WINDOW',
+              webui: 'ON THE CHAT PAGE', editor: 'IN THE CODE EDITOR' };
+/* What became of a change that waited. */
+var HOW = { approved: 'APPROVED', refused: 'REFUSED', expired: 'NOT ANSWERED IN TIME · NOTHING WAS CHANGED',
+            dropped: 'SET ASIDE · NOTHING WAS CHANGED' };
+/* For how long an outcome stays on the screen that was showing the change. */
+var OUTCOME_S = 30;
+/* A page that no phone has been told of after this long is said to be late. */
+var PAGE_LATE_S = 20;
 /* What each tool is, in a few words, and whether it can change anything. */
 export var TOOLS = [
   ['memory', 'his memory', 'notes and recalls'],
@@ -37,7 +54,8 @@ export var TOOLS = [
   ['draw', 'drawing', 'makes pictures'],
   ['edit', 'editing pictures', 'makes pictures'],
   ['jobcontext', 'your records', 'changes them on a yes'],
-  ['repo', 'the workshop', 'clones, runs jobs, pushes on a yes']
+  ['repo', 'the workshop', 'clones, runs jobs, pushes on a yes'],
+  ['page_frank', 'paging you', 'rings your phone about a change that is waiting; cannot answer it']
 ];
 
 function el(tag, cls, text) {
@@ -57,6 +75,74 @@ export function left(until, now) {
 /** The line over a change that is waiting: what it is and where it was asked for. */
 export function waitingHead(p) {
   return (WHAT[p && p.kind] || 'A CHANGE') + ' · asked on ' + (WHERE[p && p.via] || 'another line');
+}
+
+/** For how long something has been so, as a count that can tick: 0:07,
+    2:41, 1:02:03. '' where it is not known since when. */
+export function waited(since, now) {
+  if (!since) return '';
+  var s = Math.max(0, Math.floor(now - since));
+  var two = function (n) { return (n < 10 ? '0' : '') + n; };
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return (h ? h + ':' + two(m) : m) + ':' + two(s % 60);
+}
+
+/** How a change that is waiting stands with the owner. 'none': nothing
+    waits. 'waiting': it waits, and he has not rung. 'paged': he has rung,
+    and nobody has said they saw it. 'seen': the owner has. There is no
+    state here for an answer: a page is not one, and an answered change is
+    not waiting. Takes the change as his status has it, or the short of it
+    that every frame carries. */
+export function pageState(p) {
+  if (!p || !p.id) return 'none';
+  var g = p.page;
+  if (!g || !g.at) return 'waiting';
+  return g.acked ? 'seen' : 'paged';
+}
+
+/** The page about a change, in a line: when he rang, whether it reached a
+    phone, and whether the owner has said they saw it. '' with no page. */
+export function pageLine(p, now) {
+  var st = pageState(p);
+  if (st !== 'paged' && st !== 'seen') return '';
+  var g = p.page, sent = g.sent, line = 'HE PAGED YOU ' + waited(g.at, now) + ' AGO';
+  if (st === 'seen') {
+    return line + ' · SEEN' + (GIVEN[g.acked_via] ? ' ' + GIVEN[g.acked_via] : '') + ' ' + waited(g.acked, now) + ' AGO';
+  }
+  if (!sent) return line + (now - g.at > PAGE_LATE_S ? ' · NOT DELIVERED TO A PHONE YET' : ' · ON ITS WAY TO YOUR PHONE');
+  if (!sent.to) return line + ' · IT REACHED NO PHONE' + (sent.of ? '' : ': NONE IS REGISTERED');
+  return line + ' · IT REACHED ' + (sent.of > 1 ? sent.to + ' OF ' + sent.of + ' PHONES' : 'YOUR PHONE');
+}
+
+/** The mark in the top bar while a change of his waits, whichever surface
+    is up: that he is waiting, whether he has rung and whether that was
+    seen, and for how long the change has waited. '' when nothing does.
+    Kept short: the bar has little room, and where it was seen is on the card. */
+export function cueText(w, now) {
+  var st = pageState(w);
+  if (st === 'none') return '';
+  var t = waited(w.asked, now);
+  return (st === 'paged' ? 'DOUGLAS PAGING' : 'DOUGLAS WAITING') + (st === 'seen' ? ' · SEEN' : '') + (t ? ' · ' + t : '');
+}
+
+/** The same, in the two or three words there is room for under his name. */
+export function cueShort(w) {
+  return { none: '', waiting: 'waiting for a yes', paged: 'paging you', seen: 'waiting · seen' }[pageState(w)];
+}
+
+/** What became of the change with this number, from the last few his
+    status keeps: the row, or null. */
+export function settledFor(settled, id) {
+  var rows = (Array.isArray(settled) ? settled : []).filter(function (r) { return r && id && r.id === id; });
+  return rows.length ? rows[rows.length - 1] : null;
+}
+
+/** What became of a change, in a line: approved or refused and where, or
+    that nobody answered in time, or that it was set aside. */
+export function settledLine(row) {
+  if (!row || !HOW[row.how]) return '';
+  var answered = row.how === 'approved' || row.how === 'refused';
+  return HOW[row.how] + (answered && GIVEN[row.via] ? ' ' + GIVEN[row.via] : '');
 }
 
 /** How the requirements a job was handed stand, in a few words; '' for a
@@ -181,23 +267,58 @@ export function switchRows(tools) {
 }
 
 /**
+ * The mark shown while a change of his waits, in `cue` (hidden when none
+ * does): in the panel's top bar and at the top of the phone page, so that
+ * it is on the screen whatever else is. Its state is on the element for
+ * the stylesheet: "waiting" and "seen" are steady, "paged" pulses. Between
+ * frames it counts the seconds itself, and past the change's own time it
+ * comes down without waiting for the frame that says so: a change that can
+ * no longer be answered is not waiting.
+ * Returns { paint(waiting) }: call it with every frame's douglas.waiting.
+ * It gives back what it is showing, or null.
+ */
+export function cueView(cue) {
+  var of = null, timer = null;
+  function paint(w) {
+    var now = Date.now() / 1000;
+    var st = w && w.until > now ? pageState(w) : 'none';
+    of = st === 'none' ? null : w;
+    cue.hidden = !of;
+    cue.dataset.state = st;
+    cue.textContent = of ? cueText(of, now) : '';
+    if (of && !timer) timer = setInterval(function () { paint(of); }, 1000);
+    if (!of && timer) { clearInterval(timer); timer = null; }
+    return of;
+  }
+  return { paint: paint };
+}
+
+/**
  * The change that is waiting, in `host` (hidden when there is none).
- *   opts.post(path, body), opts.via ('phone' or 'deck')
- * Returns { paint(pending) }: call it with every frame of his state.
+ *   opts.post(path, body), opts.via ('phone' or 'deck'); opts.changed():
+ *   called when the owner has said they saw his page, to read his state again
+ * Returns { paint(pending, settled) }: call it with every frame of his state.
+ * `settled` is what became of the last few changes, as his status has it.
  */
 export function approvalView(host, opts) {
-  var shown = null, timer = null, busy = false;
+  var shown = null, timer = null, busy = false, was = '';
   var head = el('div', 'apv-h'), until = el('span', 'apv-u'), text = el('div', 'apv-t');
+  var page = el('div', 'apv-p'), why = el('div', 'apv-w'), out = el('div', 'apv-o');
   var acts = el('div', 'mem-acts'), note = el('div', 'mem-note');
-  var yes = el('button', 'go hold-btn'), no = el('button', '', 'REFUSE');
-  yes.type = no.type = 'button';
+  var yes = el('button', 'go hold-btn'), no = el('button', '', 'REFUSE'), seen = el('button', 'apv-seen', 'SEEN');
+  yes.type = no.type = seen.type = 'button';
   yes.appendChild(el('i', 'hold'));
   yes.appendChild(el('span', '', 'HOLD TO APPROVE'));
+  // Saying his page was seen answers nothing, and the button says so to a
+  // screen reader as the line above it does to the eye.
+  seen.setAttribute('aria-label', 'say you have seen his page: this is not an answer');
   acts.appendChild(yes);
   acts.appendChild(no);
+  acts.appendChild(seen);
+  var waiting = [head, until, page, why, text, acts, note];
   host.classList.add('apv');
   host.innerHTML = '';
-  [head, until, text, acts, note].forEach(function (e) { host.appendChild(e); });
+  waiting.concat([out]).forEach(function (e) { host.appendChild(e); });
   host.hidden = true;
 
   function answer(ok) {
@@ -216,12 +337,30 @@ export function approvalView(host, opts) {
   wireHold(yes, function () { answer(true); });
   no.addEventListener('click', function () { answer(false); });
 
+  // "I have seen it": the number of the change on the screen, and ack, and
+  // never a yes. deck-api refuses a body that carries both.
+  seen.addEventListener('click', function () {
+    if (!shown || busy) return;
+    busy = true;
+    note.textContent = '';
+    opts.post('/api/douglas/approval', { id: shown.id, ack: true, via: opts.via }).then(function (a) {
+      busy = false;
+      note.classList.toggle('bad', !(a && a.ok));
+      note.textContent = a && a.ok ? 'He knows you have seen it. It still waits for your answer.'
+        : (a && (a.message || a.text)) || 'node1 did not answer';
+      if (a && a.ok && opts.changed) opts.changed();
+    });
+  });
+
   function tick() {
-    if (shown) until.textContent = left(shown.until, Date.now() / 1000);
+    if (!shown) return;
+    var now = Date.now() / 1000;
+    until.textContent = (shown.asked ? 'asked ' + waited(shown.asked, now) + ' ago · ' : '') + left(shown.until, now);
+    page.textContent = pageLine(shown, now);
   }
 
   return {
-    paint: function (p) {
+    paint: function (p, settled) {
       p = p && p.id ? p : null;
       if ((p && p.id) !== (shown && shown.id)) {
         note.textContent = '';
@@ -231,8 +370,29 @@ export function approvalView(host, opts) {
           text.textContent = p.text || '';
         }
       }
+      if (p) was = p.id;
       shown = p;
-      host.hidden = !p;
+      var st = pageState(p);
+      host.classList.toggle('paged', st === 'paged');
+      host.classList.toggle('seen', st === 'seen');
+      // His reason is his own words, and is headed as his.
+      why.textContent = p && p.page && p.page.why ? 'HIS REASON FOR PAGING · ' + p.page.why : '';
+      // What became of the change that was on this screen, for a short
+      // while after it: an answer given on another screen is seen on this
+      // one. Which change that was is kept until another takes its place:
+      // the frame that no longer has it waiting may come before the one
+      // that says what became of it.
+      var row = !p && was ? settledFor(settled, was) : null;
+      var gone = row && Date.now() / 1000 - (row.at || 0) < OUTCOME_S ? settledLine(row) : '';
+      out.textContent = gone;
+      out.hidden = !gone;
+      out.className = 'apv-o' + (row && gone ? ' ' + row.how : '');
+      waiting.forEach(function (e) { e.hidden = !p; });
+      page.hidden = st !== 'paged' && st !== 'seen';
+      why.hidden = !why.textContent;
+      seen.hidden = st !== 'paged';
+      host.classList.toggle('done', !p && !!gone);
+      host.hidden = !p && !gone;
       if (p && !timer) timer = setInterval(tick, 1000);
       if (!p && timer) { clearInterval(timer); timer = null; }
       tick();
