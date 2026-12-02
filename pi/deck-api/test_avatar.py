@@ -153,10 +153,46 @@ d._ws_json = fake_voice
 d.DOUGLAS_AGENT_TOKEN = "AGENT"
 d._avatar_state.update(at=0.0, got=None)
 code, _, body, _ = call("/api/avatar/state")
-check("one word and whether a yes is waited for, and nothing else of his",
-      (code, json.loads(body), asked), (200, {"state": "thinking", "pending": True}, ["voice"]))
+check("one word, whether a yes is waited for and whether a face keeps out of this turn, and nothing else of his",
+      (code, json.loads(body), asked), (200, {"state": "thinking", "pending": True, "quiet": False}, ["voice"]))
 call("/api/avatar/state")
 check("several screens at once are one question", len(asked), 1)
+
+
+def face_for(line):
+    VOICE["says"] = {"state": "thinking", "pending": False, "line": line}
+    d._avatar_state.update(at=0.0, got=None)
+    return json.loads(call("/api/avatar/state")[2])
+
+
+check("as installed the face is for a turn spoken in the house, or asked at the panel or on the phone",
+      (sorted(d.FACE_LINES), [face_for(l)["quiet"] for l in ("voice", "deck", "phone", "chat")]),
+      (["chat", "deck", "phone", "voice"], [False] * 4))
+check("one typed on the chat page, in a code editor or through ChatGPT is somebody at a keyboard somewhere "
+      "else: the face keeps out of it, and which line it was is not passed on",
+      [face_for(l) for l in ("webui", "editor", "chatgpt")], [{"state": "thinking", "pending": False, "quiet": True}] * 3)
+check("a pipeline that does not say which line a turn is on (an older one), or says what is not a line, is "
+      "followed as before", [face_for(l)["quiet"] for l in (None, "", 7, ["editor"])], [False] * 4)
+STATUS = {}
+was_ws = d._ws_json
+d._ws_json = lambda url, *a, **k: json.loads(json.dumps(STATUS)) if "/status?" in url else was_ws(url, *a, **k)
+
+
+def status_quiet(voice):
+    STATUS["voice"] = voice
+    return d.douglas_status()["voice"]["quiet"]
+
+
+check("his full status says the same, for the faces on the phone page and in the app",
+      [status_quiet({"state": "thinking", "line": "editor"}), status_quiet({"state": "thinking", "line": "voice"}),
+       status_quiet({"state": "idle"})], [True, False, False])
+STATUS.pop("voice")
+check("and a status with no voice in it is passed on as it is", d.douglas_status(), {"agent": True})
+d._ws_json = was_ws
+real_lines, d.FACE_LINES = d.FACE_LINES, frozenset({"voice"})
+check("which lines the face is for is the owner's setting", [face_for(l)["quiet"] for l in ("voice", "phone")],
+      [False, True])
+d.FACE_LINES = real_lines
 VOICE["says"] = {"state": "dancing"}
 d._avatar_state.update(at=0.0, got=None)
 check("a state that is not one is no state", json.loads(call("/api/avatar/state")[2]), {"state": "absent", "pending": False})
