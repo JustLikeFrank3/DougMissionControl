@@ -7,13 +7,14 @@
    shown is observed, every command that starts or stops something is a
    hold, and a missing reading is a dash, never a zero. */
 
-import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, KeyboardAvoidingView, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useShareIntent } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ApprovalCard } from './src/cards/Approval';
 import { CamerasCard } from './src/cards/Cameras';
 import { DouglasCard } from './src/cards/Douglas';
 import { MemoryCard } from './src/cards/Memory';
@@ -27,10 +28,14 @@ import { Conn, Deck, DeckProvider, useActive, useConnection, useDeck } from './s
 import { useDouglas } from './src/douglas';
 import { Gate } from './src/Gate';
 import { fmtClock } from './src/lib/format';
-import { badge, menuMark, pageForPush, PageId, pageOf, PAGES, titleOf } from './src/lib/pages';
+import { cueText, pageState } from './src/lib/owner';
+import {
+  badge, badgeCount, linkTarget, menuMark, PageId, pageOf, PAGES, pushTarget, Target, titleOf, waitingOf,
+} from './src/lib/pages';
+import { setBadge } from './src/push';
 import { ShareSheet } from './src/ShareSheet';
 import { forgetLink, getPrefs, Link, loadLink, loadPrefs, saveLink, setPrefs } from './src/store';
-import { Btn, C, Hold, Pill, T, Tone, toneColor } from './src/ui';
+import { Btn, C, Hold, Pill, T, Tone, toneColor, usePulse } from './src/ui';
 
 function Clock() {
   const [now, setNow] = useState(fmtClock());
@@ -63,6 +68,35 @@ function Top({ conn, title, mark, onMenu }: { conn: Conn; title?: string; mark?:
         </View>
       </View>
     </View>
+  );
+}
+
+/** The mark under the top bar while a change of Douglas's waits for a yes,
+    on every page but the one it is answered on: amber and steady while it
+    waits, pulsing while a page of his about it has not been seen, steady
+    again once it has, and gone when the change is answered or runs out. A
+    touch goes to the change; it answers nothing. The same words as the
+    panel's top bar and the phone page. */
+function Cue({ waiting, onPress }: { waiting: any; onPress: () => void }) {
+  const [, tick] = useState(0);
+  const state = pageState(waiting);
+  const pulse = usePulse(state === 'paged');
+  const id = waiting ? waiting.id : '';
+  useEffect(() => {
+    if (!id) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [id]);
+  if (state === 'none') return null;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button"
+               accessibilityLabel={(state === 'paged' ? 'Douglas is paging you' : 'Douglas is waiting for your yes') +
+                                   ': open the change'}>
+      <Animated.View style={[st.cue, { backgroundColor: pulse.v.interpolate({ inputRange: [0, 1], outputRange: ['#241d0c', '#6b4d1a'] }) },
+                             state === 'paged' && pulse.still && { borderWidth: 3 }]}>
+        <T size={12} ls={0.12} tone="warn" style={{ fontVariant: ['tabular-nums'] }}>{cueText(waiting, Date.now() / 1000)}</T>
+      </Animated.View>
+    </Pressable>
   );
 }
 
@@ -102,31 +136,79 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
   const { state } = useDeck();
   const dgl = useDouglas();
   const inset = useSafeAreaInsets();
+  const { deck } = useDeck();
   const [page, setPage] = useState<PageId>(pageOf(getPrefs().page));
   const [menu, setMenu] = useState(false);
+  const [want, setWant] = useState('');           // the change a notification or a link was about
   const d = dgl.d || {};
   const voice = d.agent && d.voice ? d.voice : null;
   const go = (id: PageId) => {
     setMenu(false);
     setPage(id);
-    setPrefs({ page: id });
+    // The page a change is answered on is somewhere to be led, not to start:
+    // the app opens where it was last left otherwise.
+    if (id !== 'approval') setPrefs({ page: id });
+    if (id !== 'approval') setWant('');
   };
-  // A notification that was tapped leads to the page it is about.
+  // What a tapped notification or a followed link leads to. The newest
+  // refresh and deck are reached through a ref: the listeners below are
+  // made once.
+  const live = useRef({ refresh: dgl.refresh, deck });
+  live.current = { refresh: dgl.refresh, deck };
+  const arrive = (t: Target | null) => {
+    if (!t) return;
+    go(t.page);
+    if (t.page !== 'approval') return;
+    setWant(t.approval);
+    // A page that was tapped has been seen, and he is told so. It is not an
+    // answer, and it is sent for the number the notification carried: if
+    // that change is no longer waiting, node1 says so and nothing happens.
+    const seen = t.ack ? live.current.deck.post('/api/douglas/approval', { id: t.approval, ack: true, via: 'phone' })
+      : Promise.resolve(null);
+    seen.then(() => live.current.refresh());
+  };
+  // A notification that was tapped leads to what it is about: with the app
+  // open or asleep (the listener), and with it closed, where the tap is
+  // what started it (the last response, asked for once). Each is acted on
+  // once.
   useEffect(() => {
-    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-      go(pageForPush((r.notification.request.content.data || {}).kind));
-    });
+    let done = '';
+    const on = (r: Notifications.NotificationResponse | null) => {
+      if (!r || r.notification.request.identifier === done) return;
+      done = r.notification.request.identifier;
+      arrive(pushTarget(r.notification.request.content.data));
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener(on);
+    try {
+      on(Notifications.getLastNotificationResponse());
+      Notifications.clearLastNotificationResponse();
+    } catch { /* an older build: only taps while the app is alive lead anywhere */ }
     return () => sub.remove();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A link: dougdeck://approval, with the number of a change or without.
+  useEffect(() => {
+    const open = (url?: string | null) => arrive(linkTarget(url));
+    Linking.getInitialURL().then(open, () => {});
+    const sub = Linking.addEventListener('url', (e) => open(e.url));
+    return () => sub.remove();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The number on the app's icon is how many changes are waiting, as far as
+  // the app has heard, while it is in front. node1 sets it otherwise.
+  const now = Date.now() / 1000;
+  const waiting = waitingOf(state, dgl.d, now);
+  const count = state ? badgeCount(state, dgl.d, now) : -1;
+  useEffect(() => { if (count >= 0) setBadge(count); }, [count]);
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Top conn={conn} title={titleOf(page)} mark={menuMark(state, dgl.d)} onMenu={() => setMenu(true)} />
+      {page !== 'approval' ? <Cue waiting={waiting} onPress={() => arrive({ page: 'approval', approval: '', ack: false })} /> : null}
       {/* One page at a time, each scrolling on its own. Only the page in
           front asks node1 for its own readings. */}
       <ScrollView key={page} contentContainerStyle={[st.main, { paddingBottom: inset.bottom + 24 }]}
                   keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         {page === 'workstation' ? <><WorkstationCard /><NowPlayingCard /></> : null}
         {page === 'douglas' ? <DouglasCard dgl={dgl} part="chat" /> : null}
+        {page === 'approval' ? <ApprovalCard dgl={dgl} want={want} /> : null}
         {page === 'voice' ? <DouglasCard dgl={dgl} part="voice" /> : null}
         {page === 'notices' ? <NoticesCard /> : null}
         {page === 'memory' ? <MemoryCard alone /> : null}
@@ -207,4 +289,6 @@ const st = StyleSheet.create({
   item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingVertical: 8, paddingLeft: 12,
           borderTopWidth: 1, borderTopColor: C.ln, borderLeftWidth: 2, borderLeftColor: 'transparent' },
   main: { padding: 12, paddingHorizontal: 16, gap: 12 },
+  cue: { minHeight: 40, paddingHorizontal: 16, justifyContent: 'center', borderWidth: 1, borderColor: C.am,
+         backgroundColor: '#241d0c' },
 });
