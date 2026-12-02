@@ -1481,6 +1481,19 @@ def system_prompt() -> str:
                if IMAGE_EDIT else ""))
     elif TOOLS_ON:
         parts.append("You cannot make pictures: no image model is set up.")
+    if AVATAR_URL:
+        # What it is and what is his to say of it. That it is set up is the
+        # list's to say, and whether it is being drawn now a reading's: asked
+        # about his avatar with none of this, he said he had no face.
+        parts.append(
+            "You have a face. It is a portrait of you that moves with your voice: the workstation draws "
+            "it, and the owner's phone and the Flight Deck show it where they have switched it on. Some "
+            "call it your avatar. It is yours in the way your voice is: asked whether you have a face or "
+            "an avatar, say that you do, and what it is. You have never seen it, so you do not know what "
+            "you look like: say so rather than describe it, unless the person has told you what it "
+            "shows. You cannot switch it on or off or change the picture: those are the owner's to do. "
+            "Whether it is being drawn at this moment you know only from a reading of yourself"
+            + (" (the self tool)" if TOOLS_ON and "self" in TOOLS else "") + ", never from memory.")
     if CAPS_ON:
         # What he can do, as it was last found: the same words until
         # something about it changes (see caps_round), so the model server
@@ -4723,7 +4736,9 @@ SIGHT_WORDS = re.compile(
     r"what (can|can't|cannot|are) you (do|able|allowed|running)\w*|"
     r"can you (control|turn|switch|access|reach|restart|reboot|shut ?down|start|stop|run|ssh|log ?in|see|check)|"
     r"status|health\w*|how are (you|things) (running|doing|holding)|"
-    r"notices?|alerts?|alarms?|(any|some)thing (wrong|amiss|broken|i should know|to know))\b", re.I)
+    r"notices?|alerts?|alarms?|(any|some)thing (wrong|amiss|broken|i should know|to know)|"
+    # His face. Only as his: "draw a portrait" and "have a look" are not questions about him.
+    r"your (new )?(face|avatar|portrait)|have an? (face|avatar)|what (do )?you look like)\b", re.I)
 SIGHT_ASKED = (
     "You are shown one message that someone sent to an assistant. The assistant is a program "
     "running on a computer in their home, called Douglas, and there are other machines in "
@@ -4740,7 +4755,8 @@ SIGHT_ASKED = (
     "program: which model it is running or could run, how much memory, GPU or disk it is "
     "using, how hot or how fast it is, whether its services are up or were restarted, how "
     "long it has been up, what versions are installed, what tools it has, what it can and "
-    "cannot do or is allowed to do, whether it can control or restart something.\n"
+    "cannot do or is allowed to do, whether it can control or restart something; or whether "
+    "it has a face or an avatar, what it looks like, and whether its face is showing.\n"
     "NO: anything else. A request to do something, a question about the world, about other "
     "people's computers or about a product, or about what the assistant remembers, is NO.\n\n"
     "Answers look like: FLEET. SELF. NO.")
@@ -5202,6 +5218,7 @@ def tool_self() -> str:
             lines.append("Installed: " + "; ".join(
                 f"{as_data(x['file'], 40)} ({time.strftime('%Y-%m-%d %H:%M', time.localtime(moment(x.get('installed')) or 0))}, "
                 f"{as_data(x.get('sha'), 12)})" for x in vers) + (f"; kernel {as_data(host['kernel'], 40)}" if host.get("kernel") else "") + ".")
+    lines += [x for x in (face_said(),) if x]
     lines += notices_open()
     # What he has, said before what he has not: asked what he was still
     # missing, with only the list of limits to go by, he said he could not
@@ -6514,12 +6531,75 @@ def caps_retro() -> list[dict] | None:
     return out
 
 
+def face_read() -> dict | None:
+    """What the workstation's face service says of itself right now, or None
+    when it does not answer: the workstation is off, it is busy with a
+    flight, or the face has not been started there. Never waited for long."""
+    if not AVATAR_URL:
+        return None
+    req = urllib.request.Request(AVATAR_URL + "/health", headers=(
+        {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}))
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as r:
+            got = json.loads(r.read(20_000))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+FACE_NAME = "your face, on screens while the workstation draws it"
+FACE_IS = ("A portrait of you that moves with your voice: at rest, listening, thinking, and speaking in time "
+           "with what you say. The workstation draws it, and the phone and the Flight Deck show it, each only "
+           "where the owner has switched it on there. It makes no sound.")
+FACE_LIMITS = ["You have not seen the portrait and cannot see your face: say so if asked what you look like.",
+               "You cannot start or stop it, switch it on or off on a screen, or change the picture: those are "
+               "the owner's to do.",
+               "Whether it is being drawn at this moment is a reading, not part of this list: the reading of "
+               "yourself says."]
+
+
+def caps_face() -> list[dict]:
+    """His face, as this program knows of it: whether it was told where one
+    is drawn. Not whether it is being drawn this minute, which changes with
+    the workstation's every start and stop and is a reading (tool_self): in
+    this list each such change would be news, and his instructions read
+    over again by the model server."""
+    there = bool(AVATAR_URL)
+    return [{"id": "face", "name": FACE_NAME, "category": "presence", "description": FACE_IS,
+             "node": as_data(urllib.parse.urlsplit(AVATAR_URL).hostname or "", 40) if there else "",
+             "status": {"implemented": "yes", "deployed": "yes" if there else "no",
+                        "available": "yes" if there else "no", "software_tested": "unknown",
+                        "hardware_verified": "na"},
+             "blocked": "" if there else "setting",
+             "why": "" if there else ("this program has not been told where a face is drawn for you (AVATAR_URL "
+                                      "in voice.env), so it does not know whether the owner's screens show one: "
+                                      "Mission Control can be given one without this program being told"),
+             "changes": "nothing", "approval": "none", "limits": FACE_LIMITS}]
+
+
+def face_said() -> str:
+    """Whether his face is being drawn right now, for a reading of himself:
+    asked of the workstation at that moment. Nothing where this program was
+    not told of a face."""
+    if not AVATAR_URL:
+        return ""
+    got = face_read()
+    if got is None:
+        return ("Your face: the workstation that draws it is not answering right now (it is off, busy, or the "
+                "face has not been started there), so no screen is showing you just now.")
+    if not got.get("ok"):
+        return ("Your face: the workstation's face service answers but is not ready (it is still starting, or "
+                "could not start), so no screen is showing you just now.")
+    return ("Your face: the workstation is drawing it now, for whichever of the owner's screens has it "
+            "switched on" + (", and is drawing a reply at this moment" if got.get("busy") else "") + ".")
+
+
 def caps_gather() -> tuple[dict, dict, dict]:
     """One round of readings: what each source reports now (None where it did
     not answer), the facts beside them, and what each source is called."""
     found: dict = {}
     labels = {"tools": "this program's own tools", "lines": "the lines to him", "vitals": "this machine's agent",
-              "retro": "Retro Lab"}
+              "retro": "Retro Lab", "face": "this program's own settings"}
     facts: dict = {}
     units, v = None, None
     if VITALS_SOCKET:
@@ -6539,6 +6619,7 @@ def caps_gather() -> tuple[dict, dict, dict]:
              if isinstance(x, dict) and x.get("file")}
     found["tools"] = caps_tools(units, v is not None, files)
     found["lines"] = caps_lines()
+    found["face"] = caps_face()
     if TOOLS_ON and "retro" in TOOLS:
         if "retro" not in switched_off():           # switched off, nothing is asked of it: as last known
             found["retro"] = caps_retro()
@@ -6623,7 +6704,7 @@ def caps_round() -> tuple[list[dict], bool]:
     before, new = CAPS["said"], []
     try:
         found, facts, labels = caps_gather()
-        new = REGISTRY.reconcile(found, facts, holds={"tools": 1, "lines": 1}, labels=labels)
+        new = REGISTRY.reconcile(found, facts, holds={"tools": 1, "lines": 1, "face": 1}, labels=labels)
         if REGISTRY.problem.startswith("it could not be looked at again"):
             REGISTRY.problem = ""
     except Exception as e:      # noqa: BLE001 - a round that tripped is said, and the next one is tried

@@ -7188,6 +7188,76 @@ check("when it is time for one: nobody answered for that long, and not handed it
       [True, False, False, True, False])
 voice.complete, voice.PIPE = real_complete, was_pipe
 
+print("-- his face: that he has one, and whether it is being drawn --")
+# Asked about his avatar he said he had none: nothing he is told said that
+# he has a face. It is in the list of what he can do now, his instructions
+# say what it is, and whether it is being drawn is a reading taken when asked.
+FACE = {"answer": {"ok": True, "renderer": "ditto", "busy": False}, "auth": []}
+
+
+class FakeFace(BaseHTTPRequestHandler):
+    def do_GET(self):
+        FACE["auth"].append(self.headers.get("Authorization"))
+        if FACE["answer"] is None:
+            self.send_response(503)
+            self.end_headers()
+            return
+        body = json.dumps(FACE["answer"]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+fs = HTTPServer(("127.0.0.1", 0), FakeFace)
+threading.Thread(target=fs.serve_forever, daemon=True).start()
+was_face = (voice.AVATAR_URL, voice.AVATAR_TOKEN)
+voice.AVATAR_URL, voice.AVATAR_TOKEN = "", ""
+none = voice.caps_face()[0]
+check("where this program was told of no face, the list says it is not set up, and why that is not the last word",
+      (none["id"], none["category"], none["status"]["deployed"], none["status"]["available"], none["blocked"],
+       "Mission Control can be given one" in none["why"]), ("face", "presence", "no", "no", "setting", True))
+check("and neither his instructions nor a reading of himself speak of one",
+      ("You have a face." in voice.system_prompt(), voice.face_said()), (False, ""))
+voice.AVATAR_URL, voice.AVATAR_TOKEN = f"http://127.0.0.1:{fs.server_address[1]}", "face-token"
+has = voice.caps_face()[0]
+check("told where it is drawn, the list has it as his, by a name that says what it is",
+      (has["status"]["deployed"], has["status"]["available"], has["blocked"], has["node"], "face" in has["name"],
+       "portrait of you" in has["description"], any("cannot see your face" in x for x in has["limits"])),
+      ("yes", "yes", "", "127.0.0.1", True, True, True))
+check("an entry the list takes whole, in a category of its own", voice.capmod.valid(has, "face")["category"], "presence")
+short = voice.capmod.summary({"capabilities": [voice.capmod.valid(has, "face"), voice.capmod.valid(none | {"id": "face2"}, "face")],
+                              "facts": {}, "ts": time.time(), "since": time.time()})
+check("what he is told in every conversation has a line for how he is seen, apart from what he runs on",
+      ("How you are seen: " + voice.FACE_NAME + " (working); " + voice.FACE_NAME + " (not set up)." in short,
+       "What you run on" in short), (True, False))
+told = voice.system_prompt()
+check("his instructions say that he has a face, that some call it his avatar, and that he has not seen it",
+      ("You have a face." in told, "your avatar" in told, "You have never seen it" in told), (True, True, True))
+check("with the workstation drawing it, a reading of himself says so, asked with this program's own token",
+      ("is drawing it now" in voice.face_said(), FACE["auth"][-1]), (True, "Bearer face-token"))
+FACE["answer"] = {"ok": True, "busy": True}
+check("and that it is drawing a reply, while it is", "drawing a reply at this moment" in voice.face_said(), True)
+FACE["answer"] = {"ok": False}
+check("a service that answers and is not ready is said to be that", "is not ready" in voice.face_said(), True)
+FACE["answer"] = None
+check("one that refuses is no face on any screen just now", "not answering right now" in voice.face_said(), True)
+fs.shutdown()
+fs.server_close()
+check("and so is a workstation that is off: said, and not waited for long",
+      ("not answering right now" in voice.face_said(), "Your face:" in voice.tool_self()), (True, True))
+check("a question about his face is one about himself, and a portrait to draw or a look to have is not",
+      [bool(voice.SIGHT_WORDS.search(q)) for q in (
+          "Do you have an avatar?", "What do you think of your new face?", "what do you look like",
+          "Is your avatar showing right now?", "Draw a portrait of a fox", "Have a look at this for me",
+          "Tell me about the film with the blue people")],
+      [True, True, True, True, False, False, False])
+voice.AVATAR_URL, voice.AVATAR_TOKEN = was_face
+
 hs.shutdown()
 ls.shutdown()
 print("douglas-voice tests passed" if not FAILS else f"{FAILS} FAILED")

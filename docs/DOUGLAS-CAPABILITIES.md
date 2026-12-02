@@ -117,6 +117,7 @@ it: a turn reads only the words the last round put together.
 | `lines` | the chat page's, the editor's and ChatGPT's lines | whether each has a token |
 | `vitals` | the model server and the graphics processor | `douglas-agent`'s vitals socket |
 | `retro` | Retro Lab's parts: what is ready, what wants a program or a drive, what is not built, how far each is proven | its own `capabilities` answer ([ADR 0005](adr/0005-capabilities-are-probed.md), [ADR 0009](adr/0009-what-is-proven.md)) |
+| `face` | his face: that he has one, where this program was told of it | `AVATAR_URL` in the pipeline's own settings |
 | facts | the build installed, the model loaded, the machines in the fleet | `/opt/douglas/BUILD`, vitals, Mission Control's fleet view |
 
 A change is believed only once it has held for two rounds
@@ -197,6 +198,18 @@ nothing about one that has since changed again or gone. Left as a plain
 log, "recovering Macintosh files is now verified on real hardware" stood
 there after Retro Lab had been taken away, and he read it as how things
 are.
+
+His face is in the list, and was not: asked about his avatar the evening it
+was first drawn, he said he had none, because nothing he was told said that he
+had a face. It is a capability with no tool, in a line of its own ("How you
+are seen"), and where the pipeline was told of one (`AVATAR_URL`) his
+instructions say what it is, that some call it his avatar, that he has never
+seen it, and that the picture and the switches are the owner's. Whether it is
+being drawn *now* is not in the list. The workstation is switched on and off
+every day, and in the list each time would be a change: news in every
+conversation, and his instructions read over again by the model server. It is
+a reading, taken when he is asked about himself (`self`), like how warm his
+machine is; a question about his face or avatar is sent that way.
 
 A conversation that was going on when the list changed is told so once, in
 the note under its next message. One that begins afterwards has it in the
