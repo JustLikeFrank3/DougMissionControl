@@ -6,8 +6,11 @@ under a system, the worker there has no thresholds and says so.
 Run ON THE WORKSTATION, with the worker (douglas-gpu) running, once under
 each system. Standard library only.
 
-    python3 tools/gpu-bench.py --env /opt/douglas-gpu/gpu.env --wav speech.wav
+    sudo python3 tools/gpu-bench.py --env /opt/douglas-gpu/gpu.env --wav speech.wav
     python tools\\gpu-bench.py --env C:\\ProgramData\\douglas-gpu\\gpu.env --wav speech.wav --face --game
+
+(gpu.env has the worker's token in it and is closed to ordinary users:
+sudo under Linux, an elevated prompt under Windows.)
 
 What it does, in order, asking before each step that needs something
 started by hand:
@@ -267,7 +270,11 @@ def main() -> None:
     ap.add_argument("--yes", action="store_true", help="do not stop to ask before a step")
     a = ap.parse_args()
 
-    env = read_env(a.env) if a.env else {}
+    try:
+        env = read_env(a.env) if a.env else {}
+    except OSError as e:
+        sys.exit(f"gpu-bench: {a.env} cannot be read ({type(e).__name__}). The worker's token is in it, so it is "
+                 "closed to ordinary users: run this with sudo, or from an elevated prompt under Windows.")
     url = a.url or f"http://127.0.0.1:{env.get('GPU_PORT', '9113')}"
     token = a.token or env.get("GPU_TOKEN", "")
     w = Worker(url, token)

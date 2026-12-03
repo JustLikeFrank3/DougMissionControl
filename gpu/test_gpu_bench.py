@@ -191,6 +191,10 @@ try:
                           "--token", "WRONG", "--yes", "--seconds", "1"], capture_output=True, text=True, timeout=60, env=env)
     check("with the wrong token it says so and stops", (bad.returncode != 0, "is the token right" in bad.stderr), (True, True))
     check("the token is not in what it printed", "BENCH-TOKEN" in run.stdout + run.stderr, False)
+    gone = subprocess.run([sys.executable, str(here.parent / "tools" / "gpu-bench.py"), "--env",
+                           os.path.join(scratch, "no-such.env"), "--yes"], capture_output=True, text=True, timeout=60, env=env)
+    check("settings it cannot read are said in a line, not thrown",
+          (gone.returncode != 0, "cannot be read" in gone.stderr, "Traceback" in gone.stderr), (True, True, False))
 finally:
     proc.kill()
     proc.wait()
