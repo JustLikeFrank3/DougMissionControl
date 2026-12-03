@@ -1,0 +1,46 @@
+[Unit]
+Description=douglas-compute - work for the workstation's graphics card, kept track of here and done here when the card is not to be had
+Requires=douglas-compute-consumer.socket douglas-compute-owner.socket
+After=douglas-compute-consumer.socket douglas-compute-owner.socket network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=douglas-compute
+Group=douglas-compute
+EnvironmentFile=-/etc/douglas/compute.env
+ExecStart=/usr/bin/python3 -I /opt/douglas/douglas-compute.py serve
+UMask=0077
+# Behind the model and his voice on this machine: work done here is the
+# fallback, and stands aside while someone is talking to him.
+Nice=10
+CPUWeight=30
+MemoryHigh=6G
+MemoryMax=8G
+# The ledger and the inputs are all it may write. It reaches the worker over
+# the tailnet, and asks tailscaled who is on it; nothing else on the network
+# is its business, but the kernel is not asked to enforce that here.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/douglas-compute
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+InaccessiblePaths=/etc/douglas/voice.env /etc/douglas/agent.env -/etc/douglas/work.env -/etc/douglas/memory.env -/etc/douglas/retro.env -/var/lib/douglas -/var/lib/douglas-memory -/var/lib/douglas-work -/var/lib/douglas-spool -/srv/retro-lab
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

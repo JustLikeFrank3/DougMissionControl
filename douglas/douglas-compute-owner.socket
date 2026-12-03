@@ -1,0 +1,18 @@
+[Unit]
+Description=douglas-compute - the owner's door: how the card and the queue are, and their switches. No words
+
+[Socket]
+ListenStream=/run/douglas-compute/owner.sock
+SocketUser=douglas-compute
+# Mission Control's hands on Douglas (douglas-agent) and nobody else. What a
+# recording said cannot be had through this door at all.
+SocketGroup=douglas-compute-owner
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=owner
+Service=douglas-compute.service
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

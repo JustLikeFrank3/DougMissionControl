@@ -1,0 +1,18 @@
+[Unit]
+Description=douglas-compute - the door for whoever has work: hand it in, ask after it, take what came back
+
+[Socket]
+ListenStream=/run/douglas-compute/consumer.sock
+SocketUser=douglas-compute
+# A group of its own. A unit is given it when it has work to hand in, and
+# not before: what comes back through this door is what was said.
+SocketGroup=douglas-compute-consumer
+SocketMode=0660
+DirectoryMode=0755
+FileDescriptorName=consumer
+Service=douglas-compute.service
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

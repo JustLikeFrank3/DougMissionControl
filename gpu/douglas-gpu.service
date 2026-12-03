@@ -1,0 +1,44 @@
+[Unit]
+Description=douglas-gpu - the workstation's graphics card, behind one door, for Douglas
+# Up before anyone signs in, and whether or not anyone does. The tailnet is
+# what it is reached over; it listens before the tailnet is up and is simply
+# not reached until then.
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=douglas-gpu
+Group=douglas-gpu
+# -I: nothing from the environment or a user's own packages is loaded into
+# the worker. An engine is run with the Python gpu.env names for it.
+ExecStart=/usr/bin/python3 -I /opt/douglas-gpu/douglas-gpu.py
+WorkingDirectory=/var/lib/douglas-gpu
+Environment=HOME=/var/lib/douglas-gpu HF_HOME=/var/lib/douglas-gpu/hf
+# Behind the owner's own use of the machine in what the processor gives it;
+# the card it gives up by its own rules (see douglas-gpu.py).
+Nice=5
+# The models, the owner's switch, and nothing else. What it is sent is held
+# in memory; an engine's temporary folder is in a /tmp of this unit's own.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/douglas-gpu
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
