@@ -104,6 +104,22 @@ douglas/douglas-retro.py Retro Lab: the archive of old drives, floppies and cart
                          docs/RETRO-LAB-PLAN.md is where it is going)
 douglas/chatgpt-line.sh  has ChatGPT's connector talk to Douglas himself, on a line
                          that reads his memory and does nothing else
+douglas/douglas-compute.py  work that wants the workstation's graphics card, kept track
+                         of on Douglas: the ledger, the retries, finding the worker
+                         under either system, and his own CPU when the card is not
+                         to be had (douglas/compute-setup.sh installs it;
+                         douglas_compute.py is the rules, by themselves)
+gpu/douglas-gpu.py       :9113 on the workstation, the same file under Windows and
+                         Linux: the card behind one door, for the whole fleet. It
+                         keeps nothing, gives way to the owner's own use of the
+                         machine, and watches his face without starting or stopping it
+gpu/douglas_engine.py    how a piece of model work is run: a process of its own, so the
+                         card's memory comes back when it ends
+gpu/engines/transcribe.py   speech into words with their times (faster-whisper); the
+                         same file is what Douglas's CPU runs as the fallback
+gpu/setup-linux.sh       the worker under Linux: a user, a unit, a token, its engine
+gpu/setup-windows.ps1    the worker under Windows: an account of its own, a task at
+                         startup, the firewall rule; no automatic sign-in
 dougvoice/setup.sh       Pi Zero 2 W + Whisplay HAT → DougVoice, Douglas's satellite
 dougvoice/dougvoice.py   :10700 Wyoming satellite launcher, and the LCD/LED/button face
 tests/                   shell tests for the above — `bash tests/test_*.sh`
@@ -129,10 +145,12 @@ pi/deck-ui/js/           the panel as ES modules — deck.js is now just wiring:
                            retro                 Retro Lab: the archive, the drives
                                                  connected to Douglas, the jobs
                            memory, fleet, notices   what Douglas remembers, what the
-                                                 machines report and what the watch
+                                                 machines report (the workstation's
+                                                 card among them) and what the watch
                                                  raised, for panel and phone
-                           owner                 a yes to what is waiting for one, and
-                                                 the switches for what he may use
+                           owner                 a yes to what is waiting for one, the
+                                                 switches for what he may use, and
+                                                 the two for the card
                            convo                 the conversation, and looking back
                                                  through the record of it
 tools/retro-acquire.py   run on the machine an old drive is connected to: reads it there and
@@ -142,6 +160,11 @@ tools/retro-eval.py      run on Douglas after Retro Lab is deployed: what his ow
 tools/douglas-eval.py    does he know himself: fresh conversations on each of his lines,
                          asked what he can do and what he remembers, and his answers held
                          against what is so (--bench anywhere, --live on Douglas)
+tools/gpu-bench.py       run on the workstation, under each system: measures the card
+                         idle, transcribing, with his face and with the simulator, and
+                         prints the worker's thresholds. Nothing sets them otherwise
+avatar/export-ditto-patch.ps1  run on Windows: writes the changes made to Ditto there
+                         into avatar/patches/, so that Linux can apply the same ones
 tools/make-mac-fixtures.sh  run on a Macintosh: makes the HFS+, APFS and FileVault disks
                          only a Macintosh can, for Retro Lab's tests to read
 tools/screenshots.mjs    renders every surface at 2560x720 for the images above
@@ -772,7 +795,7 @@ Everything else lives in `/etc/douglas/*.env`, read by the units; edit and
 | `tts.env` | `douglas-tts`, his speaking voice on `:10210` (loopback): `KOKORO_MODEL` and `KOKORO_VOICES` (the two model files, in `/srv/models/kokoro`), `KOKORO_VOICE` (default `bm_lewis`), `KOKORO_SPEED` (default `1.0`), `TTS_BIND`/`TTS_LISTEN_PORT`. The unit is enabled by `provision.sh` only once the model files exist |
 | `speech.env` | `WHISPER_MODEL` (default `small`, on the CPU), `WHISPER_LANGUAGE`, `WHISPER_COMPUTE`, `WHISPER_ARGS`; `PIPER_VOICE` (default `en_GB-alan-medium`, fetched on first use), `PIPER_ARGS` |
 | `voice.env` | `VOICE_SAT_HOST`/`VOICE_SAT_PORT` (DougVoice's satellite, `dougvoice:10700`), `VOICE_PTT_PORT`/`VOICE_PTT_TOKEN`, `STT_*`/`TTS_*`/`LLM_URL`, `TTS_VOICE` (unset by default: the voice is chosen in `tts.env`, and a name here overrides it for this pipeline only), `TTS_FALLBACK_PORT` (a second voice, Piper on `10200`, used when the first does not answer; `0` for none), `LLM_MAX_TOKENS`, `DOUGLAS_SYSTEM_PROMPT` (who he is and what he must not invent), `DOUGLAS_FACTS` (one line of true things about the household - the only local knowledge he has), `DOUGLAS_INSTRUCTIONS_DIR` (default `/etc/douglas/instructions.d`: every `.md`/`.txt` there is read in name order on every turn, so who the owner is, their rules and notes live in files on Douglas, not in this repo), `DOUGLAS_OWNER`, `SPEAKER_URL` (a machine with real speakers, e.g. the workstation's media agent at `http://<host>:9110/speak?token=...`: each reply plays there when that machine is up and unmuted, and through DougVoice otherwise; a new press or a cancel cuts it short there too), `MCP_URL`/`MCP_TOKEN` (the owner's MCP server: the pipeline reads the `stories` tone profile from it at start and every `TONE_REFRESH_S`, caches a few samples in `/var/lib/douglas/tone.md` and gives them to the model as the owner's writing voice; it makes no other call), `JOBCONTEXT_URL`/`JOBCONTEXT_TOKEN` (the owner's records on their jobContext server, read when asked and changed only after a read-back and a yes; `https` only), `JOBCONTEXT_AREAS` (the parts of it he may reach, e.g. `stories` for stories and writing samples alone; unset, all of it), `JOBCONTEXT_VIA` (where they may be asked about from, e.g. `phone`; unset, anywhere), `JOBCONTEXT_CONFIRM_S` (how long a change waits for its yes, default `180`), `SEARCH_KEY` (a Brave Search API key: with it he can search the web; `SEARCH_URL` if the service is somewhere else), `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET`/`REDDIT_USER` (an app registered with Reddit and the Reddit name it is registered to: with them he can search Reddit; `REDDIT_USER_AGENT` to say who he is in other words), `DOUGLAS_TURN_LOOKUP_S` (how long one turn may go on looking things up before he must answer, default `20`), `TZ` (so the time he is given is local), `VOICE_MAX_LISTEN_S` (a held button stops itself after this), `VOICE_QUIET_DB` (default `-45`: Whisper turns a quiet room into "you" or "thank you", so a transcript that is only such a stock word, from audio quieter than this, counts as nothing heard), `VOICE_HISTORY_CHARS`/`VOICE_HISTORY_IDLE_S` (how much of a conversation Douglas keeps in front of him, in characters, sized to what the model can hold; and whether one ends for having gone quiet: `0`, the default, never, and a number of seconds brings the old way back), `VOICE_CHATS_DIR` (where his conversations are kept, one file each; beside the transcript unless set, `-` to keep none), `VOICE_WARM_EVERY_S` (how long after the last turn, and how often from then on, the model server is handed the conversation to keep it read, 300; `0` for only at start and when his instructions change), `LLM_MAX_TOKENS` (the most one reply may run to, 1500: at 400 a long answer stopped in mid-sentence), `DOUGLAS_TOOLS` (`0` turns his lookups off), `DOUGLAS_HOME` (the place "the weather" means when none is named, e.g. `Springfield, Illinois`), `DOUGLAS_UNITS` (`us` for °F and mph), `DOUGLAS_NEWS_FEEDS` (RSS/Atom feeds for the top stories), `DOUGLAS_NEWS_SEARCH` (a news search feed, `{q}` replaced by the topic), `EYES_URL` (what he sees with: his own model at `http://127.0.0.1:8081` if it can see, else `llama-eyes` at `:8082`; unset, he cannot be shown a picture and says so), `IMAGE_URL` (the image server, `http://127.0.0.1:8083`; unset, he cannot draw and says so), `IMAGE_DRAW` and `IMAGE_EDIT` (the model that draws and the model that edits, each a name and a file under `DRAW_MODEL_DIR`: `flux1-schnell diffusion_models/flux1-schnell-q8_0.gguf` for drawing by default and nothing for editing, so without `IMAGE_EDIT` he draws and does not edit), `IMAGE_PARTS` (the text encoders and VAE the two share), `IMAGE_EDIT_STEPS` (default `8`: an edit's time is its steps, about 13 seconds each at a megapixel), `IMAGE_EDIT_SIDE` (default `1024`, the long side an edit comes out at), `PICTURES_DIR`/`PICTURES_KEEP` (where the pictures he makes are kept, and how many: `/var/lib/douglas/pictures`, the newest 60), `EYES_MAX_TOKENS`, `EYES_EDGE` (the long side of what his eyes are shown at once, 1280) and `EYES_SHOT` (the long side he asks a phone to send when Pillow is there to cut a closer look from it, 3072), `VOICE_MAX_IMAGE_BYTES`, `DOUGLAS_USER_AGENT` (how lookups introduce themselves; generic by default, and some sites, Wikimedia's image servers among them, turn an anonymous client away until it carries a contact), `MEMORY_SOCKET` (his door to his memory; `memory-setup.sh` adds it), `MEMORY_BUDGET` (characters of notes put with one message, 900), `MEMORY_EVERY_S` and `MEMORY_QUIET_S` (how often finished conversations are looked for, 60, and how long past the idle time one is left before it is gone through, 45), `FLEET_URL` and `FLEET_TOKEN` (Mission Control's fleet view on the Pi and the read token for it), `VITALS_SOCKET` (his own machine's vitals; `setup.sh` adds it), `SIGHT_OLD_S` (the age past which a reading is said to be old, 90), `NOTICES_EVERY_S` (how often it is asked whether a notice is to be said aloud, 30), `DOUGLAS_API_TOKEN` (the token of his line for other programs, `/v1` on the pipeline's port; `webui-setup.sh` makes it, and without it the line is not there), `DOUGLAS_API_MODEL` (the name he goes by there, `douglas`), `DOUGLAS_API_WAIT_S` (how long a message waits for him to finish another turn before it is told he is busy, 30), `DOUGLAS_SWITCHES` (the file of the owner's off-switches, `/var/lib/douglas-switch/capabilities`: read here, never written). `JOBCONTEXT_CONFIRM_S` is also how long anything that waits for a yes waits, on a screen as in a conversation. `DOUGLAS_CHATGPT_TOKEN` (the token that marks what comes in on the line as ChatGPT's; `chatgpt-line.sh` makes it); `RETRO_SOCKET` (douglas-retro's door for him, set by `retro-setup.sh`) and `RETRO_ROUTE` (`on`: what a message needs looked up in Retro Lab is settled before he answers; off until `tools/retro-eval.py`, run on Douglas, says to switch it on); `DOUGLAS_CAPABILITIES` (default `1`; `0`: no list of what he can do, no tool for it, and his instructions as they were before there was one), `DOUGLAS_CAPABILITIES_EVERY_S` (how often what is installed, running and connected is looked at again, 60) and `DOUGLAS_CAPABILITIES_HOLD` (how many looks running a change has to hold for before it is believed, 2); the list and its history are kept beside the transcript, and a copy for the programs that only read is written to `/run/douglas/capabilities.json` |
-| `agent.env` | `douglas-agent`'s; `provision.sh` fills in `VOICE_PTT_URL` with the pipeline's token. `MEMORY_OWNER_SOCKET` (the owner's door to his memory; `memory-setup.sh` adds it), `AGENT_UNITS` (the services whose health it reports), `AGENT_DISKS` (the file systems, default `/ /srv/models`), `MODELS_DIR` (where the model files are). For the watch: `WATCH` (`0` switches it off), `WATCH_EVERY_S` (20), `FLEET_URL` and `FLEET_TOKEN` (the fleet view and its read token, the same two lines as the pipeline's; `setup.sh` copies them over, and without them the watch looks at this machine alone), `WATCH_ALWAYS_ON` (machines that should always answer, `dougvoice`), `WATCH_HOT` (`douglas=92/100 node1=75/82 workstation=85/92`: warning / critical, in °C), `WATCH_DISK` (`10/5`: per cent free), `WATCH_CRITICAL` (the services whose being down is critical), `WATCH_TASK_DAYS` (7). `SWITCH_SOCKET` (the door of `douglas-switch`; `switch-setup.sh` adds it) |
+| `agent.env` | `douglas-agent`'s; `provision.sh` fills in `VOICE_PTT_URL` with the pipeline's token. `MEMORY_OWNER_SOCKET` (the owner's door to his memory; `memory-setup.sh` adds it), `AGENT_UNITS` (the services whose health it reports), `AGENT_DISKS` (the file systems, default `/ /srv/models`), `MODELS_DIR` (where the model files are). For the watch: `WATCH` (`0` switches it off), `WATCH_EVERY_S` (20), `FLEET_URL` and `FLEET_TOKEN` (the fleet view and its read token, the same two lines as the pipeline's; `setup.sh` copies them over, and without them the watch looks at this machine alone), `WATCH_ALWAYS_ON` (machines that should always answer, `dougvoice`), `WATCH_HOT` (`douglas=92/100 node1=75/82 workstation=85/92`: warning / critical, in °C), `WATCH_DISK` (`10/5`: per cent free), `WATCH_CRITICAL` (the services whose being down is critical), `WATCH_TASK_DAYS` (7), `WATCH_CARD_AWAY_S` (how long the workstation's card may go unanswered before it is said, 600: longer than changing system takes) and `WATCH_QUEUE_S` (how long work for it may wait with nothing under way, 1800). `COMPUTE_OWNER_SOCKET` (the owner's door of `douglas-compute`; `compute-setup.sh` adds it). `SWITCH_SOCKET` (the door of `douglas-switch`; `switch-setup.sh` adds it) |
 | `retro.env` | `douglas-retro`, Retro Lab (see below): `RETRO_RESERVE_GB` (room always left free on the archive's disk, 20), `RETRO_QUOTA_GB` (the most the archive may hold; 0 for no limit), `RETRO_VERIFY_DAYS` (a master is checked again after this many days, 30), `RETRO_VERIFY_SOURCE` (a drive imaged without an error is read a second time and compared; 0 spares an old drive the pass), `RETRO_BACKUP_DIR` (where `backup` keeps a copy that restores by itself), `RETRO_PROTECT` (drives never to be imaged, besides the system's, the archive's and the backup's), `RETRO_YIELD` (0: a job does not stand aside while someone talks to him), `RETRO_CONVERT_S` and `RETRO_CONVERT_MB` (how long one document may take, 120 s, and the largest a converter is handed, 64), `RETRO_EMBED_SOCKET` (douglas-embed's socket, for search by sense), `RETRO_EMULATORS` and `RETRO_EMU_MB` (machines that may run at once, 1, and the most memory one is given, 512), `RETRO_MBPS`, `RETRO_WORKERS`, `RETRO_DDRESCUE_ARGS`, `RETRO_STAGE_FPS` (pictures a second of a live machine's screen, 20), `RETRO_PYTHON` (the interpreter that loads libfsapfs and libfvde in the helper, where it is not the service's own). To the installer, written after `sudo` and before its name (`sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh`): `RETRO_WITH_EMULATORS=1` (QEMU, FS-UAE, RetroArch and its cores, Basilisk II, and Xvfb, xdotool and PulseAudio for the screen they run on), `RETRO_NO_OFFICE=1` and `RETRO_NO_MEDIA=1` (leave out LibreOffice; ImageMagick, FFmpeg and Tesseract) |
 | `memory.env` | `douglas-memory`, what he remembers (see below): `MEMORY_MAX` (memories kept in use, 5000; past that the least sure and longest unused are marked deleted), `MEMORY_EVENTS` (lines kept of the record of what he did, 5000), `MEMORY_RELATED_MIN` and `MEMORY_CONFLICT_NEAR` (how close in sense two memories have to be to go together, 0.55, and to be shown as maybe at odds, 0.80), `MEMORY_READER_NOTES` (`1`: a program at the readers' door, which is `douglas-mcp`, may leave a note, kept as worked out and never as said; off unless the owner sets it) |
 
@@ -2647,6 +2670,145 @@ phone, and Douglas's own model has not been asked a thing. The
 reconciliation says which is which, and so does Douglas when asked. The plan
 has the steps for the first test on hardware.
 
+#### The workstation's card
+
+The dual-boot workstation is on all the time, in Windows or in Linux, and
+its RTX 5060 Ti is the one real graphics card in the house. It is treated
+as something the whole fleet has, under whichever system is up: work is
+sent to it, and done on Douglas's own CPU when it cannot be had. Secretary
+Mode's transcription is the first user (`docs/SECRETARY-WAKE-PLAN.md`,
+which has the design and the decisions it follows); the card is built to
+have others.
+
+**None of this has been installed or run on the machines yet.** It is
+built and tested with a scripted card and a stand-in recogniser. What that
+shows, and what still needs the workstation, is a table in the plan ("What
+is built, and what that shows"); the short of it is at the end of this
+section.
+
+Three parts:
+
+- **`douglas-gpu`**, the worker, on the workstation under each system
+  (`gpu/`). One door on `:9113`, tailnet and loopback only, its own token.
+  It is handed a piece of work, does it on the card, hands back the result
+  and keeps nothing. Each kind of work is an engine, a process of its own.
+  It gives way, by itself, to the simulator and the games named in
+  `GPU_YIELD_TO`, to anything else that has the card busy, to his face
+  while it is drawing, and to a conversation. His face is not its to
+  start or stop: `douglas-avatar` keeps the life it has, by hand or at
+  sign-in, and the worker only watches it.
+- **`douglas-compute`**, on Douglas (`douglas/douglas-compute.py`). The
+  ledger. A job has an id of the caller's choosing, so asking twice is
+  asking once. Its input is kept in a folder only this service can read
+  until the job is over; each piece of the result is kept as it comes.
+  So when the workstation restarts into its other system in the middle of
+  a job, the job goes on from the end of its last piece, on whichever
+  system answers, or on Douglas. Tries are counted and bounded. A job
+  marked private never leaves Douglas.
+- **Finding it.** Nothing names the workstation. Every machine `tailscale
+  status` lists is asked who it is; the worker answers with proof that it
+  holds the token, made from a number sent with the question, so the token
+  is never shown to anything that has not proved itself. It is known by
+  its card, so its two names on the tailnet are one worker.
+
+Work someone is waiting for is never kept waiting for the card: it goes
+there if the card will have it this moment and is done on Douglas at once
+otherwise. Work that can wait, waits three minutes (`COMPUTE_WAIT_S`) for
+a card that is away or given over to a game, and is then done on Douglas.
+
+**Installing**, in this order. On the workstation, under each system, from
+a checkout:
+
+```
+sudo ./gpu/setup-linux.sh                    # Linux; prints the token
+.\gpu\setup-windows.ps1 -Token <that token>  # Windows, elevated PowerShell
+```
+
+Each makes a user of its own for the worker, starts it when the system
+starts (a systemd unit; a scheduled task, `DouglasGpuWorker`), and fetches
+the model once. Neither installs a graphics driver, touches his face, or
+switches on automatic sign-in. Giving both systems one token is the simple
+way; if each has its own, both go on Douglas with a space between. Then on
+Douglas:
+
+```
+sudo ./douglas/compute-setup.sh
+sudoedit /etc/douglas/compute.env            # COMPUTE_GPU_TOKEN=<the token>
+sudo systemctl restart douglas-compute
+```
+
+Until a token is there the card is not used and everything is done on
+Douglas. `check` says which machines it would ask and whether its own
+engine starts; it takes its settings from the environment, so it is run
+the way the unit is:
+
+```
+sudo systemd-run --pipe --wait --quiet -p User=douglas-compute \
+     -p EnvironmentFile=/etc/douglas/compute.env \
+     python3 -I /opt/douglas/douglas-compute.py check
+```
+
+**Then measure, before anything is trusted to give way by a number.** The
+worker has no thresholds of its own: what counts as "somebody else is
+using the card", and how much memory to leave, are not guessed. On the
+workstation, with the worker running, once under each system:
+
+```
+sudo python3 tools/gpu-bench.py --env /opt/douglas-gpu/gpu.env --wav speech.wav
+python tools\gpu-bench.py --env C:\ProgramData\douglas-gpu\gpu.env --wav speech.wav --face --game
+```
+
+(`gpu.env` has the token in it and is closed to ordinary users, so `sudo`
+under Linux and an elevated prompt under Windows.)
+
+It reads the card idle, with one transcription, with his face up
+(`--face`) and with the simulator in play (`--game`), asking before each
+step that needs something started by hand, and prints the lines for
+`gpu.env`, each marked as measured or as a margin somebody chose. It
+changes nothing itself. Until then the worker says `measured: false`, the
+screens say "not measured on this card yet", and it gives way only to the
+programs it is told the names of, which needs no number.
+
+**On Mission Control.** The DOUGLAS surface has a row for the card (which
+system, and whether it is to be had) and one for its work when there is
+any; the whole of it is under TOOLS, and on the phone page under THE
+CARD: the workstation's system, the card's load, memory and temperature,
+each engine there and on Douglas, what is waiting, how far along each job
+is and on which machine, and what was done on Douglas instead and why
+("a game or the simulator is running"). Nothing that was said comes
+through: that door is given numbers and reasons only. Two switches are
+beside it, a touch to switch off and a hold to switch on, like his tools:
+
+- **USE THE CARD**, kept on Douglas, for whichever system the workstation
+  is in. Off, everything is done on Douglas.
+- **TAKE WORK UNDER WINDOWS** (or LINUX), the worker's own, kept on the
+  workstation for the system it is in. Off, it takes nothing there.
+
+The watch raises a notice for what is not meant to happen: the card not
+answering for longer than a change of system takes (ten minutes,
+`WATCH_CARD_AWAY_S`), something answering as the worker that cannot prove
+the token, an engine that does not start, a job given up on, the card too
+hot, work waiting while nothing is under way. Work done on Douglas because
+a game has the card is not one.
+
+| File | Settings |
+|---|---|
+| `gpu.env` (beside the worker: `/opt/douglas-gpu/`, `C:\ProgramData\douglas-gpu\`) | `GPU_BIND`/`GPU_PORT` (`0.0.0.0:9113` as installed; the source addresses are what is limited), `GPU_TOKEN`, `GPU_ALLOW` (more networks that may ask), `GPU_MACHINE` (what this machine is called under both systems: the card's own id unless set), `GPU_TRANSCRIBE_MODEL` (`large-v3-turbo`), `_DEVICE`, `_COMPUTE`, `_PYTHON`, `_MODEL_DIR`, `GPU_FACE_URL`/`GPU_FACE_TOKEN` (his face on this machine, to watch), `GPU_YIELD_TO` (programs it gives way to, by name: check them against `tasklist`), `GPU_MAX_HOLD_S` (how long a job waits, held, before it is given back: 120), and the thresholds, all unset until measured: `GPU_ENGINE_TRANSCRIBE_NEEDS_MIB`, `GPU_RESERVE_MIB`, `GPU_BUSY_UTIL_PCT`, `GPU_BUSY_FOR_S`, `GPU_QUIET_FOR_S`, `GPU_BASELINE_MIB`, `GPU_FACE_MIB`, `GPU_FOREIGN_MIB`, `GPU_LISTEN_S` |
+| `/etc/douglas/compute.env` | `COMPUTE_GPU_TOKEN` (the worker's; several with spaces), `COMPUTE_WORKERS` (addresses to ask besides those found), `COMPUTE_TAILSCALE` (`none` not to look), `COMPUTE_WAIT_S` (180), `COMPUTE_GPU_TRIES`/`COMPUTE_CPU_TRIES` (3, 2), `COMPUTE_GIVE_UP_S` (3600: work with nowhere to be done is failed after this), `COMPUTE_KEEP_H` (72: a finished job, and its words, are forgotten after this), `COMPUTE_SPOOL_MB` (2048), `COMPUTE_YIELD` (`0`: his CPU does not stand aside for a conversation), `COMPUTE_CPU` (`0`: no engine here, so the card or nothing), `COMPUTE_CPU_MODEL`, `COMPUTE_CPU_THREADS` (8), `COMPUTE_CPU_PYTHON` |
+
+What the tests show, and what they cannot. They run the real worker, the
+real ledger and the real installers (the Linux ones, under a scratch
+root), with a scripted card and a recogniser that makes its words up: the
+door, the proof, giving way, a change of system in the middle of a job
+with the transcript coming out the same, the fallback, the bounded tries,
+that no word is in a journal. And the whole chain was run by hand here,
+with a browser on the panel and the phone page. They do not show that
+`faster-whisper` drives this card under either system, how fast, or with
+how much memory; that the Windows task runs with nobody signed in and
+finds CUDA there; that either PowerShell script runs at all (there is no
+PowerShell where this was written); or anything about a real tailnet. His
+face under Linux is a piece of work of its own and is not begun.
+
 #### Updating Douglas
 
 Nothing deploys itself: each machine has a checkout, and its programs are
@@ -2658,8 +2820,8 @@ sudo ./douglas/update.sh
 ```
 
 It installs the voice pipeline and his voice, runs the installers of the
-workshop, the agent, his memory and the switches where those are installed
-already, brings old defaults in `/etc/douglas/voice.env` up to date (only a
+workshop, the agent, his memory, the switches and `douglas-compute` where
+those are installed already, brings old defaults in `/etc/douglas/voice.env` up to date (only a
 value that is still the old default, and it says each change), restarts
 `douglas-voice` once, and says what is up. It will not run while a job is
 under way or someone is talking to him, unless `FORCE=1`. It is not
@@ -2821,7 +2983,7 @@ fauxmo — see the WOL note in Troubleshooting.
 ```
 bash tests/test_*.sh          # all of them; each is standalone
 python3 pi/deck-api/test_phases.py
-python3 pi/deck-api/test_douglas_routes.py   # deck-api's Douglas routes, with stand-ins
+python3 pi/deck-api/test_douglas_routes.py   # deck-api's Douglas routes, with stand-ins (the card's among them)
 python3 pi/deck-api/test_avatar.py      # his face is optional: the routes with a stand-in workstation, and with none
 python3 avatar/test_douglas_avatar.py   # the render service with a stand-in renderer; skips without numpy and OpenCV (see avatar/README.md)
 python3 pi/deck-api/test_push.py        # push to the phone app: which notices are news, the token for Apple, what stays out of the journal
@@ -2845,6 +3007,9 @@ python3 douglas/test_retro_acquire.py   # tools/retro-acquire.py against the rea
 python3 douglas/test_retro_eval.py      # tools/retro-eval.py against stand-ins for the model: that it counts right and runs nothing
 python3 douglas/test_douglas_eval.py    # tools/douglas-eval.py without a model: that it reads an answer as it says it does, and every question can be judged
 python3 douglas/test_douglas_work.py    # his workshop: a stand-in GitHub and model, and the kernel's real fence
+python3 gpu/test_douglas_gpu.py         # the card's worker: a scripted card and a stand-in engine, no GPU
+python3 douglas/test_douglas_compute.py # the ledger for the card, with the real worker run twice over as the workstation's two systems
+python3 gpu/test_gpu_bench.py           # the tool that measures the card: its arithmetic, and a run against the real worker
 python3 dougvoice/test_dougvoice.py     # no Pi, HAT or Douglas needed
 (cd phone && npm ci && npm run typecheck && npm test)   # the phone app: its types and its pure logic
 ```
@@ -2864,7 +3029,7 @@ by hand: `RETRO_TEST_REAL=1 python3 douglas/test_douglas_retro.py`.
 | `tests/test_grub_entry.sh` | finding the Windows menuentry in single- and double-quoted `grub.cfg` |
 | `tests/test_efi_utils.sh` | finding the Windows and GRUB entries in `efibootmgr` output — by description, by loader path, and via the generic `UEFI OS` label — and that reordering the boot list keeps every other entry |
 | `tests/test_media_agent.sh` | `ddcutil` parsing against the layouts it really emits, that an empty monitor list explains itself, and that each SCREENS card commands its own panel rather than its neighbour |
-| `tests/test_deck_ui.sh` | the panel's pure logic in node — formatting, map arithmetic, the teleport threshold, and the rolling telemetry window; and the wording of what Douglas remembers, what the machines report and what the watch raised, where "could not be read" is never shown as "none" |
+| `tests/test_deck_ui.sh` | the panel's pure logic in node — formatting, map arithmetic, the teleport threshold, and the rolling telemetry window; and the wording of what Douglas remembers, what the machines report and what the watch raised, where "could not be read" is never shown as "none"; and the workstation's card: free, working, in use by a game with the work done on Douglas, away for a change of system as against gone, each thing that is wrong, and what its two switches send |
 | `tests/test_douglas_update.sh` | `douglas/update.sh`: old defaults in a settings file brought up to date and each change said once, nothing changed or said on a second run, the owner's own values left alone, the file's mode kept and no token printed; an argument it does not know refused; not run except as root on a machine that is set up; that it names only files the checkout has and never reaches for the whole build; and which gh `work-setup.sh` takes for too old: Ubuntu's 2.45, one that does not say its version, and none at all |
 | `tests/test_sim_agent.sh` | which sim event each Flight Deck command resolves to and with what parameter, and that every autopilot bug publishes the mode that reads it |
 | `tests/test_pin_fleet.sh` | `pi/pin-fleet.sh` against throwaway files and a stand-in `tailscale`: both names pinned once, at the address Tailscale gives; a second run and `off` leaving the files as they should be, to the byte; cloud-init's template written only where it is in use; and nothing changed when a machine is unknown, its address is not a tailnet one, or half a pin is already there |
@@ -2872,7 +3037,7 @@ by hand: `RETRO_TEST_REAL=1 python3 douglas/test_douglas_retro.py`.
 | `douglas/test_douglas_page.py` | the real pipeline, loaded several times with the doorbell set up differently, a stand-in model and memory, and `douglas-agent`'s own readers: no tool unless `DOUGLAS_PAGE` is set and both limits can be read; a page refused with nothing waiting and on a line that is not the owner's; the question put once on the chat page and never where a yes can be given; a paged change the same as an unpaged one in every field, and answered the same; "seen" idempotent and never an answer, over the wire too; the cooldown, the one page a change gets and the hourly count; expiry, refusal and a new conversation each settling it; and that neither the journal nor the record has a word of the change or of his reason. And what his code editor has: noted when an agent-mode turn hands calls over, said on the screens only after a while, paged about by the program once and inside both limits, seen but never answered (a yes with its number is a yes to nothing), gone when the editor comes back, goes on to something else or stays away, off when its settings are 0 or unreadable, and with none of what was asked or called in the journal or the record |
 | `pi/deck-api/test_page.py` | deck-api against a stand-in agent and a stand-in for the call to Apple: nothing rung for what cannot be verified; one page a change, tried again with longer gaps when Apple is not reached and given up on the fourth; the Pi's own cooldown and hourly count, and its settings; the exact notification a locked screen gets, with a list of words that must not be in it; the report to the pipeline going to `/page` and never to `/approval`; a "seen" from a screen refused when it carries a yes; the mark in every frame, in the shape it is known to have; the page about what his code editor has, in words that name no editor and with no number for the icon, and the frame marking it as the editor's; and the watch thread outliving a look that fails |
 | `douglas/test_douglas_voice.py` | the voice pipeline's state file and transcript, read back through `douglas-agent`'s own readers; a whole turn, cancel, barge-in, failures returning to idle; the Wyoming framing and clients against fake servers; the PTT endpoint as the agent relays to it; the owner's records against a stand-in server: which areas he may reach, what counts as a read, that a change is read back and sent only on a yes (and what counts as one), that deletes and redirects go nowhere, that a long answer is marked as partial or searched, that an answer given without looking is asked for again, and that the journal holds no values; drawing against a stand-in image server: the picture kept and fetched by its id, one a turn, and nothing of the request in the journal; editing against the same stand-in: the reply at once and the picture later as its own line, one picture at a time, a failed edit owned up to, a photo sent with the request going to `edit` and not `draw`, the tool calls kept in the conversation, a picture promised without a call asked for again, and a change to a photo that he turns down put to the one-word question, asked for again, and at last started by the program; the weather and the news looked up by the program before he answers, for the place or the topic asked about, and left alone when the message only uses the word; the web search and the Reddit search against stand-in services: offered only with a key, what is sent and what comes back, a refused or spent key said to be so, each standing in for the other, the news standing in for both when there is neither (its headlines handed over as headlines and no more, a question about Reddit or in the words of the owner's records left out of it, and nothing handed over when the news has nothing), a second asking that keeps what the program looked up, and neither the words nor the keys in the journal; the web search's answers in the shape the real service gives them (Markdown passages, a video as data, a forum's names, titles and addresses as long as real ones, the ordinary results' two dates and repeated description) and its refusals in its own words (an unknown key, a plan that leaves an address out, a request it cannot read); with a web search to make, a question with no searching word in it put to the wider question and searched for, what asks nothing left alone, a question that points back said again so that it stands alone, the note that goes with a search the program made and that search being the turn's only lookup, and a search of his own refused once the records have been read; what his eyes are asked (a name is read, never recognised; the picture by itself and then the question, so that a second look reads only the question; what the person said before, where a picture is sent again or the message says little more than "again"), the one-word question whether a message takes another look at the picture, that look taken by the program before he answers and handed to him as his own, and of any look only its size and time in the journal; the closer look (where the thing asked about is, as a box in thousandths; the part cut from the photo as it was sent and enlarged; a tighter part around a small mark, a name or a badge, where that is what would answer; the whole and the part both looked at on a first look and the part alone on a later one; none of it for a picture that cannot be opened or a message about the whole; skipped where Pillow is not installed), a second look by the program handed over as counting for more only when it was a closer one, and the size of photo he asks a phone for; a turn's allowance of lookups; the workshop: the one tool and what each thing he may ask of it is sent as, a message put to the question of what it asks and that done before he answers (a clone, a lookup, a job started with the person's own words and what they said before), a private repository closing the web for the rest of the conversation, a job, a clone or a push he thinks of himself refused, a push read back word for word with the model not asked and made only on a yes (not on a no, on anything else, or on a yes that comes too late), a job watched to its end and the line the person is then shown (with nothing in it that could pass for a note of the program's), a workshop that is not answering or still at it, and none of the names or words in the journal; and the tracker through his eyes: issues and checks read before he says a word and handed over as something read, a job on an issue started with its number and the person's words, one that would be made of somebody else's words read back and started only on a yes (not on a no, on anything else, or late), a job on an issue or on a pull request never begun on his own idea, and a change asked for just after a job asked about once more, whether it is more of that job's work; a question that takes reading through the code started as a job that only reads, its report told whole with the workshop's verdict on what it cites, never begun on his own idea; a job that points back at the conversation: written out by him from the conversation as he had it and the last look's report, each change with what counts as done, started at once in the owner's own repository and shown on the screens as it starts, nothing of a turn that read the owner's records shown to him or handed over, read back and started only on a yes where the workshop says the repository is not the owner's own, he asks where he cannot tell what is meant, a job that ended with requirements left told as that and shown so on the screens, and a long request reaching the job whole; the conversation kept whole for as long as it fits what the model can hold, with what a lookup returned kept as he was shown it; the editor's agent mode: a call to the editor's tool handed back in the wire format, whole or as a stream, and nothing run here; his own instructions first and the editor's as the editor's; of his own tools only those that read, a job or a push refused, and a tool he does not have there not run; which tools he asked for on the record by name; tools sent on another line not his to call; and of a long session the newest that fits, never an answer without its call; the editor's line: a token of its own, answered from the tailnet and this machine and from nowhere else, no other line's token opening anything from there, a message taken whole with its code and line breaks and nothing of the person's left looking like a note of the program's, what is asked about being the words without the code, a long one taken and one past the limit not, a conversation of its own kept beside the others, and a yes typed there counting for nothing; conversations: one not forgotten for having gone quiet, kept on disk as the owner's alone, a new one begun with nothing of the last in front of him and what belonged to that one staying with it, another opened as it was, named, deleted, none of it in the middle of a turn, the last one back in front of him after a restart, what no longer fits summed up and the summary shown from then on, each chat-page chat a conversation of its own known again by how it began, a job's news left with the conversation it was asked in, a guest's conversation never kept, and a name the person gives a branch sent with the job; and, asked what he can do with a repository, the program's own account of it handed to him. His memory, against a stand-in and against the real service: what bears on a message put with it as notes and once a conversation, noting down and forgetting only on the person's own asking and never on an operator's turn, forgetting read back and done on a yes whatever a note says, a finished conversation gone through with only the person's words as evidence. And the two readings, against the Pi's real program and the real agent: each machine in a line with how old its figures are, what is not reported said so, the read token refused on the deck's other routes, neither tool taking an argument, and no name in the pipeline defined twice |
-| `douglas/test_douglas_agent.py` | `douglas-agent` against a fake `/proc`, `/sys`, llama.cpp and systemd: the meters; disks, each file system once; services up, restarting, failed or switched off, and systemd refusing to say read as not known; model files and what is installed; the vitals socket giving the machine without the conversation and reading nothing sent to it. And the memory relay against the real `douglas-memory`: no token, nothing; a GET cannot change anything; only the allowed questions and their fields reach the door |
+| `douglas/test_douglas_agent.py` | `douglas-agent` against a fake `/proc`, `/sys`, llama.cpp and systemd: the meters; disks, each file system once; services up, restarting, failed or switched off, and systemd refusing to say read as not known; model files and what is installed; the vitals socket giving the machine without the conversation and reading nothing sent to it. And the memory relay against the real `douglas-memory`: no token, nothing; a GET cannot change anything; only the allowed questions and their fields reach the door. And the card, against the real `douglas-compute`: the same rule for looks and changes; the short form the screens are given; and what the watch raises (the card gone longer than a change of system takes, a worker not believed, an engine that does not start, a job given up on, work waiting with nothing under way) and does not (work done on Douglas because a game has the card) |
 | `douglas/test_douglas_memory.py` | `douglas-memory` on a database in a temp folder, through both doors and over real sockets: kept, said again, replaced, refused (a changed date, a "not", one more detail are not the same thing said again; a guess does not replace what was said, nor what was said the owner's correction); secrets refused; what is stored cannot close a note from inside; recall ranked and kept to its budget; forgotten out of reach and out of the index; corrected in place with its history; purged out of the file itself; a conversation gone through once; the cursor; the record of what he did, capped; each door refusing the other's questions; nothing lost across a reopen or a schema step; a backup taken while it runs, and whether the database is sound. And the notices: one for a thing for as long as it holds, made worse and told afresh, seen by the owner, where each kind goes, what Douglas's door may do with one (read it and mark it as told, and no more), old ones let go and never an open one, and a purged task taking its notice out of the file |
 | `pi/deck-api/test_fleet.py` | `GET /api/fleet` on a state set by hand: every machine with its role, whether it answers and when it last did; no address, token, flight plan or word of Douglas's conversation in it; a machine that is off reporting nothing; how long it has been up said only of a change that was seen. And the read token: it opens that route, from another machine, and is refused on every other route the program has, found by reading its source, with everything that acts stood in for and never reached. Who is gone: a machine after three looks in a row and once, the watch on Douglas when his machine answers and his agent does not, and each said to be back; and the count of notices for the panel's top bar, where not read is not none |
 | `douglas/test_douglas_mcp.py` | `douglas-mcp` on a real port, with the real memory service behind its door for readers and stand-ins for the fleet view and the vitals socket: who may ask (the token in the header and nothing else; a web page never); the protocol (which revision, what needs no answer, several at once, what it does not have said not to be there); each of the six readings in words; and that after all of them the memory is the same to the row, with nothing of what was asked or answered in the journal |
@@ -2884,6 +3049,10 @@ by hand: `RETRO_TEST_REAL=1 python3 douglas/test_douglas_retro.py`.
 | `douglas/test_douglas_retro.py` | `douglas-retro` on an archive in a temp folder: every partition scheme and filesystem it says it recognises, on images the test makes, and images that lie (a table that points back at itself, one that claims four thousand million partitions, one cut off, random bytes behind every signature); a volume's name that cannot pass for a note of the pipeline's; ddrescue's map read; what it can do probed (hardware missing, the program missing, a drive it may not read, a part not built, each said as that); the system's disk and a mounted drive refused; a drive imaged with ddrescue given it as input and a file of the archive's as output, the master named by its hash and read-only, the drive unchanged; the same drive imaged twice kept once; a failing drive ending as not whole, kept or tried again only at the owner's door; a job stopped, and one picked up after a restart from its map; another drive under the same name not read into the first one's image; import by a name said nearly, links and paths out of the directory refused; an upload in pieces, a piece sent twice, a checksum that does not match; no room and a quota; a master that has changed on the disk found; removal only when it is said to be meant; each door refusing the other's questions; and a journal with no volume's name in it. A Macintosh volume made by hfsutils (`douglas/fixtures`), recovered: every file's type, creator, sizes, dates and data fork as hfsutils reads them, the resource fork and Finder information in the AppleDouble beside it, a name with a slash in it, a file in thirteen pieces, the same volume inside a partition map, one cut short (what is missing marked damaged) and one with a byte in every hundred wrong; search by words, by a name inside a word processor's file, in MacRoman, by kind, year and computer, with the words of FTS's own syntax taken as words, and a file's text unable to pass for a note of the pipeline's; the table of filesystems and how far each part is proven, attested only at the owner's door; drives protected by name, by serial and by what the archive and its backup are kept on; a job standing aside for a conversation, not for ever, and still stoppable; a backup, restored by the program alone into an empty place and never over an archive, with a master that rotted in the backup named and left out; and an export that checks out with `sha256sum -c`. An HFS+ volume Apple's checker passes, recovered as The Sleuth Kit reads it, wrapped and bare, with an accented name, a file in twenty pieces, one marked as compressed (written down, not read), torn and cut short. Conversion: with a stand-in, that the converter gets a copy with its Finder information and never the original, what hangs is stopped, what was converted is searched and what was not says why; and with LibreOffice where it is installed (skipped, and said to be, where it is not), a Word file whose text no salvage finds, found after conversion, a file that only claims to be Word turned down, and a program started as a converter unable to read a master, the catalogue or a recovered file. Amiga disks amitools made (OFS, FFS, a partition in a Rigid Disk Block), with bits, comments and dates as amitools lists them. FAT12, FAT16, ext2, ext4, NTFS and ISO 9660 volumes the usual tools made, byte for byte; a folder The Sleuth Kit passes over on a short image found out. Search by sense with a stand-in for the embedding model. Made-up cartridges with real headers: console, title, region, revision, checksums of the game itself, a catalogue brought in, saves in versions; a cartridge read from a stand-in reader, twice, and one that reads differently the second time not kept. A machine: with a stand-in for QEMU, that it is given an overlay and never the master, has no network card, and what reaches it when it is typed on and pointed at; and with QEMU where it is installed, a boot disk booted, its screen read letter for letter, typed on and seen to answer, the master unchanged. Nothing in it has met a real drive |
 | `douglas/test_retro_acquire.py` | `tools/retro-acquire.py` against the real `douglas-retro` behind a stand-in for deck-api, with a file for a drive: the system's disk and a mounted drive refused; the wrong token; the link dropping after two pieces and the same command going on from where it was, without reading the drive again; the image in the archive by the checksum taken where it was read; the buffer emptied only then; a byte changed on the way not taken in |
 | `douglas/test_retro_eval.py` | `tools/retro-eval.py` against stand-ins for the model: every question it carries is one the tool and the router can be asked, and has a word that gets it asked about; a model that is always right, always wrong and slow gives the counts and the verdict each should; what the model calls is written down and never run; the scratch archive for the search is gone afterwards |
+| `gpu/test_douglas_gpu.py` | `douglas-gpu` on a real port with a scripted card (`GPU_CARD_CMD`), scripted programs (`GPU_APPS_CMD`), a stand-in for his face and an engine whose recogniser makes its words up: who may ask and from where; the proof at `/hello`, and that the token is not needed to ask for it nor shown by it; health and capabilities, with the same keys whichever system it says it is; every reason the lane shuts, in their order; a job to its end; background work stopping at a boundary for his face, a conversation, a game and somebody else's load, and saying how far it got; someone waiting putting it aside; no room; an engine that dies started again more slowly each time, one that is idle ended, one switched off; the caller going away as a cancel; nothing written, the engine's folder emptied after every job, and no word in the journal |
+| `douglas/test_douglas_compute.py` | the rules by themselves (where a job goes and why, what an outcome changes, who is believed, cutting a recording at a point and putting the times back); then `douglas-compute` as it is run, with `gpu/douglas-gpu.py` beside it twice as Windows and Linux on one card: found at both addresses and counted once, an impostor asked who it is and shown no token; a job to its end, the same id twice, a private one that never leaves; the workstation changing system in mid-job, the transcript the same as one made in one go and the second system sent only the rest; the card away, then his own CPU after the wait; someone waiting never waiting; a game; a conversation; cancel and forget; an input that cannot be done tried once on each; the owner's two switches; the service killed with a job running; the engine dying every time; no word and no token in any journal or at the owner's door |
+| `gpu/test_gpu_bench.py` | `tools/gpu-bench.py`: percentiles, and what is suggested from what was measured (nothing, where nothing was); then a whole run against the real worker with a scripted card, the steps that need a person answered by the test |
+| `tests/test_gpu_setup.sh` | `gpu/setup-linux.sh` and `douglas/compute-setup.sh` whole, under a scratch root with stand-ins for `systemctl`, `useradd`, `nvidia-smi` and `tailscale`: what is installed and with which modes; the token made once, kept, and replaced only when one is given; a second run changing nothing; `off`; a machine with no card; the installed worker started and given a job; `check` from the installed layout; every setting an installer writes being one its program reads, and the Windows installer writing the same ones as the Linux one (read as text: it is not run) |
 | `douglas/test_douglas_tts.py` | the Kokoro voice service against a stand-in model: a reply as audio-start, chunks and audio-stop at the model's rate; the default voice, a named one, and a name the model lacks; silence for nothing to say; a model failure as an error event with the service still up; nonsense and half an event on the wire; three replies at once spoken one at a time; `describe`; and a journal with sizes and timings but never the words |
 | `dougvoice/test_dougvoice.py` | the satellite's command line in both modes; which state the face shows as satellite events, Douglas's polls and the button race each other; push-to-talk semantics; the LCD frames and LED colours; Wyoming framing; and the wake shim end to end on real sockets |
 
@@ -3088,6 +3257,23 @@ See [Which OS a cold boot lands in](#which-os-a-cold-boot-lands-in).
 
 ## Security notes
 
+- The workstation's card takes work over the network, so its door is its
+  own: `douglas-gpu` on `:9113` answers only loopback and tailnet
+  addresses, wants its own token on everything but `/hello`, runs as a
+  user that has nothing else (a standard account under Windows, not SYSTEM
+  and not an administrator: it loads model code), holds none of Douglas's
+  tokens, and asks nothing of any machine but its own (his face there,
+  to see whether it is drawing). `/hello` is how it is found without the
+  token being shown: the answer carries an HMAC over a number the asker
+  chose. What it is sent is written nowhere and its journal has sizes and
+  timings, never words. On Douglas, a recording waiting to be transcribed
+  and the pieces that have come back are words, and are in a folder only
+  `douglas-compute` can read; they go when the job is forgotten, or 72
+  hours after it finished. The door Mission Control uses is given none of
+  them, and the door work is handed in at has been given to nobody yet. A job marked private
+  is never sent off Douglas. Nothing is sent to any service outside the
+  house: the model is fetched once at setup and the engines run with the
+  hub switched off.
 - There are two ways to reboot the workstation into Windows, and both are
   credential-guarded. The Pi's ssh key is bound in `authorized_keys` to
   `command="sudo /usr/local/bin/boot-to-windows"` with `restrict`, and the

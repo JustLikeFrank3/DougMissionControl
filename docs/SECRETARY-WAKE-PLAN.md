@@ -2,8 +2,11 @@
 
 Phase 0 of the brief: what is there, what the brief assumed that is not so,
 and a design, a sequence, an allocation of the hardware, the blockers and
-the acceptance criteria. Nothing but this file was changed. Nothing here has
-been built, deployed or measured on the machines.
+the acceptance criteria. Since the third revision (below) the card's part
+of it is built and tested here, without the machines. **Nothing has been
+deployed, and nothing has been measured on the machines**: what the tests
+show and what still waits for the workstation are kept apart in "What is
+built, and what that shows".
 
 Sources: this repository at `08f7651`, read on 3 December 2026; and the
 packages the setup scripts install, fetched from PyPI and read
@@ -21,6 +24,21 @@ and changes the hardware table, the sequence, the tests, the bars, the
 blockers and the decisions to match. For it the face's service (`avatar/`),
 both systems' setup scripts (`linux/`, `windows/`), the sim agent's GPU
 bridge and deck-api's probes of the workstation were read.
+
+**Third revision.** The owner approved D7 to D10 with refinements, which
+"Decisions for the owner" now records as given, and asked for the parts
+that need no hardware to be built and tested while the hardware is checked.
+Built since: the worker (`gpu/`), the transcription engine, `douglas-compute`
+on Douglas, both systems' setup scripts, a tool that measures the card, and
+the card on Mission Control's screens. Changed from the second revision,
+because the owner said so: the worker **watches** the face and does not
+start or stop it; the ledger keeps each finished piece of a transcript on
+Douglas, so a restart of the workstation costs the piece in hand and not
+the recording; the worker is found on the tailnet and not named; no
+automatic sign-in is used to make it available; and the face under Linux
+is a deliverable of its own that nothing else waits for. "The GPU worker"
+is rewritten to say what is there. Secretary Mode itself, the audio states
+and the wake word are still a plan, and D1 to D6 are still open.
 
 ## What the brief assumed, and what is so
 
@@ -66,8 +84,8 @@ bridge and deck-api's probes of the workstation were read.
   capability list (a `capabilities` op and a `caps_*` mapper, as Retro Lab
   has), `AGENT_UNITS`, the watch.
 - **On DougVoice**: the face's states, the LED, the wake shim, the button.
-- **For the GPU worker**: the face's service whole, as the first thing the
-  worker runs, with nothing in it changed; its way of being asked (a token
+- **For the GPU worker**: the face's service whole, with nothing in it
+  changed and nothing of its life taken over; its way of being asked (a token
   in a header, compared in constant time; no listening beyond loopback
   without one; settings in a file beside the program; work that ends when
   the caller goes away); `Stage`'s rule that one thing has the card and new
@@ -111,22 +129,26 @@ it, as the next section says.
 
 ### The GPU worker
 
-Fleet infrastructure. Secretary Mode is one of its users, the face is the
-one it already has, and drawing is the next one named.
+Fleet infrastructure. Secretary Mode is one of its users and drawing is the
+next one named. The face is not one of them: it stays a program of its own
+that the owner starts and stops, and the worker only watches it (D9, D10).
+
+*Built, and tested without the machines; see "What is built, and what that
+shows".*
 
 ```
-      Douglas                                 the workstation: Windows or Linux, always one of them
-                                          ┌────────────── douglas-gpu, the worker ───────────────┐
-douglas-secretary ─┐                      │ :9113  health · capabilities · jobs · hold · metrics │
-douglas-voice      ├─► douglas-compute ══►│  the gate   the face > someone waiting > background  │
- (drawing, later)  ┘   the ledger: each   │  the card   free memory, load, what it gives way to  │
-                       job, its lane,     │  engines, each a process of its own:                 │
-                       its attempts       │    transcribe   faster-whisper, CUDA                 │
-                          │               │    image        later                                │
-                          └► the CPU lane │    face         douglas-avatar.py, as it is          │
-                             on Douglas:  └───────────────────────────────▲──────────────────────┘
-                             the same                                     │ :9112, as today
-                             engine file         deck-api, douglas-voice's Face
+      Douglas                                   the workstation: Windows or Linux, always one of them
+                                            ┌──────────── douglas-gpu, the worker ───────────────┐
+douglas-secretary ─┐  consumer.sock         │ :9113  hello · health · capabilities · jobs · hold │
+ (drawing, later)  ├─► douglas-compute ════►│  the gate   someone waiting > work that can wait   │
+                   │   the ledger: each job,│  the card   memory, load, what it gives way to     │
+Mission Control ───┘   its pieces, its tries│  engines, each a process of its own:               │
+ (douglas-agent)       the spool: its input │    transcribe   faster-whisper, CUDA               │
+   owner.sock             │                 │    image        later                              │
+                          └► the CPU lane   └───────────────────────┬────────────────────────────┘
+                             on Douglas:                 watches, never starts or stops
+                             the same                               ▼
+                             engine file         douglas-avatar :9112, the owner's, as today
 ```
 
 **Three parts.**
@@ -135,163 +157,171 @@ douglas-voice      ├─► douglas-compute ══►│  the gate   the face >
   library only, the same file under both systems). It owns the door, the
   token, the card's readings and the rule for who has the card. It does no
   model work itself: each kind of work is an **engine**, a process of its
-  own in the Python it needs, on loopback. Three reasons, all from the
-  face's own install: its environment is Python 3.10 with PyTorch and
-  TensorRT and should not have a second runtime's libraries loaded into it;
-  an engine that crashes or hangs must not take the face with it; and the
-  only sure way to have a card's memory back is for the process that held
-  it to end.
-- **Engines.** `face` is `avatar/douglas-avatar.py` unchanged, on its own
-  port with its own token, so nothing on node1 or Douglas is pointed
-  anywhere new: the worker starts it, restarts it, reports it and can stop
-  it. `transcribe` is new: `faster-whisper` on CUDA in half precision, with
-  segment and word times, loaded at the first job and gone after ten idle
-  minutes. `image` is a place kept, not a thing built: its natural engine
-  is the `sd-server` Douglas already runs (`douglas-draw`), built for CUDA,
-  so that the pipeline's calls would not change shape.
-- **`douglas-compute`, on Douglas.** The one queue: a user of its own, a
-  socket for each program that may ask, the worker's token, and the ledger.
-  It decides where a job runs (the card, or Douglas's CPU), sends it, and
-  is what still knows the job when the workstation comes back as the other
-  system. D7.
+  own in the Python it needs, spoken to over its standard input and output
+  (`gpu/douglas_engine.py`), not over a port. An engine that crashes or
+  hangs takes nothing with it, and the only sure way to have a card's
+  memory back is for the process that held it to end. It keeps nothing: no
+  queue, no file of what it was sent, no result once it has been answered.
+  The workstation is a machine that can be replaced.
+- **Engines.** `transcribe` (`gpu/engines/transcribe.py`): `faster-whisper`
+  with segment and word times, loaded at the first job and gone when idle.
+  It stops at a boundary when told to and says how far it got, which is
+  what lets a job go on elsewhere. `image` is a place kept, not a thing
+  built. **The face is not an engine.** `avatar/douglas-avatar.py` is
+  unchanged, on its own port with its own token, started and stopped by
+  the owner as before; the worker asks its `/health` and stops everything
+  else while it is drawing.
+- **`douglas-compute`, on Douglas** (`douglas/douglas-compute.py`, the rules
+  in `douglas/douglas_compute.py`). A user of its own. It owns the ledger,
+  the scheduling, the retries and finding the worker. It decides where a
+  job runs (the card, or Douglas's CPU), sends it, keeps each piece of the
+  result as it arrives, and is what still knows the job when the
+  workstation comes back as the other system. D7.
 
 **Not proposed:** moving his recogniser for spoken turns, his voice or his
 model to the card. A turn must not depend on a machine that restarts into
 another system. They stay on Douglas.
 
 **The same door under both systems.** A Bearer token in a header
-(`GPU_TOKEN`, its own: the face's token opens the face and nothing else, as
-the sim agent's does not open the boot agent). Loopback and tailnet
-addresses only. It answers and never calls, and it holds none of Douglas's
-tokens.
+(`GPU_TOKEN`, its own: the face's token opens the face and nothing else).
+Loopback and tailnet addresses only (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`,
+and whatever `GPU_ALLOW` adds). It answers and never calls, and it holds
+none of Douglas's tokens. The answers have the same keys under both
+systems; a test holds them to that.
 
 | Route | What it is |
 |---|---|
-| `GET /health` | which system, a boot id made at start, the card (name, driver, memory in all, used and free, load, temperature), each engine (ready, loading, stopped, failed and why; the memory it holds), and whether the batch lane is open, or why not |
-| `GET /capabilities` | the kinds of work it can do now, each with its model, its precision, the memory it needs and the speed last measured: what Douglas's list of what he can do is drawn from |
-| `POST /jobs` | one piece of work: `X-Job` (Douglas's id), `X-Kind`, `X-Priority`, `X-Params`, and the input as the body. The answer is a stream of JSON lines: accepted, or refused with the reason; results as they are made; `held` while it waits for the card; then done or failed. The caller going away cancels it, as it does for `/render` |
-| `POST /hold` | someone is talking to him: the batch lane shuts at its next boundary for the seconds given, and is asked again while it lasts |
+| `GET /hello?nonce=` | no token: which machine this is (the card's own id), which system, this start's id, and an HMAC over the nonce made with the token. So whoever is looking for the worker never shows the token to something that has not proved it holds it |
+| `GET /health` | which system, the card (name, driver, memory in all, used and free, load, temperature), each engine (state, what it loaded, why it failed), the face (there, drawing), the lane (open, or why not: the word is part of the contract), the job in hand, and the thresholds, with whether anybody has measured them |
+| `GET /capabilities` | the kinds of work it can do now, each with its model, the memory it needs and the speed last seen |
+| `POST /jobs` | one piece of work: `X-Job` (Douglas's id), `X-Kind`, `X-Priority`, `X-Params`, `X-Max-Hold`, and the input as the body. Refused with the reason (409), or a stream of JSON lines: accepted; results as they are made; `held` while it waits for the card; then done, failed, gave up (and how far it got) or cancelled. The caller going away cancels it |
+| `POST /hold` | someone is talking to him: work that can wait stops at its next boundary for the seconds given |
 | `POST /jobs/cancel` | by `X-Job` |
-| `POST /engines` | the owner's switch: stop or start an engine, or shut the batch lane. The face's window was its off switch, and a task that starts by itself has no window; the panel reaches this through deck-api instead |
+| `POST /engines` | the owner's switch on this system: shut or open the lane, stop or start an engine |
 | `GET /metrics` | the card under the four names `GpuBridge.cs` uses, so the panel's gauges can read it under Linux as they read the sim agent under Windows |
 
-**The worker keeps nothing.** No queue, no file of what it was sent, no
-result once it has been answered. A job is one request. Its input is at
-most the 12 MB the face already allows a WAV, which is five minutes of
-16 kHz speech; a meeting is many such jobs, cut at silences. So a restart,
-a crash or a change of system loses the piece in hand at most, and there is
-nothing on the workstation to reconcile afterwards. Nothing it is sent is
-written down, and its journal has kinds, sizes and timings, never words:
-the face's rule, kept. (The system can page memory to disk; the worker
-itself writes nothing.)
+**Who has the card.** In this order, and a lower rank stops; nothing shares:
 
-**Who has the card.** One card, three ranks:
+1. *The face*, when the owner has it running. The worker does not start
+   it, stop it or queue it: it sees that it is drawing and gets out of the
+   way.
+2. *Work someone is waiting for* (`interactive`). Never made to wait: it is
+   taken at once, putting background work aside, or refused, and Douglas
+   does it on his own CPU.
+3. *Background work* (`background`): a meeting's transcript.
 
-1. *The face.* It takes the card at once, as now, and new speech takes it
-   from old.
-2. *Work someone is waiting for*: a picture he was asked to draw.
-3. *Background work*: a meeting's transcript.
+The lane is shut, and says why, for (in this order): the owner's switch on
+that system (`shut`); a program of the owner's that it gives way to
+(`yield`: `GPU_YIELD_TO`, the simulator and the games); somebody else's load
+on the card, by its use and by memory that is not ours (`foreign`); the face
+drawing (`face`); a conversation (`hold`); and the moments after a turn
+(`listening`). The first three last, so a job held for one of them is given
+back to Douglas at once and not kept waiting.
 
-A lower rank stops for a higher one. It does not share: with one picture a
-second to spare, "less of the card" for the face is a face that falls
-behind. An engine stops at its next boundary (for Whisper, one window of
-audio: about a second on this card, to be measured), and goes on from there
-when the card is free. Two signals shut the batch lane. The early one is
-Douglas's: `douglas-compute` reads `voice.json` as the job runners do, and
-sends `/hold` the moment someone begins to talk to him, seconds before
-there is any speech to draw. The late one is the worker's own: it asks the
-face's `/health` four times a second and holds while `busy` is true. If
-measurement shows the late one is too slow, the face gets a few lines that
-tell the gate when it takes the card and when it lets go, never waited for.
+*The thresholds are not set.* What counts as somebody else's load, how
+much memory to leave, how long "busy" has to last: none of these has a
+default. Until `tools/gpu-bench.py` has been run on the card with the
+simulator and the face on it, the rules that need them are off, `/health`
+says `measured: false`, and Mission Control shows "not measured on this
+card yet". Giving way to the named programs needs no threshold and works
+from the first day. D9.
 
 *Memory.* An engine is started only if the card's free memory, read at that
-moment, covers what the engine was measured to need and a reserve.
+moment, covers what the engine was measured to need and the reserve.
 Otherwise the job is refused (`no room`) and Douglas decides. Idle engines
-end. The face stays loaded (about 2.8 GB) unless the owner stops it.
+end.
 
-*What is not Douglas's.* Under Windows the card is also the desktop's and
-the simulator's. The worker has a list of programs it gives way to
-(`GPU_YIELD_TO`): while one runs the batch lane is shut, and says why.
-Whether the face stops too is D9. Use by anything else shows as load while
-the worker's own engines are idle, and is reported.
+**The ledger, on Douglas.** A job is a row: the caller's own id, a group
+(a recording, say), kind, rank, state, lane, the tries on each lane, sizes
+and timings. Its input is kept in a folder only this service can read
+(0700) until the job is over, and removed then. Each piece of the result
+is kept as it arrives. What the owner asked for, and how each part is met:
 
-**The queue, on Douglas.** A job is a row: id, kind, who asked, rank, state
-(queued, running, done, failed, cancelled), lane (the card or the CPU),
-attempts, the boot id of the worker that had it, sizes and timings. **No
-audio and no words.** The input stays with whoever asked and is handed over
-when the job is sent; the result goes back to them and is not kept. One job
-at a time on each lane.
-
-- *Where it runs.* On the card, if the worker answered in the last few
-  seconds, lists the kind, and its lane is open. Otherwise the job waits
-  for the card as long as its rank allows (a setting: no time for work
-  someone is waiting on, a few minutes for background work, which is longer
-  than a change of system takes) and is then done on the CPU.
+- *One id is one job.* The same id again, with the same input, is the job
+  that is already there; with another input it is refused.
+- *Private stays here.* A job marked private is done on Douglas's CPU and
+  is never sent, whatever its rank. D8.
+- *Where it runs.* Work someone is waiting for goes to the card if the card
+  will have it this moment, and to the CPU at once otherwise. Background
+  work waits for the card while the card is doing our own work, and for
+  `COMPUTE_WAIT_S` (three minutes, longer than a change of system) while
+  the card is away or given over to something else; then it is done here.
 - *The CPU lane* is the same engine file, run from the Whisper venv on
-  Douglas with a smaller model, one job at a time, standing aside while
-  someone talks. It is the fallback, not a second implementation. For a
-  picture the fallback is `douglas-draw`, which exists. For the face it is
-  the still portrait, which every screen falls back to already.
-- *A change of system.* The stream of the job in hand breaks. Its row goes
-  back to queued with the attempt counted. `douglas-compute` asks both of
-  the workstation's names for `/health` every few seconds. When one
-  answers, the boot id is new and the system may be the other one: its
-  capabilities are read again (they can differ: the face may be there
-  under one system and not yet under the other) and the queue goes on. A
-  result can only arrive on the request that asked for it, so nothing
-  comes twice. After three attempts a job goes to the CPU; a job the CPU
-  fails is failed, with its reason, and the meeting is shown as partial
-  (Retro Lab's word).
-- *Mixed lanes.* A meeting transcribed partly on the card and partly on
-  the CPU says so on each segment, and can be done again on the card for
-  as long as its audio is kept.
+  Douglas, one job at a time, standing aside while someone talks. It is the
+  fallback, not a second implementation.
+- *Finding the worker.* Every machine `tailscale status` lists as online
+  is asked at `/hello` who it is, with any addresses named in
+  `COMPUTE_WORKERS`. One that proves a token Douglas holds is the worker.
+  It is known by its machine, the card's own id, so the workstation's two
+  names on the tailnet are one worker and not two. Something that answers
+  and cannot prove the token is noted, shown, and sent nothing.
+- *A change of system.* The stream of the job in hand breaks. What had
+  come back is already kept. The job goes back to the queue; when the
+  worker answers again its start's id is new and its system may be the
+  other one, which is noted as that. The job is sent again **from the end
+  of its last piece**: the sound is cut there, and the times of what comes
+  back are moved to where they are in the whole. A recording is not begun
+  again because the workstation restarted.
+- *Bounded tries.* Three on the card, two on the CPU. Being refused, held
+  or put aside for someone is not a try. An engine that says the input
+  itself is bad is not asked again on that lane. Then the job is failed,
+  with its reason.
+- *Douglas restarting.* What was running is queued again from what was
+  kept. An input with no job, and a job with no input, are cleared.
+- *Forgetting.* `forget` removes a job, its input and every piece. What is
+  finished is removed by itself after `COMPUTE_KEEP_H` (72 hours). **The
+  pieces are words**, so this folder is closed to everything but this
+  service, the door Mission Control uses is given none of them, and
+  nothing of them is in a journal. Douglas himself has no door to it.
 
-**Starting by itself.**
+**Two switches, and whose they are.** `card` is kept on Douglas and holds
+whichever system the workstation is in: off, everything is done here.
+`lane` is the worker's own, kept on the workstation for the system it is
+in: shut, it takes no work under that system. Both are on the owner's
+screens and nowhere Douglas can reach.
 
-- *Linux*: a system unit, `douglas-gpu.service`, a user of its own, after
-  the network and Tailscale, `Restart=always`. Installed by
-  `gpu/setup-linux.sh`, apart from `linux/setup.sh` as
-  `setup-sim-agent.ps1` is apart from `setup.ps1`.
-- *Windows*: a scheduled task at startup, as `FlightSimBootAgent` is,
-  restarted when it fails, with no time limit, under an account of its own
-  and not SYSTEM (it loads model code). It replaces the Startup-folder
-  file that starts the face at sign-in. Two things decide whether "at
-  startup" is possible, and both are probes: whether CUDA runs with nobody
-  signed in, and whether Tailscale is set to run unattended. If either
-  says no, it starts at sign-in, with the automatic sign-in the README
-  already recommends. D10. `gpu/setup-windows.ps1` also writes the
-  firewall rules the README now leaves to the reader.
+**Starting by itself.** D10.
 
-**Native CUDA on both.** No WSL and no containers: neither is set up on
-the workstation, and the face's measured path is native. Windows keeps the environment it
-has. Linux gets the NVIDIA driver (checked, and installed only when asked
-for: the desktop may be on that card) and the CUDA libraries from the same
-pip wheels. The transcription engine has an environment of its own on
-each. Models are fetched once, at setup, at a pinned revision; engines run
-with the hub switched off, so a job fetches nothing and nothing is sent to
+- *Linux*: `douglas-gpu.service`, a system unit, a user of its own
+  (`douglas-gpu`), `Restart=always`. `gpu/setup-linux.sh`.
+- *Windows*: a scheduled task at startup, `DouglasGpuWorker`, restarted
+  when it fails, with no time limit, under a standard local account of its
+  own (`douglas-gpu`) that is not shown on the sign-in screen and is not
+  an administrator. `gpu/setup-windows.ps1`, which also writes the firewall
+  rule for the tailnet's addresses. **No automatic sign-in is switched on
+  for it.** If CUDA turns out not to run with nobody signed in, that is
+  reported and the owner decides; it is not worked round.
+- *The face* keeps the life it has: it wants a desktop and starts when the
+  owner signs in or starts it. The worker running before that, and
+  without it, is the point of the separation.
+
+**Native CUDA on both.** No WSL and no containers. Each system gets a venv
+for the transcription engine with `faster-whisper` and NVIDIA's cuBLAS and
+cuDNN wheels; the model is fetched once, at setup, and engines run with
+the hub switched off, so a job fetches nothing and nothing is sent to
 anyone.
 
-**Setting up the face under Linux** is a step of its own, because it has
-never run there:
+**The face under Linux is a deliverable of its own**, and nothing above
+waits for it. It has never run there:
 
 1. The driver: one that knows the 50 series, NVIDIA's kernel module loaded
    and not nouveau, signed if Secure Boot is on.
-2. Python 3.10 beside the system's, since the lock file's versions are for
-   it; and the lock resolved again for Linux and committed as a second
-   file, because the Windows freeze names Windows-only packages.
-3. Ditto at the pinned commit and its checkpoints at the pinned revision,
-   with the same changes Windows has. Those are on the Windows disk only:
-   they are exported from it as a patch and committed, so that both
-   systems apply the same one.
-4. The twelve engines built there with `ditto_build_trt.py` (about five
-   minutes on Windows). An engine belongs to the TensorRT build, the
-   system and the card that made it.
+2. Python 3.10 beside the system's, and the lock resolved again for Linux
+   and committed as a second file: the Windows freeze names Windows-only
+   packages.
+3. Ditto at the pinned commit with the same changes Windows has. Those are
+   on the Windows disk only. `avatar/export-ditto-patch.ps1` writes them
+   out as `avatar/patches/ditto-windows.patch` with the commit they are
+   against, to be committed, so that both systems apply the same one.
+4. The engines built there with `ditto_build_trt.py`. An engine belongs to
+   the TensorRT build, the system and the card that made it: none is
+   copied.
 5. The portrait copied over (it is not in git), `ffmpeg` from the
    distribution, `avatar.env` with the same token and port.
-6. `bench/ditto_bench.py` and `bench/service_bench.py` run, and the
-   results committed beside Windows'. The face is offered under Linux when
-   it meets the bars it met under Windows, and not before. Until then it
-   is absent under Linux, which is what it is today.
+6. `bench/ditto_bench.py` and `bench/service_bench.py` run, and the results
+   committed beside Windows'; and the same speech rendered under both and
+   compared, picture for picture. The face is offered under Linux when it
+   meets the bars it met under Windows, and not before.
 
 ### Secretary Mode
 
@@ -519,17 +549,26 @@ the agent's `/status`, onto the DOUGLAS surface.
 - Secretary: sessions by state, pieces waiting, gaps, seconds transcribed,
   the real-time factor of the last job, summary time, items dropped by the
   check, disk used of the quota.
-- The card and the queue: which system the workstation is in and since
-  when; the card's memory, load and temperature; each engine's state; the
-  lane open or shut, and why; jobs queued and running by kind; the
-  real-time factor of the last job on each lane; jobs sent to the CPU, by
-  reason (away, no room, giving way, attempts); the time from a hold to the
-  card being quiet.
-- The watch: the unit down; a session interrupted; a recording past two
-  hours; a job failed; the quota nearly full; a summary ready (which
-  `push_watch` sends to the phone); the worker not answering for longer
-  than a change of system takes; an engine failed; the card hot; jobs
-  waiting for hours behind a shut lane.
+- The card and the queue (built: douglas-compute's `overview`, the
+  agent's `/status` and `/compute`, deck-api's `/api/douglas/compute`, the
+  DOUGLAS surface and the phone page): which system the workstation is in;
+  the card's memory, load and temperature; each engine's state, there and
+  on Douglas; the lane open or shut, and why, in words; whether its
+  thresholds have been measured; jobs waiting and under way, how far each
+  is and on which; what is being done on Douglas instead and why, and how
+  many jobs went that way in the last day; the speed of each lane. The
+  owner's two switches are beside it. No words: none comes through that
+  door.
+- The watch, for a meeting: the unit down; a session interrupted; a
+  recording past two hours; the quota nearly full; a summary ready (which
+  `push_watch` sends to the phone).
+- The watch, for the card (built): the worker not answering for longer than
+  a change of system takes; something answering as the worker that cannot
+  prove the token; an engine that does not start, there or here; the card
+  hot, by the worker's own reading under either system where the Pi has
+  none; a job given up on; work that waits while nothing at all is under
+  way. Work done on Douglas because a game has the card is not a notice:
+  that is the card doing as it was told.
 - Two entries in the list of what he can do, each with its five readings,
   and two switches under WHAT HE MAY USE.
 
@@ -550,23 +589,25 @@ is deployed only with the owner's word. Steps 1 to 4 (the card) and step 5
 (the service) do not wait for one another; step 6 needs both.
 
 0. **Probes** (below), run by the owner, on the workstation under each
-   system as well. They settle D1, D10 and the models.
-1. **The worker on Windows, round the face as it runs today**: the door,
-   health, capabilities, the card's readings, the switch, the task at
-   startup, the firewall rules. The face is started by it and is otherwise
-   untouched: `service_bench.py` is run again and has to give the numbers
-   it gave. Nothing new is on the card yet.
-2. **Linux**: the driver checked, the face installed and measured there for
-   the first time ("Setting up the face under Linux"), the worker as a
-   unit. *From here the face is there under either system.*
-3. **The transcription engine**, on the card under both systems and on
-   Douglas's CPU. `tools/gpu-bench.py` measures speed, memory, and how
-   long it takes to stop; then the face's own bars, with a transcript being
-   made beside it.
-4. **`douglas-compute`**: the ledger, the lanes, the hold from
-   `voice.json`, the wait and the CPU, and coming back after a change of
-   system. Built and tested against a stand-in worker, then run against the
-   real one through a restart into each system.
+   system as well. They settle D1 and the models, and say whether the
+   Windows task can do its work with nobody signed in.
+1. **The worker** *(built; to be installed)*: the door, health,
+   capabilities, the card's readings, the gate, the switch, and the task or
+   unit that starts it under each system. The face is not touched:
+   `service_bench.py` is run again with the worker beside it and has to
+   give the numbers it gave.
+2. **The transcription engine** *(built against a stand-in; the real one
+   to be proved)*, on the card under both systems and on Douglas's CPU.
+   `tools/gpu-bench.py` then measures the card idle, with the engine, with
+   the face and with the simulator, and prints the thresholds to put in
+   `gpu.env`. Until then the rules that need them are off.
+3. **`douglas-compute`** *(built; to be installed)*: the ledger, the lanes,
+   finding the worker, the hold from `voice.json`, the wait and the CPU,
+   and going on after a change of system. Tested against the real worker
+   run twice over as the two systems; then run against the workstation
+   through a restart into each.
+4. **The face under Linux**, a deliverable of its own ("The face under
+   Linux is a deliverable of its own"). Nothing below waits for it.
 5. **The service**: sessions, pieces, keeping and deleting, the two doors,
    the agent's and the deck's routes. Stand-in recogniser and model. No
    screen yet.
@@ -610,10 +651,12 @@ globs; `node` for the panel's modules; jest for `phone/src/lib`):
 | Jobs stand aside; a turn during summarizing is answered | the same, with a fake `voice.json` and model server |
 | What exists today | the existing suites, unchanged; `dougvoice/test_dougvoice.py` gains the new faces |
 | Screens: the count, the queue, resume after reload | `tests/test_deck_ui.mjs` (`js/secretary.js`), `phone/__tests__/secretary.test.ts` |
-| The worker, with stand-in engines and a scripted card (no GPU, as the face's own tests have none): who may ask and from where; what health and capabilities say; a batch job stops when the face takes the card and goes on after; a hold, and a hold running out; no room; giving way; an engine that dies is restarted, more slowly each time; idle engines end; the caller gone is a cancel; nothing written, and no words in the journal | `gpu/test_douglas_gpu.py` (one more glob in the workflow) |
-| The queue: every transition; one job a lane; rank; the worker gone in mid-job, and back as the other system with other capabilities; the wait, then the CPU; three attempts; Douglas restarted with a job running; no audio and no words in the ledger; a deleted meeting's jobs cancelled | `douglas/test_douglas_compute.py` |
-| The face, unchanged, by itself and started by the worker | `avatar/test_douglas_avatar.py` as it is; `gpu/test_douglas_gpu.py` |
-| The Linux setup against stand-ins for `nvidia-smi` and `systemctl`: nothing installed when the driver is wrong, the token kept across runs, a second run changing nothing | `tests/test_gpu_setup.sh`; the PowerShell one is held to ASCII by `test_ps1_encoding.sh` and otherwise run by hand on the machine |
+| The worker, with a stand-in engine and a scripted card (no GPU, as the face's own tests have none): who may ask and from where; the proof at `/hello`; what health and capabilities say, and that they say it with the same keys under both systems; background work stops when the face draws and goes on after; a hold, and a hold running out; giving way to a named program and to somebody else's load; no room; someone waiting puts background work aside; an engine that dies is started again, more slowly each time; idle engines end; the caller gone is a cancel; nothing written, and no words in the journal | `gpu/test_douglas_gpu.py` (161 checks) |
+| The queue, with the real worker run twice as the two systems of one workstation: one id is one job; a private job never leaves; two addresses are one worker, and something that cannot prove the token is sent nothing; a change of system in mid-job, and the transcript the same as one made in one go, the second system sent only the rest; the wait, then the CPU; someone waiting is not kept waiting; giving way to a game; a conversation; bounded tries; the service itself restarted with a job running; forgetting; no words and no tokens in any journal or at the owner's door | `douglas/test_douglas_compute.py` (202 checks) |
+| Both Linux installers against stand-ins for `systemctl`, `useradd`, `nvidia-smi` and `tailscale`: files, modes, the token minted once and kept, a second run changing nothing, `off`, a machine with no card; the installed worker started and given a job; every setting an installer writes is one its program reads, and both systems' installers write the same ones | `tests/test_gpu_setup.sh`; the PowerShell ones are held to ASCII by `test_ps1_encoding.sh` and are otherwise **not run anywhere yet** |
+| The tool that measures the card: its arithmetic, and a whole run against the real worker with a scripted card | `gpu/test_gpu_bench.py` (25 checks) |
+| The card on Mission Control: the agent's relay, the short of it in `/status`, the watch's rules, and a real `douglas-compute` behind the owner's door; deck-api's routes; what the screens make of every state | `douglas/test_douglas_agent.py`, `pi/deck-api/test_douglas_routes.py`, `tests/test_deck_ui.mjs` |
+| The face, unchanged | `avatar/test_douglas_avatar.py` as it is |
 
 What needs real models is measured, not asserted in CI. The fixtures are
 scripted meetings spoken by his own voices (Kokoro, Piper), so the truth is
@@ -665,11 +708,12 @@ confirmed or moved then, in the open.
    scoring.
 5. **A phone in a pocket cannot record from a web page.** Background
    recording is the app's, and the app needs a Mac to build.
-6. **The Linux half of the card does not exist yet.** No driver,
-   environment, engines or unit are recorded; the face has never run
-   there; its changes to Ditto are not in git. Until step 2 is done and
-   measured the workstation under Linux has no face, and it has no
-   transcription either until step 3 proves the engine there.
+6. **The Linux half of the card is written and not installed.** No driver
+   is recorded there; `gpu/setup-linux.sh` checks for one and installs
+   none. The face has never run there and its changes to Ditto are not in
+   git yet (`avatar/export-ditto-patch.ps1` writes them out, on Windows).
+   Until the face is installed and measured there, the workstation under
+   Linux has transcription and no face.
 7. **No echo cancellation** on the Whisplay; replies may come from the
    workstation's speakers.
 8. **node1 trusts any local process as the panel**, so consent on a screen
@@ -677,17 +721,27 @@ confirmed or moved then, in the open.
 9. **Law and workplace.** The sheet records that consent was confirmed; who
    may be recorded where is the owner's to know. Nothing records unasked.
 10. **Starting before sign-in under Windows is unproven**: CUDA with no
-    session, and Tailscale left running with nobody signed in.
+    session, Tailscale left running with nobody signed in, and the task's
+    account being allowed to run it. The owner's word is that automatic
+    sign-in is not to be switched on for this; if it does not work, the
+    worker under Windows is there from the first sign-in and the plan says
+    so, and the CPU on Douglas carries the time before.
 11. **Windows' Application Control** already refuses one of CUDA's DLLs on
     this machine (`avatar/README.md`). Whether it lets ctranslate2's load
     is not known. If it does not, the Windows engine is written on PyTorch,
     which is known to load there.
-12. **Under Windows the card is shared** with the desktop and the
-    simulator, and the face is closed by hand before a flight today. The
-    rule is the owner's (D9).
-13. **Two names for one machine** on the tailnet (to confirm); and node1
-    reaches the face by the LAN address, which the workstation has not
-    always kept.
+12. **Under Windows the card is shared** with the desktop, the simulator
+    and games. The rule is settled (D9): background work gives way by
+    itself, work someone waits for goes to the CPU, the face stays the
+    owner's to start and stop. What is not settled is the numbers: no
+    threshold is set until the contention has been measured on the card.
+    The names in `GPU_YIELD_TO` are to be checked against `tasklist`.
+13. **Two names for one machine** on the tailnet (to confirm). The worker
+    is found whichever answers and known by its card, so nothing has to be
+    named; whether the card gives the same id under both systems is the one
+    thing that rests on, and `GPU_MACHINE` settles it by hand if not. node1
+    still reaches the face by the LAN address, which the workstation has
+    not always kept.
 
 ### Probes
 
@@ -735,19 +789,62 @@ powercfg /a
   and whether the folder is encrypted at rest as well as closed.
 - **D5. A service of its own**, `douglas-secretary`, as argued above.
 - **D6. The app** in this work, or after it.
-- **D7. `douglas-compute` as a service of its own** (recommended: one
-  queue is what makes an order on the card possible, a second user is
-  already named, and the worker's token stays with a user that has nothing
-  else); or inside `douglas-secretary` until there is a second user.
-- **D8. Whether a meeting's audio may leave Douglas for the workstation**:
-  inside the tailnet, in memory only, to a machine of the owner's that is
-  also a desk with games and a browser on it. Recommended: yes, under
-  either system, and never for a session marked private.
-- **D9. What the card gives way to.** Recommended: the batch lane shuts by
-  itself while the simulator runs; the face stays the owner's to stop, as
-  now, by the switch in place of the window.
-- **D10. Windows: at startup, under an account of its own** (recommended,
-  if the two probes pass); or at sign-in, with automatic sign-in.
+
+D1 to D6 are open. D7 to D10 are settled, in the owner's words, and what
+was built follows them:
+
+- **D7. `douglas-compute` is a service of its own on Douglas.** *Approved.*
+  "Douglas owns the persistent job ledger, scheduling, retries and worker
+  discovery. The workstation is a replaceable compute worker, not a source
+  of authoritative state." So the worker keeps nothing, and everything a
+  job is lives in one database and one folder on Douglas.
+- **D8. A meeting's audio may go to the workstation.** *Approved*, over
+  authenticated connections on the tailnet, for transcription there.
+  "Sessions marked private must remain on Douglas or the initiating
+  device. Temporary worker audio must be deleted after successful
+  processing. No external cloud transcription." So: a private job is never
+  sent; the worker writes its input nowhere and empties the engine's
+  folder after every job, however it ended; engines run with the hub
+  switched off.
+- **D9. What the card gives way to.** *Approved.* The workstation stays a
+  machine for games and the simulator. Background transcription and
+  diarization give way to them by themselves; work someone is waiting for
+  falls back to the CPU when the card is not to be had; the face stays
+  under the owner's hand; availability, contention, what is running and
+  what fell back are on Mission Control. **"Benchmark actual contention
+  before establishing scheduling thresholds"**: so no threshold has a
+  default, and `tools/gpu-bench.py` is how they are set.
+- **D10. Starting.** *Approved*: a dedicated account and a task at startup
+  under Windows, systemd under Linux. "Do not enable automatic Windows
+  sign-in merely to make the worker available. If the avatar requires an
+  interactive desktop session, separate its lifecycle from the headless
+  compute worker." So the worker neither starts nor stops the face.
+
+And, with them: both systems are one resource and are found by
+themselves; one workstation is never two workers; a change of system is
+seen and the job in hand goes on; ids are the caller's and tries are
+bounded; finished pieces are kept on Douglas; the worker says the same
+things under both systems; Mission Control shows which system, the card,
+the engines, the queue and how far each job is. The face under Linux is a
+deliverable of its own: its changes exported and committed, its engines
+built there, its speed and its pictures compared with Windows'.
+
+## What is built, and what that shows
+
+Everything in the left column is shown by a test that runs here and in CI,
+with no card, no model and no tailnet. Nothing in the right column has
+been tried: each needs the machine named.
+
+| Part | Shown by the tests | Not shown: needs the machines |
+|---|---|---|
+| The worker's door, gate and engine host (`gpu/douglas-gpu.py`, `douglas_engine.py`) | Who may ask; the proof; every reason the lane shuts and their order; putting work aside at a boundary and saying how far it got; engines dying, restarting, idling out; nothing written. With a scripted card and a stand-in engine | That `nvidia-smi` gives what is read from it on this card, under each system. That the card's id is the same under both. Giving way to the real simulator by its process name |
+| The transcription engine (`gpu/engines/transcribe.py`) | The protocol, the boundaries, the resuming, with a stand-in recogniser. The calls it makes were checked against `faster-whisper` 1.2.1 as installed from PyPI, by signature, without a model | **It has never transcribed anything.** Whether `ctranslate2` drives a 50-series card; whether NVIDIA's cuBLAS and cuDNN wheels are found the way the installers arrange (`LD_LIBRARY_PATH`, `PATH`); whether Windows' Application Control lets them load; speed, memory, and how long a boundary takes |
+| `douglas-compute` | Everything in the tests table, against the real worker over real sockets on one machine | `tailscale status` read from inside the unit; two real tailnet nodes; a real restart into the other system, and how long it takes; the CPU engine on Douglas with the Whisper venv as it is there, and how fast `large-v3-turbo` is on it |
+| `gpu/setup-linux.sh`, `douglas/compute-setup.sh`, the units | Run whole under a scratch root with stand-ins for the system's programs; the unit files pass `systemd-analyze verify` where that is installed | Never run on a real system: the users, the venv, the model fetch, the units starting, the sandboxing letting the card be used |
+| `gpu/setup-windows.ps1`, `avatar/export-ditto-patch.ps1` | That they are ASCII, and (by reading them as text) that the Windows installer writes the same settings the Linux one does | **Never parsed or run**: there is no PowerShell here. The account, its right to run a task, the task starting with nobody signed in, CUDA in that session, the firewall rule, Tailscale unattended |
+| `tools/gpu-bench.py` | Its arithmetic, and a whole run against the real worker with a scripted card | Every number it exists to produce |
+| The card on the screens | The agent, deck-api and the screens' logic by their tests; and the whole chain run by hand here (worker, compute, agent, deck-api, a browser): the panel and the phone page looked at, both switches thrown from the phone, the workstation taken away and brought back as the other system | The panel itself and a real phone |
+| The face under Linux | Nothing: it is not begun. The tool that exports the Windows changes is written | All of it |
 
 ## Not verified, and why
 
