@@ -496,8 +496,13 @@ check("the engine is marked failed", (ENGINE.state, ENGINE.deaths), ("failed", 1
 idle()
 st, r = ask("POST", "/jobs", wav_of(2), headers={"X-Job": "soon", "X-Kind": "transcribe"})
 check("and is left alone for a moment", (st, r["why"]), (409, "engine"))
+k = ask("GET", "/capabilities")[1]["kinds"]["transcribe"]
+check("the kind is not offered meanwhile", (k["available"], k["why"]), (False, "engine"))
 first_wait = ENGINE._not_before - time.monotonic()
 ENGINE._not_before = 0.0
+k = ask("GET", "/capabilities")[1]["kinds"]["transcribe"]
+check("and is offered again once it has been left alone, before anything is sent",
+      (k["available"], k["state"]), (True, "failed"))
 j = Job("dies-again", WAV10, params={"fake_die_at": 1}).wait()
 check("for longer each time in a row", (ENGINE.deaths, ENGINE._not_before - time.monotonic() > first_wait), (2, True))
 idle()

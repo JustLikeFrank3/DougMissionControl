@@ -747,10 +747,11 @@ class Worker:
         out = self.ident()
         kinds = {}
         for kind, e in self.kinds.items():
-            info = e.info()
-            there = not info["off"] and info["state"] != "failed"
+            info, down = e.info(), e.down()
+            there = not down                       # one that failed is offered again once it has been left alone
             kinds[kind] = {"engine": e.name, "available": there and ok,
-                           "why": "" if there and ok else (why if there else info.get("why") or "switched off"),
+                           "why": "" if there and ok else (why if there else (
+                               "switched off" if info["off"] else "engine")),
                            "state": info["state"], "needs_mib": e.needs_mib, "max_bytes": MAX_BODY,
                            **{k: info[k] for k in ("model", "device", "compute", "backend", "speed") if k in info}}
         out["kinds"] = kinds
