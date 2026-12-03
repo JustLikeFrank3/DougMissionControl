@@ -10,6 +10,7 @@ moved up to close it. A piece of sound is 16 kHz, 16-bit, mono, and its
 length is its bytes: nobody is asked how long it was.
 """
 import array
+import json
 import re
 import struct
 import sys
@@ -218,3 +219,236 @@ def due(s: dict, now: float, cfg: dict) -> str:
     if cfg["keep_audio_d"] > 0 and now - s["transcribed"] >= cfg["keep_audio_d"] * 86400:
         return "audio"
     return ""
+
+
+# ── the summary, and what is checked of it ───────────────────────────────
+#
+# The model reads the transcript in parts and proposes notes. Nothing it
+# proposes is kept on its word: every note has to name the lines it rests
+# on, those lines have to be there, and the telling words of the note have
+# to be in them. Who is to do a thing is kept only if a line says who, and
+# by when only if a line says when. The check is this program's, not the
+# model's, and what it drops is counted and shown.
+
+KINDS = ("point", "decision", "action", "question")
+GROUNDED = 0.6                     # the share of a note's telling words that its lines must have
+THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
+FILLER = frozenset("""the and for that this with from have has had are was were will would should could about
+what when which who why how you your their there where while still just only also than then into onto over
+they them our out not but can may its his her him she all any some one two get got put let make made take
+took been being does did doing need needs want wants going next last time meeting said says say asked""".split())
+NEGATION = re.compile(r"\b(not|no|never|none|nothing|nobody|nowhere|neither|nor|without|cannot)\b|n['’]t\b")
+HEDGE = re.compile(r"\b(should probably|probably should|maybe|perhaps|might|not sure|could|possibly|what if|"
+                   r"how about|i think we should|think about|consider)\b")
+SETTLED = re.compile(r"\b(agreed|decided|settled|confirmed|will|going to|go with|going with)\b|['’]ll\b")
+WHEN_FILLER = frozenset("the next this by on at end of in a an before after until".split())
+
+
+def unthought(text: str) -> str:
+    """What a model wrote, without its reasoning."""
+    text = THINK.sub("", str(text or ""))
+    return re.sub(r"<think>.*", "", re.split(r"</think>", text, flags=re.I)[-1], flags=re.S | re.I)
+
+
+def as_json(text: str):
+    """The JSON object in what a model wrote, or None."""
+    text = unthought(text)
+    a, b = text.find("{"), text.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    try:
+        got = json.loads(text[a:b + 1])
+    except ValueError:
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def grounded(text: str, evidence: str) -> float:
+    """How far a note is made of what was said: the share of its telling
+    words that are in the lines it cites, and nothing at all if it has a
+    number in it that they do not, or says "not" where they did not."""
+    if NEGATION.search(str(text).lower()) and not NEGATION.search(str(evidence).lower()):
+        return 0.0
+    low, src = (re.sub(r"['’]s\b|['’]", "", str(t).lower()) for t in (text, evidence))
+    said = set(re.findall(r"\d+", src))
+    if any(n not in said for n in re.findall(r"\d+", low)):
+        return 0.0
+    have = {w[:5] for w in re.findall(r"[a-z0-9]{3,}", src)}
+    want = [w for w in re.findall(r"[a-z]{3,}", low) if w not in FILLER]
+    return sum(1 for w in want if w[:5] in have) / len(want) if want else 0.0
+
+
+def one_line(text, most: int) -> str:
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())[:most]
+
+
+def shown(lines: list, a: int, b: int) -> str:
+    """Lines a to b as the model is shown them: number, time, who, words."""
+    return "\n".join(f"[{n}] {stamp(ln['t0'])} " + (f"{ln['speaker']}: " if ln.get("speaker") else "") + ln["text"]
+                     for n, ln in enumerate(lines[a:b], a))
+
+
+def parts(lines: list, most_chars: int) -> list:
+    """The transcript as stretches of lines, each short enough to be read
+    in one go: (from, to)."""
+    out, a, size = [], 0, 0
+    for n, ln in enumerate(lines):
+        cost = len(ln["text"]) + 16
+        if n > a and size + cost > most_chars:
+            out.append((a, n))
+            a, size = n, 0
+        size += cost
+    if len(lines) > a:
+        out.append((a, len(lines)))
+    return out
+
+
+def _cited(it: dict, lines: list, a: int, b: int):
+    """(the line numbers a note rests on, why it has none)."""
+    ns = it.get("lines")
+    if not isinstance(ns, list) or not ns:
+        return None, "names no line"
+    if not all(isinstance(n, int) and not isinstance(n, bool) for n in ns):
+        return None, "names no line"
+    if not all(a <= n < b for n in ns):
+        return None, "names a line that is not there"
+    return sorted(set(ns))[:12], ""
+
+
+def _who(owner: str, evidence: str, speakers: set) -> str:
+    owner = one_line(owner, 40)
+    if not owner:
+        return ""
+    if owner in speakers:
+        return owner
+    words = re.findall(r"[a-z0-9]+", owner.lower())
+    have = set(re.findall(r"[a-z0-9]+", evidence.lower()))
+    return owner if words and all(w in have for w in words) else ""
+
+
+def _by_when(due: str, evidence: str) -> str:
+    due = one_line(due, 40)
+    low, src = due.lower(), evidence.lower()
+    said = set(re.findall(r"\d+", src))
+    if not due or any(n not in said for n in re.findall(r"\d+", low)):
+        return ""
+    words = [w for w in re.findall(r"[a-z]{3,}", low) if w not in WHEN_FILLER]
+    have = set(re.findall(r"[a-z]{3,}", src))
+    if words and not all(w in have for w in words):
+        return ""
+    return due if words or re.search(r"\d", low) else ""
+
+
+def checked(reply: dict, lines: list, a: int, b: int, private: bool = False) -> dict:
+    """What the model proposed for lines a to b, held against those lines.
+    Returns the notes that stand, the things proposed for his memory, and a
+    count of everything that was done to them."""
+    counts = {"proposed": 0, "kept": 0, "dropped": {}, "demoted": 0, "owners_removed": 0, "dues_removed": 0}
+
+    def drop(why: str) -> None:
+        counts["dropped"][why] = counts["dropped"].get(why, 0) + 1
+
+    def base(it, kinds):
+        """A proposed thing as (kind, text, lines, evidence), or None."""
+        counts["proposed"] += 1
+        if not isinstance(it, dict):
+            return drop("not a note")
+        kind, text = str(it.get("kind") or kinds[0]).strip().lower(), one_line(it.get("text"), 240)
+        if kind not in kinds:
+            return drop("of no kind there is")
+        if not text:
+            return drop("says nothing")
+        ns, why = _cited(it, lines, a, b)
+        if ns is None:
+            return drop(why)
+        evidence = " ".join(lines[n]["text"] for n in ns)
+        if grounded(text, evidence) < GROUNDED:
+            return drop("is not in the lines it names")
+        return kind, text, ns, evidence
+
+    items, candidates = [], []
+    for it in (reply.get("items") if isinstance(reply.get("items"), list) else [])[:60]:
+        got = base(it, KINDS)
+        if got is None:
+            continue
+        kind, text, ns, evidence = got
+        if kind in ("decision", "action") and HEDGE.search(evidence.lower()) and not SETTLED.search(evidence.lower()):
+            kind = "point"                         # floated, not settled
+            counts["demoted"] += 1
+        out = {"kind": kind, "text": text, "lines": ns, "at": lines[ns[0]]["t0"],
+               "times": [lines[n]["t0"] for n in ns], "owner": "", "due": ""}
+        if kind == "action":
+            out["owner"] = _who(it.get("owner"), evidence, {lines[n].get("speaker") or "" for n in ns} - {""})
+            out["due"] = _by_when(it.get("due"), evidence)
+            counts["owners_removed"] += bool(one_line(it.get("owner"), 40)) and not out["owner"]
+            counts["dues_removed"] += bool(one_line(it.get("due"), 40)) and not out["due"]
+        items.append(out)
+        counts["kept"] += 1
+    for kind, key in (("memory", "memories"), ("reminder", "reminders")):
+        for it in (reply.get(key) if isinstance(reply.get(key), list) else [])[:20]:
+            if private:
+                continue                           # nothing is proposed from a private session
+            got = base(dict(it, kind=kind) if isinstance(it, dict) else it, (kind,))
+            if got is None:
+                continue
+            _k, text, ns, evidence = got
+            due = _by_when(it.get("due"), evidence) if kind == "reminder" else ""
+            counts["dues_removed"] += kind == "reminder" and bool(one_line(it.get("due"), 40)) and not due
+            candidates.append({"kind": kind, "text": text, "lines": ns, "at": lines[ns[0]]["t0"], "due": due})
+            counts["kept"] += 1
+    return {"items": items, "candidates": candidates, "counts": counts}
+
+
+def merged(found: list) -> dict:
+    """Several parts' notes as one meeting's: in the order they were said,
+    the same note from two parts once, the counts added up."""
+    counts = {"proposed": 0, "kept": 0, "dropped": {}, "demoted": 0, "owners_removed": 0, "dues_removed": 0}
+    out = {"items": [], "candidates": [], "counts": counts}
+    seen = set()
+    for f in found:
+        for k in ("proposed", "demoted", "owners_removed", "dues_removed"):
+            counts[k] += int(f["counts"].get(k, 0))
+        for why, n in f["counts"].get("dropped", {}).items():
+            counts["dropped"][why] = counts["dropped"].get(why, 0) + n
+        for group in ("items", "candidates"):
+            for it in f[group]:
+                key = (group, it["kind"], " ".join(re.findall(r"[a-z0-9]+", it["text"].lower())))
+                if key not in seen:
+                    seen.add(key)
+                    out[group].append(it)
+    for group in ("items", "candidates"):
+        out[group].sort(key=lambda it: it["at"])
+    counts["kept"] = len(out["items"]) + len(out["candidates"])
+    return out
+
+
+def notes_shown(items: list) -> str:
+    """The notes as the model is shown them, to write the summary from."""
+    return "\n".join(f"- {it['kind']} ({stamp(it['at'])}): {it['text']}"
+                     + (f" Who: {it['owner']}." if it.get("owner") else "")
+                     + (f" By: {it['due']}." if it.get("due") else "") for it in items)
+
+
+def summary_ok(text: str, items: list) -> bool:
+    """Is a summary made of the notes it was written from? No number, and
+    no "not", that they do not have; most of its telling words theirs."""
+    text = one_line(unthought(text), 2000)
+    evidence = " ".join(f"{it['text']} {it.get('owner') or ''} {it.get('due') or ''}" for it in items)
+    return bool(text) and len(text) <= 1500 and grounded(text, evidence) >= 0.7
+
+
+def plain_summary(items: list) -> str:
+    """A summary nobody wrote: the notes counted and the first of each
+    kind set down. What is used when the model's own does not stand."""
+    names = (("decision", "decision", "Decided"), ("action", "action item", "To do"),
+             ("question", "open question", "Open"), ("point", "point discussed", "Discussed"))
+    if not items:
+        return "Nothing was found in it to note: no decision, nothing taken on, no question left open."
+    by = {k: [it for it in items if it["kind"] == k] for k, _n, _h in names}
+    head = ", ".join(f"{len(by[k])} {n}{'' if len(by[k]) == 1 else 's'}" for k, n, _h in names if by[k])
+    body = []
+    for k, _n, h in names:
+        for it in by[k][:3]:
+            tail = ", ".join(x for x in (it.get("owner"), it.get("due")) if x)
+            body.append(f"{h}: {it['text'].rstrip('.')}" + (f" ({tail})" if tail else "") + ".")
+    return (head[:1].upper() + head[1:] + ". " + " ".join(body))[:1200]

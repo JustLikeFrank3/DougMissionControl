@@ -12,6 +12,7 @@ Standard library only, like the service itself.
     python3 douglas/test_douglas_secretary.py
 """
 import array
+import http.server
 import importlib.util
 import json
 import os
@@ -156,6 +157,47 @@ check("but not while some of it is still to be tried again",
 check("0 days is for ever", P.due(s, 9999 * D, {"keep_audio_d": 0, "keep_d": 0, "drop_audio": False}), "")
 check("a recording under way is never due", P.due(dict(s, state="recording"), 999 * D, cfg), "")
 
+print("a note, held against the lines it names")
+L = [{"t0": 0.0, "text": "Ann said the quote from Harlow is 14000 pounds.", "speaker": ""},
+     {"t0": 6.0, "text": "I'll send the drawings to Harlow tomorrow.", "speaker": "Speaker 2"},
+     {"t0": 9.0, "text": "Maybe we could move the sink.", "speaker": ""}]
+check("made of what was said", P.grounded("Harlow quoted 14000 pounds.", L[0]["text"]), 1.0)
+check("a figure nobody said is not", P.grounded("Harlow quoted 15000 pounds.", L[0]["text"]), 0.0)
+check("nor a 'not' nobody said", P.grounded("Ann did not get a quote from Harlow.", L[0]["text"]), 0.0)
+check("nor words from nowhere", P.grounded("The electrician is booked for March.", L[0]["text"]) < 0.6, True)
+check("a note with nothing in it to hold against the lines is nobody's", P.grounded("They will do that.", L[0]["text"]), 0.0)
+check("the JSON in what a model wrote, reasoning and chatter aside",
+      (P.as_json('<think>{"x": 1}</think>Sure: {"items": []} there'), P.as_json("no"), P.as_json("[1]")),
+      ({"items": []}, None, None))
+c = P.checked({"items": [
+    {"kind": "action", "text": "Send the drawings to Harlow.", "lines": [1], "owner": "Speaker 2", "due": "tomorrow"},
+    {"kind": "action", "text": "Send the drawings to Harlow tomorrow.", "lines": [1], "owner": "Ann", "due": "5 June"},
+    {"kind": "decision", "text": "Move the sink.", "lines": [2]}, "nonsense",
+    {"kind": "point", "text": "", "lines": [0]}, {"kind": "point", "text": "The Harlow quote.", "lines": [True]}]},
+    L, 0, 3)
+check("who is kept if a line says who, or it is that line's speaker; by when if a line says when",
+      [(i["kind"], i["owner"], i["due"]) for i in c["items"]],
+      [("action", "Speaker 2", "tomorrow"), ("action", "", ""), ("point", "", "")])
+check("and every other thing is counted", (c["counts"]["dropped"], c["counts"]["demoted"], c["counts"]["owners_removed"],
+                                           c["counts"]["dues_removed"]),
+      ({"not a note": 1, "says nothing": 1, "names no line": 1}, 1, 1, 1))
+check("a private session proposes nothing for his memory",
+      P.checked({"memories": [{"text": "Harlow quoted 14000 pounds.", "lines": [0]}]}, L, 0, 3, True)["candidates"], [])
+m = P.merged([c, P.checked({"items": [{"kind": "point", "text": "move the sink", "lines": [2]},
+                                      {"kind": "point", "text": "The quote from Harlow.", "lines": [0]}]}, L, 0, 3)])
+check("two parts' notes are one meeting's: in the order said, the same one once",
+      [(i["at"], i["text"]) for i in m["items"]],
+      [(0.0, "The quote from Harlow."), (6.0, "Send the drawings to Harlow."),
+       (6.0, "Send the drawings to Harlow tomorrow."), (9.0, "Move the sink.")])
+check("the transcript in parts short enough to read", P.parts([{"text": "x" * 50}] * 5, 150), [(0, 2), (2, 4), (4, 5)])
+check("one line too long for a part is a part", P.parts([{"text": "x" * 500}] * 2, 150), [(0, 1), (1, 2)])
+check("lines as the model is shown them", P.shown(L, 1, 3),
+      "[1] 00:06 Speaker 2: I'll send the drawings to Harlow tomorrow.\n[2] 00:09 Maybe we could move the sink.")
+check("a summary is held against the notes it was written from",
+      [P.summary_ok(t, m["items"]) for t in ("They will send the drawings to Harlow.", "", "Harlow wants 9000 pounds.",
+                                             "The plumber never called back about anything.")],
+      [True, False, False, False])
+
 # ── the service, as it is run ────────────────────────────────────────────
 
 scratch = tempfile.mkdtemp(prefix="sec-")
@@ -176,7 +218,7 @@ def answering(path: str) -> bool:
 def secretary(name: str, **more):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SECRETARY_", "COMPUTE_"))}
     env.update(SECRETARY_DIR=os.path.join(scratch, name, "var"), SECRETARY_RUN=os.path.join(scratch, name),
-               SECRETARY_TEND_S="0.1", SECRETARY_POLL_S="0.2", PYTHONUNBUFFERED="1")
+               SECRETARY_TEND_S="0.1", SECRETARY_POLL_S="0.2", SECRETARY_LLM_URL="", PYTHONUNBUFFERED="1")
     env.update({k: str(v) for k, v in more.items()})
     os.makedirs(os.path.join(scratch, name), exist_ok=True)
     LOGS[name] = os.path.join(scratch, name + ".log")
@@ -478,7 +520,7 @@ try:
     # ── beside a scripted stand-in for douglas-compute ───────────────────
     class Stand(socketserver.StreamRequestHandler):
         """douglas-compute's door for work, saying what it is told to say."""
-        jobs, forgot, refuse, room = {}, [], set(), True
+        jobs, forgot, refuse, room, words = {}, [], set(), True, {}
 
         def handle(self):
             a = json.loads(self.rfile.readline())
@@ -497,8 +539,9 @@ try:
                 out = {"ok": bool(jobs), "jobs": jobs}
             elif a["op"] == "result":
                 out = {"ok": True, "complete": True, "segments": [
-                    {"n": 0, "start": 0.0, "end": 1.0, "text": "said in " + a["id"], "lane": "gpu",
-                     "words": [{"s": 0.0, "e": 1.0, "w": "said"}]}]}
+                    {"n": i, "start": float(i), "end": i + 1.0, "text": text, "lane": "gpu",
+                     "words": [{"s": float(i), "e": i + 1.0, "w": text.split()[0]}]}
+                    for i, text in enumerate(Stand.words.get(a["id"], ["said in " + a["id"]]))]}
             else:                                              # forget
                 Stand.forgot.append(a.get("id") or a.get("group"))
                 for k in [k for k, j in Stand.jobs.items() if k == a.get("id") or j["group"] == a.get("group")]:
@@ -650,6 +693,230 @@ try:
     check("and then the session, leaving its one line",
           (len(gone), ask("c", {"op": "session", "id": "long-0001"})["why"]), (1, "unknown"))
     kill("c", signal.SIGTERM)
+
+    # ── the summary, with a model that lies on purpose ───────────────────
+    SAID = ["Right, the kitchen. Ann said the quote from Harlow is 14000 pounds.", "We agreed to go with Harlow.",
+            "Ben will ring them on Friday to confirm.", "We should probably look at the worktops again.",
+            "Does anyone know when the electrician can come?"]
+
+    def lies(shown: str) -> dict:
+        """Notes for the lines shown: some true, and one of every kind of untruth."""
+        n = {text: int(line[1:line.index("]")]) for line in shown.splitlines() if line.startswith("[")
+             for text in SAID if text in line}
+        out = {"items": [], "memories": [], "reminders": []}
+        if SAID[0] in n:
+            out["items"] += [
+                {"kind": "decision", "text": "Go with Harlow for the kitchen.", "lines": [n[SAID[0]], n[SAID[1]]]},
+                {"kind": "decision", "text": "The budget is 20000 pounds.", "lines": [n[SAID[0]]]},
+                {"kind": "action", "text": "Ann will pay the deposit by Monday.", "lines": [n[SAID[0]]],
+                 "owner": "Ann", "due": "Monday"}]
+            out["memories"] += [{"text": "Harlow quoted 14000 pounds for the kitchen.", "lines": [n[SAID[0]]]},
+                                {"text": "Ann is moving to Leeds in March.", "lines": [n[SAID[0]]]}]
+        if SAID[2] in n:
+            out["items"] += [
+                {"kind": "action", "text": "Ben will ring them on Friday to confirm.", "lines": [n[SAID[2]]],
+                 "owner": "Ben", "due": "Friday"},
+                {"kind": "action", "text": "Somebody is to ring them to confirm.", "lines": [n[SAID[2]]],
+                 "owner": "Carol", "due": "next Tuesday"},
+                {"kind": "decision", "text": "Look at the worktops again.", "lines": [n[SAID[3]]]},
+                {"kind": "point", "text": "Something else entirely.", "lines": []},
+                {"kind": "point", "text": "The quote from Harlow.", "lines": [99]},
+                {"kind": "rumour", "text": "Ben will ring them.", "lines": [n[SAID[2]]]}]
+            out["reminders"] += [{"text": "Ring them on Friday to confirm.", "lines": [n[SAID[2]]], "due": "Friday"}]
+        if SAID[4] in n:
+            out["items"] += [{"kind": "question", "text": "When can the electrician come?", "lines": [n[SAID[4]]]},
+                             {"kind": "decision", "text": "We agreed to go with Harlow.", "lines": [1]}]
+        return out
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        """The model server: /props, and a reply written a little at a time."""
+        asked, dropped, down, honest, garble, delay = [], 0, False, False, False, 0.0
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = json.dumps({"default_generation_settings": {"n_ctx": 4096}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if Model.down:
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            Model.asked.append(req)
+            system, user = req["messages"][0]["content"], req["messages"][1]["content"]
+            if system.startswith("You take notes"):
+                if Model.garble:
+                    reply = "I am afraid I could not make notes of that."
+                elif "Nice weather" in user:
+                    reply = '<think>nothing here</think>{"items": [], "memories": [], "reminders": []}'
+                else:
+                    reply = "Here are the notes.\n" + json.dumps(lies(user))
+            elif Model.honest:
+                reply = "They agreed to go with Harlow for the kitchen, and Ben will ring them on Friday to confirm."
+            else:
+                reply = "They agreed to go with Harlow. Ben rings them on Friday. The work starts on 3 March."
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            try:
+                for i in range(0, len(reply), 40):
+                    self.wfile.write(b"data: " + json.dumps(
+                        {"choices": [{"delta": {"content": reply[i:i + 40]}}]}).encode() + b"\n\n")
+                    self.wfile.flush()
+                    time.sleep(Model.delay)
+                self.wfile.write(b"data: [DONE]\n\n")
+            except OSError:
+                Model.dropped += 1
+
+    llm = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=llm.serve_forever, daemon=True).start()
+    voice = os.path.join(scratch, "voice.json")
+
+    def voice_is(state: str) -> None:
+        with open(voice + ".new", "w") as f:
+            json.dump({"state": state, "ts": time.time()}, f)
+        os.replace(voice + ".new", voice)
+
+    def meeting(ident: str, said: list, **more) -> None:
+        Stand.words[f"sec.{ident}.0"] = said
+        ask("d", dict({"op": "start", "id": ident, "consent": True}, **more))
+        piece("d", ident, 0, six[0])
+        ask("d", {"op": "stop", "id": ident, "pieces": 1})
+        until(lambda: f"sec.{ident}.0" in Stand.jobs)
+        over(f"sec.{ident}.0")
+
+    def summary(ident: str, state: str = "done") -> dict:
+        return until(lambda: (lambda r: r if (r["summary"] or {}).get("state") == state
+                              and r["session"]["stage"] == "ready" else None)(ask("d", {"op": "summary", "id": ident})))
+
+    voice_is("idle")
+    secretary("d", SECRETARY_COMPUTE=os.path.join(scratch, "stand.sock"), SECRETARY_SETTLE_S="0.2",
+              SECRETARY_LLM_URL=f"http://127.0.0.1:{llm.server_address[1]}", SECRETARY_SLOT="1",
+              SECRETARY_PART_CHARS="150", SECRETARY_VOICE_STATE=voice, SECRETARY_LLM_TRIES="2",
+              SECRETARY_LLM_RETRY_S="0.3")
+
+    print("the summary: nothing while someone is talking to him")
+    voice_is("thinking")
+    meeting("kitchen-01", SAID, title="Kitchen planning")
+    until(lambda: sess("d", "kitchen-01")["stage"] == "summarizing")
+    time.sleep(0.8)
+    check("written down, it waits: the model is with a turn", (sess("d", "kitchen-01")["stage"], len(Model.asked)),
+          ("summarizing", 0))
+    Model.delay = 0.15
+    voice_is("idle")
+    until(lambda: len(Model.asked) == 1)
+    voice_is("listening")
+    check("a request under way is dropped the moment someone speaks", bool(until(lambda: Model.dropped == 1)), True)
+    n = len(Model.asked)
+    time.sleep(0.8)
+    check("and none is made while they do", len(Model.asked), n)
+    Model.delay = 0.0
+    voice_is("idle")
+    r = summary("kitchen-01")
+    check("then it goes on where it was, a part at a time", (r["summary"]["parts"], r["summary"]["parts_done"]), (3, 3))
+    check("the model is asked for by its alias, at temperature 0, on the slot it is given",
+          sorted({(q["model"], q["temperature"], q["id_slot"]) for q in Model.asked}), [("douglas", 0, 1)])
+
+    print("the summary: what the model proposed, held against what was said")
+    check("what stands, in the order it was said, each with its time and its lines",
+          [(i["kind"], i["text"], i["stamp"], i["lines"]) for i in r["items"]],
+          [("decision", "Go with Harlow for the kitchen.", "00:00", [0, 1]),
+           ("action", "Ben will ring them on Friday to confirm.", "00:02", [2]),
+           ("action", "Somebody is to ring them to confirm.", "00:02", [2]),
+           ("point", "Look at the worktops again.", "00:03", [3]),
+           ("question", "When can the electrician come?", "00:04", [4])])
+    check("who and by when are kept where a line says so, and nowhere else",
+          [(i["owner"], i["due"]) for i in r["items"] if i["kind"] == "action"], [("Ben", "Friday"), ("", "")])
+    c = r["summary"]["counts"]
+    check("an action nobody took on, a figure nobody said, a line that is not there, a line from another part, "
+          "no line at all, and a kind there is not: all dropped, and counted",
+          c["dropped"], {"is not in the lines it names": 3, "names no line": 1, "names a line that is not there": 2,
+                         "of no kind there is": 1})
+    check("something only floated is a point, not a decision; a name and a date nobody said are taken off",
+          (c["demoted"], c["owners_removed"], c["dues_removed"], c["proposed"], c["kept"]), (1, 1, 1, 14, 7))
+    check("a summary with a date that is in no note is not used: one is made from the notes instead",
+          (r["summary"]["by"], "3 March" in r["summary"]["text"], r["summary"]["text"][:40]),
+          ("made", False, "1 decision, 2 action items, 1 open quest"))
+    check("what is proposed for his memory: only what was said",
+          [(k["kind"], k["text"], k["due"], k["state"], k["written"]) for k in r["candidates"]],
+          [("memory", "Harlow quoted 14000 pounds for the kitchen.", "", "proposed", False),
+           ("reminder", "Ring them on Friday to confirm.", "Friday", "proposed", False)])
+    check("the overview says something is waiting for a yes", (ask("d", {"op": "overview"})["waiting"],
+                                                                sess("d", "kitchen-01")["waiting"]), (2, 2))
+
+    print("a yes, a no, and nothing without one")
+    check("the pipeline's door cannot say yes", ask("d", {"op": "approve", "id": "kitchen-01", "n": 0},
+                                                    door="capture")["ok"], False)
+    r = ask("d", {"op": "approve", "id": "kitchen-01", "n": 0})
+    check("a yes hands back what is to be written, and where it came from",
+          (r["write"]["kind"], r["write"]["text"], r["write"]["from"]),
+          ("memory", "Harlow quoted 14000 pounds for the kitchen.",
+           f"the meeting of {time.strftime('%-d %B %Y')}, \"Kitchen planning\""))
+    check("it is not called written until the agent says it is",
+          (r["candidate"]["state"], r["candidate"]["written"], ask("d", {"op": "overview"})["waiting"]),
+          ("approved", False, 2))
+    check("asked again before then, the same answer", ask("d", {"op": "approve", "id": "kitchen-01", "n": 0})["write"]["text"],
+          "Harlow quoted 14000 pounds for the kitchen.")
+    check("written", ask("d", {"op": "written", "id": "kitchen-01", "n": 0})["candidate"]["written"], True)
+    check("once written it cannot be approved again, nor dismissed",
+          [ask("d", {"op": op, "id": "kitchen-01", "n": 0})["why"] for op in ("approve", "dismiss")], ["state", "state"])
+    check("the owner may put it in his own words",
+          ask("d", {"op": "approve", "id": "kitchen-01", "n": 1, "text": "Ring Harlow on Friday\nmorning."})["write"]["text"],
+          "Ring Harlow on Friday morning.")
+    check("and change his mind before it is written", ask("d", {"op": "dismiss", "id": "kitchen-01", "n": 1})["candidate"]["state"],
+          "dismissed")
+    check("a no is a no", ask("d", {"op": "approve", "id": "kitchen-01", "n": 1})["why"], "state")
+    check("what was not approved cannot be called written", ask("d", {"op": "written", "id": "kitchen-01", "n": 1})["why"],
+          "state")
+    check("nothing is waiting now", ask("d", {"op": "overview"})["waiting"], 0)
+    check("there is no such thing as number 7", ask("d", {"op": "approve", "id": "kitchen-01", "n": 7})["why"], "unknown")
+
+    print("other meetings")
+    Model.honest = True
+    meeting("honest-001", SAID)
+    r = summary("honest-001")
+    check("a summary that says only what the notes say is the model's own",
+          (r["summary"]["by"], r["summary"]["text"]),
+          ("model", "They agreed to go with Harlow for the kitchen, and Ben will ring them on Friday to confirm."))
+    meeting("private-01", SAID, private=True)
+    r = summary("private-01")
+    check("a private session is summarized, and proposes nothing", (len(r["items"]), r["candidates"]), (5, []))
+    asked = len(Model.asked)
+    meeting("weather-01", ["Hello.", "Nice weather."])
+    r = summary("weather-01")
+    check("a meeting with nothing in it yields nothing, and no summary is asked for",
+          (r["items"], r["candidates"], r["summary"]["by"], r["summary"]["text"][:28], len(Model.asked) - asked),
+          ([], [], "made", "Nothing was found in it to n", 1))
+    Model.garble = True
+    meeting("garbled-01", ["Hello.", "Nice weather."])
+    r = summary("garbled-01")
+    check("a part the model answered in no form is counted, not guessed at",
+          (r["items"], list(r["summary"]["counts"]["dropped"].values())), ([], [1]))
+    Model.garble, Model.down = False, True
+    meeting("nomodel-01", SAID)
+    r = summary("nomodel-01", "none")
+    check("a model that does not answer is asked again, and then the session is ready without a summary",
+          (r["session"]["stage"], r["summary"]["why"], r["items"]), ("ready", "the model did not answer", []))
+    Model.down = False
+    ask("d", {"op": "summarize", "id": "nomodel-01"})
+    check("which can be asked for later", len(summary("nomodel-01")["items"]), 5)
+    ask("d", {"op": "delete", "id": "kitchen-01"})
+    check("deleting a session takes its notes, its summary and what it proposed with it",
+          [db("d", f"SELECT COUNT(*) AS n FROM {t} WHERE session = 'kitchen-01'")[0]["n"]
+           for t in ("summaries", "sparts", "items", "candidates", "lines")], [0] * 5)
+    kill("d", signal.SIGTERM)
+    journal = open(LOGS["d"]).read()
+    check("the journal has counts", "summary ready kitchen-01: 5 notes, 2 proposed, 7 dropped by the check" in journal,
+          True)
+    check("and not a word of the notes, the summary or the transcript",
+          [w in journal for w in ("Harlow", "worktops", "electrician", "Kitchen", "Friday")], [False] * 5)
 
     print("check")
     env = {k: v for k, v in os.environ.items() if not k.startswith("SECRETARY_")}

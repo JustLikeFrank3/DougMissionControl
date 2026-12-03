@@ -38,6 +38,25 @@ What comes back is put on the session's timeline and removed from
 douglas-compute. Nothing is transcribed here, and nothing is ever sent to
 a service outside the house.
 
+Then it is summarized, by whatever model Douglas has loaded (asked for by
+its alias, on this machine), a part at a time. The model proposes notes:
+points discussed, decisions, things taken on, questions left open, and
+things worth his remembering or being reminded of. None is kept on the
+model's word. Each has to name the lines it rests on; the lines have to be
+there and its telling words in them; who and by when are kept only if a
+line says so; something only floated is not a decision. That check is this
+program's (douglas_secretary.py), and what it dropped is counted and shown.
+The summary itself is written from the notes that stood, not from the
+transcript, and is held against them in turn. While someone is talking to
+Douglas no request is made, and one under way is dropped: the model is
+theirs first.
+
+What is proposed for his memory stays in the session until the owner says
+yes or no to each, on his own screens. This service writes to no memory:
+`approve` hands the text to douglas-agent, which writes it through the
+memory's owner door and says so with `written`. A private session proposes
+nothing.
+
 Two doors, told apart by which a caller can open:
 
     owner.sock     the owner's screens, through douglas-agent: everything
@@ -85,10 +104,22 @@ Environment (/etc/douglas/secretary.env):
                              over again                               (3)
   SECRETARY_LANGUAGE         a language to tell the recogniser; empty: it
                              finds out
+  SECRETARY_LLM_URL          the model server (http://127.0.0.1:8081);
+                             empty: nothing is summarized
+  SECRETARY_LLM_MODEL        the alias it is asked for by           (douglas)
+  SECRETARY_SLOT             the model server slot it keeps to     (optional)
+  SECRETARY_LLM_TOKENS       the most a reply may be                  (1500)
+  SECRETARY_LLM_TRIES, SECRETARY_LLM_RETRY_S   how often a model that does
+                             not answer is asked again, and how long
+                             between                               (5, 60)
+  SECRETARY_PART_CHARS       how much transcript is read at once; 0: as
+                             much as the server says a slot holds      (0)
+  SECRETARY_VOICE_STATE      the pipeline's state file  (/run/douglas/voice.json)
   SECRETARY_KEEP_AUDIO_D, SECRETARY_KEEP_D, SECRETARY_DROP_AUDIO   (7, 90, 0)
   SECRETARY_OWNERS, SECRETARY_CAPTURERS   who may open each door when it is
                              run by hand (systemd's groups say so otherwise)
 """
+import http.client
 import importlib.util
 import json
 import os
@@ -102,6 +133,8 @@ import struct
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -144,6 +177,14 @@ SPAN_S = min(float(E("SECRETARY_SPAN_S", "300")), 360.0)      # douglas-compute 
 LOOK_S = float(E("SECRETARY_LOOK_S", "30"))
 SPAN_TRIES = int(E("SECRETARY_SPAN_TRIES", "3"))
 LANGUAGE = E("SECRETARY_LANGUAGE")
+LLM_URL = os.environ.get("SECRETARY_LLM_URL", "http://127.0.0.1:8081").rstrip("/")
+LLM_MODEL = E("SECRETARY_LLM_MODEL", "douglas")
+LLM_SLOT = E("SECRETARY_SLOT")
+LLM_TOKENS = int(E("SECRETARY_LLM_TOKENS", "1500"))
+LLM_TRIES = int(E("SECRETARY_LLM_TRIES", "5"))
+LLM_RETRY_S = float(E("SECRETARY_LLM_RETRY_S", "60"))
+PART_CHARS = int(E("SECRETARY_PART_CHARS", "0"))
+VOICE_STATE = E("SECRETARY_VOICE_STATE", "/run/douglas/voice.json")
 KEEPS = {"keep_audio_d": float(E("SECRETARY_KEEP_AUDIO_D", "7")), "keep_d": float(E("SECRETARY_KEEP_D", "90")),
          "drop_audio": E("SECRETARY_DROP_AUDIO", "0") == "1"}
 TEND_S = float(E("SECRETARY_TEND_S", "2"))
@@ -185,6 +226,22 @@ CREATE TABLE IF NOT EXISTS lines (
     session TEXT NOT NULL, span INTEGER NOT NULL, i INTEGER NOT NULL, t0 REAL NOT NULL, t1 REAL NOT NULL,
     text TEXT NOT NULL, words TEXT NOT NULL DEFAULT '[]', speaker TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session, span, i));
+CREATE TABLE IF NOT EXISTS summaries (
+    session TEXT PRIMARY KEY, state TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '',
+    by TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', made REAL, counts TEXT NOT NULL DEFAULT '{}',
+    parts INTEGER NOT NULL DEFAULT 0, parts_done INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+    retry REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sparts (
+    session TEXT NOT NULL, k INTEGER NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'new', found TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (session, k));
+CREATE TABLE IF NOT EXISTS items (
+    session TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+    lines TEXT NOT NULL, times TEXT NOT NULL, owner TEXT NOT NULL DEFAULT '', due TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session, n));
+CREATE TABLE IF NOT EXISTS candidates (
+    session TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+    lines TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'proposed',
+    decided REAL, written REAL, PRIMARY KEY (session, n));
 CREATE TABLE IF NOT EXISTS gone (at REAL NOT NULL, day TEXT NOT NULL, what TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notes (
     k INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, what TEXT NOT NULL,
@@ -224,6 +281,22 @@ def hours(s: float) -> str:
     return f"{h:g} hours" if h != 1 else "an hour"
 
 
+class Held(Exception):
+    """Someone started talking to Douglas: the model is theirs first."""
+
+
+class ModelDown(Exception):
+    """The model server did not give an answer."""
+
+
+NOTES = """You take notes from the transcript of a meeting. You are shown part of it as numbered lines, each with its time. Report only what these lines say. Answer with one JSON object and nothing else:
+{"items": [...], "memories": [...], "reminders": [...]}
+An item is {"kind": "point" | "decision" | "action" | "question", "text": one plain sentence, "lines": [the numbers of the lines it rests on], "owner": who is to do it, "due": by when}. Give "owner" only if a line says who, and "due" only if a line says when. A decision is something the meeting settled in so many words; something only floated ("we should probably") is a point. An action is something someone took on. A question is something left open.
+A memory is {"text": ..., "lines": [...]}: a lasting fact about the people or the household, worth knowing after the meeting. A reminder is {"text": ..., "lines": [...], "due": ...}: something to be reminded of later.
+Do not guess a name, a number, a date or an outcome. Where there is nothing of a kind, give an empty list."""
+SUMMARY = """Write the summary of a meeting from the notes taken of it, in at most 120 words of plain prose, with no heading and no list. Use only what the notes say: add no name, number, date or outcome that is not in them."""
+
+
 class Secretary:
     def __init__(self):
         for d in (DIR, AUDIO):
@@ -234,7 +307,8 @@ class Secretary:
         self.closing = False
         self.polled, self.progress = {}, {}
         self.swept = self.told = 0.0
-        self.thread = None
+        self.thread = self.writer = None
+        self.voice = (0.0, False)
         self.recover()
 
     now = staticmethod(time.time)
@@ -286,7 +360,12 @@ class Secretary:
                 "interrupted": s["state"] == "recording" and now - s["last"] >= QUIET_S,
                 "asked": bool(s["asked"]) and live, "bytes": s["bytes"], "audio": s["audio_gone"] is None,
                 "spans": s["spans"], "spans_done": s["spans_done"], "holes": s["holes"], "lines": s["lines"],
-                "progress": progress, "transcribed": s["transcribed"]}
+                "progress": progress, "transcribed": s["transcribed"],
+                "summary": (self.ledger.one("SELECT state FROM summaries WHERE session = ?", s["id"])
+                            or {}).get("state", ""),
+                "waiting": self.ledger.one("SELECT COUNT(*) AS n FROM candidates WHERE session = ? AND "
+                                           "(state = 'proposed' OR (state = 'approved' AND written IS NULL))",
+                                           s["id"])["n"]}
 
     def tell(self) -> None:
         """The file any program here may read: is a recording under way?"""
@@ -327,8 +406,9 @@ class Secretary:
 
     # -- the doors ----------------------------------------------------------
 
-    OWNER = ("overview", "session", "transcript", "start", "piece", "pause", "resume", "bookmark", "stop",
-             "finish", "cancel", "delete", "title", "private", "again")
+    OWNER = ("overview", "session", "transcript", "summary", "start", "piece", "pause", "resume", "bookmark",
+             "stop", "finish", "cancel", "delete", "title", "private", "again", "summarize", "approve",
+             "written", "dismiss")
     CAPTURE = ("state", "piece")
 
     def call(self, a, door: str, body: bytes = b"") -> dict:
@@ -525,7 +605,7 @@ class Secretary:
         the day, and what became of it."""
         ident = s["id"]
         with self.ledger.lock:
-            for table in ("pieces", "events", "spans", "lines"):
+            for table in ("pieces", "events", "spans", "lines", "summaries", "sparts", "items", "candidates"):
                 self.ledger.x(f"DELETE FROM {table} WHERE session = ?", ident)
             self.ledger.x("DELETE FROM sessions WHERE id = ?", ident)
             self.ledger.x("DELETE FROM notes WHERE session = ?", ident)
@@ -597,6 +677,7 @@ class Secretary:
             self.ledger.x("UPDATE spans SET state = 'new', tries = 0, why = '' WHERE session = ? "
                           "AND state = 'failed'", s["id"])
             self.ledger.set(s["id"], stage="transcribing", why="", holes=0, transcribed=None)
+            self.unsummarize(s["id"])              # its lines are about to be renumbered
         self.note("trying again", s["id"], f"{s['holes']} parts")
         self.wake()
         return {"ok": True, "session": self.short(self.session(s["id"]))}
@@ -619,10 +700,12 @@ class Secretary:
                "current": self.short(live) if live else None,
                "sessions": [self.short(s) for s in rows],
                "kept": self.ledger.one("SELECT COUNT(*) AS n FROM sessions")["n"],
-               "working": [s["id"] for s in rows if s["stage"] in ("preparing", "transcribing")
+               "working": [s["id"] for s in rows if s["stage"] in ("preparing", "transcribing", "summarizing")
                            or (s["state"] == "stopped" and not s["stage"])],
                "disk": {"used": used, "quota": QUOTA, "full": used >= QUOTA * 0.9},
-               "keeps": dict(KEEPS), "house": HOUSE, "compute": bool(COMPUTE),
+               "keeps": dict(KEEPS), "house": HOUSE, "compute": bool(COMPUTE), "model": bool(LLM_URL),
+               "waiting": self.ledger.one("SELECT COUNT(*) AS n FROM candidates WHERE state = 'proposed' OR "
+                                          "(state = 'approved' AND written IS NULL)")["n"],
                "limits": {"ask_s": ASK_S, "most_s": MOST_S, "quiet_s": QUIET_S, "piece_most_s": PIECE_MOST_S},
                "gone": self.ledger.q("SELECT at, day, what FROM gone ORDER BY rowid DESC LIMIT 5"),
                "events": self.ledger.q("SELECT at, what, session, detail FROM notes ORDER BY k DESC LIMIT 8")}
@@ -853,10 +936,308 @@ class Secretary:
                                         f"{holes} of its {s['spans']} parts could not be written down")
             self.ledger.set(ident, stage="failed" if none else "ready", holes=holes, why=why, transcribed=self.now())
             s = self.session(ident)
+            if not none:
+                self.to_summarize(s)
         self.progress.pop(ident, None)
         self.polled.pop(ident, None)
         self.note("written down", ident, f"{s['lines']} lines from {s['spans']} parts"
                   + (f", {holes} not done" if holes else ""))
+        self.wake()
+
+    # -- summarizing --------------------------------------------------------
+
+    def talking(self) -> bool:
+        """Is someone talking to Douglas right now? From the pipeline's own
+        state file, at most four times a second. Not known is no."""
+        now = self.now()
+        if now - self.voice[0] >= 0.25:
+            busy = False
+            try:
+                with open(VOICE_STATE, encoding="utf-8") as f:
+                    v = json.loads(f.read(8192))
+                busy = v.get("state") in ("listening", "thinking", "speaking") and now - float(v.get("ts") or 0) < 30
+            except (OSError, ValueError, TypeError):
+                pass
+            self.voice = (now, busy)
+        return self.voice[1]
+
+    def unsummarize(self, ident: str) -> None:
+        for table in ("summaries", "sparts", "items", "candidates"):
+            self.ledger.x(f"DELETE FROM {table} WHERE session = ?", ident)
+
+    def to_summarize(self, s: dict) -> None:
+        """A session's transcript is made: is there a summary to make of it?"""
+        why = "" if LLM_URL else "no model is set to summarize with"
+        why = why or ("" if s["lines"] else "nothing was said")
+        with self.ledger.lock:
+            self.unsummarize(s["id"])
+            self.ledger.x("INSERT INTO summaries (session, state, why) VALUES (?, ?, ?)", s["id"],
+                          "none" if why else "waiting", why)
+            if not why:
+                self.ledger.set(s["id"], stage="summarizing")
+
+    def op_summarize(self, a: dict) -> dict:
+        """The summary made, or made again. What was proposed before goes;
+        what the owner already put in his memory is the memory's."""
+        s, no = self.known(a)
+        if no:
+            return no
+        if s["stage"] not in ("ready", "summarizing") or not s["lines"]:
+            return {"ok": False, "why": "state", "text": "There is no transcript of that session to summarize."}
+        if not LLM_URL:
+            return {"ok": False, "why": "no model", "text": "No model is set to summarize with."}
+        self.to_summarize(s)
+        self.wake()
+        return {"ok": True, "session": self.short(self.session(s["id"]))}
+
+    def model(self, messages: list) -> str:
+        """One reply from the model server, dropped the moment someone
+        starts talking to Douglas: the server stops writing when nobody is
+        reading."""
+        u = urllib.parse.urlsplit(LLM_URL)
+        payload = {"model": LLM_MODEL, "messages": messages, "max_tokens": LLM_TOKENS, "temperature": 0,
+                   "stream": True, "cache_prompt": True}
+        if LLM_SLOT.isdigit():
+            payload["id_slot"] = int(LLM_SLOT)
+        conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=600)
+        held, over, out, link, r = threading.Event(), threading.Event(), [], [], None
+
+        def watch() -> None:
+            while not over.wait(0.25):
+                if self.talking() or self.closing:
+                    held.set()
+                    try:                           # the socket itself: the reply may have taken it over
+                        link[0].shutdown(socket.SHUT_RDWR)
+                    except (OSError, IndexError, AttributeError):
+                        pass
+                    return
+        try:
+            conn.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+                         {"Content-Type": "application/json"})
+            link.append(conn.sock)
+            threading.Thread(target=watch, daemon=True).start()
+            r = conn.getresponse()
+            if r.status != 200:
+                raise ModelDown(f"it answered {r.status}")
+            for raw in r:
+                said = raw.decode("utf-8", "replace").strip()
+                if not said.startswith("data:") or said == "data: [DONE]":
+                    continue
+                for choice in json.loads(said[5:]).get("choices") or []:
+                    piece = (choice.get("delta") or {}).get("content")
+                    if piece:
+                        out.append(piece)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            if held.is_set():
+                raise Held() from None
+            raise ModelDown(type(e).__name__) from None
+        finally:
+            over.set()
+            if r is not None:
+                r.close()                          # really shut, so that the server sees nobody is reading
+            conn.close()
+        if held.is_set():
+            raise Held()
+        return "".join(out)
+
+    def room(self) -> int:
+        """How many characters of transcript are read at once: what the
+        server says one conversation holds, less the instructions and the
+        reply, at three characters to the token."""
+        if PART_CHARS:
+            return PART_CHARS
+        n = 0
+        try:
+            with urllib.request.urlopen(LLM_URL + "/props", timeout=5) as r:
+                n = int((json.loads(r.read(200_000)).get("default_generation_settings") or {}).get("n_ctx") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return max(3000, min(40000, ((n or 8192) - LLM_TOKENS - 800) * 3))
+
+    def spoken(self, ident: str) -> list:
+        """A session's lines in the order they were said, as they are numbered."""
+        return self.ledger.q("SELECT t0, t1, text, speaker FROM lines WHERE session = ? ORDER BY t0, span, i", ident)
+
+    def summarize(self, s: dict) -> None:
+        """One step of a session's summary: its parts laid out, or one part
+        read, or the whole put together. One request to the model at most."""
+        ident = s["id"]
+        lines = self.spoken(ident)
+        todo = self.ledger.q("SELECT * FROM sparts WHERE session = ? ORDER BY k", ident)
+        if not todo:
+            cut = P.parts(lines, self.room())
+            with self.ledger.lock:
+                for k, (a, b) in enumerate(cut):
+                    self.ledger.x("INSERT OR REPLACE INTO sparts (session, k, a, b) VALUES (?, ?, ?, ?)", ident, k, a, b)
+                self.ledger.x("UPDATE summaries SET state = 'working', parts = ?, parts_done = 0 WHERE session = ?",
+                              len(cut), ident)
+            return
+        new = [p for p in todo if p["state"] == "new"]
+        if new:
+            part = new[0]
+            reply = self.model([{"role": "system", "content": NOTES},
+                                {"role": "user", "content": f"Lines {part['a']} to {part['b'] - 1} of "
+                                 f"{len(lines)}:\n" + P.shown(lines, part["a"], part["b"])}])
+            got = P.as_json(reply)
+            found = P.checked(got, lines, part["a"], part["b"], bool(s["private"])) if got is not None else None
+            with self.ledger.lock:
+                self.ledger.x("UPDATE sparts SET state = ?, found = ? WHERE session = ? AND k = ?",
+                              "done" if found else "unreadable", json.dumps(found or {}), ident, part["k"])
+                self.ledger.x("UPDATE summaries SET parts_done = parts_done + 1, tries = 0, why = '' "
+                              "WHERE session = ?", ident)
+            return
+        all_ = P.merged([json.loads(p["found"]) for p in todo if p["state"] == "done"])
+        unread = len([p for p in todo if p["state"] == "unreadable"])
+        if unread:
+            all_["counts"]["dropped"]["a part the model answered in no form that could be read"] = unread
+        text, by = P.plain_summary(all_["items"]), "made"
+        if all_["items"]:
+            wrote = P.one_line(P.unthought(self.model([{"role": "system", "content": SUMMARY},
+                                                       {"role": "user", "content": P.notes_shown(all_["items"])}])),
+                               1500)
+            if P.summary_ok(wrote, all_["items"]):
+                text, by = wrote, "model"
+        all_["counts"]["summary"] = by
+        with self.ledger.lock:
+            if self.session(ident) is None:
+                return
+            for table in ("items", "candidates"):
+                self.ledger.x(f"DELETE FROM {table} WHERE session = ?", ident)
+            for n, it in enumerate(all_["items"]):
+                self.ledger.x("INSERT INTO items (session, n, kind, text, at, lines, times, owner, due) "
+                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", ident, n, it["kind"], it["text"], it["at"],
+                              json.dumps(it["lines"]), json.dumps(it["times"]), it["owner"], it["due"])
+            for n, c in enumerate(all_["candidates"]):
+                self.ledger.x("INSERT INTO candidates (session, n, kind, text, at, lines, due) "
+                              "VALUES (?, ?, ?, ?, ?, ?, ?)", ident, n, c["kind"], c["text"], c["at"],
+                              json.dumps(c["lines"]), c["due"])
+            self.ledger.x("UPDATE summaries SET state = 'done', why = '', text = ?, by = ?, model = ?, made = ?, "
+                          "counts = ? WHERE session = ?", text, by, LLM_MODEL, self.now(),
+                          json.dumps(all_["counts"]), ident)
+            self.ledger.set(ident, stage="ready")
+        dropped = sum(all_["counts"]["dropped"].values())
+        self.note("summary ready", ident, f"{len(all_['items'])} notes, {len(all_['candidates'])} proposed, "
+                  f"{dropped} dropped by the check")
+
+    def write(self) -> None:
+        """The thread that summarizes: one session at a time, one request
+        at a time, and none while someone is talking to Douglas."""
+        while True:
+            with self.cv:
+                if self.closing:
+                    return
+            pause = 1.0
+            s = self.ledger.one("SELECT s.* FROM sessions s JOIN summaries m ON m.session = s.id WHERE "
+                                "s.stage = 'summarizing' AND m.retry <= ? ORDER BY s.transcribed LIMIT 1", self.now())
+            if s is not None and LLM_URL and not self.talking():
+                try:
+                    self.summarize(s)
+                    pause = 0.0
+                except Held:
+                    pass
+                except ModelDown as e:
+                    row = self.ledger.one("SELECT tries FROM summaries WHERE session = ?", s["id"]) or {"tries": 0}
+                    if row["tries"] + 1 >= LLM_TRIES:
+                        self.ledger.x("UPDATE summaries SET state = 'none', why = ? WHERE session = ?",
+                                      "the model did not answer", s["id"])
+                        self.ledger.set(s["id"], stage="ready")
+                        self.note("no summary", s["id"], f"the model did not answer, {LLM_TRIES} times ({e})")
+                    else:
+                        self.ledger.x("UPDATE summaries SET tries = tries + 1, why = ?, retry = ? WHERE session = ?",
+                                      "the model did not answer", self.now() + LLM_RETRY_S, s["id"])
+                except Exception as e:             # noqa: BLE001 - one bad pass, not the service
+                    log(f"summarizing tripped: {type(e).__name__}: {e}")
+                    pause = 5.0
+            if pause:
+                with self.cv:
+                    if self.closing:
+                        return
+                    self.cv.wait(pause)
+
+    def op_summary(self, a: dict) -> dict:
+        """The summary, the notes it was written from with their times, what
+        the check dropped, and what is proposed for his memory."""
+        s, no = self.known(a)
+        if no:
+            return no
+        m = self.ledger.one("SELECT * FROM summaries WHERE session = ?", s["id"])
+        out = {"ok": True, "session": self.short(s), "summary": None, "items": [], "candidates": []}
+        if m is None:
+            return out
+        out["summary"] = {"state": m["state"], "why": m["why"], "text": m["text"], "by": m["by"], "model": m["model"],
+                          "made": m["made"], "parts": m["parts"], "parts_done": m["parts_done"],
+                          "counts": json.loads(m["counts"])}
+        for it in self.ledger.q("SELECT * FROM items WHERE session = ? ORDER BY n", s["id"]):
+            out["items"].append({"n": it["n"], "kind": it["kind"], "text": it["text"], "at": it["at"],
+                                 "stamp": P.stamp(it["at"]), "lines": json.loads(it["lines"]),
+                                 "times": json.loads(it["times"]), "owner": it["owner"], "due": it["due"]})
+        for c in self.ledger.q("SELECT * FROM candidates WHERE session = ? ORDER BY n", s["id"]):
+            out["candidates"].append(self.candidate(c))
+        return out
+
+    @staticmethod
+    def candidate(c: dict) -> dict:
+        return {"n": c["n"], "kind": c["kind"], "text": c["text"], "at": c["at"], "stamp": P.stamp(c["at"]),
+                "lines": json.loads(c["lines"]), "due": c["due"], "state": c["state"],
+                "written": c["written"] is not None}
+
+    def proposed(self, a: dict):
+        """(the session, the thing proposed, None) or (None, None, the refusal)."""
+        s, no = self.known(a)
+        if no:
+            return None, None, no
+        n = a.get("n")
+        c = self.ledger.one("SELECT * FROM candidates WHERE session = ? AND n = ?", s["id"], n) \
+            if isinstance(n, int) and not isinstance(n, bool) else None
+        if c is None:
+            return None, None, {"ok": False, "why": "unknown", "text": "Nothing of that number is proposed there."}
+        return s, c, None
+
+    def op_approve(self, a: dict) -> dict:
+        """The owner's yes to one thing proposed, as it stands or as he
+        rewrote it. Nothing is written here: the answer is what is to be
+        written, for douglas-agent to put through the memory's owner door.
+        Asked again before that is done, it is the same answer."""
+        s, c, no = self.proposed(a)
+        if no:
+            return no
+        if c["state"] == "dismissed" or c["written"] is not None:
+            return {"ok": False, "why": "state", "text": "That has been " +
+                    ("put in his memory already." if c["written"] is not None else "dismissed."),
+                    "candidate": self.candidate(c)}
+        text = P.one_line(a.get("text"), 240) or c["text"]
+        self.ledger.x("UPDATE candidates SET state = 'approved', text = ?, decided = ? WHERE session = ? AND n = ?",
+                      text, self.now(), s["id"], c["n"])
+        day = time.strftime("%-d %B %Y", time.localtime(s["started"]))
+        c = self.ledger.one("SELECT * FROM candidates WHERE session = ? AND n = ?", s["id"], c["n"])
+        self.note("approved", s["id"], c["kind"])
+        return {"ok": True, "candidate": self.candidate(c),
+                "write": {"kind": c["kind"], "text": text, "due": c["due"],
+                          "from": f"the meeting of {day}" + (f", \"{s['title']}\"" if s["title"] else "")}}
+
+    def op_written(self, a: dict) -> dict:
+        """douglas-agent's word that an approved thing is in his memory."""
+        s, c, no = self.proposed(a)
+        if no:
+            return no
+        if c["state"] != "approved":
+            return {"ok": False, "why": "state", "text": "That was not approved."}
+        self.ledger.x("UPDATE candidates SET written = COALESCE(written, ?) WHERE session = ? AND n = ?",
+                      self.now(), s["id"], c["n"])
+        return {"ok": True, "candidate": self.candidate(
+            self.ledger.one("SELECT * FROM candidates WHERE session = ? AND n = ?", s["id"], c["n"]))}
+
+    def op_dismiss(self, a: dict) -> dict:
+        s, c, no = self.proposed(a)
+        if no:
+            return no
+        if c["written"] is not None:
+            return {"ok": False, "why": "state", "text": "That is in his memory already: it is removed there."}
+        self.ledger.x("UPDATE candidates SET state = 'dismissed', decided = ? WHERE session = ? AND n = ?",
+                      self.now(), s["id"], c["n"])
+        self.note("dismissed", s["id"], c["kind"])
+        return {"ok": True, "candidate": self.candidate(
+            self.ledger.one("SELECT * FROM candidates WHERE session = ? AND n = ?", s["id"], c["n"]))}
 
     # -- keeping house ------------------------------------------------------
 
@@ -911,13 +1292,16 @@ class Secretary:
         self.tell()
         self.thread = threading.Thread(target=self.tend, daemon=True)
         self.thread.start()
+        self.writer = threading.Thread(target=self.write, daemon=True)
+        self.writer.start()
 
     def close(self) -> None:
         with self.cv:
             self.closing = True
             self.cv.notify_all()
-        if self.thread is not None:
-            self.thread.join(timeout=10)
+        for t in (self.thread, self.writer):
+            if t is not None:
+                t.join(timeout=10)
 
 
 # ── the doors ────────────────────────────────────────────────────────────
@@ -1022,6 +1406,7 @@ def check() -> None:
     """What it would run with."""
     print(json.dumps({"dir": DIR, "run": RUN, "state": STATE, "compute": COMPUTE,
                       "compute_there": bool(COMPUTE) and os.path.exists(COMPUTE), "house": HOUSE,
+                      "model": LLM_URL, "model_alias": LLM_MODEL, "slot": LLM_SLOT,
                       "quota_bytes": QUOTA, "span_s": SPAN_S, "keeps": KEEPS,
                       "ask_s": ASK_S, "most_s": MOST_S, "quiet_s": QUIET_S, "settle_s": SETTLE_S, "await_s": AWAIT_S},
                      indent=2))
