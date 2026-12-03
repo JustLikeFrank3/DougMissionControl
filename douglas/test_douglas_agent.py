@@ -544,8 +544,10 @@ check("the panel's frame is those, the conversation and the short of what he can
       "pipeline has written no list); the vitals are those without them",
       (sorted(set(st) - set(vt)), st["transcript"][0]["text"], "Leeds" in json.dumps(vt), "voice" in vt,
        st["capabilities"], "capabilities" in vt),
-      (["capabilities", "compute", "transcript", "voice"], "my sister Ann lives in Leeds", False, False, None, False))
+      (["capabilities", "compute", "secretary", "transcript", "voice"], "my sister Ann lives in Leeds", False, False,
+       None, False))
 check("and nothing of the workstation's card, where douglas-compute is not installed", st["compute"], None)
+check("nor of meetings, where douglas-secretary is not", st["secretary"], None)
 
 agent.VITALS_SOCKET = os.path.join(tmp, "vitals.sock")
 door = agent.vitals_socket()
@@ -1222,6 +1224,149 @@ agent.COMPUTE_OWNER_SOCKET = ""
 agent.COMPUTE_SHORT.at = 0.0
 cdoor.shutdown()
 comp.close()
+
+print("-- meetings: recorded, read and approved from the owner's screens, and what the watch makes of them --")
+os.environ.update(SECRETARY_DIR=os.path.join(tmp, "secretary"), SECRETARY_RUN=os.path.join(tmp, "secretary-run"),
+                  SECRETARY_COMPUTE="", SECRETARY_LLM_URL="")
+spec = importlib.util.spec_from_file_location("secsvc", os.path.join(here, "douglas-secretary.py"))
+secsvc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(secsvc)
+secsvc.log = lambda msg: None
+sec = secsvc.Secretary()                 # its threads are not started: nothing here needs them
+sdoor = secsvc.Server(os.path.join(tmp, "secretary-owner.sock"), secsvc.Door)
+sdoor.role, sdoor.secretary, sdoor.may = "owner", sec, {os.getuid()}
+threading.Thread(target=sdoor.serve_forever, daemon=True).start()
+check("not installed is said, and is not an error", agent.secretary("overview", {}, agent.SECRETARY_LOOKS),
+      (200, {"ok": False, "absent": True, "text": "douglas-secretary is not installed on Douglas."}))
+agent.SECRETARY_OWNER_SOCKET = os.path.join(tmp, "secretary-owner.sock")
+code, got = agent.secretary("overview", {"junk": "x"}, agent.SECRETARY_LOOKS)
+check("through the owner's door: nothing recorded, nothing kept", (code, got["ok"], got["kept"], got["text"]),
+      (200, True, 0, "Nothing is being recorded."))
+asks = dict(agent.SECRETARY_LOOKS, **agent.SECRETARY_CHANGES, **agent.SECRETARY_OWN)
+check("every question this can ask is one the owner's door answers", [op for op in asks if op not in sec.OWNER], [])
+check("and every one the door answers can be asked", [op for op in sec.OWNER if op not in asks], [])
+check("a recording cannot be started by looking",
+      agent.secretary("start", {"id": "meet-agent-1", "consent": True}, agent.SECRETARY_LOOKS)[0], 400)
+check("without the token, nothing of a meeting",
+      (call("/secretary?op=overview")[0], call("/secretary", {"op": "start", "id": "meet-agent-1", "consent": True})[0],
+       call("/secretary?token=wrong&op=overview")[0]), (403, 403, 403))
+check("consent is the service's to insist on, in its own words",
+      call("/secretary?token=t", {"op": "start", "id": "meet-agent-1"})[1]["why"], "consent")
+code, got = call("/secretary?token=t", {"op": "start", "id": "meet-agent-1", "consent": True, "by": "phone",
+                                        "title": "Kitchen planning"})
+check("with it, a recording begins", (code, got["session"]["state"], got["session"]["title"]),
+      (200, "recording", "Kitchen planning"))
+agent.SECRETARY_SHORT.at = 0.0
+st = agent.status()["secretary"]
+check("every screen's frame says a recording is under way, for how long, and nothing of what it is about",
+      (st["ok"], st["current"]["state"], st["current"]["scope"], st["current"]["elapsed_s"] >= 0, st["kept"],
+       "Kitchen" in json.dumps(st)), (True, "recording", "phone", True, 1, False))
+import base64  # noqa: E402
+second = bytes(32000)
+check("a piece of sound comes as base64 and goes on as what it is",
+      (call("/secretary?token=t", {"op": "piece", "id": "meet-agent-1", "n": 0, "t0": 0.0,
+                                   "audio": base64.b64encode(second).decode()})[1],
+       os.path.getsize(os.path.join(tmp, "secretary", "audio", "meet-agent-1", "000000.pcm"))),
+      ({"ok": True, "next": 1, "at": 0.0}, 32000))
+check("what is not base64 is not sound",
+      call("/secretary?token=t", {"op": "piece", "id": "meet-agent-1", "n": 1, "audio": "not base64!"})[1]["why"], "audio")
+check("nothing is changed with a GET", (call("/secretary?token=t&op=stop&id=meet-agent-1")[0],
+                                        sec.session("meet-agent-1")["state"]), (400, "recording"))
+check("a place marked, a pause and a stop are passed on",
+      [call("/secretary?token=t", dict(a, id="meet-agent-1"))[1]["ok"] for a in (
+          {"op": "bookmark", "note": "the quote"}, {"op": "pause"}, {"op": "resume"}, {"op": "stop", "pieces": 1})],
+      [True] * 4)
+# Written down and summarized, as douglas-secretary's own tests see done: put
+# there by hand, since there is no recogniser and no model here.
+for i, text in enumerate(("Ann said the quote from Harlow is 14000 pounds.", "Ben will ring them on Friday.")):
+    sec.ledger.x("INSERT INTO lines (session, span, i, t0, t1, text) VALUES ('meet-agent-1', 0, ?, ?, ?, ?)",
+                 i, 3.0 * i, 3.0 * i + 3, text)
+sec.ledger.x("INSERT INTO spans (session, k, first, a, b, t0, dur, job, state, lane) VALUES "
+             "('meet-agent-1', 0, 0, 0, 16000, 0, 1, 'sec.meet-agent-1.0', 'done', 'cpu')")
+sec.ledger.set("meet-agent-1", stage="ready", lines=2, spans=1, spans_done=1, transcribed=time.time())
+sec.ledger.x("INSERT INTO summaries (session, state, text, by) VALUES ('meet-agent-1', 'done', "
+             "'They will go with Harlow.', 'model')")
+for n, (kind, text, due) in enumerate((("memory", "Harlow quoted 14000 pounds for the kitchen.", ""),
+                                       ("reminder", "Ring Harlow to confirm", "Friday"),
+                                       ("memory", "The alarm password is hunter2-swordfish.", ""))):
+    sec.ledger.x("INSERT INTO candidates (session, n, kind, text, at, lines, due) VALUES ('meet-agent-1', ?, ?, ?, "
+                 "0, '[0]', ?)", n, kind, text, due)
+code, got = call("/secretary?token=t&op=transcript&id=meet-agent-1&limit=1&words=1")
+check("what was said, a page at a time, for the owner's screen",
+      (code, [ln["text"] for ln in got["lines"]], got["lines"][0]["at"], got["lines"][0]["words"], got["more"]),
+      (200, ["Ann said the quote from Harlow is 14000 pounds."], "00:00", [], True))
+got = call("/secretary?token=t&op=summary&id=meet-agent-1")[1]
+check("the summary and what is proposed", (got["summary"]["text"], [c["state"] for c in got["candidates"]]),
+      ("They will go with Harlow.", ["proposed"] * 3))
+# His memory, at its owner's door again: the one above was closed to show what the agent says of that.
+mdoor = memsvc.Server(os.path.join(tmp, "owner-again.sock"), memsvc.Door)
+mdoor.role, mdoor.desk = "owner", desk
+threading.Thread(target=mdoor.serve_forever, daemon=True).start()
+was_door, agent.MEMORY_OWNER_SOCKET = agent.MEMORY_OWNER_SOCKET, os.path.join(tmp, "owner-again.sock")
+mems = lambda: agent.memory("list", {"limit": 50}, agent.MEMORY_LOOKS)[1]["total"]      # noqa: E731
+before = mems()
+check("recorded, written down, summarized and read: and nothing of it is in his memory, or in the record his "
+      "memories are made from", (before, "Harlow" in open(transcript_file).read()), (before, False))
+check("'written' is this program's word, and cannot be said from outside",
+      (call("/secretary?token=t", {"op": "written", "id": "meet-agent-1", "n": 0})[0],
+       sec.ledger.one("SELECT written FROM candidates WHERE session = 'meet-agent-1' AND n = 0")["written"]),
+      (400, None))
+code, got = call("/secretary?token=t", {"op": "approve", "id": "meet-agent-1", "n": 0})
+kept = agent.memory("get", {"id": got["memory"]["id"]}, agent.MEMORY_LOOKS)[1]
+check("a yes on the owner's screen puts it in his memory, as the owner's own note, with the meeting it came from",
+      (code, got["ok"], got["candidate"]["written"], got["memory"]["what"], kept["kind"], kept["source"], kept["text"]),
+      (200, True, True, "kept", "fact", "owner", "Harlow quoted 14000 pounds for the kitchen. (From the meeting of "
+       + time.strftime("%-d %B %Y") + ', "Kitchen planning".)'))
+got = call("/secretary?token=t", {"op": "approve", "id": "meet-agent-1", "n": 1, "text": "Ring Harlow on Friday morning."})[1]
+kept = agent.memory("get", {"id": got["memory"]["id"]}, agent.MEMORY_LOOKS)[1]
+check("a reminder becomes something to do, in the owner's wording if he changed it, with when",
+      (kept["kind"], kept["text"].split(" (From")[0]), ("task", "Ring Harlow on Friday morning. By Friday."))
+check("two taps, two memories", mems() - before, 2)
+check("a yes said twice is one memory", (call("/secretary?token=t", {"op": "approve", "id": "meet-agent-1", "n": 0})[1]["why"],
+                                         mems() - before), ("state", 2))
+got = call("/secretary?token=t", {"op": "approve", "id": "meet-agent-1", "n": 2})[1]
+check("what the memory will not keep is not called written, and the reason is the memory's",
+      (got["ok"], got["why"], "password" in got["text"], mems() - before,
+       sec.ledger.one("SELECT state, written FROM candidates WHERE session = 'meet-agent-1' AND n = 2")),
+      (False, "memory", True, 2, {"state": "approved", "written": None}))
+check("it is still waiting, and can be dismissed",
+      (agent.secretary("overview", {}, agent.SECRETARY_LOOKS)[1]["waiting"],
+       call("/secretary?token=t", {"op": "dismiss", "id": "meet-agent-1", "n": 2})[1]["candidate"]["state"],
+       agent.secretary("overview", {}, agent.SECRETARY_LOOKS)[1]["waiting"]), (1, "dismissed", 0))
+
+SO = {"ok": True, "now": NOWW, "current": {"id": "meet-x", "state": "recording", "elapsed_s": 7500.0,
+                                           "interrupted": True, "asked": True},
+      "limits": {"most_s": 14400.0}, "disk": {"used": 95, "quota": 100, "full": True},
+      "sessions": [{"id": "meet-a", "stage": "failed", "started": NOWW - 86400},
+                   {"id": "meet-b", "stage": "ready", "summary": "done", "waiting": 2, "started": NOWW - 86400,
+                    "transcribed": NOWW - 90000},
+                   {"id": "meet-c", "stage": "ready", "summary": "none", "waiting": 0, "started": NOWW - 7200,
+                    "transcribed": NOWW - 600, "title": "Kitchen planning"},
+                   {"id": "meet-d", "stage": "ready", "summary": "done", "waiting": 0, "started": NOWW - 90000,
+                    "transcribed": NOWW - 86400},
+                   {"id": "meet-e", "stage": "transcribing", "started": NOWW - 600}]}
+got = {f["key"]: f for f in agent.findings(None, None, [], NOWW, dict(memo(), secretary=SO)) if f["rule"] == "secretary"}
+check("the watch: a recording with no sound arriving, one that has gone on for hours, a full disk, a meeting that "
+      "could not be written down, and one that is ready",
+      sorted(got), ["secretary:failed:meet-a", "secretary:full", "secretary:interrupted", "secretary:long",
+                    "secretary:ready:meet-b", "secretary:ready:meet-c"])
+check("a meeting is ready news for an hour, or for as long as something waits for a yes; one being written down is none",
+      ("secretary:ready:meet-d" in got, "secretary:ready:meet-e" in got), (False, False))
+check("each in a sentence, the ready ones for information",
+      (got["secretary:long"]["text"], got["secretary:ready:meet-b"]["severity"],
+       got["secretary:ready:meet-b"]["text"][-57:], got["secretary:ready:meet-c"]["text"][-18:]),
+      ("A recording has been under way for 2.1 hours. Is it still wanted? It stops by itself at 4.",
+       "information", "2 things proposed for his memory wait for your yes or no.", "been written down."))
+check("a meeting is named by its day, never by its title", "Kitchen" in json.dumps(list(got.values())), False)
+check("with douglas-secretary away, or not installed, the watch finds nothing of it",
+      [[f for f in agent.findings(None, None, [], NOWW, dict(memo(), **m)) if f["rule"] == "secretary"]
+       for m in ({}, {"secretary": None}, {"secretary": {"ok": True}})], [[], [], []])
+agent.SECRETARY_OWNER_SOCKET = ""
+agent.SECRETARY_SHORT.at = 0.0
+agent.MEMORY_OWNER_SOCKET = was_door
+mdoor.shutdown()
+mdoor.server_close()
+sdoor.shutdown()
 
 print("-- older lines of the conversation, for a screen scrolled up --")
 with open(transcript_file, "w") as f:

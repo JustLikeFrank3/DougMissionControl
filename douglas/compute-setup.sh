@@ -10,7 +10,8 @@
 #   user     douglas-compute (the service)
 #   groups   douglas-compute-owner (who may open the owner's door:
 #            douglas-agent's unit, for Mission Control) and
-#            douglas-compute-consumer (who may hand work in; nobody yet)
+#            douglas-compute-consumer (who may hand work in: douglas-secretary's
+#            unit, given it by secretary-setup.sh where that is installed)
 #   code     /opt/douglas/douglas-compute.py, douglas_compute.py,
 #            douglas_engine.py, engines/transcribe.py
 #   units    douglas-compute.service and its two doors, and a drop-in for
@@ -173,7 +174,11 @@ print(r["text"] if r.get("ok") else "said no")'
     [ "$plain" = refused ] || { echo "the owner's door opens to douglas-agent's user without its group ($plain): not right"; exit 1; }
     [ "$theirs" = refused ] || { echo "the door for work opens to douglas-agent ($theirs): not right"; exit 1; }
     echo "douglas-compute is up. $mine"
-    echo "The owner's door opens to douglas-agent only; nobody has been given the door for work yet."
+    if [ -f "$sysd/douglas-secretary.service.d/compute.conf" ]; then
+        echo "The owner's door opens to douglas-agent only; the door for work, to douglas-secretary."
+    else
+        echo "The owner's door opens to douglas-agent only; nobody has been given the door for work yet."
+    fi
 fi
 if ! grep -Eq '^COMPUTE_GPU_TOKEN=.+' "$env"; then
     echo

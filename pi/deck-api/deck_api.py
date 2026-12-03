@@ -61,6 +61,16 @@ following its journald output. flightsim-boot.sh is unmodified.
                                  {"op":"lane","batch":"shut|open"} the worker's own
                                  switch, for the system the workstation is in now,
                                  {"op":"cancel|forget|look"}
+    GET  /api/douglas/secretary  ?op=overview|session|transcript|summary: meetings
+                                 recorded and written down by douglas-secretary.
+                                 Whether one is being recorded now is in
+                                 /api/douglas already ("secretary")
+    POST /api/douglas/secretary  {"op":"start","id":"...","consent":true} a recording
+                                 begun, {"op":"piece","n":0,"audio":"<base64>"} its
+                                 sound, {"op":"pause|resume|bookmark|stop|finish|cancel|
+                                 delete|title|private|again|summarize"}, and
+                                 {"op":"approve|dismiss","n":0} the owner's yes or no
+                                 to something proposed for Douglas's memory
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
                                  the owner puts a memory right or takes it away
@@ -2239,6 +2249,40 @@ def douglas_compute(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     return 200, got
 
 
+# Meetings, recorded and written down by douglas-secretary on Douglas and
+# asked through his agent. Looking and changing are separate lists here as
+# well. A recording is begun by the screen that holds the microphone, with
+# the word that those present have agreed: that word is the service's to
+# insist on, and is only carried here. A piece of sound is the one large
+# thing passed on, as base64, the way a piece of an upload is.
+SECRETARY_LOOKS = ("overview", "session", "transcript", "summary")
+SECRETARY_CHANGES = ("start", "piece", "pause", "resume", "bookmark", "stop", "finish", "cancel", "delete", "title",
+                     "private", "again", "summarize", "approve", "dismiss")
+SECRETARY_FIELDS = ("id", "scope", "consent", "by", "title", "private", "n", "t0", "last", "at", "note", "pieces",
+                    "on", "text", "from", "limit", "words", "audio")
+SECRETARY_PIECE_MAX = 1_800_000           # forty seconds of sound, as base64
+
+
+def douglas_secretary(op: object, fields: dict, change: bool) -> tuple[int, dict]:
+    """One question about a meeting, from the owner's screen: to read it
+    (change=False) or to have something done (change=True)."""
+    if not isinstance(op, str) or op not in (SECRETARY_CHANGES if change else SECRETARY_LOOKS):
+        return 400, {"ok": False, "text": "That is not something to ask about a meeting this way."}
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
+    ask = {k: fields[k] for k in SECRETARY_FIELDS if isinstance(fields.get(k), (str, int, float))
+           and (not isinstance(fields[k], str) or len(fields[k]) <= (SECRETARY_PIECE_MAX if k == "audio" else 300))}
+    if not change:
+        ask.pop("audio", None)                # sound is given, never asked for: and never in an address
+    ask["op"] = op
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/secretary?token={DOUGLAS_AGENT_TOKEN}"
+    got = (_ws_json(url, ask, timeout=30, most=1_000_000) if change
+           else _ws_json(url + "&" + urlencode(ask), timeout=25, most=1_000_000))
+    if not isinstance(got, dict):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}
+    return 200, got
+
+
 def douglas_transcript(before: object, limit: object, chat: object = "") -> tuple[int, dict]:
     """Older lines of his conversation, for a screen scrolled up past what
     /api/douglas carries. Only numbers are passed on to the agent."""
@@ -3388,6 +3432,15 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_compute(fields.get("op"), fields, change=False)
             return self._json(code, out)
 
+        # Meetings: which are kept, what was said in one, and what is
+        # proposed from it, for the owner to read.
+        if path == "/api/douglas/secretary":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            fields = {k: v[0] for k, v in query.items()}
+            code, out = douglas_secretary(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
         # A running machine's screen or sound, passed on as it comes, for as
         # long as it runs and this screen is there to take it.
         if path in ("/api/douglas/retro/screen", "/api/douglas/retro/sound"):
@@ -3657,6 +3710,17 @@ class Handler(BaseHTTPRequestHandler):
                        + (f" {'on' if body.get('on') else 'off'}" if op == "card" and isinstance(body.get("on"), bool) else "")
                        + (f" {body.get('batch')}" if op == "lane" and body.get("batch") in ("open", "shut") else "")
                        + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/secretary":
+            op = body.get("op")
+            code, out = douglas_secretary(op, body, change=True)
+            # Which thing was done and whether it took. Never which meeting,
+            # its title, a note or what was approved: and the pieces of a
+            # recording are not a line each.
+            if op != "piece" or not out.get("ok"):
+                known = isinstance(op, str) and op in SECRETARY_CHANGES
+                self._note("secretary " + (op if known else "not a change") + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
         if path == "/api/douglas/approval":

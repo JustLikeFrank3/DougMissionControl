@@ -73,6 +73,22 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              {"op":"lane","batch":"shut"} the worker's own
                              switch, kept there for the system it is in
                              now; and {"op":"cancel|forget|look", ...}
+    GET  /secretary?token=<t>&op=overview|session|transcript|summary[&id=]
+                             meetings recorded and written down by
+                             douglas-secretary: which are kept, what was
+                             said in one and when, its summary and what is
+                             proposed from it. /status carries the short of
+                             it: whether one is being recorded and for how
+                             long, with no title and nothing that was said.
+    POST /secretary?token=<t>  {"op":"start","id":"...","consent":true} a
+                             recording begun by the screen that holds the
+                             microphone; {"op":"piece","n":0,"audio":"<base64>"}
+                             its sound; pause, resume, bookmark, stop,
+                             finish, cancel, delete, title, private, again,
+                             summarize; and {"op":"approve|dismiss","n":0}.
+                             A yes is the one way a word of a meeting
+                             reaches his memory: written through the
+                             memory's owner door, as the owner's own note.
     GET  /capabilities?token=<t>
                              what Douglas can do right now: the list his own
                              pipeline keeps and writes beside its state file
@@ -129,9 +145,11 @@ home LAN and a tailnet, not something to put on the internet.
 
 from __future__ import annotations
 
+import base64
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -181,12 +199,17 @@ MEMORY_ANSWER_MAX = 240_000              # what the panel's relay will carry on
 # sent to it, for Mission Control.
 COMPUTE_OWNER_SOCKET = os.environ.get("COMPUTE_OWNER_SOCKET", "")
 COMPUTE_ANSWER_MAX = 400_000             # two hundred jobs, in numbers
+# The owner's door of douglas-secretary: meetings recorded, what was said in
+# them and what was made of it, for the owner's own screens.
+SECRETARY_OWNER_SOCKET = os.environ.get("SECRETARY_OWNER_SOCKET", "")
+SECRETARY_ANSWER_MAX = 900_000           # a thousand lines of a transcript
+SECRETARY_BODY_MAX = 2 * 1024 * 1024     # forty seconds of sound, as base64, and its envelope
 # What this machine is asked about itself, beyond the meters: the services
 # worth knowing the health of, the file systems worth knowing the room on,
 # where the model files are and where the programs are installed.
 AGENT_UNITS = tuple((os.environ.get("AGENT_UNITS") or
                      "llama-server llama-eyes douglas-voice douglas-memory douglas-work douglas-job douglas-retro "
-                     "douglas-compute douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
+                     "douglas-compute douglas-secretary douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
                      "wyoming-whisper wyoming-piper").split())
 AGENT_DISKS = tuple((os.environ.get("AGENT_DISKS") or "/ /srv/models").split())
 MODELS_DIR = os.environ.get("MODELS_DIR", "/srv/models")
@@ -1302,6 +1325,149 @@ def compute_findings(c: dict, find) -> None:
              + (f": {why}." if why else "."), 0, 120)
 
 
+# ── meetings ─────────────────────────────────────────────────────────────
+#
+# douglas-secretary records a meeting, has it written down and summarized,
+# and keeps all of it where the pipeline cannot open it. This has the key
+# to its owner's door, for the owner's screens and for nothing else: no
+# tool of Douglas's comes through here. Looks and changes are separate
+# lists, so that a GET changes nothing. `written` is on neither: it is
+# what this program says once an approved thing is in his memory.
+SECRETARY_LOOKS = {"overview": (), "session": ("id",), "transcript": ("id", "from", "limit", "words"),
+                   "summary": ("id",)}
+SECRETARY_CHANGES = {"start": ("id", "scope", "consent", "by", "title", "private"),
+                     "piece": ("id", "n", "t0", "last"), "pause": ("id", "at"), "resume": ("id", "at"),
+                     "bookmark": ("id", "at", "note"), "stop": ("id", "pieces"), "finish": ("id",),
+                     "cancel": ("id",), "delete": ("id",), "title": ("id", "title"), "private": ("id", "on"),
+                     "again": ("id",), "summarize": ("id",), "approve": ("id", "n", "text"),
+                     "dismiss": ("id", "n")}
+SECRETARY_OWN = {"written": ("id", "n")}
+
+
+def secretary(op: object, fields: dict, allowed: dict, sound: bytes = b"", wait: float = 20.0) -> tuple[int, dict]:
+    """One question to douglas-secretary through the owner's door, and its
+    answer as the service gave it. A piece of sound goes after its line."""
+    if not isinstance(op, str) or op not in allowed:
+        return 400, {"ok": False, "text": "That is not something to ask about a meeting this way."}
+    if not SECRETARY_OWNER_SOCKET:
+        return 200, {"ok": False, "absent": True, "text": "douglas-secretary is not installed on Douglas."}
+    ask: dict = {"op": op}
+    for name in allowed[op]:
+        v = fields.get(name)
+        if isinstance(v, (bool, int)) or (isinstance(v, float) and math.isfinite(v)):
+            ask[name] = v
+        elif isinstance(v, str):
+            ask[name] = v[:300]
+    if sound:
+        ask["bytes"] = len(sound)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(wait)
+            s.connect(SECRETARY_OWNER_SOCKET)
+            s.sendall(json.dumps(ask).encode() + b"\n" + sound)
+            with s.makefile("rb") as f:
+                line = f.readline(SECRETARY_ANSWER_MAX + 1)
+        if len(line) > SECRETARY_ANSWER_MAX:
+            return 200, {"ok": False, "text": "That is more than can be shown at once: ask for less."}
+        out = json.loads(line)
+        if not isinstance(out, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return 200, {"ok": False, "text": "douglas-secretary on Douglas did not answer."}
+    return 200, out
+
+
+def secretary_change(body: dict) -> tuple[int, dict]:
+    """Something the owner's screen has done about a meeting. Two things
+    are more than passing it on. A piece of sound comes as base64 and goes
+    on as what it is. And a yes to something proposed for his memory is
+    written there, through the memory's owner door, as the owner's own
+    note, and only then called written: nothing else ever puts a word of a
+    meeting in his memory."""
+    op = body.get("op")
+    if op == "piece":
+        try:
+            sound = base64.b64decode(str(body.get("audio") or ""), validate=True)
+        except ValueError:
+            return 200, {"ok": False, "why": "audio", "text": "A piece's sound comes as base64."}
+        return secretary("piece", body, SECRETARY_CHANGES, sound)
+    code, out = secretary(op, body, SECRETARY_CHANGES)
+    w = out.get("write") if op == "approve" and out.get("ok") else None
+    if not isinstance(w, dict):
+        return code, out
+    text = (str(w.get("text") or "").rstrip(". ") + "." + (f" By {w['due']}." if w.get("due") else "")
+            + f" (From {w.get('from') or 'a meeting'}.)")
+    kept = memory("add", {"kind": "task" if w.get("kind") == "reminder" else "fact", "subject": "", "text": text},
+                  MEMORY_CHANGES)[1]
+    if not kept.get("ok") or kept.get("what") == "refused":
+        why = str(kept.get("text") or "") if not kept.get("ok") else "a firmer memory of his says otherwise"
+        return 200, {"ok": False, "why": "memory", "candidate": out.get("candidate"),
+                     "text": "Approved, but it is not in his memory: " + (why or "the memory did not take it")[:300]}
+    secretary("written", {"id": body.get("id"), "n": body.get("n")}, SECRETARY_OWN)
+    return 200, {"ok": True, "candidate": dict(out.get("candidate") or {}, written=True),
+                 "memory": {"id": kept.get("id"), "what": kept.get("what")}}
+
+
+def secretary_short() -> dict | None:
+    """Whether a meeting is being recorded and for how long, and how many
+    are kept, being written down or waiting for a yes: for a status read
+    every two seconds, and for the mark every screen shows while a
+    recording is under way. No title and nothing that was said. None where
+    douglas-secretary is not installed."""
+    if not SECRETARY_OWNER_SOCKET:
+        return None
+    got = secretary("overview", {}, SECRETARY_LOOKS, wait=1.5)[1]
+    if not got.get("ok"):
+        return {"ok": False, "text": str(got.get("text") or "douglas-secretary on Douglas did not answer.")[:200]}
+    cur = got.get("current") if isinstance(got.get("current"), dict) else None
+    disk = got.get("disk") if isinstance(got.get("disk"), dict) else {}
+    return {"ok": True, "now": got.get("now"),
+            "current": {k: cur.get(k) for k in ("id", "scope", "state", "started", "elapsed_s", "recorded_s",
+                                                "pieces", "interrupted", "asked", "private")} if cur else None,
+            "kept": got.get("kept"), "working": len(got.get("working") or []), "waiting": got.get("waiting"),
+            "disk": {k: disk.get(k) for k in ("used", "quota", "full")}, "house": bool(got.get("house")),
+            "model": bool(got.get("model")), "text": str(got.get("text") or "")[:300]}
+
+
+SECRETARY_SHORT = Kept(secretary_short, 2)
+
+
+def secretary_findings(c: dict, find, now: float) -> None:
+    """What douglas-secretary says holds now, each as the notice it would
+    be. Never a title or a word that was said: a meeting is named by its day."""
+    cur = c.get("current") if isinstance(c.get("current"), dict) else None
+    lim = c.get("limits") if isinstance(c.get("limits"), dict) else {}
+    if cur and cur.get("interrupted"):
+        find("secretary:interrupted", "secretary", "the recording", "warning",
+             "A meeting is being recorded and no sound has reached Douglas for some time: the device that is "
+             "recording has lost its link, or has stopped. What it kept is sent when it can be. The recording "
+             "can be finished with what is here, or thrown away, from Mission Control.", 0, 60)
+    if cur and cur.get("asked"):
+        most = lim.get("most_s") or 0
+        find("secretary:long", "secretary", "the recording", "warning",
+             f"A recording has been under way for {(cur.get('elapsed_s') or 0) / 3600:.1f} hours. Is it still "
+             "wanted?" + (f" It stops by itself at {most / 3600:g}." if most else ""), 0, 0)
+    if (c.get("disk") or {}).get("full"):
+        find("secretary:full", "secretary", "douglas-secretary", "warning",
+             "The room set aside for recordings is nearly used up. A recording under way stops being kept "
+             "when it is full: delete sessions that are no longer wanted.", 0, 300)
+    for s in c.get("sessions") or []:
+        if not isinstance(s, dict):
+            continue
+        when = day(s.get("started"))
+        if s.get("stage") == "failed":
+            find(f"secretary:failed:{s.get('id')}", "secretary", "douglas-secretary", "warning",
+                 f"None of the meeting recorded on {when} could be written down. Its sound is still kept, "
+                 "and it can be tried again from Mission Control.", 0, 0)
+        elif s.get("stage") == "ready" and (s.get("waiting") or now - (s.get("transcribed") or 0) < 3600):
+            n = s.get("waiting") or 0
+            find(f"secretary:ready:{s.get('id')}", "secretary", "a meeting", "information",
+                 f"The meeting recorded on {when} has been written down"
+                 + (" and summarized." if s.get("summary") == "done" else ".")
+                 + (f" {n} thing{'' if n == 1 else 's'} proposed for his memory wait{'s' if n == 1 else ''} "
+                    "for your yes or no." if n else ""), 0, 0)
+
+
 # ── the watch ────────────────────────────────────────────────────────────
 
 def _bytes(b) -> str:
@@ -1421,6 +1587,8 @@ def findings(v: dict | None, fleet: dict | None, tasks: list, now: float, memo: 
         retro_findings(memo["retro"], find)
     if c:
         compute_findings(c, find)
+    if isinstance(memo.get("secretary"), dict):
+        secretary_findings(memo["secretary"], find, now)
 
     for t in tasks:
         if not isinstance(t, dict) or t.get("done") or t.get("kind") != "task":
@@ -1518,6 +1686,9 @@ def look(watch: Watch, memo: dict, now: float | None = None) -> tuple[int, int]:
     if COMPUTE_OWNER_SOCKET:                      # the card and its work; none when douglas-compute is away
         got = compute("overview", {}, COMPUTE_LOOKS, wait=5)[1]
         memo["compute"] = got if got.get("ok") else None
+    if SECRETARY_OWNER_SOCKET:                    # meetings; none when douglas-secretary is away
+        got = secretary("overview", {}, SECRETARY_LOOKS, wait=5)[1]
+        memo["secretary"] = got if got.get("ok") else None
     found = findings(vitals(), fleet_seen() if FLEET_URL else None, memo["tasks"][1], now, memo)
     to_raise, to_clear = watch.see(found, now)
     raised = cleared = 0
@@ -1597,7 +1768,7 @@ def status() -> dict:
     voice = voice_state()
     # Where conversations are kept, the lines of the one in front of him.
     return dict(vitals(), voice=voice, transcript=transcript((voice.get("chats") or {}).get("id") or ""),
-                capabilities=capabilities_short(), compute=COMPUTE_SHORT())
+                capabilities=capabilities_short(), compute=COMPUTE_SHORT(), secretary=SECRETARY_SHORT())
 
 
 def vitals_socket() -> socket.socket | None:
@@ -1715,6 +1886,16 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             code, out = compute(q.get("op"), q, COMPUTE_LOOKS)
             return self._send(code, out)
+        if path == "/secretary":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            q: dict = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            for k in ("from", "limit"):               # numbers, where numbers are meant
+                if str(q.get(k) or "").isdigit():
+                    q[k] = int(q[k])
+            q["words"] = q.get("words") in ("1", "true")
+            code, out = secretary(q.get("op"), q, SECRETARY_LOOKS)
+            return self._send(code, out)
         if path == "/retro/file":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
@@ -1825,14 +2006,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
         if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
-                        "/compute"):
+                        "/compute", "/secretary"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
         try:
             n = min(int(self.headers.get("Content-Length") or 0),
                     {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX,
-                     "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX}.get(path, 16384))
+                     "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX,
+                     "/secretary": SECRETARY_BODY_MAX}.get(path, 16384))
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
@@ -1848,6 +2030,11 @@ class Handler(BaseHTTPRequestHandler):
             body = body if isinstance(body, dict) else {}
             code, out = compute(body.get("op"), body, COMPUTE_CHANGES)
             COMPUTE_SHORT.at = 0.0                    # the next status says what it is now, not what it was
+            return self._send(code, out)
+        if path == "/secretary":
+            code, out = secretary_change(body if isinstance(body, dict) else {})
+            if not isinstance(body, dict) or body.get("op") != "piece":
+                SECRETARY_SHORT.at = 0.0
             return self._send(code, out)
         relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval, "/page": relay_page,
                  "/switch": relay_switch, "/chat": relay_chat}.get(path, relay_ptt)
