@@ -544,7 +544,8 @@ check("the panel's frame is those, the conversation and the short of what he can
       "pipeline has written no list); the vitals are those without them",
       (sorted(set(st) - set(vt)), st["transcript"][0]["text"], "Leeds" in json.dumps(vt), "voice" in vt,
        st["capabilities"], "capabilities" in vt),
-      (["capabilities", "transcript", "voice"], "my sister Ann lives in Leeds", False, False, None, False))
+      (["capabilities", "compute", "transcript", "voice"], "my sister Ann lives in Leeds", False, False, None, False))
+check("and nothing of the workstation's card, where douglas-compute is not installed", st["compute"], None)
 
 agent.VITALS_SOCKET = os.path.join(tmp, "vitals.sock")
 door = agent.vitals_socket()
@@ -1046,6 +1047,181 @@ agent.memory = real_memory
 agent.FLEET_URL = was_fleet
 agent.vitals, agent.fleet_seen = real_vitals, real_fleet
 rdoor.shutdown()
+
+print("-- the workstation's card and the work sent to it, for the owner, and what the watch makes of it --")
+os.environ.update(COMPUTE_DIR=os.path.join(tmp, "compute"), COMPUTE_RUN=os.path.join(tmp, "compute-run"),
+                  COMPUTE_TAILSCALE="none", COMPUTE_WORKERS="", COMPUTE_GPU_TOKEN="a-token-for-the-card",
+                  COMPUTE_CPU="0", COMPUTE_VOICE_STATE=os.path.join(tmp, "no-voice.json"))
+spec = importlib.util.spec_from_file_location("computesvc", os.path.join(here, "douglas-compute.py"))
+computesvc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(computesvc)
+computesvc.log = lambda msg: None
+comp = computesvc.Compute()
+cdoor = computesvc.Server(os.path.join(tmp, "compute-owner.sock"), computesvc.Door)
+cdoor.role, cdoor.compute, cdoor.may = "owner", comp, {os.getuid()}
+threading.Thread(target=cdoor.serve_forever, daemon=True).start()
+check("not installed is said, and is not an error",
+      agent.compute("overview", {}, agent.COMPUTE_LOOKS),
+      (200, {"ok": False, "absent": True, "text": "douglas-compute is not installed on Douglas."}))
+agent.COMPUTE_OWNER_SOCKET = os.path.join(tmp, "compute-owner.sock")
+code, got = agent.compute("overview", {"junk": "x"}, agent.COMPUTE_LOOKS)
+check("the card, through the owner's door: no workstation found yet, nothing waiting, and it says so in a sentence",
+      (code, got["ok"], got["worker"], got["queue"]["queued"], got["card"], got["text"]),
+      (200, True, {"known": False, "present": False, "why": "not found yet"}, 0, None,
+       "The workstation has not been found (not found yet). Nothing is waiting."))
+check("every question this can ask is one the owner's door answers",
+      [op for op in dict(agent.COMPUTE_LOOKS, **agent.COMPUTE_CHANGES) if op not in comp.OWNER], [])
+check("and it asks for nothing through the door of the programs that have work done",
+      [op for op in ("submit", "result", "wait") if op in dict(agent.COMPUTE_LOOKS, **agent.COMPUTE_CHANGES)], [])
+check("a change cannot be made by looking", agent.compute("card", {"on": False}, agent.COMPUTE_LOOKS)[0], 400)
+check("without the token, nothing of the card", (call("/compute?op=overview")[0], call("/compute", {"op": "card", "on": False})[0],
+                                                 call("/compute?token=wrong&op=overview")[0]), (403, 403, 403))
+check("with it, the same over the network; a change asked for with a GET is refused",
+      (call("/compute?token=t&op=overview")[1]["worker"]["known"], call("/compute?token=t&op=card&on=false")[0],
+       call("/compute?token=t&op=jobs&limit=5")[1]), (False, 400, {"ok": True, "jobs": []}))
+agent.COMPUTE_SHORT.at = 0.0
+st = agent.status()["compute"]
+check("the panel's frame carries the short of it",
+      (st["ok"], st["card_on"], st["worker"]["known"], st["queue"]["running"], st["active"], st["failed"], st["text"][:14]),
+      (True, True, False, 0, [], 0, "The workstatio"))
+code, got = call("/compute?token=t", {"op": "card", "on": False})
+check("the owner switches the card off from a screen, and the next frame says so without waiting for its two seconds",
+      (code, got, agent.status()["compute"]["card_on"], comp.cfg["card_on"]),
+      (200, {"ok": True, "card_on": False}, False, False))
+check("a switch that is neither on nor off is the service's to refuse, in its own words",
+      call("/compute?token=t", {"op": "card", "on": "perhaps"}), (200, {"ok": False, "text": "on: true or false."}))
+check("the worker's own switch, with no worker there, says so",
+      call("/compute?token=t", {"op": "lane", "batch": "shut"})[1]["why"], "away")
+call("/compute?token=t", {"op": "card", "on": True})
+
+# What it makes of an answer, by itself: a workstation in Windows with a game
+# on it, a job being done here instead, and more than a frame should carry.
+O = {"ok": True, "now": NOWW, "since": NOWW - 500, "card_on": True,
+     "worker": {"known": True, "present": True, "machine": "GPU-5060", "name": "DOUGDUALBOOT", "os": "windows",
+                "addresses": 2, "systems": ["linux", "windows"], "last_seen": NOWW, "away_s": 0.0, "changes": 3,
+                "last_change": NOWW - 900},
+     "card": {"present": True, "name": "NVIDIA GeForce RTX 5060 Ti", "mem_total_mib": 16311, "mem_used_mib": 9000,
+              "mem_free_mib": 7311, "util_pct": 97, "temp_c": 71},
+     "lane": {"open": False, "why": "yield", "switch": "open", "hold_s": 0.0, "yielding_to": ["FlightSimulator2024.exe"],
+              "foreign": True, "foreign_by": ["load"], "unaccounted_mib": 8800},
+     "face": {"present": False, "busy": False, "watched": True},
+     "engines": {"transcribe": {"state": "stopped", "kinds": ["transcribe"], "loaded": False, "off": False}},
+     "thresholds_measured": False, "worker_job": None,
+     "here": {"engine": {"state": "busy", "loaded": True, "model": "large-v3-turbo", "device": "cpu"},
+              "kinds": ["transcribe"], "talking": False},
+     "queue": {"queued": 3, "running": 1, "interactive": 0, "background": 4, "oldest_s": 40.0, "audio_s": 900.0,
+               "waiting": ["the engine here is busy"]},
+     "active": [{"id": f"rec-1-{n:03d}", "group": "rec-1", "kind": "transcribe", "priority": "background", "lane": "cpu",
+                 "os": "", "state": "running", "progress": 0.4, "fallback": "yield", "audio_s": 300.0, "done_s": 120.0}
+                for n in range(9)],
+     "fallback": {"now": True, "why": "yield", "jobs_24h": 2, "last": {"at": NOWW - 60, "why": "yield"}},
+     "day": {"card_done": 12, "here_done": 2, "failed": 0, "cancelled": 0}, "speed": {"card": 41.5, "here": 2.3},
+     "failed": [], "unproven": [], "events": [{"at": NOWW - n, "what": "done here", "job": f"rec-1-{n:03d}", "detail": ""}
+                                              for n in range(20)],
+     "text": "The workstation is in Windows; its card is not to be had just now (yield). 1 under way, 3 waiting. "
+             "Work is being done here instead of on the card (yield)."}
+real_compute = agent.compute
+agent.compute = lambda op, fields, allowed, wait=20.0: (200, O)
+got = agent.compute_short()
+check("the short of it is what a screen shows: which system, the card, why it is not to be had, what is under way "
+      "and where, what waits, what was done here instead",
+      (got["worker"]["os"], got["card"]["util_pct"], got["lane"]["why"], got["lane"]["yielding_to"], got["measured"],
+       got["queue"]["queued"], got["fallback"]["now"], got["fallback"]["why"], got["here"]["engine"]["state"],
+       got["speed"], got["day"]["card_done"]),
+      ("windows", 97, "yield", ["FlightSimulator2024.exe"], False, 3, True, "yield", "busy", {"card": 41.5, "here": 2.3}, 12))
+check("with only so many jobs and so much of what happened as a frame every two seconds should carry",
+      (len(got["active"]), len(got["events"]), got["events"][0]["at"], len(json.dumps(got)) < 6000),
+      (6, 5, NOWW, True))
+agent.compute = lambda op, fields, allowed, wait=20.0: (200, {"ok": True, "worker": "nonsense", "active": "x",
+                                                                "events": [1, 2], "queue": None, "card": []})
+got = agent.compute_short()
+check("an answer in a shape it does not know is passed on as nothing, not as it came",
+      (got["worker"], got["active"], got["events"], got["queue"], got["card"]),
+      ({"known": False, "present": False}, [], [], {}, None))
+agent.compute = real_compute
+agent.COMPUTE_OWNER_SOCKET = os.path.join(tmp, "nobody-compute.sock")
+agent.COMPUTE_SHORT.at = 0.0
+check("installed and not answering is said as that: a different thing to show from not being there",
+      (agent.status()["compute"], agent.compute("overview", {}, agent.COMPUTE_LOOKS)[1]["text"]),
+      ({"ok": False, "text": "douglas-compute on Douglas did not answer."}, "douglas-compute on Douglas did not answer."))
+agent.COMPUTE_OWNER_SOCKET = os.path.join(tmp, "compute-owner.sock")
+
+got = [f for f in agent.findings(None, None, [], NOWW, dict(memo(), compute=O)) if f["key"].startswith("compute")]
+check("a game on the workstation and its work done here instead is the card doing as it was told: the watch says nothing",
+      got, [])
+BAD = dict(O, worker=dict(O["worker"], present=False, away_s=700.0, os="linux"), card=None, lane=None, engines=None,
+           unproven=[{"host": "100.101.102.103", "why": "did not prove the token"}],
+           here={"engine": {"state": "failed", "why": "the engine did not say it was ready"}, "kinds": ["transcribe"]},
+           failed=[{"id": "rec-1-004", "group": "rec-1", "kind": "transcribe", "finished": NOWW - 30,
+                    "why": "the card failed it; so did this machine"}],
+           queue=dict(O["queue"], running=0, oldest_s=2000.0, waiting=["no engine for it here"]))
+got = {f["key"]: f for f in agent.findings(None, None, [], NOWW, dict(memo(), compute=BAD))}
+check("what is not meant to happen is found, each as a notice of its own: the card gone, something that is not "
+      "believed, the engine here not starting, a job given up on, work that waits and is done nowhere",
+      {k: (f["severity"], f["after"], f["hold"]) for k, f in got.items() if k.startswith("compute")},
+      {"compute:away": ("warning", 600.0, 60), "compute:unproven": ("warning", 120, 300),
+       "compute:engine:here": ("warning", 120, 300), "compute:failed:rec-1-004": ("warning", 0, 0),
+       "compute:waiting": ("warning", 0, 120)})
+check("each in a sentence that stays true for as long as it is open",
+      [got[k]["text"] for k in ("compute:away", "compute:unproven", "compute:engine:here", "compute:failed:rec-1-004",
+                                "compute:waiting")],
+      ["The workstation's card is not answering Douglas, and has not for longer than changing from one system to "
+       "the other takes. What would be done on it is done on Douglas instead, more slowly.",
+       "A machine answers where the card's worker would and cannot show that it holds a token Douglas has "
+       "(100.101.102.103): nothing is sent to it. If it is the workstation under its other system, that system's "
+       "token is missing from COMPUTE_GPU_TOKEN on Douglas.",
+       "The engine that does the card's work on Douglas, when the card is not to be had, does not start: the engine "
+       "did not say it was ready.",
+       "Work sent to the card failed and was given up on (transcribe, job rec-1-004): the card failed it; so did "
+       "this machine",
+       "Work for the card has been waiting for a long time and is being done nowhere: no engine for it here."])
+w4, m4 = agent.Watch(), dict(memo(), compute=dict(BAD, unproven=[], failed=[], here={}, queue={}))
+seen4 = [[f["key"] for f in w4.see([f for f in agent.findings(None, None, [], NOWW + t, m4) if f["rule"] == "compute"],
+                                   NOWW + t)[0]] for t in (0, 120, 599, 601)]
+check("the card not answering while the workstation changes from one system to the other raises nothing; "
+      "ten minutes of it does, once", seen4, [[], [], [], ["compute:away"]])
+check("with the card switched off by the owner, its not answering is nothing to say",
+      [f["key"] for f in agent.findings(None, None, [], NOWW, dict(memo(), compute=dict(
+          BAD, card_on=False, unproven=[], failed=[], here={}, queue={}))) if f["rule"] == "compute"], [])
+ENG = dict(O, engines={"transcribe": {"state": "failed", "why": "cublas64_12.dll could not be loaded"}},
+           card=dict(O["card"], temp_c=95))
+got = {f["key"]: f for f in agent.findings(None, None, [], NOWW, dict(memo(), compute=ENG))}
+check("the engine on the card not starting says under which system; and the card's own reading of how hot it is "
+      "is used where the Pi gave none, under either system",
+      ([got["compute:engine:card:transcribe"]["text"], got["hot:workstation"]["text"]], got["hot:workstation"]["severity"]),
+      (["The transcribe engine on the workstation's card does not start under Windows: cublas64_12.dll could not be "
+        "loaded. That work is done on Douglas instead.",
+        "DOUG DUALBOOT is running hot: 95 degrees C when this was raised, over its line of 92."], "critical"))
+got = [f for f in agent.findings(None, FLEET, [], NOWW, dict(memo(), compute=ENG)) if f["key"] == "hot:workstation"]
+check("where the Pi did give a reading, that is the one, and there is one notice and not two",
+      [(f["text"][:40], f["severity"]) for f in got], [("DOUG DUALBOOT is running hot: 93 degrees", "critical")])
+check("with douglas-compute away, or not installed, the watch finds nothing of it and nothing falls over",
+      [[f for f in agent.findings(None, None, [], NOWW, dict(memo(), **m)) if f["key"].startswith("compute")]
+       for m in ({}, {"compute": None}, {"compute": {"ok": True}})], [[], [], []])
+agent.vitals, agent.fleet_seen = lambda: None, lambda: None
+was_fleet, agent.FLEET_URL = agent.FLEET_URL, ""
+comp.ledger.x("INSERT INTO jobs (id, kind, priority, state, why, submitted, finished) VALUES "
+              "('rec-9-001', 'transcribe', 'background', 'failed', 'the card failed it; so did this machine', ?, ?)",
+              time.time() - 60, time.time() - 30)
+RAISED = []
+agent.memory = lambda op, fields, allowed: (200, (RAISED.append((op, fields.get("key"), fields.get("text"))) or
+                                                 {"ok": True, "what": "raised"}) if op == "notice_raise" else {"ok": True})
+w5, m5 = agent.Watch(), memo()
+with contextlib.redirect_stdout(io.StringIO()):
+    looked = [agent.look(w5, m5, NOWW + 20000 + t) for t in (0, 20)]
+check("looked at for real, through the owner's door: a job the service gave up on is raised, once",
+      (looked, [(op, key) for op, key, _text in RAISED]), ([(1, 0), (0, 0)], [("notice_raise", "compute:failed:rec-9-001")]))
+agent.compute("forget", {"id": "rec-9-001"}, agent.COMPUTE_CHANGES)
+with contextlib.redirect_stdout(io.StringIO()):
+    looked = agent.look(w5, m5, NOWW + 20040)
+check("and is over once the owner has it forgotten", looked, (0, 1))
+agent.memory = real_memory
+agent.FLEET_URL = was_fleet
+agent.vitals, agent.fleet_seen = real_vitals, real_fleet
+agent.COMPUTE_OWNER_SOCKET = ""
+agent.COMPUTE_SHORT.at = 0.0
+cdoor.shutdown()
+comp.close()
 
 print("-- older lines of the conversation, for a screen scrolled up --")
 with open(transcript_file, "w") as f:

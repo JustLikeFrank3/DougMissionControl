@@ -610,6 +610,69 @@ check("from anywhere but the panel itself, Retro Lab wants the deck token",
       [rlook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=images", "op=images&token=deck-token", "op=images&token=wrong")],
       [403, 200, 403])
 d.DECK_TOKEN = ""
+
+print("-- the workstation's card and the work sent to it, for the owner --")
+class Card(Memory):
+    """Douglas's agent, as far as its /compute goes."""
+    def answer(self, got):
+        u = d.urlparse(self.path); q = {k: v[0] for k, v in d.parse_qs(u.query).items()}
+        ASKED.append((self.command, u.path, q.pop("token", ""), got if got is not None else q))
+        op = (got if got is not None else q).get("op")
+        out = {"overview": {"ok": True, "card_on": True, "worker": {"known": True, "present": True, "os": "linux"}},
+               "jobs": {"ok": True, "jobs": []}, "card": {"ok": True, "card_on": False},
+               "lane": {"ok": False, "why": "away", "text": "The workstation is not answering."},
+               "forget": {"ok": True, "forgotten": 3}}.get(op, {"ok": False, "text": "There is no such job."})
+        body = json.dumps(out).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+rig = d.ThreadingHTTPServer(("127.0.0.1", 0), Card)
+threading.Thread(target=rig.serve_forever, daemon=True).start()
+d.DOUGLAS_AGENT_PORT = rig.server_address[1]
+def clook(query, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/compute?{query}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+code, out = clook("op=overview&token=whatever&junk=1")
+check("how the card stands, as douglas-compute gave it", (code, out["worker"]["os"]), (200, "linux"))
+check("asked of the agent's /compute with the agent's token, and only with what a question may carry",
+      ASKED[-1], ("GET", "/compute", d.DOUGLAS_AGENT_TOKEN, {"op": "overview"}))
+clook("op=jobs&state=failed&limit=20&id=x&text=what+was+said")
+check("the jobs likewise: which state and how many, and nothing that is not a name this knows",
+      ASKED[-1][3], {"op": "jobs", "state": "failed", "limit": "20", "id": "x"})
+n = len(ASKED)
+check("a GET that asks for a change is not passed on at all",
+      ([clook(f"op={op}&on=false")[0] for op in ("card", "lane", "cancel", "forget", "look", "submit", "result", "")],
+       len(ASKED) - n), ([400] * 8, 0))
+code, out, log = post("/api/douglas/compute", {"op": "card", "on": False, "junk": [1], "text": "x"})
+check("the card switched off from a screen is passed on as that and nothing else, and the journal has which way",
+      (code, out, ASKED[-1][0], ASKED[-1][3], log.strip()),
+      (200, {"ok": True, "card_on": False}, "POST", {"op": "card", "on": False},
+       "http: /api/douglas/compute from 127.0.0.1: compute card off"))
+code, out, log = post("/api/douglas/compute", {"op": "lane", "batch": "shut"})
+check("the worker's own switch likewise; what it says when the workstation is away comes back as it said it",
+      (code, out["why"], ASKED[-1][3], log.strip()),
+      (200, "away", {"op": "lane", "batch": "shut"}, "http: /api/douglas/compute from 127.0.0.1: compute lane shut refused"))
+code, out, log = post("/api/douglas/compute", {"op": "forget", "finished": True})
+check("what is finished forgotten: the journal has that it was asked, and no job's number is ever in it",
+      (ASKED[-1][3], log.strip(), post("/api/douglas/compute", {"op": "cancel", "id": "rec-7-004"})[2].strip()),
+      ({"op": "forget", "finished": True}, "http: /api/douglas/compute from 127.0.0.1: compute forget",
+       "http: /api/douglas/compute from 127.0.0.1: compute cancel refused"))
+n = len(ASKED)
+code, out, log = post("/api/douglas/compute", {"op": "overview\nhttp: forged line", "batch": "shut\nhttp: forged"})
+check("what is not a change is not passed on: a look asked for as one, a question that is the other door's, a forged line",
+      (code, [post("/api/douglas/compute", {"op": op})[0] for op in ("overview", "submit", "result", "wait")], len(ASKED) - n,
+       log.strip()), (400, [400] * 4, 0, "http: /api/douglas/compute from 127.0.0.1: compute not a change refused"))
+d.DECK_TOKEN = "deck-token"
+check("from anywhere but the panel itself, the card wants the deck token: to look, and to switch",
+      ([clook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=overview", "op=overview&token=deck-token", "op=overview&token=wrong")],
+       n == len(ASKED) - 1),
+      ([403, 200, 403], True))
+d.DECK_TOKEN = ""
+d.DOUGLAS_AGENT_PORT = 1
+check("Douglas not answering is said as that", clook("op=overview"), (502, {"ok": False, "text": "douglas-agent did not answer"}))
+rig.shutdown()
 d.DOUGLAS_AGENT_PORT = was_port
 
 d.DECK_TOKEN = "deck-token"
@@ -630,6 +693,10 @@ check("so do an answer and a switch: from another machine, nothing without the d
       ([owners(p, q, b) for p, b in (("/api/douglas/approval", {"id": "a1b2c3d4", "yes": True}),
                                      ("/api/douglas/switch", {"tool": "search", "on": True}))
         for q in ("", "?token=wrong", "?token=deck-token")], len(ASKED) - n), ([403, 403, 200, 403, 403, 200], 2))
+n = len(ASKED)
+check("and so does the card's switch",
+      ([owners("/api/douglas/compute", q, {"op": "card", "on": False}) for q in ("", "?token=wrong", "?token=deck-token")],
+       len(ASKED) - n), ([403, 403, 200], 1))
 def change(query, body):
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/memory{query}", json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "X-Forwarded-For": "100.64.0.9"})

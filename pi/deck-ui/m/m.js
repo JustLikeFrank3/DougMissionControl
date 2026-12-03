@@ -17,7 +17,7 @@ import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
 import { retroView } from '../js/retro.js';
-import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView } from '../js/owner.js';
+import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cardPanel } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
@@ -480,6 +480,15 @@ function paintDouglas(d) {
   var off = tools ? Object.keys(tools).filter(function (k) { return tools[k] === 'off'; }).length : -1;
   $('sw-count').textContent = off < 0 ? '—' : off ? off + ' OFF' : 'ALL ON';
   $('sw-count').className = 'pill' + (off > 0 ? ' busy' : off === 0 ? ' ok' : '');
+  // The workstation's card, from douglas-compute's own account. Where that
+  // is not installed there is no such part, and no card on this page.
+  var cv = gcard.paint(agent ? d.compute : null);
+  $('gc-card').hidden = !cv;
+  if (cv) {
+    $('gc-title').textContent = cv.title;
+    $('gc-pill').textContent = cv.pill.text;
+    $('gc-pill').className = 'pill' + (cv.pill.cls ? ' ' + cv.pill.cls : '');
+  }
 
   var host = d.host || {}, gpu = d.gpu || {}, llm = d.llm || {};
   var gUsed = (gpu.vram_used_bytes || 0) + (gpu.gtt_used_bytes || 0);
@@ -1199,6 +1208,8 @@ $('dgl-cue').addEventListener('click', function () {
   to.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 var switches = switchesView($('sw'), { post: post });
+// The workstation's card: how it stands, and the owner's two switches for it.
+var gcard = cardPanel($('gc'), { post: post, changed: function () { tickDouglas(true); } });
 // His conversations: a new one, another opened, a name, one deleted.
 var chats = chatsView($('ch'), {
   post: post,
@@ -1259,6 +1270,11 @@ $('sw-head').addEventListener('click', function () {
   var open = $('sw-body').hidden;
   $('sw-body').hidden = !open;
   $('sw-head').setAttribute('aria-expanded', open ? 'true' : 'false');
+});
+$('gc-head').addEventListener('click', function () {
+  var open = $('gc-body').hidden;
+  $('gc-body').hidden = !open;
+  $('gc-head').setAttribute('aria-expanded', open ? 'true' : 'false');
 });
 
 function paintMemOpen() {

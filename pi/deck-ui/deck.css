@@ -1333,6 +1333,12 @@ html, body {
 /* The services row can run long: it wraps, and goes red when one is down. */
 #dgl-sys-rows .row .v { white-space: normal; text-align: right; overflow-wrap: anywhere; }
 #dgl-sys-rows .row.bad .v { color: var(--rd); }
+/* The workstation's card, under his tools: how it stands, then its two switches. */
+.cardv { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ln); }
+.card-rows { display: flex; flex-direction: column; gap: 5px; }
+.card-state.ok { color: var(--gr); }
+.card-state.busy { color: var(--am); }
+.card-state.bad { color: var(--rd); }
 .dgl-m { background: var(--pan); border: 1px solid var(--ln); padding: 10px 12px; }
 .dgl-m .k { font-size: 13px; letter-spacing: .14em; color: var(--mut); }
 .dgl-m .v { font-size: 30px; line-height: 1.15; margin-top: 2px; }
@@ -1345,7 +1351,7 @@ html, body {
 /* DougRing: the cameras, on the Douglas page's CAMERAS tab */
 .camv .cam-list { grid-template-columns: 1fr; }
 .cam-name { cursor: pointer; text-decoration: underline dotted; }
-.sw-w small.bad, .cam-row .v.bad, .cam-j.bad { color: var(--rd); }
+.sw-w small.bad, .cam-row .v.bad, .card-row .v.bad, .cam-j.bad { color: var(--rd); }
 .cam-look { margin-right: 8px; }
 .cam-shot { display: flex; gap: 14px; align-items: flex-start; }
 .cam-img { max-height: 300px; max-width: 60%; border: 1px solid var(--ln); }
@@ -1353,8 +1359,8 @@ html, body {
 .cam-cap.stale { color: var(--am, #e0a030); }
 .cam-health { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; row-gap: 4px; padding-top: 8px;
               border-top: 1px solid var(--ln); }
-.cam-row { display: flex; gap: 12px; font-size: 14px; }
-.cam-row .k { color: var(--mut); width: 110px; flex: none; }
+.cam-row, .card-row { display: flex; gap: 12px; font-size: 14px; }
+.cam-row .k, .card-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 13px; padding: 2px 0; }
 

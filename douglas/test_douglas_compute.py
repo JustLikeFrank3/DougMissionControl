@@ -492,6 +492,8 @@ try:
     ev = [e for e in overview()["events"] if e["what"] == "not believed"]
     check("something else that says it is the workstation is not believed", [e["detail"] for e in ev],
           ["127.0.0.1: did not prove the token"])
+    check("and Mission Control is told who was not, and why", overview()["unproven"],
+          [{"host": "127.0.0.1", "why": "did not prove the token"}])
     check("and was asked who it is", bool(SHOWN) and all(p.startswith("/hello?nonce=") for p, _ in SHOWN), True)
     check("and was never shown a token", [h for _, h in SHOWN if "Authorization" in h or "authorization" in h], [])
     check("one address so far", o["worker"]["addresses"], 1)
@@ -703,6 +705,10 @@ try:
     check("the engine says no on the card, and is asked once here", (j["state"], j["tries"]["gpu"], j["tries"]["cpu"]),
           ("failed", 3, 2))
     check("and the job says why", "the card failed it" in j["why"], True)
+    f = overview()["failed"]
+    check("Mission Control is told which job failed and why, for as long as it is kept",
+          ([(x["id"], x["kind"], x["group"]) for x in f], "the card failed it" in f[0]["why"], f[0]["finished"] > 0),
+          ([("job-16", "transcribe", "")], True, True))
     check("its input is gone", os.listdir(os.path.join(DIR, "spool")), [])
     check("the worker was sent it once", [ln for ln in open(os.path.join(scratch, "worker-windows.log"), "rb")
                                           if b"failed (RuntimeError" in ln].__len__(), 1)

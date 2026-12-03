@@ -509,6 +509,177 @@ test('a machine line carries only what was read, and says when it is old', () =>
   assert.equal(fleet.diskPct(null), null);
 });
 
+/* ── the workstation's card ─────────────────────────────────────────────── */
+
+// douglas-compute's own account in short, as /api/douglas carries it: the
+// workstation in Windows, its card free, nothing to do.
+const CARD = () => ({
+  ok: true, card_on: true, measured: true,
+  worker: { known: true, present: true, os: 'windows', away_s: 0, systems: ['linux', 'windows'] },
+  card: { present: true, name: 'NVIDIA GeForce RTX 5060 Ti', util_pct: 3, mem_used_mib: 1400, mem_total_mib: 16311, temp_c: 41 },
+  lane: { open: true, why: '', switch: 'open', yielding_to: [], foreign: false },
+  face: { present: false, busy: false, watched: true },
+  engines: { transcribe: { state: 'ready', loaded: true, off: false } },
+  worker_job: null, here: { engine: { state: 'stopped', loaded: false, off: false }, talking: false },
+  queue: { queued: 0, running: 0, audio_s: 0, waiting: [] }, active: [],
+  fallback: { now: false, why: '', jobs_24h: 0, last: null }, day: {}, speed: { card: null, here: null },
+  failed: 0, unproven: 0, events: [], text: '',
+});
+const row = (v, k) => (v.rows.find(r => r.k === k) || {}).v;
+
+test('the card: nothing at all where douglas-compute is not installed, and said so where it does not answer', () => {
+  assert.equal(fleet.cardView(null), null);
+  assert.equal(fleet.cardView(undefined), null, 'an agent from before there was one has no such part');
+  const v = fleet.cardView({ ok: false, text: 'douglas-compute on Douglas did not answer.' });
+  assert.deepEqual([v.title, v.pill.text, v.bad, v.rows, v.switches],
+    ['THE CARD', '—', true, [{ k: 'card', v: 'douglas-compute on Douglas did not answer.', bad: true }], []]);
+});
+
+test('the card free: which system, its load as read, its engines, and nothing waiting', () => {
+  const v = fleet.cardView(CARD());
+  assert.deepEqual([v.title, v.pill, v.bad], ['THE CARD · WINDOWS', { text: 'FREE', cls: 'ok' }, false]);
+  assert.deepEqual(v.rows.map(r => [r.k, r.v]), [
+    ['workstation', 'in Windows'], ['card', 'free for work'], ['load', '3 % · 1.4 of 16 GB · 41 °C'],
+    ['engines', 'card: transcribe ready · Douglas: not started'], ['work', 'nothing waiting']]);
+  const c = CARD();
+  c.card = { present: true, util_pct: 0, mem_used_mib: null, mem_total_mib: 16311, temp_c: null };
+  assert.equal(row(fleet.cardView(c), 'load'), '0 %', 'a reading of zero is a reading, and one that is not there is left out');
+  c.card = { present: false, why: 'nvidia-smi is not installed' };
+  assert.deepEqual(fleet.cardView(c).rows.find(r => r.k === 'load'),
+    { k: 'load', v: 'no reading: nvidia-smi is not installed', bad: true });
+  c.measured = false;
+  assert.equal(row(fleet.cardView(c), 'limits'), 'not measured on this card yet');
+});
+
+test('the card in use by something else: why, in words, and the work done on Douglas instead', () => {
+  const c = CARD();
+  c.worker.os = 'windows';
+  c.lane = { open: false, why: 'yield', switch: 'open', yielding_to: ['FlightSimulator2024.exe'] };
+  c.card.util_pct = 97;
+  c.here.engine = { state: 'busy', loaded: true };
+  c.queue = { queued: 3, running: 1, audio_s: 900, waiting: ['the engine here is busy'] };
+  c.active = [{ id: 'rec-1-004', kind: 'transcribe', lane: 'cpu', progress: 0.4, fallback: 'yield', held: '' }];
+  c.fallback = { now: true, why: 'yield', jobs_24h: 2, last: { at: 1, why: 'yield' } };
+  c.speed = { card: 41.5, here: 2.3 };
+  const v = fleet.cardView(c);
+  assert.deepEqual([v.pill, v.bad], [{ text: 'IN USE', cls: 'busy' }, false], 'a game on the workstation is not a fault');
+  assert.deepEqual(v.rows.map(r => [r.k, r.v]), [
+    ['workstation', 'in Windows'],
+    ['card', 'not to be had: a game or the simulator is running (FlightSimulator2024.exe)'],
+    ['load', '97 % · 1.4 of 16 GB · 41 °C'],
+    ['engines', 'card: transcribe ready · Douglas: working'],
+    ['work', '1 under way · 3 waiting (the engine here is busy) · 15 min of sound to go'],
+    ['doing', 'transcribe 40 % on Douglas instead: a game or the simulator is running'],
+    ['instead', 'now: a game or the simulator is running · 2 jobs done on Douglas instead in the last day'],
+    ['speed', 'card 42× · Douglas 2.3× as fast as it was said']]);
+  for (const [why, said] of [['foreign', 'something else is using it'], ['face', 'his face is being drawn'],
+                             ['hold', 'someone is talking to him'], ['shut', 'switched off on the workstation, for the system it is in'],
+                             ['a word nobody taught this', 'a word nobody taught this']]) {
+    c.lane = { open: false, why, switch: why === 'shut' ? 'shut' : 'open' };
+    assert.equal(row(fleet.cardView(c), 'card'), 'not to be had: ' + said);
+  }
+});
+
+test('the card at work: what is under way, how far, on which, and what is held', () => {
+  const c = CARD();
+  c.worker.os = 'linux';
+  c.worker_job = { id: 'rec-2-001', kind: 'transcribe', priority: 'background' };
+  c.engines.transcribe.state = 'busy';
+  c.queue = { queued: 0, running: 3, audio_s: 61, waiting: [] };
+  c.active = [{ kind: 'transcribe', lane: 'gpu', progress: 0.25, held: 'face' },
+              { kind: 'transcribe', lane: 'cpu', progress: null, fallback: 'private' },
+              { kind: 'transcribe', lane: 'cpu', progress: 0, fallback: 'busy' }];
+  const v = fleet.cardView(c);
+  assert.deepEqual([v.title, v.pill], ['THE CARD · LINUX', { text: 'WORKING', cls: 'ok' }]);
+  assert.deepEqual(v.rows.filter(r => ['card', 'work', 'doing', ''].includes(r.k)).map(r => r.v), [
+    'working', '3 under way · 61 s of sound to go',
+    'transcribe 25 % on the card · held: his face is being drawn',
+    'transcribe on Douglas, private', 'and 1 more'],
+    'how far is left out where it is not known, and a job kept on Douglas because it is private is not called instead');
+});
+
+test('the workstation changing systems is not a fault; ten minutes of silence is', () => {
+  const c = CARD();
+  c.worker = { known: true, present: false, os: 'linux', away_s: 95 };
+  c.card = c.lane = c.engines = null;
+  let v = fleet.cardView(c);
+  assert.deepEqual([v.title, v.pill, v.bad], ['THE CARD', { text: 'AWAY', cls: 'busy' }, false]);
+  assert.deepEqual(v.rows.slice(0, 2), [
+    { k: 'workstation', v: 'not answering for 2 min · last in Linux', bad: false },
+    { k: 'card', v: 'not to be had: the workstation is not answering', bad: false }]);
+  assert.equal(v.rows.some(r => r.k === 'load' || r.v.includes('card: ')), false, 'nothing is shown of a card that was not read');
+  c.worker.away_s = 5400;
+  v = fleet.cardView(c);
+  assert.deepEqual([v.pill, v.bad, v.rows[0].v], [{ text: 'AWAY', cls: 'bad' }, true, 'not answering for 1 h 30 min · last in Linux']);
+  c.card_on = false;
+  v = fleet.cardView(c);
+  assert.deepEqual([v.pill, v.bad, row(v, 'card')], [{ text: 'OFF', cls: 'busy' }, false,
+    'switched off: everything is done on Douglas'], 'switched off by the owner, its not answering is nothing to say');
+  const n = CARD();
+  n.worker = { known: false, present: false, why: 'no token is set here' };
+  n.card = n.lane = n.engines = null;
+  assert.deepEqual([fleet.cardView(n).pill.text, fleet.cardView(n).rows[0].v], ['NOT FOUND', 'not found: no token is set here']);
+  n.worker.why = 'not found yet';
+  assert.equal(fleet.cardView(n).rows[0].v, 'not found yet');
+});
+
+test('what is not meant to happen is red: an engine that does not start, a job given up on, a worker not believed', () => {
+  const c = CARD();
+  c.engines.transcribe = { state: 'failed', off: false, why: 'cublas64_12.dll could not be loaded' };
+  let v = fleet.cardView(c);
+  assert.deepEqual([v.bad, v.pill.cls, v.rows.find(r => r.k === 'engines')], [true, 'bad',
+    { k: 'engines', v: 'card: transcribe FAILED (cublas64_12.dll could not be loaded) · Douglas: not started', bad: true }]);
+  c.engines.transcribe = { state: 'failed', off: true };
+  assert.equal(fleet.cardView(c).bad, false, 'one switched off on purpose is off, not failed');
+  assert.equal(row(fleet.cardView(c), 'engines'), 'card: transcribe off · Douglas: not started');
+  c.here = { engine: null };
+  assert.equal(row(fleet.cardView(c), 'engines'), 'card: transcribe off · Douglas: none');
+  c.failed = 1; c.unproven = 2;
+  v = fleet.cardView(c);
+  assert.deepEqual(v.rows.slice(-2), [{ k: 'failed', v: '1 job given up on', bad: true },
+    { k: 'not believed', v: '2 machines answering as the worker without its token', bad: true }]);
+});
+
+test('in a row or two, for a screen with no room for more: which system and whether it is to be had, what is wrong by name', () => {
+  const c = CARD();
+  assert.deepEqual(fleet.cardView(c).short, [{ k: 'card', v: 'Windows · free for work', bad: false }],
+    'nothing to do is not a row');
+  c.lane = { open: false, why: 'yield', switch: 'open', yielding_to: ['FlightSimulator2024.exe'] };
+  c.queue = { queued: 6, running: 1, audio_s: 780, waiting: ['behind another job'] };
+  c.fallback = { now: true, why: 'yield', jobs_24h: 0, last: null };
+  assert.deepEqual(fleet.cardView(c).short, [
+    { k: 'card', v: 'Windows · not to be had: a game or the simulator is running', bad: false },
+    { k: 'its work', v: '1 under way · 6 waiting (behind another job) · on Douglas instead' }],
+    'which program it is, is left to the whole of it');
+  c.engines.transcribe = { state: 'failed', off: false, why: 'x' };
+  c.failed = 2;
+  assert.deepEqual(fleet.cardView(c).short[0],
+    { k: 'card', v: 'Windows · not to be had: a game or the simulator is running · wrong: engines, failed', bad: true });
+  const a = CARD();
+  a.worker = { known: true, present: false, os: 'linux', away_s: 5400 };
+  a.card = a.lane = a.engines = null;
+  assert.deepEqual(fleet.cardView(a).short, [{ k: 'card', v: 'not answering for 1 h 30 min · last in Linux', bad: true }]);
+  a.card_on = false;
+  assert.deepEqual(fleet.cardView(a).short, [{ k: 'card', v: 'switched off: everything is done on Douglas', bad: false }]);
+});
+
+test('the two switches: the one kept on Douglas, and the worker\'s own for the system it is in', () => {
+  const c = CARD();
+  let s = fleet.cardView(c).switches;
+  assert.deepEqual(s.map(x => [x.name, x.label, x.state, x.on, x.off]), [
+    ['card', 'USE THE CARD', 'on', { op: 'card', on: true }, { op: 'card', on: false }],
+    ['lane', 'TAKE WORK UNDER WINDOWS', 'on', { op: 'lane', batch: 'open' }, { op: 'lane', batch: 'shut' }]]);
+  c.card_on = false;
+  c.lane.switch = 'shut';
+  s = fleet.cardView(c).switches;
+  assert.deepEqual(s.map(x => x.state), ['off', 'off']);
+  c.worker.present = false;
+  s = fleet.cardView(c).switches;
+  assert.deepEqual([s[1].label, s[1].state, s[1].does], ['TAKE WORK THERE', 'absent', 'the workstation is not answering'],
+    'the worker\'s switch cannot be thrown while the workstation is away; the one on Douglas can');
+  assert.equal(s[0].state, 'off');
+});
+
 /* ── an answer, and the switches ─────────────────────────────────────────── */
 
 test('how long a change still waits, and that one whose time is up is not said to wait', () => {

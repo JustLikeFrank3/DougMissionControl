@@ -46,7 +46,7 @@ Two doors, told apart by which a caller can open:
                     "bytes": N, then N bytes
     owner.sock      Mission Control, through douglas-agent: overview, jobs,
                     cancel, forget, card (use the card or not), lane (the
-                    worker's own background switch), look. No words: what
+                    worker's own switch, for the system it is in), look. No words: what
                     was said in a recording is not to be had at this door
 
 One line of JSON in, one out. The journal has ids, kinds, sizes and
@@ -952,7 +952,8 @@ class Compute:
         return {"ok": True, "card_on": a["on"]}
 
     def op_lane(self, a: dict, body: bytes, who: str) -> dict:
-        """The worker's own switch for background work, which it keeps."""
+        """The worker's own switch, which it keeps for the system it is in:
+        shut, it takes none of this machine's work there."""
         w = self.reg.one()
         if a.get("batch") not in ("open", "shut"):
             return {"ok": False, "text": "batch: open or shut."}
@@ -998,6 +999,8 @@ class Compute:
         last = self.ledger.one("SELECT fallback, finished FROM jobs WHERE state = 'done' AND lane = 'cpu' "
                                "AND fallback NOT IN ('', 'private') ORDER BY finished DESC LIMIT 1")
         falling = [j for j in running if j["lane"] == "cpu" and j["fallback"] not in ("", "private")]
+        failed = self.ledger.q("SELECT id, grp, kind, why, finished FROM jobs WHERE state = 'failed' "
+                               "ORDER BY finished DESC LIMIT 10")
         speeds = {r["lane"]: r["speed"] for r in self.ledger.q(
             "SELECT lane, AVG(speed) AS speed FROM (SELECT lane, speed FROM jobs WHERE state = 'done' "
             "AND speed IS NOT NULL ORDER BY finished DESC LIMIT 40) GROUP BY lane")}
@@ -1027,6 +1030,12 @@ class Compute:
                     "cancelled": sum(n for (_, s), n in by.items() if s == "cancelled")},
             "speed": {"card": round(speeds["gpu"], 1) if speeds.get("gpu") else None,
                       "here": round(speeds["cpu"], 1) if speeds.get("cpu") else None},
+            # What failed and is still kept: each until it is forgotten or its time is up.
+            "failed": [{"id": j["id"], "group": j["grp"], "kind": j["kind"], "why": j["why"],
+                        "finished": j["finished"]} for j in failed],
+            # Who answered at the worker's port and was not believed. Nothing is sent to these.
+            "unproven": [{"host": urlparse(url).hostname or "", "why": why}
+                         for url, why in list(self.unproven.items())[:5] if TOKENS],
             "events": [{"at": round(e["at"], 1), "what": e["what"], "job": e["job"], "detail": e["detail"]}
                        for e in self.ledger.q("SELECT * FROM events ORDER BY id DESC LIMIT 20")],
         }

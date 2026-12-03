@@ -54,6 +54,13 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle|save&id=<n>:
                                  a recovered file, its PDF, an image or a zip of
                                  several, for the owner to keep
+    GET  /api/douglas/compute    ?op=overview|jobs: the workstation's card and the
+                                 work sent to it, as douglas-compute keeps it. Where
+                                 it stands is in /api/douglas already ("compute")
+    POST /api/douglas/compute    {"op":"card","on":false} the card not used at all,
+                                 {"op":"lane","batch":"shut|open"} the worker's own
+                                 switch, for the system the workstation is in now,
+                                 {"op":"cancel|forget|look"}
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
                                  the owner puts a memory right or takes it away
@@ -2204,6 +2211,34 @@ def douglas_retro(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     return 200, got
 
 
+# The workstation's card and the work sent to it, kept by douglas-compute on
+# Douglas and asked through his agent. Looking and changing are separate
+# lists here as well. Nothing that comes back has words in it: it is which
+# system the workstation is in, whether the card is to be had, how much is
+# waiting and where it is being done.
+COMPUTE_LOOKS = ("overview", "jobs")
+COMPUTE_CHANGES = ("card", "lane", "cancel", "forget", "look")
+COMPUTE_FIELDS = ("id", "group", "state", "limit", "on", "batch", "finished")
+
+
+def douglas_compute(op: object, fields: dict, change: bool) -> tuple[int, dict]:
+    """One question about the card, from the owner's screen: to read how it
+    stands (change=False) or to have something done (change=True)."""
+    if not isinstance(op, str) or op not in (COMPUTE_CHANGES if change else COMPUTE_LOOKS):
+        return 400, {"ok": False, "text": "That is not something to ask about the card this way."}
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
+    ask = {k: fields[k] for k in COMPUTE_FIELDS if isinstance(fields.get(k), (str, int))
+           and (not isinstance(fields[k], str) or len(fields[k]) <= 200)}
+    ask["op"] = op
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/compute?token={DOUGLAS_AGENT_TOKEN}"
+    got = (_ws_json(url, ask, timeout=25, most=500_000) if change
+           else _ws_json(url + "&" + urlencode(ask), timeout=8, most=500_000))
+    if not isinstance(got, dict):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}
+    return 200, got
+
+
 def douglas_transcript(before: object, limit: object, chat: object = "") -> tuple[int, dict]:
     """Older lines of his conversation, for a screen scrolled up past what
     /api/douglas carries. Only numbers are passed on to the agent."""
@@ -3345,6 +3380,14 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_retro(fields.get("op"), fields, change=False)
             return self._json(code, out)
 
+        # The workstation's card and the work sent to it, for the owner to read.
+        if path == "/api/douglas/compute":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            fields = {k: v[0] for k, v in query.items()}
+            code, out = douglas_compute(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
         # A running machine's screen or sound, passed on as it comes, for as
         # long as it runs and this screen is there to take it.
         if path in ("/api/douglas/retro/screen", "/api/douglas/retro/sound"):
@@ -3601,6 +3644,19 @@ class Handler(BaseHTTPRequestHandler):
                            + (f" {which}" if known and (isinstance(which, int) or isinstance(which, str)
                                                          and re.fullmatch(r"[0-9a-f]{1,8}", which)) else "")
                            + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/compute":
+            op = body.get("op")
+            code, out = douglas_compute(op, body, change=True)
+            # Which switch and which way, or which thing was done, and
+            # whether it took. A job's number is the caller's own and is
+            # not written down.
+            known = isinstance(op, str) and op in COMPUTE_CHANGES
+            self._note("compute " + (op if known else "not a change")
+                       + (f" {'on' if body.get('on') else 'off'}" if op == "card" and isinstance(body.get("on"), bool) else "")
+                       + (f" {body.get('batch')}" if op == "lane" and body.get("batch") in ("open", "shut") else "")
+                       + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
         if path == "/api/douglas/approval":

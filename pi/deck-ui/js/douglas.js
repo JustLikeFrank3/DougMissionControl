@@ -24,10 +24,10 @@ import { $, rows, post, getJSON } from './ui.js';
 import { openKeyboard, closeKeyboard, keyboardOpen } from './keyboard.js';
 import { fmtAgo } from './format.js';
 import { memoryView, didView } from './memory.js';
-import { servicesLine, diskPct } from './fleet.js';
+import { servicesLine, diskPct, cardView } from './fleet.js';
 import { noticesView, navNotices } from './notices.js';
 import { retroView } from './retro.js';
-import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort } from './owner.js';
+import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
 
@@ -35,7 +35,7 @@ var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
-var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null;
+var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
 
 /* ── DECK status line + nav subtitle (SSE frame) ──────────────────────── */
 
@@ -162,6 +162,8 @@ function paint(d) {
     var off = tools ? Object.keys(tools).filter(function (k) { return tools[k] === 'off'; }).length : 0;
     $('dgl-sw-count').textContent = off ? off + ' OFF' : '';
   }
+  // The workstation's card, whole: with his switches, where its own two are.
+  if (gcard) gcard.paint(agent ? d.compute : null);
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
 
   var ptt = $('dgl-ptt');
@@ -291,6 +293,11 @@ function paintSys(d) {
   // tell has no such field, and the row is a dash, not "none".
   var svc = d && 'units' in d ? servicesLine(d.units) : null;
   var disk = d && d.disks && d.disks[0], full = diskPct(disk);
+  // The workstation's card, as douglas-compute keeps it, in a row or two:
+  // which system the workstation is in and whether the card is to be had,
+  // and what is being done with it. The whole of it, and its switches, are
+  // under TOOLS. No such part where that is not installed, and no row.
+  var cv = cardView(d ? d.compute : null);
   rows($('dgl-sys-rows'), [
     ['requests', d ? (llm.processing != null ? llm.processing + ' active' : '—') +
       (llm.deferred ? ' · ' + llm.deferred + ' queued' : '') +
@@ -300,10 +307,12 @@ function paintSys(d) {
     ['services', svc && svc.text ? svc.text : '—'],
     ['disk', full != null ? full + ' % of ' + Math.round(gb(disk.total_bytes)) + ' GB used' : '—'],
     ['up', d && host.uptime_s ? fmtAgo(Date.now() / 1000 - host.uptime_s).replace(/ ago$/, '') : '—'],
-  ]);
-  // Colour is state: a service that should be up and is not is a fault.
+  ].concat(cv ? cv.short.map(function (r) { return [r.k, r.v]; }) : []));
+  // Colour is state: a service that should be up and is not is a fault,
+  // and so is a card that is not meant to be away.
   var srow = $('dgl-sys-rows').children[2];
   if (srow) srow.classList.toggle('bad', !!(svc && svc.bad));
+  if (cv) cv.short.forEach(function (r, i) { $('dgl-sys-rows').children[5 + i].classList.toggle('bad', !!r.bad); });
 }
 
 /* ── push-to-talk ─────────────────────────────────────────────────────── */
@@ -321,6 +330,11 @@ export function wireDouglas() {
   did = didView($('dgl-did'), { get: getJSON, rows: 40 });
   approval = approvalView($('dgl-apv'), { post: post, via: 'deck', changed: tick });
   switches = switchesView($('dgl-sw'), { post: post });
+  // The workstation's card, whole, and its two switches, under his own:
+  // added after, since the view above takes the whole of its element.
+  var gc = document.createElement('div');
+  $('dgl-sw').appendChild(gc);
+  gcard = cardPanel(gc, { post: post, changed: tick, title: true });
   chats = chatsView($('dgl-ch'), {
     post: post, changed: tick,
     name: function (title, done) { openKeyboard('NAME THE CONVERSATION', done, title); },
