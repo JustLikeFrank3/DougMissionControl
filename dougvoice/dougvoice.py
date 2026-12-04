@@ -198,7 +198,9 @@ def mic_of(audio) -> str | None:
         return None
     session = audio.get("session")
     if isinstance(session, dict) and session.get("scope") == "house":
-        return "paused" if session.get("state") == "paused" else "recording"
+        state = session.get("state")
+        if state in ("recording", "paused"):
+            return state
     return "muted" if audio.get("muted") is True else None
 
 

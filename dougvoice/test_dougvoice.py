@@ -105,6 +105,9 @@ print("what this microphone is being used for")
 HOUSE = {"mode": "recording", "mic": "session", "muted": False, "session": {"scope": "house", "state": "recording", "fed": True}}
 check("a meeting recorded with the house's microphones: recording", dv.mic_of(HOUSE), "recording")
 check("paused", dv.mic_of({**HOUSE, "mode": "recording_paused", "session": {"scope": "house", "state": "paused"}}), "paused")
+check("a stopped or unknown house session does not light the recording indicator",
+      [dv.mic_of({**HOUSE, "session": {"scope": "house", "state": state}})
+       for state in ("stopped", "processing", None)], [None, None, None])
 check("one recorded by a phone has the phone's microphone, not this one",
       dv.mic_of({"mode": "recording", "mic": "", "muted": False, "session": {"scope": "phone", "state": "recording"}}), None)
 check("muted", dv.mic_of({"mode": "muted", "mic": "", "muted": True}), "muted")

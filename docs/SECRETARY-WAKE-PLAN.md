@@ -991,16 +991,14 @@ powercfg /a
 - **D5. A service of its own**, `douglas-secretary`, as argued above.
 - **D6. The app** in this work, or after it.
 
-D1 to D6 are open: the owner has not answered them. What was built since
-took each as recommended, so that the work could go on, and each can be
-turned round:
+The integration handoff approves the recommended defaults for D1 to D6,
+including the red recording indicator on DougVoice. The implemented defaults are:
 
 - D1: on Douglas, against the stream. The Pi's own wake mode is untouched
   and still there.
 - D2: silence everywhere, and push-to-talk refused, on every device.
 - D3: his accent colour for the mark on the screens. On DougVoice itself
-  the light is red, because a red light is what a recording has
-  everywhere; that is an exception to say yes or no to.
+  the light is red during active recording and amber while paused.
 - D4: 7 days, 90 days, a private meeting the shorter; settings, all three.
   The folder is closed to every other user and **not encrypted**.
 - D5: a service of its own.
