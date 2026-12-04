@@ -579,6 +579,8 @@ Check out the release revision from `codex/douglas-avatar-identity`. Confirm tha
 | DougVoice | Install `dougvoice.py`, `douglas-robot.rgb565` and `douglas-poses.zip` from `dougvoice/` under `/opt/dougvoice/`. Restart `dougvoice-face`. The satellite and wake services can continue running. |
 | Native phone / Windows | Rebuild the native app with its bundled portrait through the existing app release process. For Windows, stage the same Python renderer and canonical asset and set `AVATAR_RENDERER=robot` before using `run-avatar.ps1`. |
 
+The Windows release includes a loopback preflight for the existing Python environment. Run it from the staged directory before updating the installed launcher files. [Windows preflight and activation](WINDOWS-ROBOT.md)
+
 Use the normal authenticated health route to confirm `renderer=robot`, `backend=cpu` and seven cached clips. On node1, `/api/avatar` reports the robot identity. If the renderer goes away it returns the static identity and serves the canonical derivative locally. Loop encoding runs in the background on first startup. The GPU worker is optional for this renderer. Retain the installed worker configuration when deploying the display changes.
 
 To select the previous workstation portrait, set `AVATAR_RENDERER=ditto` on the workstation with the existing site-local human portrait configured as `AVATAR_PORTRAIT`. Set `AVATAR_IDENTITY=legacy` on node1. Restart the affected services. DougVoice's previous disc display is selectable with `DOUGVOICE_AVATAR=legacy`. To roll back a deployment, restore the backed-up file versions and service environment for each host, restart its listed units, and reload the kiosk. Node1 web-only updates can be restored and reloaded independently.
