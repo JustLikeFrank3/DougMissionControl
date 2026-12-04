@@ -4,7 +4,10 @@ import importlib.util
 import pathlib
 import threading
 import time
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 try:
     import numpy as np
     import cv2
@@ -42,5 +45,7 @@ for frame in robot.frames(pcm, stop):
     n+=1
 elapsed = time.perf_counter()-t
 assert n == 250
-print(f"Robot renderer + JPEG: {n} frames in {elapsed:.3f}s ({n/elapsed:.1f} fps); process peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.1f} MiB")
+print(f"Robot renderer + JPEG: {n} frames in {elapsed:.3f}s ({n/elapsed:.1f} fps)")
+if resource:
+    print(f"Process peak RSS: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.1f} MiB")
 print("canonical SHA256:", hashlib.sha256((root / "assets/douglas-canonical.jpeg").read_bytes()).hexdigest())

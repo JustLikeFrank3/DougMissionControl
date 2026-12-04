@@ -555,7 +555,7 @@ and select it with legacy mode; it is not included in this repository.
 
 | State | Trigger | Robot presentation |
 |---|---|---|
-| idle | existing pipeline idle | infrequent blink, minute pose tilt |
+| idle | existing pipeline idle | infrequent mechanical blink, minute pose tilt and occasional antenna sway |
 | listening | local recording or pipeline state | mild eye illumination |
 | thinking | actual pending reply/pipeline state | small asynchronous amber/teal brightness shifts |
 | speaking | actual playback, house mirror | mouth deformation follows the 40 ms PCM envelope and audio clock |

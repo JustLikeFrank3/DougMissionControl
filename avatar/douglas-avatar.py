@@ -73,7 +73,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 25
 STATES = ("idle", "listening", "thinking", "approval", "error", "sleeping")
 LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6, "approval": 4, "error": 2, "sleeping": 6}
-LOOP_VERSION = 3                       # bump to redraw the loops
+LOOP_VERSION = 4                       # bump to redraw the loops
 FRAMES_TYPE = "application/x-douglas-frames"
 MAX_WAV = 12_000_000                   # bytes: two minutes of 48 kHz mono is under this
 HOUSE_KEEP_S = 150                     # a house turn nobody ended is forgotten after this
@@ -224,36 +224,60 @@ class Robot:
                 fall *= np.sin(np.pi*yy/max(1,roi.shape[0]-1))**2
                 yy = yy - (yy-cy)*(.43*smooth)*fall
                 img[y0:y1,x0:x1] = cv2.remap(roi,xx,yy,cv2.INTER_LINEAR)
-            # Blink by compressing the eye texture towards its horizontal axis.
+            # Mechanical shutter: feather inside the eye sockets instead
+            # of warping the faceplate or exposing a rectangular ROI.
             blink = max(0., 1.-abs(t%5.7-3.1)/.11)
             if state == "sleeping":
-                blink = .94
+                blink = .96
                 img = cv2.convertScaleAbs(img, alpha=.62)
-            for cx in (.386,.617):
-                x0,x1 = int(w*(cx-.066)),int(w*(cx+.066))
-                y0,y1 = int(h*.44),int(h*.56)
+            def light(cx, cy, rx, ry, gain):
+                x0,x1 = int(w*(cx-rx)),int(w*(cx+rx))
+                y0,y1 = int(h*(cy-ry)),int(h*(cy+ry))
                 roi = img[y0:y1,x0:x1]
+                yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
+                X = (xx - (roi.shape[1]-1)/2) / max(1,roi.shape[1]/2)
+                Y = (yy - (roi.shape[0]-1)/2) / max(1,roi.shape[0]/2)
+                mask = np.maximum(0, 1-X*X-Y*Y)**2
+                img[y0:y1,x0:x1] = np.clip(roi*(1+gain*mask[...,None]),0,255).astype(np.uint8)
+            for j,cx in enumerate((.392,.605)):
                 if blink:
+                    # Dark metal shutter covers only the round glass area,
+                    # leaving the original iris visible through a narrow slit.
+                    cy,rx,ry = .5,.066,.073
+                    x0,x1 = int(w*(cx-rx)),int(w*(cx+rx))
+                    y0,y1 = int(h*(cy-ry)),int(h*(cy+ry))
+                    roi = img[y0:y1,x0:x1]
                     yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
-                    cy = roi.shape[0]/2
-                    weight = np.sin(np.pi*xx/max(1,roi.shape[1]-1))**2
-                    yy = cy+(yy-cy)*(1+2*blink*weight)
-                    img[y0:y1,x0:x1] = cv2.remap(roi,xx,yy,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
-                boost = .12 if state == "listening" else (.06*(1+math.sin(t*2+cx*8)) if state == "thinking" else 0)
-                if boost:
-                    img[y0:y1,x0:x1] = cv2.convertScaleAbs(img[y0:y1,x0:x1],alpha=1+boost)
-            # The teal forehead plate is already part of the canonical design.
-            if state in ("thinking", "approval", "error"):
-                y0,y1,x0,x1 = int(h*.224),int(h*.25),int(w*.45),int(w*.53)
-                pulse = (.03+.06*(1+math.sin(t*2.2+2))) if state == "thinking" else 0.
+                    X = (xx-(roi.shape[1]-1)/2)/max(1,roi.shape[1]/2)
+                    Y = (yy-(roi.shape[0]-1)/2)/max(1,roi.shape[0]/2)
+                    edge = np.clip((1-X*X-Y*Y)*5,0,1)
+                    cover = np.clip((np.abs(Y)-(1-blink)*.96)*12,0,1)*edge
+                    metal = (np.array([58.,54.,50.]) + 14*(1-np.abs(Y))[...,None])
+                    if state == "sleeping":
+                        metal *= .7
+                    img[y0:y1,x0:x1] = (roi*(1-cover[...,None])+metal*cover[...,None]).astype(np.uint8)
+                boost = .14 if state == "listening" else (.06*(1+math.sin(t*2.2+j*1.8)) if state == "thinking" else 0)
                 if state == "approval":
-                    pulse = .025 + .04*(1+math.sin(t*2))
-                    img[int(h*.47):int(h*.53),int(w*.35):int(w*.42)] = cv2.convertScaleAbs(
-                        img[int(h*.47):int(h*.53),int(w*.35):int(w*.42)], alpha=1+pulse)
-                elif state == "error":
-                    pulse = -.13*max(0,1-t)
-                if pulse:
-                    img[y0:y1,x0:x1] = cv2.convertScaleAbs(img[y0:y1,x0:x1],alpha=1+pulse)
+                    boost = .035 + .055*(1+math.sin(t*2))
+                if boost:
+                    light(cx,.5,.071,.075,boost)
+            # The teal forehead plate is already part of the canonical design.
+            if state == "thinking":
+                light(.49,.233,.060,.023,.04+.08*(1+math.sin(t*2.2+2)))
+            elif state == "error":
+                light(.49,.233,.06,.023,-.18*max(0,1-t))
+            # An occasional almost imperceptible antenna sway. Taper to zero
+            # around the base and the edges of the local portrait patch.
+            if state == "idle":
+                sway = max(0.,1.-abs(t%8-4.2)/.65)*math.sin((t-4.2)*7)
+                if sway:
+                    for j,(left,right) in enumerate(((.27,.43),(.58,.72))):
+                        x0,x1,y1 = int(w*left),int(w*right),int(h*.238)
+                        roi=img[:y1,x0:x1]
+                        yy,xx=np.mgrid[:y1,:roi.shape[1]].astype(np.float32)
+                        taper=np.sin(np.pi*xx/max(1,roi.shape[1]-1))**2*(1-yy/max(1,y1-1))**2
+                        xx += (1 if j else -1)*sway*w*.004*taper
+                        img[:y1,x0:x1]=cv2.remap(roi,xx,yy,cv2.INTER_LINEAR)
             if state != "speaking":
                 dy = math.sin(t*1.2)*h*.0015
                 angle = math.sin(t*.75)*.25

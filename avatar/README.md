@@ -596,24 +596,29 @@ The old human portrait is site-local, so no new copy is committed.
    AVATAR_PORTRAIT setting for rollback. For a fresh CPU-only service use
    Python with numpy, opencv-python, imageio and imageio-ffmpeg, not the
    heavyweight Ditto installer.
-3. Deploy node1's deck-api and entire deck-ui together (including assets)
+3. Deploy the updated GPU worker program with the normal worker release
+   procedure; it does not reserve VRAM or give up its lane for the CPU
+   robot renderer. Existing legacy and unknown backends remain conservative.
+4. Deploy node1's deck-api and entire deck-ui together (including assets)
    using the normal deployment procedure. With the workstation offline,
    /api/avatar reports static and serves the local image. It refuses
    old-engine frame streams rather than briefly displaying a human.
-4. Rebuild the native phone app to include its bundled derivative. The web
+5. Rebuild the native phone app to include its bundled derivative. The web
    UI receives the update with node1. Deploy the new DougVoice script and
    packed RGB565 file via its setup procedure. Set DOUGVOICE_AVATAR=legacy
    in the face service environment to restore its prior status-disc design.
-5. Check authenticated health: renderer robot, backend cpu, then existing
+6. Check authenticated health: renderer robot, backend cpu, then existing
    voice playback and state tests. The renderer's optional loop encoding
    runs asynchronously; first boot may display the still before loops are
    ready. Configure both Windows/Linux addresses as before.
 
 Performance from an offline 512px synthetic audio fixture on the development
-environment: 250 procedural frames including JPEG encoding in 0.468 s
-(534 fps), 70.6 MiB peak process RSS. This is not a live conversation,
+environment: 250 procedural frames including JPEG encoding in 0.437 s
+(572 fps), 71.6 MiB peak process RSS. This is not a live conversation,
 GPU comparison, network benchmark, or a Windows acceptance result. The
 old player waited up to 700 ms for pre-roll; production browser and native
 players now start first and defer frame work. Historical Ditto GPU figures
 above are not directly comparable. Real-room/audio-clock visual acceptance
-and end-to-end latency and GPU availability checks remain deployment gates.
+and end-to-end latency remain deployment gates. A read-only workstation
+check saw RTX 5060 Ti (3,759 / 16,311 MiB used), existing avatar service
+active and GPU worker inactive; this is not a live robot deployment check.
