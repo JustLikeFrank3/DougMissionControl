@@ -138,13 +138,19 @@ Peak power during a run was about 160 W and the card reached 70 °C.
   224 ms after playback began and the rest were in step. That is on one
   machine; over the LAN to a Pi it will be later, and it is best effort by
   design: the speaker never says "now".
-- **Linux.** Everything here ran on Windows. The spec prefers Linux for the
-  render service; nothing in the service is Windows-only, but it has not run
-  there, and upstream's Linux-only pieces were patched out rather than used.
+- **Linux.** Every number here is Windows'. The spec prefers Linux for the
+  render service, and there is now an installer for it ("Under Linux",
+  below). The service's own tests pass under Linux with its stand-in
+  renderer, but **Ditto has not drawn a picture there**: no first picture,
+  no frames a second, no memory, and no comparison with what Windows draws.
+  Upstream's Linux-only pieces stay unused there too: Linux is given the
+  same changes Windows has.
 
 ## Setting it up
 
-Nothing below is done by a script, and nothing is switched on by default.
+Under Windows the workstation's part is done by hand, as below. Under Linux
+one script does it ("Under Linux"). Under neither is his face set to start
+by itself, and no screen shows it until its switch there is put on.
 
 ### The workstation
 
@@ -196,12 +202,282 @@ does not run a `.ps1` unasked: both scripts are started as
 `powershell -ExecutionPolicy Bypass -File avatar\<script>.ps1`, which lifts
 that for the one run.
 
+### Under Linux
+
+The same service, the same Ditto at the same commit with the same changes,
+and engines built again: an engine belongs to the system and the card that
+built it. `avatar/setup-linux.sh` does there what the six steps above do by
+hand under Windows. **It has not been run on the workstation, and Ditto has
+never drawn a picture under Linux.** What was run, and where, is at the end
+of this section.
+
+**The changes to Ditto come from Windows.** They were made there by hand
+(step 3 above) and were on that disk and nowhere else. They have been
+written out with `avatar/export-ditto-patch.ps1` and are in `patches/`, so
+that Linux applies those and no others. Should Ditto be changed again
+under Windows, the export is run again there and its two files committed
+again:
+
+```
+powershell -ExecutionPolicy Bypass -File avatar\export-ditto-patch.ps1
+```
+
+**On the workstation, in Linux**, from a checkout, with NVIDIA's driver
+installed (`nvidia-smi` answers; the script
+installs none):
+
+```
+sudo AVATAR_TOKEN=<AVATAR_TOKEN from Windows' avatar.env> \
+     AVATAR_PORTRAIT_FROM=/path/to/douglas-portrait.png ./avatar/setup-linux.sh
+```
+
+About 26 GB and some time, most of both once: run again, it does only what
+is missing. What it does, in this order, and what it leaves:
+
+1. **The card.** `nvidia-smi` is asked. If it does not answer, that is
+   said, and nothing that needs the card is begun.
+2. **A user of its own**, `douglas-avatar` (in `video` and `render` where
+   the system has those groups). The code goes in `/opt/douglas-avatar`
+   (`douglas-avatar.py`, `bench/`), which is root's; `/var/lib/douglas-avatar`
+   is the service's own and the only place it can write.
+3. **The token**, in `/etc/dualboot/avatar.token`. node1 and Douglas each
+   hold one token for his face, so the two systems want the same one:
+   `AVATAR_TOKEN=` in front of the command gives this system the one
+   Windows has. Given none, it keeps the one it made before, or makes one,
+   prints it once and says where else it then has to go.
+4. **Python 3.10**, which is what Windows runs it with: `AVATAR_PYTHON=` if
+   that is given, else the system's `python3.10` where there is one, else a
+   build of it (python-build-standalone's `cpython-3.10.20+20260718`)
+   fetched from its release on github.com and unpacked into
+   `/opt/douglas-avatar/python` only if its sha256 is the one the script
+   carries. No package source is added to the system. Python 3.10 passed
+   the end of its life in October 2026. It is kept because it is what
+   Windows runs and the two are meant to be the same; moving both to a
+   newer one is a later change, made to both.
+5. **The packages**, in `/opt/douglas-avatar/venv`. Until this system has a
+   list of its own, the list is Windows' (`requirements-ditto.lock.txt`)
+   without the two packages only Windows needs (`pyreadline3`, `colorama`),
+   from the same two extra indexes; what only Linux needs (the CUDA
+   libraries, which are wheels there) pip adds. What was then installed is
+   written to `/opt/douglas-avatar/requirements-ditto-linux.lock.txt`, and
+   the script asks for that file to be copied into the checkout as
+   `avatar/requirements-ditto-linux.lock.txt` and committed: once it is
+   there, it is the list. Then PyTorch and TensorRT are loaded and PyTorch
+   asked whether it sees the card. If not, it stops there.
+6. **Ditto**, cloned into `/opt/douglas-avatar/ditto-talkinghead` and put
+   at the commit `patches/ditto-upstream.txt` names (`c3e47ee` if there is
+   no such file). Then the changes: where nothing differs from that commit,
+   the patch is applied; where what differs is exactly the patch (by git's
+   own measure of a change, `git patch-id`, which is blind to line
+   endings), it is left; anything else is somebody's own change, and the
+   checkout is left as it is and nothing is built on it.
+7. **Its checkpoints**, from Hugging Face `digital-avatar/ditto-talkinghead`
+   at revision `e4a2f60328ee`, the three folders Windows uses, fetched as
+   the service's user. The tool that fetches them (`huggingface_hub`) goes
+   in `/opt/douglas-avatar/fetch` and not in the environment the face runs
+   in, which stays what the list says.
+8. **The engines**, built there with `bench/ditto_build_trt.py --fp16
+   decoder warp_network`, as the service's user. None is copied from
+   Windows. What they were built with (the TensorRT and the card) is
+   written beside them; when that is no longer what is there (a new
+   TensorRT, another card), the script says so and builds nothing unasked:
+   `sudo AVATAR_REBUILD=1 ./avatar/setup-linux.sh` builds them again.
+9. **The portrait**, copied from `AVATAR_PORTRAIT_FROM` (a PNG, a JPEG or a
+   WebP) to `/var/lib/douglas-avatar/portrait.<kind>`. It is not in git.
+10. **`/opt/douglas-avatar/avatar.env`**, written only if it is not there:
+    the settings Windows has, with this system's paths, readable by root
+    and the service. The token's line, and the portrait's when one was just
+    given, are kept in step by later runs; every other line is the owner's
+    and is left.
+11. **The unit**, `douglas-avatar.service` (below).
+12. **The GPU worker is told**, where it is installed on this system and
+    its `gpu.env` has no `GPU_FACE_URL`: two lines under one of the
+    script's own, `GPU_FACE_URL=http://127.0.0.1:9112` and `GPU_FACE_TOKEN`,
+    so that the worker sees when he is being drawn and gives the card up.
+    A `GPU_FACE_URL` already there is the owner's and is not touched.
+13. **Started, to see that it draws**, if it has its Python, its engines
+    and its portrait: the script waits up to three minutes for `/health`
+    to say it is ready (the first start draws the three loops first) and
+    says what it answered. If something is lacking, it says what, and
+    starts nothing.
+
+`AVATAR_SKIP_ENGINE=1` leaves steps 4 to 8 as they are: for a change to the
+code alone.
+
+**The unit.** Under Windows the face is a program in a window; under Linux
+it is a systemd unit, because nothing in it wants a desktop there. It is
+the owner's to start and stop all the same, and **the script does not set
+it to start at boot**:
+
+```
+sudo systemctl stop douglas-avatar      # the off switch, as closing the window is under Windows
+sudo systemctl start douglas-avatar
+sudo systemctl enable douglas-avatar    # only if it is to start with the system
+sudo ./avatar/setup-linux.sh off        # stopped, and not at boot; nothing is removed
+```
+
+Stopped, it holds none of the card; running, its share, whether or not
+anybody is talking: stop it before a flight, as under Windows. A crash is
+started again; a stop stays stopped. It runs as its own user and may not
+become another; the disk is read-only to it but for its own folder, where
+its loops and its libraries' caches go; it cannot see the GPU worker's
+settings or either token file. It is reached from this machine and the
+tailnet and from nowhere else, and reaches nothing itself: systemd's own
+filter says so (`IPAddressAllow=localhost 100.64.0.0/10
+fd7a:115c:a1e0::/48`), where Windows needs a firewall rule. One line runs
+NVIDIA's helper that makes the card's device nodes, as root, before the
+service starts: the service cannot run it for itself, having been told it
+may never become root.
+
+The three loops are written through `imageio`, and the wheel for Linux
+that the list pins (`imageio-ffmpeg`) carries an `ffmpeg` of its own, so
+the distribution's is not asked for. Should the journal say a loop could
+not be written, `sudo apt install ffmpeg` and restart.
+
+**node1 and Douglas, under both systems.** The workstation has one name on
+the tailnet under Windows and another under Linux. `AVATAR_URL`, in node1's
+`/etc/flightsim/boot.env` and in Douglas's `/etc/douglas/voice.env`, takes
+both, with a space between:
+
+```
+AVATAR_URL=http://<its name under Windows>:9112 http://<its name under Linux>:9112
+AVATAR_TOKEN=<the one token both systems have>
+```
+
+Every request goes to the address in use. When that one cannot be reached,
+the next asking tries the next: one asking never waits for two, so a
+workstation that is off costs a screen what it cost before. An answer that
+is an error is still an answer, and moves nothing. One address there, as
+before, is still one address.
+
+#### Before it is offered under Linux
+
+It is offered there when the same speech, drawn under both systems, comes
+out as near the same as Windows comes to itself, and it meets the budgets
+it met under Windows ("Measured on this workstation"). Neither has been
+tried.
+
+"The same" needs saying carefully. Ditto samples the movement from noise
+and does not seed it (upstream's `core/models/lmdm.py` draws it with
+`np.random.randn`), so no two drawings of one speech are alike, on one
+system or two, and comparing them would measure the noise. For this, and
+for nothing a screen does, `POST /render` takes a number, `X-Seed`: the
+noise for that one drawing is begun from there. `bench/frames.py` sends it
+(`--seed`), keeps what the service draws, and says how far apart two such
+drawings are, pair by pair, in dB (PSNR of the decoded pictures). It
+measures; it passes nothing unless given a bar (`--at-least`).
+
+1. **Windows against itself.** With the face running in its window, from
+   the checkout, the same WAV of his voice (a few seconds) twice with one
+   seed:
+
+   ```
+   C:\DougAvatar\env-ditto\Scripts\python.exe avatar\bench\frames.py save --token <AVATAR_TOKEN> --wav hello.wav --seed 7 --out hello.windows.frames
+   C:\DougAvatar\env-ditto\Scripts\python.exe avatar\bench\frames.py save --token <AVATAR_TOKEN> --wav hello.wav --seed 7 --out hello.windows-2.frames
+   C:\DougAvatar\env-ditto\Scripts\python.exe avatar\bench\frames.py compare hello.windows.frames hello.windows-2.frames --json windows-itself.json
+   ```
+
+   That is how far apart "the same" is on one system. Whether it is the
+   same to the last bit with the real renderer is not known: nobody has
+   run it. The seed is set with the card in hand, before anything is
+   drawn; if something else in Ditto depends on timing, this is where it
+   shows, as a distance, and that distance is then the measure.
+2. **Linux against Windows.** The same WAV and the same seed, there; then
+   `hello.windows.frames` copied over and the two compared, with a sheet
+   of some pairs to look at (Windows above, Linux below):
+
+   ```
+   export AVATAR_TOKEN="$(sudo sed -n 's/^AVATAR_TOKEN=//p' /opt/douglas-avatar/avatar.env)"
+   py=/opt/douglas-avatar/venv/bin/python
+   $py /opt/douglas-avatar/bench/frames.py save --wav hello.wav --seed 7 --out hello.linux.frames
+   $py /opt/douglas-avatar/bench/frames.py save --wav hello.wav --seed 7 --out hello.linux-2.frames
+   $py /opt/douglas-avatar/bench/frames.py compare hello.linux.frames hello.linux-2.frames --json linux-itself.json
+   $py /opt/douglas-avatar/bench/frames.py compare hello.windows.frames hello.linux.frames \
+       --sheet windows-above-linux.jpg --json windows-linux.json
+   ```
+
+   The engines are not the same engines (each system built its own), so
+   the two will not agree to the last bit. The bar is that they are no
+   further apart than each is from itself, or so little further that the
+   sheet shows nothing. **No number has been chosen**: there is nothing
+   to choose one from until these have been run.
+3. **The budgets.** The two benches under Linux, with the WAVs and the
+   settings Windows' results were made with, and the numbers committed in
+   `bench/results/` beside Windows' (the names of the files there say the
+   size, the steps and the lead). `ditto_bench.py` builds a pipeline of
+   its own, so the service is stopped for it, and it is given the config
+   the engine build wrote (`--cfg`): its own default for TensorRT is
+   upstream's, which names engines this system never built:
+
+   ```
+   sudo systemctl stop douglas-avatar
+   $py /opt/douglas-avatar/bench/ditto_bench.py --ditto /opt/douglas-avatar/ditto-talkinghead --backend trt \
+       --cfg /opt/douglas-avatar/ditto-talkinghead/checkpoints/ditto_cfg/v0.4_hubert_cfg_trt_online_local.pkl \
+       --portrait douglas-portrait.png --wav a.wav b.wav --max-size 512 --steps 10 --lead 1 \
+       --json ditto-trt-512-s10-l1.linux.json
+   sudo systemctl start douglas-avatar
+   $py /opt/douglas-avatar/bench/service_bench.py --wav a.wav b.wav --turns 30 --json final-30turn.linux.json
+   ```
+
+The `.frames` files and the sheet are pictures of the portrait and are not
+committed, as the contact sheets above are not; the JSON is numbers and is.
+
+#### What was run of this, and what that shows
+
+Run where this was written, a Linux container with no card:
+
+- The service's own tests and `bench/frames.py`'s, under Python 3.10.20 on
+  Linux with the list's numpy 2.2.6, OpenCV 5.1.0.95 and imageio 2.38.0,
+  and the stand-in renderer: they pass. Started the same way with no
+  `ffmpeg` on the PATH, the service wrote its three loops as H.264 with
+  the one `imageio-ffmpeg` carries.
+- The Python build the script names was fetched from its release on
+  github.com and its sha256 is the one published there and pinned here;
+  unpacked, it runs and makes an environment.
+- Every one of the 78 packages Windows' list pins exists at that version
+  for Linux and Python 3.10 on PyPI. PyTorch's `+cu128` builds and
+  TensorRT's come from `download.pytorch.org` and `pypi.nvidia.com`,
+  **which could not be reached from here**: that they are there for Linux
+  was not seen.
+- The installer whole, into a scratch folder, with stand-ins for what
+  changes a machine and for what is not here (`systemctl`, `useradd`,
+  `runuser`, pip, PyTorch, the hub, the build) and a real git against a
+  stand-in for upstream: what it puts where and keeps, what it refuses,
+  the patch applied once and only to a checkout that differs by nothing
+  or by exactly it, and that nothing is set to start at boot
+  (`tests/test_avatar_setup.sh`).
+- `systemd-analyze verify` reads the unit.
+- The patch the workstation wrote is in `patches/`; what was checked of it
+  here is in that folder's own note.
+
+Not run, and needing the workstation under Linux:
+
+- The driver, and whether the card is seen at all.
+- That pip resolves and installs the list from those two indexes, and that
+  `cuda-python` 13 finds the CUDA 12 runtime PyTorch's wheels bring.
+- The fetching of the checkpoints. Hugging Face could not be reached from
+  here; that step is written from the library's documentation and has
+  never run.
+- That TensorRT builds the twelve engines there, and how long it takes.
+- That the unit's fences leave CUDA working. The helper for the device
+  nodes is there because a service that may not become root is known to
+  need it on some systems; it is untried on this one.
+- First picture, frames a second, memory, cutting in: every number in
+  "Measured on this workstation", for Linux.
+- The comparison above, both halves. With the real renderer, nobody yet
+  knows what a seed leaves between two drawings.
+- That Ditto, with the changes, runs against the card there. The patch is
+  in the repository (`patches/`, whose own note says what it holds and
+  what was checked of it here); what it has not done is run under Linux.
+
 ### node1
 
 `/etc/flightsim/boot.env`: `AVATAR_URL=http://<workstation>:9112` and
 `AVATAR_TOKEN=<the same string>`, then restart deck-api. The phone page then
 offers **SHOW HIS FACE**, and the DOUGLAS surface a **FACE · OFF** button
-(off → auto → always).
+(off → auto → always). Where his face is set up under both of the
+workstation's systems, `AVATAR_URL` holds both of its names with a space
+between ("Under Linux", above), here and on Douglas.
 
 In auto the face comes up for a turn the house is part of: one spoken to
 him, or asked at the panel, on the phone or in a chat window. A turn typed
@@ -232,8 +508,9 @@ node1 can be given a face without Douglas being told.
 
 ### Rolling back
 
-Stop `douglas-avatar`; or remove `AVATAR_URL` from either env file; or leave
-both and keep the two switches off. Any one is enough.
+Stop `douglas-avatar` (close its window under Windows; `sudo systemctl stop
+douglas-avatar` under Linux); or remove `AVATAR_URL` from either env file;
+or leave both and keep the two switches off. Any one is enough.
 
 ## How it behaves
 
@@ -259,6 +536,12 @@ both and keep the two switches off. Any one is enough.
   panel's storage) shows the still portrait and nothing else.
 - **What is kept**: nothing. Sound is held while it is drawn; a house turn's
   frames are dropped when it ends; the journal has sizes and timings.
+- **`X-Seed`**, on `POST /render` only, is for the bench and for nothing
+  else: a whole number from 0 to 4294967295, from which the noise the
+  movement is sampled from is begun for that one drawing, so that one
+  speech drawn twice can be compared (`bench/frames.py`; "Before it is
+  offered under Linux"). No screen sends it, and without it every drawing
+  is as it was: its own. Anything that is not such a number is refused.
 
 ## Where this differs from the spec
 
@@ -289,6 +572,8 @@ both and keep the two switches off. Any one is enough.
 
 ```
 python3 avatar/test_douglas_avatar.py     # the service with a stand-in renderer; skips without numpy and OpenCV
+python3 avatar/test_frames.py             # bench/frames.py and the seed, with a renderer that draws noise; skips the same way
+bash tests/test_avatar_setup.sh           # setup-linux.sh whole, into a scratch folder, with stand-ins for the card and the gigabytes
 python3 pi/deck-api/test_avatar.py        # the routes, with a stand-in workstation
 bash tests/test_deck_ui.sh                # the frame stream, which frame, what the face does, the Flight Deck's rules
 python3 douglas/test_douglas_voice.py     # the house is told, never waited for; an overtaken reply keeps no sound
