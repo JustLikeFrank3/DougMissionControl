@@ -7,9 +7,8 @@
    speaker it came out of before.
 
    Three ways to use it, kept in this panel's storage:
-     classic  never shown: the Flight Deck as it was. The default, until
-              the owner turns it on.
-     auto     shown while there is a turn (listening, thinking, speaking),
+     classic  owner-selected mode that hides the portrait.
+     auto     default on a new display. Shown during a turn,
               and the surface that was up comes back when it is over.
      always   kept up, relaxed when nothing is happening.
    A turn is one the house is part of: spoken to him, or asked at this
@@ -38,7 +37,7 @@ var LABEL = { classic: 'FACE · OFF', auto: 'FACE · AUTO', always: 'FACE · ALW
 var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', approval: 'AWAITING APPROVAL', error: 'ERROR', sleeping: 'SLEEPING', completed: 'TASK COMPLETE', offline: 'OFFLINE', idle: '' };
 
 var mode = 'classic', face = null, status = null, voice = null, grave = false;
-var timer = null, timerMs = 0, statusTimer = null, last = 'off';
+var timer = null, timerMs = 0, statusTimer = null, last = 'off', reading = false;
 var dismissed = false, dismissedIdle = false;      // put away by a touch, and whether nothing was happening then
 
 function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -84,7 +83,10 @@ function pace() {
 }
 
 function tick() {
+  if (reading) return;
+  reading = true;
   getJSON('/api/avatar/state').then(function (v) {
+    reading = false;
     voice = v && typeof v.state === 'string' ? v : null;
     paint();
     pace();

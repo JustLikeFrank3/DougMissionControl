@@ -24,3 +24,5 @@
 @media (prefers-reduced-motion: reduce) {
   .av-pending .av-lights::before, .av-pending .av-lights::after { animation: none; opacity: .8; }
 }
+
+.av-reduced .av-lights::before, .av-reduced .av-lights::after { animation: none; opacity: .8; }

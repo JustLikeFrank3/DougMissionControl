@@ -1,6 +1,6 @@
 /* avatar.js — Douglas's face on a screen.
 
-   Optional, and off until somebody turns it on. It never makes a sound and
+   This optional display never makes a sound and
    never asks Douglas for anything: it is handed speech a screen already
    holds (the WAV the phone is about to play) or told that the house is
    hearing some, and shows his portrait saying it. The pictures come from
@@ -173,8 +173,9 @@ export function stillAway(whileIdle, state) {
    optionally still (true: never anything but the portrait). */
 export function createAvatar(opts) {
   var root = opts.root, api = opts.api;
-  var reduced = !!opts.still || (typeof matchMedia === 'function' &&
-    matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var motionPreference = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var reduced = !!opts.still || !!(motionPreference && motionPreference.matches);
+  root.classList.toggle('av-reduced', reduced);
   root.classList.add('av');
   root.innerHTML = '<img class="av-still" alt="Douglas">' +
     '<video class="av-loop" muted loop playsinline preload="auto"></video>' +
@@ -183,7 +184,8 @@ export function createAvatar(opts) {
   var still = root.querySelector('.av-still');
   var loop = root.querySelector('.av-loop');
   var canvas = root.querySelector('.av-speak');
-  var ctx = canvas.getContext('2d');
+  var ctx;
+  try { ctx = canvas.getContext('2d'); } catch (e) { /* the still and video are independent */ }
   loop.muted = true;                       // never a sound from here, whatever the file holds
   loop.defaultMuted = true;
 
@@ -369,7 +371,7 @@ export function createAvatar(opts) {
   /* Show him saying this WAV. clock() is the voice's own position in ms
      (negative or NaN until it has started). Starts optional frame fetching and returns immediately. Playback never waits. */
   function speak(wav, turn, clock) {
-    if (state === 'off' || !up || reduced || typeof fetch !== 'function' || !window.ReadableStream) {
+    if (state === 'off' || !up || !ctx || reduced || typeof fetch !== 'function' || !window.ReadableStream) {
       return Promise.resolve(false);
     }
     var ctl = window.AbortController ? new AbortController() : null;
@@ -389,7 +391,7 @@ export function createAvatar(opts) {
      says how long ago playback began; from then on this screen's own clock
      is the measure. Best effort: the room's speaker is not this screen's. */
   function mirror() {
-    if (state === 'off' || !up || reduced || (cur && cur.house)) return;
+    if (state === 'off' || !up || !ctx || reduced || (cur && cur.house)) return;
     var ctl = window.AbortController ? new AbortController() : null;
     var started = NaN;
     var s = begin('', function () { return performance.now() - started; }, ctl);
@@ -404,6 +406,15 @@ export function createAvatar(opts) {
         });
       })
       .catch(function () { if (mine === epoch) stop(true); });
+  }
+
+  if (motionPreference && motionPreference.addEventListener) {
+    motionPreference.addEventListener('change', function () {
+      reduced = !!opts.still || motionPreference.matches;
+      root.classList.toggle('av-reduced', reduced);
+      if (reduced) stop(true);
+      setLoop(state === 'speaking' ? 'idle' : state);
+    });
   }
 
   return {
