@@ -596,6 +596,7 @@ def voice_brief() -> dict:
                              "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None},
                             **({"what": "editor"} if h else {}))
                        if w else None,
+            **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
             **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
                if isinstance(r, dict) else {})}
 

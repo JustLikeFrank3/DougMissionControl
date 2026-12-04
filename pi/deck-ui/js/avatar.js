@@ -103,7 +103,7 @@ export function pickFrame(count, fps, ms) {
    editor): he is busy and the face is not in it, so it stays as it was.
    What he says aloud in the house is still mouthed. */
 export function presentation(s) {
-  if (!s || !s.on) return 'off';
+  if (!s || !s.on || s.meeting) return 'off';
   if (s.dropped) return 'idle';
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
@@ -211,7 +211,7 @@ export function createAvatar(opts) {
     state = next;
     root.dataset.state = next;
     root.hidden = next === 'off';
-    if (next === 'off') { stop(); return; }
+    if (next === 'off') { stop(); loop.pause(); return; }
     if (!still.getAttribute('src')) still.src = api(byLook('/api/avatar/portrait', look));
     // While he speaks the loop underneath is the idle one: it is what shows
     // through if the frames are late, and what he returns to.

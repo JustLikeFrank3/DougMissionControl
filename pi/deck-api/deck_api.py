@@ -2174,6 +2174,8 @@ def avatar_state() -> dict:
                        timeout=2, most=2000)
         if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
             out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
+            if douglas_recording(got) or got.get("meeting_working") is True:
+                out["meeting"] = True
     _avatar_state.update(at=now, got=out)
     return out
 

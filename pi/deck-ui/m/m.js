@@ -777,7 +777,7 @@ var FACE_KEY = 'dmc-avatar';
 var faceOn = (function () {
   try { return localStorage.getItem(FACE_KEY) === '1'; } catch (e) { return false; }
 })();
-var face = null, faceStatus = null, faceTimer = 0;
+var face = null, faceStatus = null, faceTimer = 0, meetingHidesFace = false;
 
 function faceCheck() {
   getJSON('/api/avatar').then(function (st) {
@@ -802,6 +802,7 @@ function paintFace() {
   var d = lastDgl || {}, voice = d.voice || {};
   face.setState(presentation({
     on: faceOn && !!(faceStatus && faceStatus.up),
+    meeting: meetingHidesFace,
     dropped: polled && !lastDgl,
     recording: !!(rec && rec.live),
     playing: !!speaking,
@@ -1300,6 +1301,8 @@ function paintRecCue() {
   var mine = !!v && (v.state === 'recording' || v.state === 'paused');
   var mark = recMark(recHeard.cur, recHeard.at, Date.now()) ||
     (mine ? { state: v.state, scope: 'phone', text: (v.state === 'paused' ? 'PAUSED ' : 'REC ') + recCount(v.elapsed) } : null);
+  var hide = !!mark || !!(lastDgl && lastDgl.secretary && lastDgl.secretary.working > 0);
+  if (hide !== meetingHidesFace) { meetingHidesFace = hide; paintFace(); }
   var cue = $('rec-cue');
   cue.hidden = !mark;
   cue.dataset.state = mark ? mark.state : 'none';
