@@ -768,23 +768,39 @@ def relay_switch(body: dict) -> tuple[int, dict]:
     tool, on = body.get("tool"), body.get("on")
     if not isinstance(tool, str) or not re.fullmatch(r"[a-z_]{1,24}", tool) or not isinstance(on, bool):
         return 400, {"ok": False, "message": "a switch is a tool, and on: true or false"}
+    out = switch_request({"op": "set", "tool": tool, "on": on})
+    if "message" in out:
+        return 200, out
+    print(f"douglas-agent: {tool} switched {'on' if on else 'off'} from a screen"
+          + ("" if out.get("ok") else ", refused"), flush=True)
+    return 200, {"ok": bool(out.get("ok")), "message": str(out.get("text") or ("on" if on else "off"))[:200],
+                 "off": [str(x)[:24] for x in out.get("off") or []][:40] if isinstance(out.get("off"), list) else None}
+
+
+def switch_request(req: dict) -> dict:
     if not SWITCH_SOCKET:
-        return 200, {"ok": False, "message": "the switches are not installed on Douglas"}
+        return {"ok": False, "message": "the switches are not installed on Douglas"}
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(5)
             s.connect(SWITCH_SOCKET)
-            s.sendall(json.dumps({"op": "set", "tool": tool[:24], "on": on}).encode() + b"\n")
+            s.sendall(json.dumps(req).encode() + b"\n")
             with s.makefile("rb") as f:
                 out = json.loads(f.readline(8192) or b"null")
         if not isinstance(out, dict):
             raise ValueError
     except (OSError, ValueError):
-        return 200, {"ok": False, "message": "the switches did not answer"}
-    print(f"douglas-agent: {tool[:24]} switched {'on' if on else 'off'} from a screen"
-          + ("" if out.get("ok") else ", refused"), flush=True)
-    return 200, {"ok": bool(out.get("ok")), "message": str(out.get("text") or ("on" if on else "off"))[:200],
-                 "off": [str(x)[:24] for x in out.get("off") or []][:40] if isinstance(out.get("off"), list) else None}
+        return {"ok": False, "message": "the switches did not answer"}
+    return out
+
+
+def relay_voice_preset(body: dict) -> tuple[int, dict]:
+    if body.get("op") == "show":
+        return 200, switch_request({"op": "voice-show"})
+    if (body.get("op") != "set" or body.get("voice") not in ("default", "douglas_v1")
+            or type(body.get("daniel")) is not int or not 0 <= body["daniel"] <= 100):
+        return 400, {"ok": False, "message": "invalid voice preset or blend"}
+    return 200, switch_request({"op": "voice-set", "voice": body["voice"], "daniel": body["daniel"]})
 
 
 def transcript(chat: str = "") -> list[dict]:
@@ -1666,7 +1682,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro"):
+        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
@@ -1686,7 +1702,7 @@ class Handler(BaseHTTPRequestHandler):
             code, out = retro(body.get("op"), body, RETRO_CHANGES)
             return self._send(code, out)
         relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval, "/page": relay_page,
-                 "/switch": relay_switch, "/chat": relay_chat}.get(path, relay_ptt)
+                 "/switch": relay_switch, "/chat": relay_chat, "/voice-preset": relay_voice_preset}.get(path, relay_ptt)
         code, out = relay(body if isinstance(body, dict) else {})
         return self._send(code, out)
 

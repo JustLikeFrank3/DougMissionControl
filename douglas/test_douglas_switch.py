@@ -35,6 +35,7 @@ def load(name, file):
 d = tempfile.mkdtemp()
 os.environ["SWITCHES_FILE"] = os.path.join(d, "capabilities")
 os.environ["DOUGLAS_SWITCHES"] = os.environ["SWITCHES_FILE"]
+os.environ["DOUGLAS_VOICE_PRESET_FILE"] = os.path.join(d, "voice-preset.json")
 sw = load("sw", "douglas-switch.py")
 journal, real_err = io.StringIO(), sys.stderr
 sys.stderr = journal
@@ -52,6 +53,19 @@ check("switched on again, its line is gone and the other stays",
       (sw.answer({"op": "set", "tool": "search", "on": True})["off"],
        [l for l in open(sw.FILE).read().splitlines() if not l.startswith("#")]), (["repo"], ["repo=off"]))
 check("nothing is left beside the file", sorted(os.listdir(d)), ["capabilities"])
+
+print("== voice settings")
+check("the proposed weights are visible without selecting the preset or writing a file",
+      (sw.answer({"op": "voice-show"}), os.path.exists(sw.VOICE_FILE)),
+      ({"ok": True, "voice": "default", "daniel": 70, "fable": 30}, False))
+check("an explicit save persists the selection and complementary weights",
+      sw.answer({"op": "voice-set", "voice": "douglas_v1", "daniel": 65}),
+      {"ok": True, "voice": "douglas_v1", "daniel": 65, "fable": 35})
+check("invalid blend values and unknown voices leave the previous selection intact",
+      ([sw.answer({"op": "voice-set", "voice": "douglas_v1", "daniel": x})["ok"]
+        for x in (101, -1, True, 70.0, "70")],
+       sw.answer({"op": "voice-set", "voice": "unknown", "daniel": 70})["ok"],
+       sw.answer({"op": "voice-show"})["daniel"]), ([False] * 5, False, 65))
 
 print("== what it will not write")
 before = open(sw.FILE).read()
