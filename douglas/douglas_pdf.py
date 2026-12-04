@@ -21,6 +21,7 @@ that the document can say so itself rather than pass them off.
 
 from __future__ import annotations
 
+from itertools import zip_longest
 import unicodedata
 import zlib
 
@@ -198,10 +199,14 @@ class Doc:
         text, lost_b = plain(text)
         self.lost += lost_a + lost_b
         lines = wrap(text, size, self.right - self.left - column, font) or [""]
+        label_size = size - 1.5
+        labels = wrap(label, label_size, column - 4)
         lead = size * 1.4
-        self._room(lead)
-        self._text(self.left, self.y - lead, label, size - 1.5, "regular", 0.45)
-        self._lines(lines, self.left + column, size, font, 0.0, lead)
+        for label_line, text_line in zip_longest(labels, lines, fillvalue=""):
+            self._room(lead)
+            self.y -= lead
+            self._text(self.left, self.y, label_line, label_size, "regular", 0.45)
+            self._text(self.left + column, self.y, text_line, size, font, 0.0)
         self.y -= after
 
     def rule(self) -> None:
