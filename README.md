@@ -2919,16 +2919,11 @@ on Douglas's own CPU when the card is not to be had. A meeting marked
 PRIVATE is written down on Douglas only and nothing is proposed from it.
 Nothing is sent to a service outside the house, ever.
 
-**Summarized, and checked by program.** The model Douglas has loaded is
-asked, by its alias, for notes: what was discussed, what was decided,
-what somebody took on, what was left open. None is kept on the model's
-word. Each has to name the lines it rests on; the lines have to be there
-and the note's telling words in them; who and by when are kept only where
-a line says so; something only floated is not a decision. What does not
-hold is dropped, and how many were is shown. The summary is written from
-the notes that stood, and every note on the page has the time of the line
-it rests on. No voice is put to a name: the recogniser as built does not
-tell voices apart, and a note says who only where a line does.
+**Meeting synopsis.** Douglas reads short timestamped sections independently. The executive summary and
+categorized notes use the verified wording of the transcript. Decisions keep their history, assigned work
+is distinguished from suggested follow-up, and each finding carries its supporting times. The meeting
+page and PDF flag incomplete coverage. The full transcript is available for review, and the owner can
+request a new synopsis from it. [Synopsis architecture and evaluation](docs/SECRETARY-SYNOPSIS.md)
 
 **What needs a yes.** Things that look worth his remembering are
 proposed, under PROPOSED FOR HIS MEMORY, each with the line it rests on.
@@ -2992,7 +2987,7 @@ never by its title or by anything that was said.
 
 | File | Settings |
 |---|---|
-| `/etc/douglas/secretary.env` | `SECRETARY_HOUSE` (`0`: only a phone records), `SECRETARY_KEEP_AUDIO_D`/`SECRETARY_KEEP_D`/`SECRETARY_DROP_AUDIO` (7, 90, 0), `SECRETARY_QUOTA_MB` (4096: past it no recording is begun), `SECRETARY_ASK_H`/`SECRETARY_MOST_H` (2, 4), `SECRETARY_QUIET_S` (600: no piece for this long is shown as interrupted), `SECRETARY_SETTLE_S`/`SECRETARY_AWAIT_H` (600, 24: how long a stopped meeting's last pieces are waited for), `SECRETARY_SPAN_S`/`SECRETARY_LOOK_S` (300, 30), `SECRETARY_LANGUAGE` (empty: the recogniser finds out), `SECRETARY_COMPUTE` (`douglas-compute`'s door; empty: nothing is written down), `SECRETARY_LLM_URL`/`SECRETARY_LLM_MODEL` (`http://127.0.0.1:8081`, `douglas`; no URL: nothing is summarized), `SECRETARY_SLOT`, `SECRETARY_LLM_TOKENS` (1500), `SECRETARY_PART_CHARS` (0: as much as a slot holds) |
+| `/etc/douglas/secretary.env` | `SECRETARY_HOUSE` (`0`: only a phone records), `SECRETARY_KEEP_AUDIO_D`/`SECRETARY_KEEP_D`/`SECRETARY_DROP_AUDIO` (7, 90, 0), `SECRETARY_QUOTA_MB` (4096: past it no recording is begun), `SECRETARY_ASK_H`/`SECRETARY_MOST_H` (2, 4), `SECRETARY_QUIET_S` (600: no piece for this long is shown as interrupted), `SECRETARY_SETTLE_S`/`SECRETARY_AWAIT_H` (600, 24: how long a stopped meeting's last pieces are waited for), `SECRETARY_SPAN_S`/`SECRETARY_LOOK_S` (300, 30), `SECRETARY_LANGUAGE` (empty: the recogniser finds out), `SECRETARY_COMPUTE` (`douglas-compute`'s door; empty: nothing is written down), `SECRETARY_LLM_URL`/`SECRETARY_LLM_MODEL` (`http://127.0.0.1:8081`, `douglas`; no URL: nothing is summarized), `SECRETARY_SLOT`, `SECRETARY_LLM_TOKENS` (1500), `SECRETARY_PART_CHARS` (optional smaller input cap) |
 | `/etc/douglas/agent.env` | `SECRETARY_OWNER_SOCKET` (written by the installer; without it the screens say it is not installed) |
 
 What the tests show, and what they cannot. They run the real service,

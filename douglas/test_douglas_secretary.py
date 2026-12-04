@@ -839,6 +839,7 @@ try:
     class Model(http.server.BaseHTTPRequestHandler):
         """The model server: /props, and a reply written a little at a time."""
         asked, dropped, down, honest, garble, delay = [], 0, False, False, False, 0.0
+        finish = "stop"
 
         def log_message(self, *a):
             pass
@@ -863,7 +864,7 @@ try:
                 if Model.garble:
                     reply = "I am afraid I could not make notes of that."
                 elif "Nice weather" in user:
-                    reply = '<think>nothing here</think>{"items": [], "memories": [], "reminders": []}'
+                    reply = '<think>nothing here</think>{"items": [], "memories": [], "reminders": [], "empty_reason": "housekeeping"}'
                 else:
                     reply = "Here are the notes.\n" + json.dumps(lies(user))
             elif Model.honest:
@@ -879,6 +880,9 @@ try:
                         {"choices": [{"delta": {"content": reply[i:i + 40]}}]}).encode() + b"\n\n")
                     self.wfile.flush()
                     time.sleep(Model.delay)
+                if Model.finish == "disconnect":
+                    return
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": Model.finish}]}).encode() + b"\n\n")
                 self.wfile.write(b"data: [DONE]\n\n")
             except OSError:
                 Model.dropped += 1
@@ -935,23 +939,22 @@ try:
     print("the summary: what the model proposed, held against what was said")
     check("what stands, in the order it was said, each with its time and its lines",
           [(i["kind"], i["text"], i["stamp"], i["lines"]) for i in r["items"]],
-          [("decision", "Go with Harlow for the kitchen.", "00:00", [0, 1]),
+          [("decision", SAID[0] + " " + SAID[1], "00:00", [0, 1]),
            ("action", "Ben will ring them on Friday to confirm.", "00:02", [2]),
-           ("action", "Somebody is to ring them to confirm.", "00:02", [2]),
-           ("point", "Look at the worktops again.", "00:03", [3]),
-           ("question", "When can the electrician come?", "00:04", [4])])
+           ("point", SAID[3], "00:03", [3]),
+           ("question", SAID[4], "00:04", [4])])
     check("who and by when are kept where a line says so, and nowhere else",
-          [(i["owner"], i["due"]) for i in r["items"] if i["kind"] == "action"], [("Ben", "Friday"), ("", "")])
+          [(i["owner"], i["due"]) for i in r["items"] if i["kind"] == "action"], [("Ben", "Friday")])
     c = r["summary"]["counts"]
     check("an action nobody took on, a figure nobody said, a line that is not there, a line from another part, "
           "no line at all, and a kind there is not: all dropped, and counted",
           c["dropped"], {"is not in the lines it names": 3, "names no line": 1, "names a line that is not there": 2,
                          "of no kind there is": 1})
     check("something only floated is a point, not a decision; a name and a date nobody said are taken off",
-          (c["demoted"], c["owners_removed"], c["dues_removed"], c["proposed"], c["kept"]), (1, 1, 1, 14, 7))
+          (c["demoted"], c["owners_removed"], c["dues_removed"], c["proposed"], c["kept"]), (1, 1, 1, 14, 6))
     check("a summary with a date that is in no note is not used: one is made from the notes instead",
-          (r["summary"]["by"], "3 March" in r["summary"]["text"], r["summary"]["text"][:40]),
-          ("made", False, "1 decision, 2 action items, 1 open quest"))
+          (r["summary"]["by"], "3 March" in r["summary"]["text"], SAID[1] in r["summary"]["text"]),
+          ("extractive", False, True))
     check("what is proposed for his memory: only what was said",
           [(k["kind"], k["text"], k["due"], k["state"], k["written"]) for k in r["candidates"]],
           [("memory", "Harlow quoted 14000 pounds for the kitchen.", "", "proposed", False),
@@ -994,14 +997,14 @@ try:
           (True, f"meeting-{time.strftime('%Y-%m-%d')}-kitchen-planning.pdf", "all", 1, True, b"%PDF-1.4", b"%%EOF"))
     words = pdf_words(doc)
     check("in it: its name, the summary, a note with its time, and what was said",
-          ["Kitchen planning" in words, "1 decision, 2 action items" in words,
-           "00:02 | To do: Ben will ring them on Friday to confirm. - Ben - by Friday" in words,
+          ["Kitchen planning" in words, "Executive summary" in words,
+           "00:02 | Ben will ring them on Friday to confirm. - Ben - by Friday" in words,
            "00:00 | " + SAID[0] in words, "not checked by a person" in words], [True] * 5)
     check("and nothing of what is proposed for his memory, which is his and not the meeting's",
           ["Harlow quoted 14000 pounds for the kitchen." in words, "memory" in words.lower()], [False, False])
     r = ask("d", {"op": "export", "id": "kitchen-01", "what": "notes"}, timeout=60)
     words = pdf_words(base64.b64decode(r["pdf"]))
-    check("the notes alone have nothing that was said", (r["what"], "To do: Ben will ring" in words, SAID[3] in words),
+    check("the notes alone have nothing that was said", (r["what"], "Ben will ring" in words, "What was said" in words),
           ("notes", True, False))
     r = ask("d", {"op": "export", "id": "kitchen-01", "what": "transcript"}, timeout=60)
     words = pdf_words(base64.b64decode(r["pdf"]))
@@ -1020,38 +1023,44 @@ try:
     Model.honest = True
     meeting("honest-001", SAID)
     r = summary("honest-001")
-    check("a summary that says only what the notes say is the model's own",
-          (r["summary"]["by"], r["summary"]["text"]),
-          ("model", "They agreed to go with Harlow for the kitchen, and Ben will ring them on Friday to confirm."))
+    check("the executive summary uses cited source wording", (r["summary"]["by"], "[00:00]" in r["summary"]["text"]),
+          ("extractive", True))
     meeting("private-01", SAID, private=True)
     r = summary("private-01")
-    check("a private session is summarized, and proposes nothing", (len(r["items"]), r["candidates"]), (5, []))
+    check("a private session is summarized, and proposes nothing", (len(r["items"]), r["candidates"]), (4, []))
     asked = len(Model.asked)
     meeting("weather-01", ["Hello.", "Nice weather."])
     r = summary("weather-01")
     check("a meeting with nothing in it yields nothing, and no summary is asked for",
-          (r["items"], r["candidates"], r["summary"]["by"], r["summary"]["text"][:28], len(Model.asked) - asked),
-          ([], [], "made", "Nothing was found in it to n", 1))
+          (r["items"], r["candidates"], r["summary"]["by"], r["summary"]["text"], len(Model.asked) - asked),
+          ([], [], "extractive", "No substantive findings were retained.", 1))
+    for ending, reason in [("length", "incomplete model output"), ("disconnect", "incomplete model stream")]:
+        Model.finish = ending
+        meeting("stream-" + ending, ["Hello.", "Nice weather."])
+        result = summary("stream-" + ending, "partial")["summary"]
+        check("valid JSON on an incomplete stream stays visibly partial",
+              (result["parts_done"], reason in result["why"]), (0, True))
+    Model.finish = "stop"
     Model.garble = True
     meeting("garbled-01", ["Hello.", "Nice weather."])
-    r = summary("garbled-01")
+    r = summary("garbled-01", "partial")
     check("a part the model answered in no form is counted, not guessed at",
-          (r["items"], list(r["summary"]["counts"]["dropped"].values())), ([], [1]))
+          (r["items"], r["summary"]["parts_done"], "malformed extraction" in r["summary"]["why"]), ([], 0, True))
     Model.garble, Model.down = False, True
     meeting("nomodel-01", SAID)
-    r = summary("nomodel-01", "none")
+    r = summary("nomodel-01", "partial")
     check("a model that does not answer is asked again, and then the session is ready without a summary",
-          (r["session"]["stage"], r["summary"]["why"], r["items"]), ("ready", "the model did not answer", []))
+          (r["session"]["stage"], "model unavailable" in r["summary"]["why"], r["items"]), ("ready", True, []))
     Model.down = False
     ask("d", {"op": "summarize", "id": "nomodel-01"})
-    check("which can be asked for later", len(summary("nomodel-01")["items"]), 5)
+    check("which can be asked for later", len(summary("nomodel-01")["items"]), 4)
     ask("d", {"op": "delete", "id": "kitchen-01"})
     check("deleting a session takes its notes, its summary and what it proposed with it",
           [db("d", f"SELECT COUNT(*) AS n FROM {t} WHERE session = 'kitchen-01'")[0]["n"]
            for t in ("summaries", "sparts", "items", "candidates", "lines")], [0] * 5)
     kill("d", signal.SIGTERM)
     journal = open(LOGS["d"]).read()
-    check("the journal has counts", "summary ready kitchen-01: 5 notes, 2 proposed, 7 dropped by the check" in journal,
+    check("the journal has counts", "summary ready kitchen-01: 4 notes, 2 proposed, 7 dropped by the check" in journal,
           True)
     check("and that a document was made, of how many pages", "exported kitchen-01: all, 1 page" in journal, True)
     check("and not a word of the notes, the summary or the transcript",

@@ -147,9 +147,9 @@ export function sessionLine(s) {
              cls: 'busy' };
   }
   if (s.stage === 'summarizing') return { text: 'written down · being summarized' + yes, cls: 'busy' };
-  return { text: 'written down' + (s.summary === 'done' ? ' · summarized' : '') +
+  return { text: 'written down' + (s.summary === 'partial' ? ' · incomplete synopsis' : s.summary === 'done' ? ' · summarized' : '') +
                  (s.holes ? ' · ' + s.holes + ' part' + (s.holes === 1 ? '' : 's') + ' missing' : '') + yes,
-           cls: s.holes ? 'warn' : '' };
+           cls: s.holes || s.summary === 'partial' ? 'warn' : '' };
 }
 
 /** How long things are kept, as the service is set. */
@@ -1254,19 +1254,33 @@ export function meetingsView(host, opts) {
 
       var sum = m && m.ok && m.summary;
       if (sum) {
-        detail.appendChild(el('div', 'lbl', 'SUMMARY'));
-        if (sum.state === 'done') {
+        detail.appendChild(el('div', 'lbl', sum.by === 'extractive' ? 'EXECUTIVE SUMMARY' : 'SUMMARY'));
+        if (sum.state === 'done' || sum.state === 'partial') {
+          if (sum.why) detail.appendChild(el('div', 'mt-where warn', sum.why));
           detail.appendChild(el('div', 'mt-sum', sum.text));
           var c = sum.counts || {}, d = c.dropped || {}, dropped = Object.keys(d).reduce(function (n, k) { return n + d[k]; }, 0);
-          detail.appendChild(el('div', 'mem-p', 'Written by the model on Douglas from ' + (c.kept || 0) + ' note' +
-            (c.kept === 1 ? '' : 's') + ', each checked against the lines it names' +
-            (dropped ? '; ' + dropped + ' it proposed did not hold up and were left out' : '') + '.'));
-          (m.items || []).forEach(function (it) {
-            var row = el('div', 'mt-item');
-            row.appendChild(el('span', 'mt-at', it.stamp));
-            row.appendChild(el('span', 'mt-said', it.kind.toUpperCase() + ' · ' + it.text +
-              (it.owner ? ' · ' + it.owner : '') + (it.due ? ' · by ' + it.due : '')));
-            detail.appendChild(row);
+          if (sum.by === 'extractive') {
+            detail.appendChild(el('div', 'mem-p', (m.items || []).length + ' verified findings from ' +
+              sum.parts_done + ' of ' + sum.parts + ' transcript sections. ' + dropped + ' proposals failed evidence checks.'));
+          } else {
+            detail.appendChild(el('div', 'mem-p', 'Written by the model on Douglas from ' + (c.kept || 0) + ' note' +
+              (c.kept === 1 ? '' : 's') + ', each checked against the lines it names' +
+              (dropped ? '; ' + dropped + ' it proposed did not hold up and were left out' : '') + '.'));
+          }
+          var sections = m.sections || [{ title: '', items: (m.items || []).map(function (it) { return it.n; }) }];
+          var notes = new Map((m.items || []).map(function (it) { return [it.n, it]; }));
+          sections.forEach(function (section) {
+            if (section.title) detail.appendChild(el('div', 'lbl', section.title));
+            section.items.forEach(function (n) {
+              var it = notes.get(n);
+              if (!it) return;
+              var row = el('div', 'mt-item');
+              row.appendChild(el('span', 'mt-at', (it.times || []).map(count).join(', ') || it.stamp));
+              row.appendChild(el('span', 'mt-said', (section.title ? '' : it.kind.toUpperCase() + ' · ') + it.text +
+                (it.owner ? ' · ' + it.owner : '') + (it.due ? ' · by ' + it.due : '') +
+                (it.superseded_at != null ? ' · superseded at ' + count(it.superseded_at) : '')));
+              detail.appendChild(row);
+            });
           });
         } else {
           detail.appendChild(el('div', 'mem-p', sum.state === 'none' ? 'Not summarized' + (sum.why ? ': ' + sum.why : '') + '.'
@@ -1317,7 +1331,7 @@ export function meetingsView(host, opts) {
         }));
       }
       if (s.stage === 'ready' && s.lines && over && over.model) {
-        acts.appendChild(button('', sum && sum.state === 'done' ? 'SUMMARIZE AGAIN' : 'SUMMARIZE', function () {
+        acts.appendChild(button('', sum && (sum.state === 'done' || sum.state === 'partial') ? 'SUMMARIZE AGAIN' : 'SUMMARIZE', function () {
           post({ op: 'summarize', id: id }).then(function (r) { say(r); show(id, true); refresh(); });
         }));
       }
@@ -1330,7 +1344,7 @@ export function meetingsView(host, opts) {
       var filed = el('div', 'mt-filed');
       if (opts.pdf && !live && (s.lines || sum)) {
         acts.appendChild(button('', 'SAVE AS PDF', function () { hand(id, 'all', filed); }));
-        if (s.lines && sum && sum.state === 'done') {
+        if (s.lines && sum && (sum.state === 'done' || sum.state === 'partial')) {
           acts.appendChild(button('', 'PDF OF THE NOTES ONLY', function () { hand(id, 'notes', filed); }));
         }
       }
