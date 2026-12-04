@@ -1,19 +1,36 @@
 # What was changed in Ditto
 
-His face runs from a checkout of `antgroup/ditto-talkinghead` with a few
-changes made by hand on the workstation, under Windows (`avatar/README.md`,
-"Setting it up"). Until they are written down here they exist on that disk
-and nowhere else.
+His face runs from a checkout of `antgroup/ditto-talkinghead` with three
+small changes, in two files, made by hand on the workstation under Windows
+(`avatar/README.md`, "Setting it up"). They are written down here so that
+they are in the repository and not only on that disk, and so that Linux
+applies the same ones.
 
-`avatar/export-ditto-patch.ps1`, run on the workstation, writes two files
-into this folder:
+- `ditto-windows.patch`: the changes, as `git diff` gave them on the
+  workstation. Written by `avatar/export-ditto-patch.ps1`; not edited by
+  hand.
+- `ditto-upstream.txt`: where that checkout came from and the commit it is
+  on (`c3e47ee`), which is the commit the patch applies to.
 
-- `ditto-windows.patch`: the changes, as `git diff` gives them;
-- `ditto-upstream.txt`: where the checkout came from and which commit it is
-  on.
+What the patch does:
 
-Neither is here yet: the script has not been run. Setting the face up under
-Linux (a piece of work of its own, `docs/SECRETARY-WAKE-PLAN.md`) starts from
-them. The TensorRT engines are not carried over: they are built for one card
+- `core/utils/blend/__init__.py`: upstream compiles `blend.pyx` with
+  `pyximport`, which wants a C compiler. The same blend is done in numpy.
+- `core/utils/tensorrt_utils.py`: `cuda-python` 13 moved its bindings, so
+  the old import is tried and then the new one; and `nvrtc`, which is only
+  used to put a name to an error, may be missing.
+
+Nothing in it is Windows' own: neither change names a path, a DLL or the
+system. Under Linux the same patch is applied whole, so that both systems
+run the same code (`avatar/setup-linux.sh`). The installer takes a Ditto
+checkout that differs from that commit by exactly this patch, or by
+nothing, and no other.
+
+Checked where this was written, with no card: the patch applies to
+upstream at `c3e47ee`, both files still parse, and a checkout it has been
+applied to is recognised as having it. That the patched code runs against
+the card under Linux is the workstation's to show.
+
+The TensorRT engines are not carried over: they are built for one card
 under one driver, and are built again under Linux with
 `avatar/bench/ditto_build_trt.py`.
