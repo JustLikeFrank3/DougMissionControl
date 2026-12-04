@@ -1,0 +1,9 @@
+# What avatar/patches/ditto-windows.patch applies to. Written by
+# avatar/export-ditto-patch.ps1 on the workstation; not edited by hand.
+upstream: https://github.com/antgroup/ditto-talkinghead.git
+commit: c3e47eee2e626500017a0556b470d6d4182f85e8
+exported: 2026-12-04T01:41:14Z
+changed files: 2
+  core/utils/blend/__init__.py
+  core/utils/tensorrt_utils.py
+files git does not know (not in the patch): 0
