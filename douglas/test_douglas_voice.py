@@ -1125,6 +1125,8 @@ check("with the workstation off the house hears him all the same", [e for e in F
       ["audio-start", "audio-chunk", "audio-stop"])
 check("and is not kept waiting for it", took < 1.5, True)
 check("the journal says so once, and not what was said", (said.count("his face was not told"), "Still here" in said), (1, False))
+check("the journal records TTS and speaker probe latency, not speech",
+      all(f"stage={stage} ms=" in said for stage in ("tts", "speaker_probe")), True)
 plain = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
                        send=lambda *a: True, tts=fake_tts)
 check("and where no face is set up, nobody is told anything", plain.face, None)
@@ -1139,6 +1141,7 @@ phone = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_
 voice.PIPE = phone
 TWO = SECOND * 2
 before = len(lines())
+real_err, sys.stderr = sys.stderr, io.StringIO()
 check("it is taken", phone.hear(TWO, 16000, "phone", "q-phone-0001"), (True, "thinking"))
 check("its reply is not ready while he thinks", phone.speech("q-phone-0001"), ("thinking", b""))
 check("and a second recording has to wait its turn",
@@ -1149,6 +1152,11 @@ with wave.open(io.BytesIO(phone.speech("q-phone-0001")[1])) as w:
     check("as a WAV at the voice's own rate", (w.getframerate(), w.getsampwidth(), w.getnchannels(), w.getnframes()),
           (22050, 2, 1, 2205))
 until(lambda: phone.state == "idle")
+phone_latency = sys.stderr.getvalue()
+sys.stderr = real_err
+check("the recorded turn reports the stages without logging the words",
+      (all(f"stage={stage} ms=" in phone_latency for stage in ("stt", "exchange", "tts", "wav_ready")),
+       "What time is it?" in phone_latency, "Ten past nine." in phone_latency), (True, False, False))
 check("it is in the conversation like any spoken turn",
       [(x["who"], x["text"], x["via"]) for x in lines()[before:]],
       [("user", "What time is it?", "phone"), ("douglas", "Ten past nine.", "phone")])

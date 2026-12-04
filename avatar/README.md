@@ -240,9 +240,11 @@ both and keep the two switches off. Any one is enough.
 - **The voice owns the clock.** The phone plays his reply through the same
   media element as before (no Web Audio graph was added, so the iOS
   loudspeaker routing is untouched) and the face shows the frame that
-  element's `currentTime` has reached. With the face on, the voice waits for
-  three frames or 700 ms, whichever is first, and not at all if there are
-  none to be had.
+  element's `currentTime` has reached. The phone starts audio as soon as
+  its WAV is ready, before requesting frames. If the face is more than 250 ms
+  behind it, the silent idle layer stands in until the pictures catch up.
+  The fixture page still measures the old bounded pre-roll separately for
+  renderer benchmarking.
 - **Cutting in** stops the audio as before, hides the mouth in the same
   call, aborts the stream and tells the workstation, which stops drawing.
   New speech takes the card from old speech.
@@ -259,6 +261,34 @@ both and keep the two switches off. Any one is enough.
   panel's storage) shows the still portrait and nothing else.
 - **What is kept**: nothing. Sound is held while it is drawn; a house turn's
   frames are dropped when it ends; the journal has sizes and timings.
+
+## Diagnosing slow answers
+
+The RTX benchmark starts **after** a WAV exists. It does not measure
+conversation admission, speech recognition, model inference, retrieval, or
+TTS. A 45-second answer cannot be attributed to 304 ms of renderer first-frame
+latency from those numbers alone.
+
+Douglas's voice journal now records numeric `latency` stages (no speech or
+prompt content): STT, conversation-floor wait when nontrivial, individual
+model HTTP calls (token counts and server timings when supplied), exchange,
+TTS, WAV ready for phone collection, and house speaker probe. The mobile
+browser console logs `Douglas latency` with the time from submitting the
+recording until WAV receipt and until the media element reports playing.
+The exchange time includes floor wait, model calls and other routing work;
+do not add these nested durations together. WAV-ready time includes STT,
+exchange and TTS.
+
+To compare real devices, run the same short spoken question five times per
+condition (face on/off, evaluations idle/running), alternating face modes.
+Record the time from releasing the microphone to first audible syllable
+and to first visible talking frame separately. Compare the stages in
+`journalctl -u douglas-voice` on Douglas, browser console on the phone, and
+the renderer journal on the RTX workstation. On node1 the deck-api logs
+include bytes forwarded and total render duration. Use the renderer's
+existing `bench/service_bench.py` only as a renderer-only comparison.
+No production latency claim should be based on the fixture or text-only
+connector alone.
 
 ## Where this differs from the spec
 
