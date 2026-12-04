@@ -29,6 +29,10 @@
          on the screen, wherever the page is scrolled to. A touch goes to
          the change; it answers nothing. -->
     <button class="cue" id="dgl-cue" data-state="none" hidden></button>
+    <!-- A meeting is being recorded: said here, which stays on the screen
+         wherever the page is scrolled to, for as long as it goes on. A
+         touch goes to where it is stopped; it stops nothing. -->
+    <button class="rec" id="rec-cue" data-state="none" hidden></button>
   </header>
 
   <!-- Shown instead of everything else when deck-api refuses this phone. -->
@@ -196,6 +200,21 @@
       </button>
       <div class="mem-body" id="gc-body" hidden>
         <div id="gc"></div>
+      </div>
+    </section>
+
+    <!-- Meetings: recorded when the owner asks and those present have
+         agreed, kept and written down on Douglas, read here. This page
+         records one where it may have the microphone; anywhere it shows
+         that one is under way and can stop it. Not shown at all where
+         douglas-secretary is not installed. Closed until tapped. -->
+    <section class="card memc" id="mt-card" hidden>
+      <button type="button" class="head tap" id="mt-head" aria-expanded="false">
+        <h2>MEETINGS</h2>
+        <span class="pill" id="mt-pill">—</span>
+      </button>
+      <div class="mem-body" id="mt-body" hidden>
+        <div id="mt"></div>
       </div>
     </section>
 

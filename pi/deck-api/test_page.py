@@ -424,6 +424,23 @@ D["handed"] = dict(handed(), until=time.time() - 1)
 check("and what is no longer said to be waiting there is not in the frame, and is not rung for",
       (d.douglas_waiting(), look(NOW + 50000)[0]), (None, ""))
 D["handed"] = None
+D["asked"].clear()
+check("given what he was just asked, the frame does not ask him again",
+      (d.douglas_waiting({"waiting": None}), d.douglas_waiting(None), D["asked"]), (None, None, []))
+
+print("-- a meeting being recorded: the mark every screen is sent --")
+check("none, where he says nothing of one or cannot be asked",
+      [d.douglas_recording(b) for b in (None, {}, {"state": "idle"}, {"recording": None}, {"recording": "yes"},
+                                        {"recording": {"state": "stopped", "elapsed_s": 40}})], [None] * 6)
+check("one under way: how it stands, by what and for how long, as he says it",
+      d.douglas_recording({"recording": {"state": "recording", "scope": "phone", "elapsed_s": 754.4,
+                                         "interrupted": False, "asked": False}}),
+      {"state": "recording", "scope": "phone", "elapsed_s": 754.4, "interrupted": False, "asked": False})
+check("and only in the shape it is known to have: no title, no number of his, nothing that is not one of these",
+      d.douglas_recording({"recording": {"state": "paused", "scope": "the\nwhole house", "elapsed_s": "long",
+                                         "interrupted": "yes", "asked": True, "id": "meet-1",
+                                         "title": "Kitchen planning"}}),
+      {"state": "paused", "scope": "", "elapsed_s": 0.0, "interrupted": False, "asked": True})
 
 print("-- the watch --")
 looks = []

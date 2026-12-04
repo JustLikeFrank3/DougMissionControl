@@ -30,12 +30,14 @@ import { retroView } from './retro.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
+import { meetingsView, recMark } from './secretary.js';
 
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
+var meetings = null, rec = { cur: null, at: 0, timer: null };
 
 /* ── DECK status line + nav subtitle (SSE frame) ──────────────────────── */
 
@@ -63,6 +65,13 @@ export function paintDouglasTile(dgl) {
   // the change is read and answered. The touch itself answers nothing.
   if (!cue && $('dgl-cue')) cue = cueView($('dgl-cue'));
   var waiting = cue ? cue.paint(dgl.up ? dgl.waiting : null) : null;
+  // A meeting being recorded is said beside it, on every surface, for as
+  // long as it goes on: counted from his clock, between frames as well.
+  rec.cur = dgl.up ? dgl.recording || null : null;
+  rec.at = Date.now();
+  paintRec();
+  if (rec.cur && !rec.timer) rec.timer = setInterval(paintRec, 1000);
+  if (!rec.cur && rec.timer) { clearInterval(rec.timer); rec.timer = null; }
   var nav = $('nav-douglas');
   if (nav) {
     nav.textContent = !dgl.up ? 'offline' : state === 'loading' ? 'loading'
@@ -71,6 +80,15 @@ export function paintDouglasTile(dgl) {
     nav.parentNode.classList.toggle('alert', state !== 'running' || !!ntc || !!waiting);
     nav.parentNode.classList.toggle('grave', !!ntc && ntc.critical);
   }
+}
+
+function paintRec() {
+  var el = $('rec-cue');
+  if (!el) return;
+  var mark = recMark(rec.cur, rec.at, Date.now());
+  el.hidden = !mark;
+  el.dataset.state = mark ? mark.state : 'none';
+  el.textContent = mark ? mark.text + (mark.scope === 'house' ? ' · THE HOUSE' : mark.scope === 'phone' ? ' · A PHONE' : '') : '';
 }
 
 /* ── surface poll ─────────────────────────────────────────────────────── */
@@ -93,6 +111,7 @@ function tickMemory() {
   else memory.glance();
   if (tab === 'did') did.refresh();
   if (tab === 'cam' && cameras) cameras.refresh();
+  if (tab === 'mt' && meetings) meetings.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
   if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
 }
@@ -110,6 +129,7 @@ function showTab(name) {
   });
   $('dgl-log').hidden = $('dgl-askbar').hidden = name !== 'convo';
   $('dgl-mem').hidden = name !== 'mem';
+  $('dgl-mt').hidden = name !== 'mt';
   $('dgl-ntc').hidden = name !== 'ntc';
   $('dgl-rl').hidden = name !== 'rl';
   $('dgl-sw').hidden = name !== 'sw';
@@ -164,6 +184,12 @@ function paint(d) {
   }
   // The workstation's card, whole: with his switches, where its own two are.
   if (gcard) gcard.paint(agent ? d.compute : null);
+  // Meetings: whether one is being recorded, and how many things wait for a yes.
+  if (meetings && agent) {
+    meetings.frame(d.secretary || null);
+    $('dgl-mt-count').textContent = d.secretary && d.secretary.ok
+      ? (d.secretary.current ? 'REC' : d.secretary.waiting ? String(d.secretary.waiting) : '') : '';
+  }
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
 
   var ptt = $('dgl-ptt');
@@ -335,6 +361,12 @@ export function wireDouglas() {
   var gc = document.createElement('div');
   $('dgl-sw').appendChild(gc);
   gcard = cardPanel(gc, { post: post, changed: tick, title: true });
+  // Meetings, to read and to answer for. Nothing is recorded from here.
+  meetings = meetingsView($('dgl-mt'), {
+    get: getJSON, post: post,
+    type: function (title, text, save) { openKeyboard(title, save, text); },
+    why: 'The panel has no microphone: a meeting is recorded from the phone page, and shows here while it goes on.',
+  });
   chats = chatsView($('dgl-ch'), {
     post: post, changed: tick,
     name: function (title, done) { openKeyboard('NAME THE CONVERSATION', done, title); },

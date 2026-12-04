@@ -837,6 +837,7 @@ def fetch_douglas() -> dict:
     what the model server reports. Always-on hardware, so down is a fault
     worth showing — unlike the laptop's AWAY."""
     up = pingable(DOUGLAS_HOST)
+    brief = douglas_brief() if up else None      # asked once, for both marks in the top bar
     return {"up": up,
             "ssh": up and tcp_open(DOUGLAS_HOST, 22),
             "chat": up and tcp_open(DOUGLAS_HOST, DOUGLAS_CHAT_PORT),
@@ -846,7 +847,10 @@ def fetch_douglas() -> dict:
             "notices": douglas_notices() if up else None,
             # A change of his waiting for a yes, and how its page stands: for
             # the mark in the top bar, whichever surface is up.
-            "waiting": douglas_waiting() if up else None,
+            "waiting": douglas_waiting(brief) if up else None,
+            # A meeting being recorded: for the mark beside it, which shows
+            # on every surface for as long as the recording goes on.
+            "recording": douglas_recording(brief),
             "host": DOUGLAS_HOST,
             "last_alive": time.time() if up else
                 DECK.state.get("douglas", {}).get("last_alive")}
@@ -3015,14 +3019,29 @@ def douglas_brief() -> dict | None:
     return got if isinstance(got, dict) else None
 
 
-def douglas_waiting() -> dict | None:
+def douglas_recording(brief: dict | None) -> dict | None:
+    """For the frame every screen is sent: that a meeting is being recorded
+    on Douglas, by what, how it stands and for how long by his own clock,
+    so that the mark for it shows wherever the panel is, for as long as it
+    goes on. Passed on only in the shape it is known to have. Never which
+    meeting, its title, or a word of it."""
+    r = brief.get("recording") if isinstance(brief, dict) else None
+    if not isinstance(r, dict) or r.get("state") not in ("recording", "paused"):
+        return None
+    t = r.get("elapsed_s")
+    return {"state": r["state"], "scope": r.get("scope") if r.get("scope") in ("phone", "house") else "",
+            "elapsed_s": float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= t < 1e7 else 0.0,
+            "interrupted": r.get("interrupted") is True, "asked": r.get("asked") is True}
+
+
+def douglas_waiting(brief: object = ...) -> dict | None:
     """For the frame every screen is sent: that a change of Douglas's is
     waiting for a yes, since when and until when, and how the page about it
     stands, so that the mark for it can show wherever the panel is. Passed
     on only in the shape it is known to have, and only while it can still
     be answered. Never what the change is: that is read where it is
     answered, behind the deck's token."""
-    brief = douglas_brief()
+    brief = douglas_brief() if brief is ... else brief
     w = waiting_now({"agent": True, "voice": {"pending": brief.get("waiting")}}) if brief else None
     if not w:
         return None

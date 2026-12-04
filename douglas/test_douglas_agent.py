@@ -1261,6 +1261,11 @@ st = agent.status()["secretary"]
 check("every screen's frame says a recording is under way, for how long, and nothing of what it is about",
       (st["ok"], st["current"]["state"], st["current"]["scope"], st["current"]["elapsed_s"] >= 0, st["kept"],
        "Kitchen" in json.dumps(st)), (True, "recording", "phone", True, 1, False))
+got = agent.voice_brief()
+check("and so does the few words every screen is sent, for the mark that shows wherever the panel is",
+      (sorted(got["recording"]), got["recording"]["state"], got["recording"]["scope"], "Kitchen" in json.dumps(got),
+       "meet-agent-1" in json.dumps(got)),
+      (["asked", "elapsed_s", "interrupted", "scope", "state"], "recording", "phone", False, False))
 import base64  # noqa: E402
 second = bytes(32000)
 check("a piece of sound comes as base64 and goes on as what it is",
@@ -1361,6 +1366,8 @@ check("a meeting is named by its day, never by its title", "Kitchen" in json.dum
 check("with douglas-secretary away, or not installed, the watch finds nothing of it",
       [[f for f in agent.findings(None, None, [], NOWW, dict(memo(), **m)) if f["rule"] == "secretary"]
        for m in ({}, {"secretary": None}, {"secretary": {"ok": True}})], [[], [], []])
+agent.SECRETARY_SHORT.at = 0.0
+check("with nothing being recorded, those few words say nothing of a recording", "recording" in agent.voice_brief(), False)
 agent.SECRETARY_OWNER_SOCKET = ""
 agent.SECRETARY_SHORT.at = 0.0
 agent.MEMORY_OWNER_SOCKET = was_door

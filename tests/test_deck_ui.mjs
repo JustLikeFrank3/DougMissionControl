@@ -28,11 +28,15 @@ const own = await import(pathToFileURL(path.join(UI, 'owner.js')));
 const rl = await import(pathToFileURL(path.join(UI, 'retro.js')));
 const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
 const av = await import(pathToFileURL(path.join(UI, 'avatar.js')));
+const sec = await import(pathToFileURL(path.join(UI, 'secretary.js')));
 
 let passed = 0;
 const failures = [];
 function test(name, fn) {
   try { fn(); passed++; } catch (e) { failures.push(name + '\n     ' + e.message); }
+}
+async function atest(name, fn) {
+  try { await fn(); passed++; } catch (e) { failures.push(name + '\n     ' + e.message); }
 }
 
 /* ── format ─────────────────────────────────────────────────────────────── */
@@ -1404,6 +1408,328 @@ test('base64 of a reply longer than one call can take', () => {
   const big = new Uint8Array(100000).map((_, i) => i % 251);
   assert.equal(av.toBase64(big), Buffer.from(big).toString('base64'));
   assert.equal(av.toBase64(new Uint8Array(0)), '');
+});
+
+/* ── meetings ───────────────────────────────────────────────────────────── */
+
+test('a recording is named by this device, afresh each time, in what the service takes for a name', () => {
+  const a = sec.sessionId(1800000000000, () => 0.5), b = sec.sessionId();
+  assert.match(a, /^[A-Za-z0-9][A-Za-z0-9-]{5,39}$/);
+  assert.match(b, /^[A-Za-z0-9][A-Za-z0-9-]{5,39}$/);
+  assert.equal(a, 'm' + (1800000000).toString(36) + '-ssssssss');
+  assert.notEqual(sec.sessionId(), sec.sessionId());
+});
+
+test('the mark every screen shows: none without a recording, counted from the service and not from this screen', () => {
+  assert.equal(sec.recMark(null, 0, 0), null);
+  assert.equal(sec.recMark({ state: 'stopped', elapsed_s: 40 }, 0, 0), null, 'a stopped one is not under way');
+  assert.equal(sec.recMark(undefined), null);
+  const cur = { id: 'm1', state: 'recording', scope: 'phone', elapsed_s: 754.4 };
+  assert.deepEqual(sec.recMark(cur, 1000, 1000), { state: 'recording', scope: 'phone', asked: false, text: 'REC 12:34' });
+  assert.equal(sec.recMark(cur, 1000, 8000).text, 'REC 12:41', 'it goes on between tellings');
+  assert.equal(sec.recMark(cur, 8000, 1000).text, 'REC 12:34', 'and never backwards');
+  assert.equal(sec.recMark({ state: 'recording', elapsed_s: 3725 }, 0, 0).text, 'REC 1:02:05');
+  assert.equal(sec.recMark({ state: 'paused', elapsed_s: 61 }, 0, 0).text, 'PAUSED 01:01');
+  const lost = sec.recMark({ state: 'recording', elapsed_s: 900, interrupted: true, asked: true, scope: 'house' }, 0, 0);
+  assert.deepEqual([lost.state, lost.text, lost.asked, lost.scope], ['interrupted', 'REC · NO SOUND 15:00', true, 'house']);
+});
+
+test('where a kept meeting stands, in a few words', () => {
+  const line = s => sec.sessionLine(s).text;
+  assert.equal(line({ state: 'recording' }), 'recording');
+  assert.deepEqual(sec.sessionLine({ state: 'recording', interrupted: true }),
+    { text: 'recording · no sound has arrived for some time', cls: 'bad' });
+  assert.equal(line({ state: 'paused' }), 'paused');
+  assert.equal(line({ state: 'stopped', stage: '', awaited: 2 }), 'waiting for 2 more pieces of its sound');
+  assert.equal(line({ state: 'stopped', stage: '', awaited: 1 }), 'waiting for 1 more piece of its sound');
+  assert.equal(line({ state: 'stopped', stage: '' }), 'waiting for the last of its sound');
+  assert.equal(line({ state: 'stopped', stage: 'transcribing', progress: 0.404 }), 'being written down · 40%');
+  assert.equal(line({ state: 'stopped', stage: 'preparing', progress: null }), 'being written down');
+  assert.equal(line({ state: 'stopped', stage: 'summarizing' }), 'written down · being summarized');
+  assert.equal(line({ state: 'stopped', stage: 'ready', summary: 'done', waiting: 3 }),
+    'written down · summarized · 3 waiting for your yes');
+  assert.deepEqual(sec.sessionLine({ state: 'stopped', stage: 'ready', summary: 'none', holes: 1 }),
+    { text: 'written down · 1 part missing', cls: 'warn' });
+  assert.deepEqual(sec.sessionLine({ state: 'stopped', stage: 'failed', why: 'none of it could be written down' }),
+    { text: 'could not be written down: none of it could be written down', cls: 'bad' });
+});
+
+test('the list of meetings: not installed, not answering and nothing kept are three different things', () => {
+  assert.deepEqual(sec.overviewView(null), { error: 'node1 did not answer', rows: [] });
+  assert.deepEqual(sec.overviewView({ ok: false, absent: true, text: 'douglas-secretary is not installed on Douglas.' }),
+    { absent: true, text: 'douglas-secretary is not installed on Douglas.', rows: [] });
+  assert.equal(sec.overviewView({ ok: false, text: 'douglas-secretary on Douglas did not answer.' }).error,
+    'douglas-secretary on Douglas did not answer.');
+  const v = sec.overviewView({
+    ok: true, text: 'Nothing is being recorded. 2 sessions kept.', current: null, kept: 2, waiting: 1, house: false,
+    model: true, compute: true, disk: { used: 52428800, quota: 4294967296, full: false },
+    keeps: { keep_audio_d: 7, keep_d: 90, drop_audio: false },
+    sessions: [{ id: 'm1', title: 'Kitchen planning', started: 1800000000, state: 'stopped', stage: 'ready',
+                 summary: 'done', waiting: 1, recorded_s: 2520, private: false },
+               { id: 'm2', title: '', started: 1800003600, state: 'stopped', stage: 'transcribing', progress: 0.5,
+                 recorded_s: 45, private: true }],
+    gone: [{ at: 1, day: '2026-12-01', what: 'deleted' }],
+  });
+  assert.deepEqual(v.rows[0], { id: 'm1', name: 'Kitchen planning', line: 'written down · summarized · 1 waiting for your yes',
+                                cls: '', private: false, length: '42 min' });
+  assert.equal(v.rows[1].name, 'Meeting of ' + sec.whenOf(1800003600), 'one with no title is named by when it was begun');
+  assert.deepEqual([v.rows[1].line, v.rows[1].cls, v.rows[1].private, v.rows[1].length],
+    ['being written down · 50%', 'busy', true, '45 s']);
+  assert.deepEqual(v.gone, ['2026-12-01: a meeting was deleted']);
+  assert.equal(v.keeps, 'The sound is kept 7 days after it has been written down, a meeting 90 days. ' +
+    'On Douglas\'s own disk, and nowhere else · 50 of 4096 MB used.');
+  assert.equal(sec.keepsText({ keeps: { keep_audio_d: 1, keep_d: 30, drop_audio: true } }),
+    'The sound is dropped once it has been written down, a meeting 30 days. On Douglas\'s own disk, and nowhere else.');
+});
+
+test('what is known of a meeting besides what was said, and what may be done with something proposed from it', () => {
+  const facts = sec.sessionFacts({
+    session: { started: 1800000000, recorded_s: 2520, private: true, audio: false },
+    consent: { confirmed: true, by: 'phone', at: 1800000000 }, gaps: 2, gaps_s: 185,
+    timeline: [{ kind: 'bookmark', at: 5 }, { kind: 'pause', at: 9, len: 4 }, { kind: 'bookmark', at: 12 }],
+  });
+  assert.deepEqual(facts, [
+    'begun ' + sec.whenOf(1800000000) + ' · 42 min of sound',
+    'those present agreed to it: confirmed on the phone at ' + fmt.fmtClock(1800000000),
+    '2 gaps in the sound, 3 min in all', '2 places marked',
+    'private: written down on Douglas only, and nothing is proposed from it',
+    'its sound has been dropped: the words are what is kept']);
+  const c = { n: 0, kind: 'memory', text: 'Harlow quoted 14000 pounds.', stamp: '12:07', due: '', state: 'proposed', written: false };
+  assert.deepEqual(sec.candidateView(c), { n: 0, text: 'Harlow quoted 14000 pounds.', stamp: '12:07', due: '',
+    kind: 'TO REMEMBER', state: 'proposed', said: '', acts: ['approve', 'reword', 'dismiss'] });
+  assert.equal(sec.candidateView({ ...c, kind: 'reminder' }).kind, 'TO DO');
+  // Approved and refused by the memory: it can be tried again, or dismissed.
+  assert.deepEqual([sec.candidateView({ ...c, state: 'approved' }).said, sec.candidateView({ ...c, state: 'approved' }).acts],
+    ['approved, and not in his memory yet', ['approve', 'dismiss']]);
+  assert.deepEqual([sec.candidateView({ ...c, state: 'approved', written: true }).said,
+                    sec.candidateView({ ...c, state: 'approved', written: true }).acts], ['in his memory', []]);
+  assert.deepEqual(sec.candidateView({ ...c, state: 'dismissed' }).acts, []);
+});
+
+test('sound from a microphone as what is sent: 16 kHz, as long at the end of an hour as at the start', () => {
+  const tone = new Float32Array(48000).fill(0.5);
+  const whole = sec.createResampler(48000, 16000)(tone);
+  assert.equal(whole.length, 16000);
+  assert.ok(whole.every(v => v === 16383), 'the mean of what each sample spans');
+  // However the microphone hands it over, it is the same sound.
+  const wave = Float32Array.from({ length: 44100 * 3 }, (_, i) => Math.sin(i / 7) * 0.8);
+  const once = sec.createResampler(44100, 16000)(wave);
+  const bits = sec.createResampler(44100, 16000), parts = [];
+  for (let i = 0; i < wave.length; i += 4096) parts.push(...bits(wave.subarray(i, i + 4096)));
+  assert.deepEqual(parts, [...once]);
+  assert.ok(Math.abs(once.length - 48000) <= 1, 'three seconds are three seconds: ' + once.length);
+  const loud = sec.createResampler(16000, 16000)(Float32Array.of(2, -2, 1, -1, 0));
+  assert.deepEqual([...loud], [32767, -32768, 32767, -32768, 0], 'too loud is as loud as can be, and no louder');
+});
+
+test('sound cut into pieces of one length, and what is left when it ends', () => {
+  const cut = sec.createCutter(5);
+  assert.deepEqual(cut.push(Int16Array.of(1, 2, 3)), []);
+  assert.equal(cut.held(), 3);
+  const out = cut.push(Int16Array.of(4, 5, 6, 7, 8, 9, 10, 11, 12));
+  assert.deepEqual(out.map(p => [...p]), [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]]);
+  assert.deepEqual([...cut.rest()], [11, 12]);
+  assert.deepEqual([...cut.rest()], [], 'given once');
+  assert.equal(sec.toBase64(Int16Array.of(1, 2, 258)), Buffer.from([1, 0, 2, 0, 2, 1]).toString('base64'));
+});
+
+// The phone's side of sending, against a stand-in that keeps the service's
+// own rules for a piece: the one wanted is taken, one it has is said to be
+// there already, one ahead is refused with the number wanted.
+function meetingRig() {
+  const store = sec.memoryStore();
+  const r = {
+    store, meta: { id: 'm-test-0001', made: 0, shift: 0, todo: [] }, timers: [], cleared: 0,
+    svc: { next: 0, got: [], ops: [], stage: '', down: 0, lose: 0, room: true, known: true, hold: null },
+  };
+  const svc = r.svc;
+  function post(body) {
+    if (svc.down) { svc.down--; return Promise.resolve(null); }
+    let a;
+    if (!svc.known) a = { ok: false, why: 'unknown', text: 'There is no such session.' };
+    else if (body.op === 'piece') {
+      if (body.n < svc.next) a = { ok: true, again: true, next: svc.next };
+      else if (svc.stage) a = { ok: false, why: 'over', next: svc.next, text: 'That session\'s sound has been closed.' };
+      else if (body.n > svc.next) a = { ok: false, why: 'out of order', next: svc.next };
+      else if (!body.audio) a = { ok: false, why: 'empty', next: svc.next };
+      else if (!svc.room) a = { ok: false, why: 'no room', next: svc.next, text: 'There is no room for more sound.' };
+      else { svc.got.push({ n: body.n, t0: body.t0, last: body.last, audio: body.audio }); svc.next++; a = { ok: true, next: svc.next }; }
+    } else {
+      svc.ops.push(body);
+      a = body.op === 'pause' && svc.ops.filter(o => o.op === 'pause').length > 1
+        ? { ok: false, why: 'state', text: 'That session is paused.' } : { ok: true };
+      if (body.op === 'finish') svc.stage = 'preparing';
+    }
+    if (svc.lose) { svc.lose--; return Promise.resolve(null); }
+    if (svc.hold) return new Promise(res => { const go = svc.hold; svc.hold = null; go(() => res(a)); });
+    return Promise.resolve(a);
+  }
+  r.sender = sec.createSender({
+    store, post, meta: () => r.meta, save: () => store.setMeta(r.meta),
+    clear: () => { r.meta = null; r.cleared++; return store.clear(); },
+    later: (fn, ms) => { r.timers.push({ fn, ms }); return r.timers.length; }, cancel: () => {},
+  });
+  r.add = (k, t0, last, pcm) => { r.meta.made = Math.max(r.meta.made, k + 1);
+                                  return store.add({ k, t0, last: !!last, pcm: pcm || Int16Array.of(k, k, k) }); };
+  r.settle = () => new Promise(res => setTimeout(res, 5));
+  r.fire = async () => { const t = r.timers.shift(); t.fn(); await r.settle(); return t.ms; };
+  return r;
+}
+const b64 = k => Buffer.from(new Int16Array([k, k, k]).buffer).toString('base64');
+
+await atest('pieces go to Douglas in order, and leave the phone only when he has said he has them', async () => {
+  const r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20); await r.add(2, 40);
+  await r.sender.pump();
+  assert.deepEqual(r.svc.got.map(g => [g.n, g.t0, g.audio]), [[0, 0, b64(0)], [1, 20, b64(1)], [2, 40, b64(2)]]);
+  assert.equal(await r.store.count(), 0);
+  assert.deepEqual([r.sender.state().left, r.sender.state().failing, r.cleared], [0, false, 0],
+    'and a recording that is still going on is not closed by an empty phone');
+});
+
+await atest('Douglas not answering: everything stays on the phone, is tried again later and later, and then goes', async () => {
+  const r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20);
+  r.svc.down = 3;
+  await r.sender.pump();
+  assert.deepEqual([await r.store.count(), r.svc.got.length, r.sender.state().failing, r.sender.state().left], [2, 0, true, 2]);
+  assert.equal(r.timers.length, 1, 'one wait, however often it is asked meanwhile');
+  await r.sender.pump();
+  assert.equal(r.timers.length, 1);
+  const waits = [await r.fire(), await r.fire(), await r.fire()];
+  assert.deepEqual(waits, [2000, 4000, 8000]);
+  assert.deepEqual([await r.store.count(), r.svc.got.map(g => g.n), r.sender.state().failing], [0, [0, 1], false]);
+});
+
+await atest('an answer lost on the way back: the piece is sent again, said to be there already, and is there once', async () => {
+  const r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20);
+  r.svc.lose = 1;
+  await r.sender.pump();
+  assert.deepEqual([r.svc.got.length, await r.store.count()], [1, 2], 'taken there, and still here: nothing said so');
+  await r.fire();
+  assert.deepEqual([r.svc.got.map(g => g.n), await r.store.count()], [[0, 1], 0]);
+});
+
+await atest('a piece the phone no longer has does not stop the rest: they are numbered down, and their times say where they go', async () => {
+  const r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20); await r.add(3, 60); await r.add(4, 80);
+  r.meta.stopped = true;
+  r.meta.todo = [{ op: 'stop' }];
+  await r.sender.pump();
+  assert.deepEqual(r.svc.got.map(g => [g.n, g.t0, g.audio]), [[0, 0, b64(0)], [1, 20, b64(1)], [2, 60, b64(3)], [3, 80, b64(4)]]);
+  assert.deepEqual(r.svc.ops.map(o => o.op), ['stop', 'finish'], 'and when the phone has no more, it says that this is all');
+});
+
+await atest('what was done goes before the sound, in the order it was done, and a stop says how many pieces there are', async () => {
+  const r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20, true);
+  r.meta.todo = [{ op: 'pause', at: 12.5 }, { op: 'resume', at: 15 }, { op: 'bookmark', at: 18, note: 'the quote' }, { op: 'stop' }];
+  r.meta.stopped = true;
+  let closed = null;
+  const st = r.sender.state();
+  await r.sender.pump();
+  closed = [st.done, st.id, st.cancelled];
+  assert.deepEqual(r.svc.ops, [{ op: 'pause', id: 'm-test-0001', at: 12.5 }, { op: 'resume', id: 'm-test-0001', at: 15 },
+    { op: 'bookmark', id: 'm-test-0001', at: 18, note: 'the quote' }, { op: 'stop', id: 'm-test-0001', pieces: 2 },
+    { op: 'finish', id: 'm-test-0001' }]);
+  assert.deepEqual(r.svc.got.map(g => [g.n, g.last]), [[0, false], [1, true]]);
+  assert.deepEqual([closed, r.meta, r.cleared, await r.store.meta()], [[true, 'm-test-0001', false], null, 1, null],
+    'all of it is on Douglas: the phone keeps nothing of it');
+});
+
+await atest('something done while something else is being sent is not lost, and one Douglas refuses is not asked twice', async () => {
+  const r = meetingRig();
+  r.meta.todo = [{ op: 'pause', at: 5 }];
+  let let_go;
+  r.svc.hold = go => { let_go = go; };
+  const going = r.sender.pump();
+  await r.settle();
+  r.meta.todo = r.meta.todo.concat([{ op: 'pause', at: 6 }, { op: 'bookmark', at: 7, note: '' }]);   // pressed meanwhile
+  r.sender.pump();
+  let_go();
+  await going;
+  await r.settle();
+  assert.deepEqual(r.svc.ops.map(o => [o.op, o.at]), [['pause', 5], ['pause', 6], ['bookmark', 7]]);
+  assert.deepEqual(r.meta.todo, [], 'the second pause was refused (it is paused), and that is an answer');
+});
+
+await atest('Douglas closed it, has no room, or no longer has it: the sending stops, says which, and loses nothing by itself', async () => {
+  let r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20);
+  r.svc.stage = 'transcribing';
+  await r.sender.pump();
+  assert.deepEqual([r.sender.state().blocked, await r.store.count(), r.timers.length], ['over', 2, 0]);
+
+  r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20);
+  r.svc.room = false;
+  await r.sender.pump();
+  assert.deepEqual([r.sender.state().blocked, r.sender.state().text, await r.store.count()],
+    ['no room', 'There is no room for more sound.', 2]);
+  await r.sender.pump();
+  assert.equal(r.svc.got.length, 0, 'and it is not asked again until something has changed');
+  r.svc.room = true;
+  await r.sender.unblock();
+  assert.deepEqual([r.sender.state().blocked, r.svc.got.length, await r.store.count()], ['', 2, 0]);
+
+  r = meetingRig();
+  await r.add(0, 0);
+  r.svc.known = false;
+  await r.sender.pump();
+  assert.deepEqual([r.sender.state().blocked, await r.store.count()], ['gone', 1]);
+});
+
+await atest('a piece that is no sound at all is dropped, and what follows it still arrives', async () => {
+  const r = meetingRig();
+  await r.add(0, 0); await r.add(1, 20, false, new Int16Array(0)); await r.add(2, 40);
+  await r.sender.pump();
+  assert.deepEqual(r.svc.got.map(g => [g.n, g.t0, g.audio]), [[0, 0, b64(0)], [1, 40, b64(2)]]);
+  assert.deepEqual([await r.store.count(), r.meta.shift], [0, 1]);
+});
+
+await atest('a recording thrown away is taken back on Douglas as soon as he can be told, and then the phone forgets it', async () => {
+  const r = meetingRig();
+  r.meta.cancelled = true;
+  r.meta.todo = [{ op: 'cancel' }];
+  r.svc.down = 1;
+  await r.sender.pump();
+  assert.deepEqual([r.meta !== null, r.timers.length], [true, 1], 'not until he has been told');
+  await r.fire();
+  const st = r.sender.state();
+  assert.deepEqual([r.svc.ops, r.meta, st.done, st.cancelled], [[{ op: 'cancel', id: 'm-test-0001' }], null, true, true]);
+});
+
+test('after a reload the page says what it holds and waits to be told: the microphone is never one of its own acts', () => {
+  const meta = { id: 'm1', made: 5, todo: [] };
+  const live = { ok: true, session: { id: 'm1', state: 'recording', stage: '' } };
+  assert.equal(sec.resumePlan(null, 0, live), null);
+  let p = sec.resumePlan(meta, 3, live);
+  assert.deepEqual([p.kind, p.acts], ['live', ['resume', 'finish', 'discard']]);
+  assert.equal(p.text, 'A recording begun on this phone is still open on Douglas, and this page is not listening. ' +
+    '3 pieces of it are here, not yet sent. Record on, send what there is and finish, or throw it away.');
+  p = sec.resumePlan(meta, 1, { ok: true, session: { id: 'm1', state: 'stopped', stage: '' } });
+  assert.deepEqual([p.kind, p.acts, p.text], ['unsent', ['finish', 'discard'],
+    'A recording begun on this phone was stopped, and 1 piece of it is here, not yet sent. Send what there is and finish, or throw it away.']);
+  p = sec.resumePlan(meta, 2, { ok: true, session: { id: 'm1', state: 'stopped', stage: 'ready' } });
+  assert.deepEqual([p.kind, p.acts], ['late', ['forget']]);
+  assert.deepEqual(sec.resumePlan(meta, 0, { ok: true, session: { id: 'm1', state: 'stopped', stage: 'ready' } }),
+    { kind: 'done', acts: [], text: '' });
+  p = sec.resumePlan(meta, 2, { ok: false, why: 'unknown' });
+  assert.deepEqual([p.kind, p.acts], ['gone', ['forget']]);
+  p = sec.resumePlan(meta, 2, null);
+  assert.deepEqual([p.kind, p.acts], ['unasked', ['discard']], 'Douglas cannot be asked: nothing is assumed about it');
+  assert.deepEqual(sec.resumePlan(meta, 0, null).acts, []);
+  // Stopped or thrown away before the reload: the sending goes on by itself, and nothing is offered.
+  assert.deepEqual([sec.resumePlan({ ...meta, stopped: true }, 2, null).kind, sec.resumePlan({ ...meta, stopped: true }, 2, live).acts],
+    ['sending', []]);
+  assert.equal(sec.resumePlan({ ...meta, cancelled: true }, 0, live).text, 'The recording is being thrown away.');
+  p = sec.resumePlan(meta, 4, live, 'no room');
+  assert.deepEqual([p.kind, p.acts], ['full', ['retry', 'discard']]);
+  assert.equal(sec.resumePlan({ ...meta, stopped: true }, 4, null, 'over').kind, 'late');
+  for (const plan of [sec.resumePlan(meta, 3, live), sec.resumePlan(meta, 3, null), sec.resumePlan(meta, 4, live, 'no room')]) {
+    assert.ok(!/listening again|recording again/.test(plan.text));
+  }
 });
 
 if (failures.length) {

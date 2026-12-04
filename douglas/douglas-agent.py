@@ -576,13 +576,21 @@ def voice_brief() -> dict:
     h = None if p else (v.get("handed") or None)
     w = p or h
     page = (w or {}).get("page") or {}
+    # And, only while one is under way, that a meeting is being recorded:
+    # for the mark every screen shows for as long as it goes on. How it
+    # stands and for how long by the service's clock; no title, and nothing
+    # of what is said in it.
+    s = SECRETARY_SHORT()
+    r = s.get("current") if isinstance(s, dict) and s.get("ok") else None
     return {"state": v["state"], "line": v.get("line") or "", "pending": bool(p),
             "page": "" if not page else "acked" if page.get("acked") else
                     "sent" if (page.get("sent") or {}).get("to") else "due",
             "waiting": dict({"id": w["id"], "asked": w["asked"], "until": w["until"],
                              "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None},
                             **({"what": "editor"} if h else {}))
-                       if w else None}
+                       if w else None,
+            **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
+               if isinstance(r, dict) else {})}
 
 
 def voice_state() -> dict:
