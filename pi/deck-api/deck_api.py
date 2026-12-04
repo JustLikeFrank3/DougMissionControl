@@ -263,7 +263,11 @@ DOUGLAS_PICTURE_MAX = 11_000_000      # base64 characters: about 8 MB of picture
 # graphics card. Optional, and off until AVATAR_URL is set: without it the
 # routes say so and every screen keeps the voice it has. The token goes in a
 # header, never in an address, and is nothing of Douglas's own.
-AVATAR_URL = cfg("AVATAR_URL", "").rstrip("/")
+# One address, or several with spaces between: the workstation starts as
+# Windows or as Linux and is a different machine on the tailnet as each, so
+# it has two names and only ever answers to one of them. Which is in use is
+# kept below (avatar_address).
+AVATAR_URL = cfg("AVATAR_URL", "").strip()
 AVATAR_TOKEN = cfg("AVATAR_TOKEN", "")
 AVATAR_WAV_MAX = 16_000_000           # base64 characters: two minutes of his voice
 DOUGLAS_AUDIO_MAX = 4_500_000         # base64 characters: a recording of half a minute
@@ -2023,24 +2027,91 @@ def douglas_hear(audio: object, rate: object, via: str,
 
 AVATAR_TURN = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 _avatar = {"at": 0.0, "got": None}
+# Which of AVATAR_URL's addresses is in use, and which last answered.
+_avatar_use = {"of": (), "i": 0, "answered": ""}
+_avatar_lock = threading.Lock()
+
+
+def avatar_addresses() -> tuple:
+    """Where his face may be: AVATAR_URL's addresses, in the order given.
+    Spaces between them; a comma is taken for one."""
+    return tuple(a.rstrip("/") for a in AVATAR_URL.replace(",", " ").split() if a.rstrip("/"))
+
+
+def avatar_address() -> str:
+    """The address in use: the first, until it cannot be reached. "" when
+    AVATAR_URL names none."""
+    of = avatar_addresses()
+    with _avatar_lock:
+        if _avatar_use["of"] != of:              # the setting is not what it was: begin at its first
+            _avatar_use.update(of=of, i=0, answered="")
+        return of[_avatar_use["i"]] if of else ""
+
+
+def _avatar_host(address: str) -> str:
+    """An address's host, as something safe to print or pass on: a name or
+    a number, never the rest of the address."""
+    try:
+        host = urlparse(address).hostname or ""
+    except ValueError:
+        host = ""
+    return host if re.fullmatch(r"[A-Za-z0-9.:_-]{1,60}", host) else ""
+
+
+def _avatar_missed(address: str) -> None:
+    """That address could not be reached. The next asking goes to the next
+    one: this asking is not made again, so that a workstation which is off
+    costs one wait, as it always did, and not one for each of its names."""
+    with _avatar_lock:
+        of, i = _avatar_use["of"], _avatar_use["i"]
+        if len(of) > 1 and i < len(of) and of[i] == address:   # not if somebody has moved on already
+            _avatar_use["i"] = (i + 1) % len(of)
+
+
+def _avatar_answered(address: str) -> None:
+    """That address answered. Said once in the journal when it is not the
+    one that answered before, and only where there is more than one: that
+    is the workstation having started as its other system. Not said for
+    every address tried while it is off, which is most of the time."""
+    with _avatar_lock:
+        if _avatar_use["answered"] == address:
+            return
+        _avatar_use["answered"] = address
+        if len(_avatar_use["of"]) < 2:
+            return
+    print(f"avatar: his face answers at {_avatar_host(address) or 'another address'}", file=sys.stderr, flush=True)
 
 
 def avatar_open(method: str, path: str, data: bytes | None = None, turn: str = "",
                 ctype: str = "", timeout: float = 4):
-    """One request to douglas-avatar; the caller reads and closes it."""
+    """One request to douglas-avatar, at the address in use; the caller
+    reads and closes it. What is open stays with the address it was opened
+    at: only a request that never reached the service moves the next one."""
     headers = {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}
     if ctype:
         headers["Content-Type"] = ctype
     if turn and AVATAR_TURN.fullmatch(turn):
         headers["X-Turn"] = turn
-    req = urllib.request.Request(AVATAR_URL + path, data=data, headers=headers, method=method)
-    return urllib.request.urlopen(req, timeout=timeout)
+    address = avatar_address()
+    req = urllib.request.Request(address + path, data=data, headers=headers, method=method)
+    try:
+        r = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError:
+        _avatar_answered(address)                # it said no, which is an answer: it is there
+        raise
+    except (urllib.error.URLError, OSError):
+        _avatar_missed(address)
+        raise
+    _avatar_answered(address)
+    return r
 
 
 def avatar_status() -> dict:
     """Whether there is a face to show. Asked of the workstation at most
-    every three seconds, and never for long: it is often off, or gaming."""
-    if not AVATAR_URL:
+    every three seconds, and never for long: it is often off, or gaming.
+    With two addresses, each asking is of one of them: the one that does
+    not answer gives way to the other for the asking after."""
+    if not avatar_addresses():
         return {"configured": False, "up": False}
     now = time.monotonic()
     if _avatar["got"] is not None and now - _avatar["at"] < 3:
@@ -2048,8 +2119,10 @@ def avatar_status() -> dict:
     out = {"configured": True, "up": False}
     try:
         with avatar_open("GET", "/health", timeout=1.5) as r:
-            got = json.loads(r.read(20_000))
+            got, answered = json.loads(r.read(20_000)), r.url
         out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
+                   # which of its names answered: under which system it is drawing
+                   node=_avatar_host(answered),
                    loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking")],
                    size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")),
                    # which portrait it is drawing: a screen asks for the still and the
@@ -3431,7 +3504,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/avatar/portrait", "/api/avatar/loop", "/api/avatar/house"):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
-            if not AVATAR_URL:
+            if not avatar_addresses():
                 return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
             if path.endswith("loop"):
                 state = (query.get("state") or [""])[0]
@@ -3835,7 +3908,7 @@ class Handler(BaseHTTPRequestHandler):
         # come back as they are drawn. No words pass through here, only
         # sound; nothing is asked of Douglas and nothing is said again.
         if path == "/api/avatar/render":
-            if not AVATAR_URL:
+            if not avatar_addresses():
                 return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
             audio, turn = body.get("audio"), str(body.get("turn") or "")
             if not isinstance(audio, str) or not audio or len(audio) > AVATAR_WAV_MAX:
@@ -3864,7 +3937,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"ok": False, "message": "the avatar did not answer"})
 
         if path == "/api/avatar/cancel":
-            if not AVATAR_URL:
+            if not avatar_addresses():
                 return self._json(404, {"ok": False})
             try:
                 with avatar_open("POST", "/cancel", b"", str(body.get("turn") or ""), timeout=2) as r:

@@ -2,7 +2,7 @@
 """The avatar routes: Douglas's face is optional, and says so plainly when it
 is not there. No Pi, no workstation, no graphics card needed: douglas-avatar
 is stood in for by a few lines that speak its frame stream."""
-import base64, io, json, os, pathlib, struct, sys, threading, urllib.error, urllib.request
+import base64, io, json, os, pathlib, socket, struct, sys, threading, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 os.environ["DEFAULT_SURFACE"] = "evals"
@@ -16,6 +16,7 @@ def check(label, got, want):
 
 # -- the stand-in workstation ------------------------------------------------
 SEEN = []                      # (method, path, token, turn, bytes of body)
+ASKED = []                     # the port each of those came in on: which stand-in was asked
 HOUSE = {"on": False}
 JPEG = b"\xff\xd8" + b"j" * 30 + b"\xff\xd9"
 
@@ -37,6 +38,7 @@ class Workstation(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def _seen(self, n=0):
         SEEN.append((self.command, self.path, self.headers.get("Authorization"), self.headers.get("X-Turn"), n))
+        ASKED.append(self.server.server_address[1])
     def do_GET(self):
         self._seen()
         if self.headers.get("Authorization") != "Bearer FACE-TOKEN":
@@ -216,6 +218,127 @@ code, _, body, log = call("/api/avatar/render", {"audio": B64})
 check("drawing fails cleanly", (code, json.loads(body)["ok"]), (502, False))
 check("and the journal says why", "face not drawn" in log, True)
 check("the house mirror has nothing", call("/api/avatar/house")[0], 502)
+
+print("-- two names for one workstation --")
+# It starts as Windows or as Linux, and is a different machine on the tailnet
+# as each: AVATAR_URL names both, and only one ever answers. Here "localhost"
+# is its name under Windows and "127.0.0.1" its name under Linux.
+was_url = d.AVATAR_URL
+
+def free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); n = s.getsockname()[1]; s.close()
+    return n
+
+def start(n):
+    srv = ThreadingHTTPServer(("127.0.0.1", n), Workstation)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+def stop(srv):
+    srv.shutdown(); srv.server_close()
+
+def ask():
+    """/api/avatar, as if three seconds had passed since it was last asked."""
+    d._avatar.update(at=0.0, got=None)
+    _, _, body, log = call("/api/avatar")
+    return json.loads(body), log
+
+def asked_since(n):
+    return ["windows" if a == win_port else "linux" if a == lin_port else a for a in ASKED[n:]]
+
+d.AVATAR_URL = " http://a.example:9112/ ,http://b.example:9112//   http://c.example:9112 "
+check("spaces between them, a comma taken for one, and no stroke left on the end",
+      d.avatar_addresses(), ("http://a.example:9112", "http://b.example:9112", "http://c.example:9112"))
+check("the first is the one in use", d.avatar_address(), "http://a.example:9112")
+d._avatar_missed("http://a.example:9112"); d._avatar_missed("http://a.example:9112")
+check("two requests that failed in one outage move it on once, not twice", d.avatar_address(), "http://b.example:9112")
+d._avatar_missed("http://nowhere.example:9112")
+check("and one that failed at an address no longer in use moves nothing", d.avatar_address(), "http://b.example:9112")
+d._avatar_missed("http://b.example:9112"); d._avatar_missed("http://c.example:9112")
+check("after the last comes the first again", d.avatar_address(), "http://a.example:9112")
+d._avatar_missed("http://a.example:9112")
+d.AVATAR_URL = "http://c.example:9112 http://a.example:9112"
+check("a setting that is not what it was begins at its first", d.avatar_address(), "http://c.example:9112")
+d.AVATAR_URL = " , "
+n = len(SEEN)
+check("nothing but spaces and commas is no address: there is no face, as with none set",
+      (ask()[0], call("/api/avatar/portrait")[0], call("/api/avatar/render", {"audio": B64})[0],
+       call("/api/avatar/cancel", {"turn": "x"})[0], len(SEEN) - n),
+      ({"configured": False, "up": False}, 404, 404, 404, 0))
+
+win_port, lin_port = free_port(), free_port()
+windows, linux = f"http://localhost:{win_port}", f"http://127.0.0.1:{lin_port}"
+lin = start(lin_port)
+d.AVATAR_URL = f"{windows} {linux}/"
+n = len(ASKED)
+st, log = ask()
+check("under Linux, asked for the first time: its Windows name does not answer, and that is all this asking says",
+      (st, asked_since(n), "answers at" in log), ({"configured": True, "up": False}, [], False))
+st, log = ask()
+check("the asking after finds it under its other name, and says which",
+      (st["up"], st["node"], asked_since(n)), (True, "127.0.0.1", ["linux"]))
+check("the journal says so once, by name, without the token",
+      (log.count("avatar: his face answers at 127.0.0.1"), "FACE-TOKEN" in log), (1, False))
+n = len(ASKED)
+st, log = ask()
+code, _, body, _ = call("/api/avatar/portrait")
+check("and it is kept: the next asking and the portrait go there, and nothing more is said",
+      (st["up"], code, body, asked_since(n), "answers at" in log), (True, 200, JPEG, ["linux", "linux"], False))
+code, ctype, body, _ = call("/api/avatar/render", {"audio": B64, "turn": "q-phone-0002"})
+check("speech is drawn there", (code, body, asked_since(n)[-1], SEEN[-1][1]), (200, frames(3), "linux", "/render"))
+
+n = len(ASKED)
+check("a loop it has not drawn is a no from the face", call("/api/avatar/loop?state=listening")[0], 404)
+d.AVATAR_TOKEN = "NOT-THE-TOKEN"
+st, _ = ask()
+check("and so is a token it does not know", st, {"configured": True, "up": False})
+d.AVATAR_TOKEN = "FACE-TOKEN"
+st, _ = ask()
+check("a no is an answer: it is still asked at the same name", (st["up"], asked_since(n)), (True, ["linux"] * 3))
+
+# Restarted, as Windows.
+stop(lin)
+win = start(win_port)
+n = len(ASKED)
+st, log = ask()
+check("it has gone from its Linux name: this asking says it is not there, and asks nowhere else",
+      (st, asked_since(n)), ({"configured": True, "up": False}, []))
+st, log = ask()
+check("and the next finds it as Windows", (st["up"], st["node"], asked_since(n)), (True, "localhost", ["windows"]))
+check("which the journal says, once", log.count("avatar: his face answers at localhost"), 1)
+
+# Restarted as Linux again, and the first thing asked of it is to draw.
+stop(win)
+lin = start(lin_port)
+n = len(ASKED)
+code, _, body, log = call("/api/avatar/render", {"audio": B64})
+check("speech that could not be handed over is not drawn, and is not sent a second time",
+      (code, json.loads(body)["ok"], "face not drawn" in log, asked_since(n)), (502, False, True, []))
+code, _, body, _ = call("/api/avatar/render", {"audio": B64})
+check("the speech after it is", (code, body, asked_since(n)), (200, frames(3), ["linux"]))
+
+# Off altogether.
+stop(lin)
+turns = []
+for _ in range(4):
+    turns.append((d.avatar_address() == windows, ask()))
+check("off: each asking is of one name, turn about, and each says only that it is not there",
+      ([t[0] for t in turns], [t[1][0] for t in turns]), ([False, True, False, True], [{"configured": True, "up": False}] * 4))
+check("and the journal is not told of every name tried", [("answers at" in t[1][1]) for t in turns], [False] * 4)
+
+# One name, as it has always been.
+lin = start(lin_port)
+d.AVATAR_URL = linux + "/"
+n = len(ASKED)
+st, log = ask()
+check("one address: found at once, at its own path, and the journal has nothing new to say",
+      (st["up"], st["node"], asked_since(n), SEEN[-1][1], "answers at" in log), (True, "127.0.0.1", ["linux"], "/health", False))
+stop(lin)
+st, _ = ask()
+check("off, it is not there, and there is nowhere else to ask",
+      (st, d.avatar_address(), ask()[0]), ({"configured": True, "up": False}, linux, {"configured": True, "up": False}))
+d.AVATAR_URL = was_url
+d._avatar.update(at=0.0, got=None)
 
 print("-- a token is needed from anywhere but this Pi --")
 real = d.Handler._proxied
