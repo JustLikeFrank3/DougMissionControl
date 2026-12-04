@@ -1339,6 +1339,8 @@ test('what the face does: this screen first, the server after', () => {
   const p = av.presentation;
   assert.equal(p({ on: false, playing: true }), 'off');
   assert.equal(p(null), 'off');
+  assert.equal(p({ on: true, meeting: true, recording: true, playing: true }), 'off');
+  assert.equal(av.deckShows('always', p({ on: true, meeting: true }), false), false);
   assert.equal(p({ on: true }), 'idle');
   assert.equal(p({ on: true, recording: true, playing: true, server: 'thinking' }), 'listening',
     'a press is listening at once, before the server knows');
