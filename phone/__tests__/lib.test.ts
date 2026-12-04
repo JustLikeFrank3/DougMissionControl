@@ -87,7 +87,7 @@ describe('a question on its way', () => {
   test('at rest it says nothing and offers SEND', () => {
     const v = askView(base);
     expect([v.go, v.locked, v.note, v.placeholder]).toEqual(['SEND', false, '', 'Ask Douglas…']);
-    expect(v.ptt).toEqual({ state: 'idle', sub: 'READY' });
+    expect(v.ptt).toEqual({ state: 'idle', sub: 'READY', disabled: false });
     expect(v.house).toEqual({ state: 'idle', sub: 'READY', disabled: false });
   });
   test('with a photo the box asks about it', () => {
@@ -120,10 +120,17 @@ describe('a question on its way', () => {
   test('a slow link is said before a deadline makes it official', () => {
     expect(askView({ ...base, late: true }).note).toBe('node1 is slow to answer');
   });
+  test('while a meeting is recorded he takes nothing spoken, and muted nothing from the house', () => {
+    const here = askView({ ...base, meetingHere: true });
+    expect([here.ptt.disabled, here.ptt.sub, here.house.disabled, here.house.sub])
+      .toEqual([true, 'A MEETING IS BEING RECORDED', true, 'A MEETING IS BEING RECORDED']);
+    const muted = askView({ ...base, mic: { meeting: false, press: 'THE MICROPHONE IS MUTED' } });
+    expect([muted.ptt.disabled, muted.house.disabled, muted.house.sub]).toEqual([false, true, 'THE MICROPHONE IS MUTED']);
+  });
   test('the recording says what the phone is doing', () => {
-    expect(askView({ ...base, rec: { live: false, started: 0 } }).ptt).toEqual({ state: 'idle', sub: 'STARTING…' });
+    expect(askView({ ...base, rec: { live: false, started: 0 } }).ptt).toEqual({ state: 'idle', sub: 'STARTING…', disabled: false });
     const v = askView({ ...base, rec: { live: true, started: 97000 } });
-    expect(v.ptt).toEqual({ state: 'listening', sub: 'LISTENING…' });
+    expect(v.ptt).toEqual({ state: 'listening', sub: 'LISTENING…', disabled: false });
     expect(v.note).toBe('Listening through this phone. Let go when you have finished. 0:03');
   });
   test('his reply being fetched, then spoken', () => {

@@ -291,7 +291,7 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
       </View>
       {talk ? (
         <>
-      <Talk big title="HOLD TO TALK" sub={v.ptt.sub} state={v.ptt.state}
+      <Talk big title="HOLD TO TALK" sub={v.ptt.sub} state={v.ptt.state} disabled={v.ptt.disabled}
             where="this phone's microphone and speaker" onIn={dgl.pttIn} onOut={dgl.pttOut} />
       <Talk title="HOLD · DOUGVOICE LISTENS" sub={v.house.sub} state={v.house.state} disabled={v.house.disabled}
             where="in the house, not this phone"

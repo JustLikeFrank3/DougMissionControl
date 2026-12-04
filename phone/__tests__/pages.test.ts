@@ -5,7 +5,7 @@ import { badge, HOME, menuMark, pageForPush, pageOf, PAGES, titleOf } from '../s
 describe('the pages of the deck', () => {
   test('every part of the deck has one, each named once', () => {
     const ids = PAGES.map((p) => p.id);
-    expect(ids).toEqual(['workstation', 'douglas', 'approval', 'voice', 'notices', 'memory', 'chats', 'tools', 'cameras', 'retro', 'fleet', 'phone']);
+    expect(ids).toEqual(['workstation', 'douglas', 'approval', 'voice', 'meetings', 'notices', 'memory', 'chats', 'tools', 'cameras', 'retro', 'fleet', 'phone']);
     expect(new Set(PAGES.map((p) => p.title)).size).toBe(PAGES.length);
   });
   test('a kept page that is no longer one opens on Douglas', () => {

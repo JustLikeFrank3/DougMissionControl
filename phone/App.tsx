@@ -17,6 +17,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { ApprovalCard } from './src/cards/Approval';
 import { CamerasCard } from './src/cards/Cameras';
 import { DouglasCard } from './src/cards/Douglas';
+import { ComputeCard } from './src/cards/Compute';
+import { Heard, MeetingsCard, RecMark } from './src/cards/Meetings';
 import { MemoryCard } from './src/cards/Memory';
 import { NoticesCard } from './src/cards/Notices';
 import { RetroCard } from './src/cards/Retro';
@@ -26,6 +28,7 @@ import { EventsCard, FleetCard, NowPlayingCard } from './src/cards/Small';
 import { WorkstationCard } from './src/cards/Workstation';
 import { Conn, Deck, DeckProvider, useActive, useConnection, useDeck } from './src/deck';
 import { useDouglas } from './src/douglas';
+import { useMeeting } from './src/meeting';
 import { Gate } from './src/Gate';
 import { fmtClock } from './src/lib/format';
 import { cueText, pageState } from './src/lib/owner';
@@ -145,6 +148,19 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
   const [want, setWant] = useState('');           // the change a notification or a link was about
   const d = dgl.d || {};
   const voice = d.agent && d.voice ? d.voice : null;
+  // A meeting: the recorder lives here, above the pages, so that it goes on
+  // whichever page is in front. What Douglas says of it is heard with every
+  // frame of his: for the count, and so that a recording stopped from
+  // another screen is stopped here too.
+  const meet = useMeeting(deck);
+  const heard = useRef<Heard>({ cur: null, at: 0 });
+  const lastD = useRef<any>(null);
+  if (dgl.d !== lastD.current) {
+    lastD.current = dgl.d;
+    if (d.agent) heard.current = { cur: d.secretary && d.secretary.ok ? d.secretary.current || null : null, at: Date.now() };
+  }
+  useEffect(() => { meet.heard(d.agent ? (d.secretary && d.secretary.ok ? d.secretary.current || null : undefined) : undefined); },
+            [dgl.d]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = (id: PageId) => {
     setMenu(false);
     setPage(id);
@@ -205,6 +221,7 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Top conn={conn} title={titleOf(page)} mark={menuMark(state, dgl.d)} onMenu={() => setMenu(true)} />
       {page !== 'approval' ? <Cue waiting={waiting} onPress={() => arrive({ page: 'approval', approval: '', ack: false })} /> : null}
+      {page !== 'meetings' ? <RecMark meet={meet} heard={heard.current} onPress={() => go('meetings')} /> : null}
       {/* One page at a time, each scrolling on its own. Only the page in
           front asks node1 for its own readings. */}
       <ScrollView key={page} contentContainerStyle={[st.main, { paddingBottom: inset.bottom + 24 }]}
@@ -213,13 +230,19 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
         {page === 'douglas' ? <DouglasCard dgl={dgl} part="chat" /> : null}
         {page === 'approval' ? <ApprovalCard dgl={dgl} want={want} /> : null}
         {page === 'voice' ? <DouglasCard dgl={dgl} part="voice" /> : null}
+        {page === 'meetings' ? (
+          <MeetingsCard meet={meet} heard={heard.current} sec={d.agent ? d.secretary || null : null}
+                        audio={voice ? voice.audio || null : null} changed={dgl.refresh} />
+        ) : null}
         {page === 'notices' ? <NoticesCard /> : null}
         {page === 'memory' ? <MemoryCard alone /> : null}
         {page === 'chats' ? <ChatsCard alone chats={voice ? voice.chats || null : null} changed={dgl.refresh} /> : null}
         {page === 'tools' ? <SwitchesCard alone tools={voice ? voice.tools || null : null} changed={dgl.refresh} /> : null}
         {page === 'cameras' ? <CamerasCard alone /> : null}
         {page === 'retro' ? <RetroCard /> : null}
-        {page === 'fleet' ? <><FleetCard /><EventsCard /></> : null}
+        {page === 'fleet' ? (
+          <><ComputeCard compute={d.agent ? d.compute || null : null} changed={dgl.refresh} /><FleetCard /><EventsCard /></>
+        ) : null}
         {page === 'phone' ? (
           <>
             <PushCard />

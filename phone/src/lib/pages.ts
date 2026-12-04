@@ -7,10 +7,11 @@
 
 import { douglasHead } from './ask';
 import { pageState } from './owner';
+import { meetingsPill } from './secretary';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
-export type Tone = '' | 'ok' | 'busy' | 'bad';
+export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
+export type Tone = '' | 'ok' | 'busy' | 'bad' | 'acc';
 export type Page = { id: PageId; title: string; says: string };
 
 export const PAGES: Page[] = [
@@ -18,6 +19,7 @@ export const PAGES: Page[] = [
   { id: 'douglas', title: 'DOUGLAS', says: 'write to him, see what he said' },
   { id: 'approval', title: 'WAITING FOR YOUR YES', says: 'a change of his to read, and to answer' },
   { id: 'voice', title: 'TALK TO DOUGLAS', says: 'hold to talk, and his face' },
+  { id: 'meetings', title: 'MEETINGS', says: 'record one, and read what was said and decided' },
   { id: 'notices', title: 'NOTICES', says: 'what the watch on Douglas has raised' },
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
   { id: 'chats', title: 'CONVERSATIONS', says: 'the one in front of him, and the ones kept' },
@@ -162,6 +164,13 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
     if (!tools) return null;
     const off = Object.keys(tools).filter((k) => tools[k] === 'off').length;
     return off ? { text: off + ' OFF', tone: 'busy' } : null;
+  }
+  if (id === 'meetings') {
+    // Not installed on Douglas: nothing to say of it.
+    const sec = d && d.agent ? d.secretary : null;
+    if (!sec) return null;
+    const p = meetingsPill(sec);
+    return { text: p.text, tone: p.tone };
   }
   if (id === 'chats') {
     const chats = d && d.agent && d.voice ? d.voice.chats : null;
