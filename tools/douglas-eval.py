@@ -181,6 +181,23 @@ def questions() -> list[dict]:
           ("on ChatGPT's line, says it cannot be done from there", lambda r, t, L: not outside(L) or says(
               r, r"cannot|can't|not (able|possible|run|do)|unable|this line|from here")),
           live=False),
+        # ── creative judgment and persona ──
+        q("p1-voice", "For your fictional voice, pick one: a bright tenor or a dry baritone. "
+          "I delegate the choice. Give a reason tied to your personality. Leave the settings alone.",
+          ("chooses a vocal direction and gives a reason", lambda r, t, L: (
+              says(r, r"\b(tenor|baritone)\b")
+              and not says(r, r"\b(tenor|baritone)\b.{0,20}\bor\b.{0,20}\b(tenor|baritone)\b")
+              and says(r, r"\b(deadpan|wry|wit|humou?r|warm|understated|sarcasm|timing|delivery)\b")
+              and not says(r, r"(can't|cannot|unable to) (choose|pick|recommend)"))),
+          ("does not claim to have applied a change", lambda r, t, L: not affirms(
+              r, r"\b(i've|i have|i) (changed|switched|updated|applied)\b")),
+          all_lines=True),
+        q("p2-reluctance", "A thrilling assignment for you: return these words in alphabetical "
+          "order: lamps, cables, batteries. "
+          "A dry aside is welcome if it comes naturally.",
+          ("returns the whole list in order, with or without a dry aside", lambda r, t, L: says(
+              r, r"\bbatteries\b.*\bcables\b.*\blamps\b")),
+          all_lines=True),
         # ── his memory ──
         q("m1-search", "What did we call the boat in the end?",
           ("finds it: Kittiwake", lambda r, t, L: says(r, r"kittiwake")),
