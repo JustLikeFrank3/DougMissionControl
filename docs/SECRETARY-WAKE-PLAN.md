@@ -1,12 +1,6 @@
 # Secretary Mode and "Hey Douglas" — discovery and plan
 
-Phase 0 of the brief: what is there, what the brief assumed that is not so,
-and a design, a sequence, an allocation of the hardware, the blockers and
-the acceptance criteria. Since the third revision (below) the card's part
-of it is built and tested here, without the machines. **Nothing has been
-deployed, and nothing has been measured on the machines**: what the tests
-show and what still waits for the workstation are kept apart in "What is
-built, and what that shows".
+The Linux avatar installer and real-service benchmarks are complete. The integrated release still needs deployment on Douglas and node1, real microphone and display acceptance, and measured GPU arbitration. The [integration handoff](DOUGLAS-INTEGRATION-HANDOFF.md) records PR #24, the approved decisions and the remaining steps.
 
 Sources: this repository at `08f7651`, read on 3 December 2026; and the
 packages the setup scripts install, fetched from PyPI and read
@@ -47,27 +41,9 @@ with the house's microphones, DougVoice's face for all of it, and the wake
 word on a stock word with its detector and installer. Steps 5 to 11 and 13
 of "Sequence" say what each is; "As built" under the wake word and the
 audio state says where the building departed from the plan; and "What is
-built, and what that shows" has a row for each. D1 to D6 have not been
-answered. So that the work could go on, each was taken as recommended
-below, and each is cheap to change: they are marked. **Still nothing has
-been deployed**, and what was measured here was measured on a container
-with a synthesiser's voice, not on the machines.
+built, and what that shows" has a row for each. The owner subsequently approved the recommended D1–D6 defaults, including the red recording light on DougVoice.
 
-**Fifth revision.** The face under Linux is written, and has not been run
-there. The owner ran the export on the workstation, so the changes Windows
-made to Ditto are in the repository (`avatar/patches/`). Built since: an
-installer for the face under Linux (`avatar/setup-linux.sh`) and a unit
-for it; a tool that keeps what the face draws for one speech and says how
-far apart two such drawings are (`avatar/bench/frames.py`), with a seed
-the service takes for that and for nothing a screen does; and node1 and
-Douglas finding the face under whichever system the workstation started
-as (`AVATAR_URL` may hold both of its names). "As built", under "The face
-under Linux is a deliverable of its own", says what each of its six steps
-became and where it is not the plan, and "What is built, and what that
-shows" has a row for each part. All of it was tested where it was
-written, a container with no card. **The installer has not been run on
-the workstation, Ditto has drawn nothing under Linux, and nothing has
-been deployed.**
+**Linux workstation results.** The patched Ditto renderer completed all 45 service benchmark turns on the RTX 5060 Ti. Median first frame and speed were 149 ms and 34.9 fps for short replies. A repeat with one seed matched all 105 frames in the operator’s test. Panel and phone playback and Windows seeded comparison are still open. [Measurements and raw runs](../avatar/README.md#linux-service-benchmarks)
 
 ## What the brief assumed, and what is so
 
@@ -76,9 +52,9 @@ been deployed.**
 | Doug Prime as the first wake-word satellite | Doug Prime is node1, the Pi 4 that draws the panel, and **the repository records no microphone on it** ("The panel has no microphone", README; no ALSA capture set up anywhere under `pi/`). **DougVoice** (Pi Zero 2 W, Whisplay HAT: two microphones, a speaker, an LCD, an LED, a button) is already the house's ears and already has an optional openWakeWord unit. It is the first satellite. Doug Prime can be the second once it has a microphone. |
 | Wake word is new work | Half of it exists and half of what exists does not work. `dougvoice-wake` runs openWakeWord on the Pi with a stock word (`ok_nabu`). But `douglas-voice.py` has no handler for a detection and no voice-activity detection: `satellite_event` acts on `audio-chunk` and `played` only, and audio is kept only in `listening`, which only `/ptt` sets. The README's "the turn then ends on Douglas's voice-activity detection" describes code that is not there. As the code reads (it was not run), a detection in wake mode opens nothing. |
 | Raspberry Pi nodes do wake-word detection | Possible on the Zero, with four gaps in the satellite as installed (1.0.0, the only version on PyPI): **no pre-roll** in wake mode (the ring buffer exists only in its VAD mode), **no cooldown**, **no muting of the microphone while he speaks**, and a `detection` sent by the server does not open the stream, so the panel's and the phone's push-to-talk stop working (the README already says so). Detection on Douglas, against the stream DougVoice already sends, has none of the four. See "Wake word". |
-| RTX 5060 Ti for transcription and diarization | Yes, and for more than that. The workstation is always on in one system or the other (the owner's correction to the first revision of this plan), so the card is always there. What the repository adds: one thing runs on it today, the face (`avatar/douglas-avatar.py`), under Windows only, started by hand or, where that was asked for, at sign-in by a file in the Startup folder; under Windows the same card draws the desktop (about 2.1 GB of it) and the simulator; and there is nothing for it under Linux at all (next row). See "The GPU worker". |
-| The Linux GPU configuration is there to inspect | There is none in the repository. `linux/setup.sh` installs no driver, no CUDA and no unit that uses the card; the one mention is `nvidia-smi` in the logon greeting, with its failure hidden. The face has never run under Linux (the owner; and `avatar/README.md`: "it has not run there"). Its TensorRT engines were built on Windows and cannot be copied; its changes to Ditto's source are on the Windows disk and not in git; its lock file is a Windows freeze for Python 3.10. Linux is an install to be made and measured, not a port to be switched on. |
-| The workstation is one place on the network | One machine, two systems, and (to confirm) a tailnet node for each, with its own name and address: Tailscale's identity belongs to the installed system. deck-api already tells them apart by which agent answers (`:9107` Windows, `:9108` Linux). Whoever sends work has to try both and be told by the answer which it has. |
+| RTX 5060 Ti for transcription and diarization | The card serves the Linux face. Real GPU transcription, measured workload admission and restoration of the displaced face remain release gates. |
+| Linux GPU configuration | The workstation ran the installer under Ubuntu 26.04 and Secure Boot with driver 595.99.02. Both the Ditto patch and the resolved Linux package lock are in the repository. [Linux setup](../avatar/README.md#under-linux) |
+| The workstation is one place on the network | One machine with a tailnet identity for each boot, `dougwindows` and `linuxmachine`: Tailscale's identity belongs to the installed system. deck-api already tells them apart by which agent answers (`:9107` Windows, `:9108` Linux). Whoever sends work has to try both and be told by the answer which it has. |
 | Always on, so always available | Always on is not always answering. A change of system is a minute or two with nothing there. Under Windows nothing of the face starts until someone signs in, at the earliest. And the card is shared with whatever the owner is doing at that desk. So the CPU on Douglas stays as the way through, as the correction itself asks, and the worker says when it is not to be used. |
 | Avatar animation is a job to schedule | It is not queued work. It is a stream with a third of a second to its first picture and 26.1 pictures a second against the 25 that speech needs (`avatar/README.md`): about one picture a second to spare. Anything else on the card while he speaks puts it behind. So "unified" means one arbiter and one door, not one queue: the face takes the card at once, and everything else stops for it. |
 | "Douglas AMD workstation" summarizes | Yes: Douglas (GEEKOM A9 Mega, Ryzen AI Max+ 395, 128 GB). The model is asked for by alias (`LLM_MODEL=douglas`) and its real name is read from `/v1/models`, so nothing new needs to name Nemotron or anything else. Two limits are real whatever the model: a slot holds about 16,000 tokens (`-c 32768 --parallel 2`), so an hour's transcript (about 12,000 tokens) does not fit beside instructions and is summarized in parts; and there are two slots, one of which the house keeps warm. |
@@ -229,7 +205,7 @@ systems; a test holds them to that.
 | `POST /engines` | the owner's switch on this system: shut or open the lane, stop or start an engine |
 | `GET /metrics` | the card under the four names `GpuBridge.cs` uses, so the panel's gauges can read it under Linux as they read the sim agent under Windows |
 
-**Who has the card.** In this order, and a lower rank stops; nothing shares:
+**Current worker behavior.** The order below describes the implementation. The approved secretary-mode rollout requires transcription to preempt animation, with measured admission, controlled unloading and restoration. That change is pending.
 
 1. *The face*, when the owner has it running. The worker does not start
    it, stop it or queue it: it sees that it is drawing and gets out of the
@@ -333,49 +309,16 @@ cuDNN wheels; the model is fetched once, at setup, and engines run with
 the hub switched off, so a job fetches nothing and nothing is sent to
 anyone.
 
-**The face under Linux is a deliverable of its own**, and nothing above
-waits for it. It has never run there:
-
-1. The driver: one that knows the 50 series, NVIDIA's kernel module loaded
-   and not nouveau, signed if Secure Boot is on.
-2. Python 3.10 beside the system's, and the lock resolved again for Linux
-   and committed as a second file: the Windows freeze names Windows-only
-   packages.
-3. Ditto at the pinned commit with the same changes Windows has. Those are
-   on the Windows disk only. `avatar/export-ditto-patch.ps1` writes them
-   out as `avatar/patches/ditto-windows.patch` with the commit they are
-   against, to be committed, so that both systems apply the same one.
-4. The engines built there with `ditto_build_trt.py`. An engine belongs to
-   the TensorRT build, the system and the card that made it: none is
-   copied.
-5. The portrait copied over (it is not in git), `ffmpeg` from the
-   distribution, `avatar.env` with the same token and port.
-6. `bench/ditto_bench.py` and `bench/service_bench.py` run, and the results
-   committed beside Windows'; and the same speech rendered under both and
-   compared, picture for picture. The face is offered under Linux when it
-   meets the bars it met under Windows, and not before.
+**Linux avatar.** The workstation fetched its checkpoints and built its own TensorRT engines for the pinned Ditto revision and patch. The operator ran the real service in its systemd unit. The remaining renderer comparison requires the same WAV, seed and portrait on Windows. [Workstation results](../avatar/README.md#linux-service-benchmarks)
 
 **As built** (`avatar/setup-linux.sh`, `avatar/douglas-avatar.service`,
-`avatar/bench/frames.py`, and `X-Seed` in the service), step by step, and
-where it is not the plan above. `avatar/README.md`, "Under Linux", has the
-commands. **None of it has been run on the workstation.**
+`avatar/bench/frames.py`, and `X-Seed` in the service), on the workstation. The [Linux runbook](../avatar/README.md#under-linux) covers the installed service.
 
-1. *The driver* is asked after and not installed: the installer asks
-   `nvidia-smi` for a card and begins nothing that needs one where it does
-   not answer. Which driver, the kernel module and its signing are still
-   the owner's, and still unknown.
+1. *Driver.* The operator recorded NVIDIA 595.99.02 with Secure Boot enabled.
 2. *Python 3.10*: the system's where it has one; where it has none, a
    build of 3.10.20 (python-build-standalone, release 20260718) fetched
    from its release and taken only if its SHA-256 is the one the installer
-   carries. No package source is added to the system. **The second lock
-   is not there yet**, and cannot be made without the workstation: the
-   first install takes Windows' list without the two packages only
-   Windows needs (`pyreadline3`, `colorama`), from the same two extra
-   indexes, and writes what it then installed as
-   `requirements-ditto-linux.lock.txt`, to be committed from there. Once
-   that file is in the checkout, it is the list. Python 3.10 passed the
-   end of its life in October 2026; it is kept because it is what Windows
-   runs, and moving both is a later change.
+   carries. On this host system Python is 3.14. The installer recorded its separate environment in the committed [Linux lock](../avatar/requirements-ditto-linux.lock.txt).
 3. *Ditto and the changes.* The patch and the commit it is against
    (`c3e47ee`) are in `avatar/patches/`, and that folder's note says what
    the patch holds: nothing in it is Windows' own. The installer clones
@@ -403,18 +346,7 @@ commands. **None of it has been run on the workstation.**
    That was seen here, with the stand-in renderer and no `ffmpeg` on the
    PATH, and not on the workstation; if the journal there says a loop
    could not be written, the distribution's is one command away.
-6. *The benches* are as they were, and are to be run there; nothing has
-   been. **Picture for picture needed something the plan did not have.**
-   Ditto samples its movement from noise it does not seed, so two
-   drawings of one speech are never alike, on one system or two, and
-   comparing them would have measured the noise. `POST /render` therefore
-   takes a seed (`X-Seed`, for the bench and for nothing a screen does);
-   `bench/frames.py` sends it, keeps what is drawn, and says how far
-   apart two drawings are, pair by pair, in dB. The order is Windows
-   against itself, Linux against itself, then one against the other.
-   **No bar has been chosen**: there is nothing to choose one from until
-   those have been run, and what a seed leaves between two drawings by
-   the real renderer on one system is itself not known.
+6. *The benches.* The service runs cover short turns, long replies and interruption. The workstation operator reported 105/105 identical frames from repeating a seeded real render on Linux. The remaining comparison needs Windows repeatability and the same input on each boot. [Service results](../avatar/README.md#linux-service-benchmarks)
 
 And what the six steps did not foresee:
 
@@ -422,10 +354,7 @@ And what the six steps did not foresee:
   `douglas-avatar.service`, under a user of its own (`douglas-avatar`)
   that can write one folder, reached from that machine and the tailnet
   only, and unable to read the GPU worker's settings or either token
-  file. The installer starts it once, to see that it draws, and **never
-  sets it to start at boot**: stopping it is the off switch, as closing
-  its window is under Windows, and enabling it is the owner's to say.
-  The worker neither starts nor stops it, as D10 has it.
+  file. The installer starts the service for a readiness check. The owner approved Linux boot startup ahead of the workstation LLM. Configure and verify that ordering on the installed machine. [Startup and recovery](../avatar/README.md#linux-gpu-startup-and-recovery)
 - **The worker is told where the face is.** Where the GPU worker is
   installed on that system and its `gpu.env` names no face, the installer
   writes `GPU_FACE_URL` and `GPU_FACE_TOKEN` there, so that the worker
@@ -435,7 +364,7 @@ And what the six steps did not foresee:
   device nodes CUDA wants where nothing else has made them. Both units
   (`douglas-avatar`, and `douglas-gpu`, which gained the same line) have
   systemd run NVIDIA's helper for that, as root, before they start; where
-  the helper is not installed, that is no error. Untried.
+  the helper is absent, systemd continues. The avatar ran with the unit’s CUDA access restrictions.
 - **One workstation, two names.** It is one machine on the tailnet as
   Windows and another as Linux, and the screens were told one address.
   `AVATAR_URL`, in node1's `boot.env` and Douglas's `voice.env`, may now
@@ -796,9 +725,7 @@ is deployed only with the owner's word. Steps 1 to 4 (the card) and step 5
    and going on after a change of system. Tested against the real worker
    run twice over as the two systems; then run against the workstation
    through a restart into each.
-4. **The face under Linux** *(written; to be installed and measured)*, a
-   deliverable of its own ("The face under Linux is a deliverable of its
-   own", and "As built" there). Nothing below waits for it.
+4. **Linux face** *(installed and benchmarked)*. Check service startup and recovery, client playback, and cross-platform visual parity.
 5. **The service** *(built; to be installed)*: sessions, pieces, keeping
    and deleting, the two doors, the agent's and the deck's routes.
 6. **Transcription for a meeting** *(built against the stand-in
@@ -899,8 +826,7 @@ confirmed or moved then, in the open.
 
 ## Blockers
 
-1. **Nothing was measured.** No machine of the house is attached to this
-   session. Every figure above marked as a bar is a proposal.
+1. **Hardware acceptance remains open** for the combined release. The Linux avatar has measured service timings.
 2. **Doug Prime has no recorded microphone**, and its headroom is unknown.
 3. **DougVoice's Python is unknown.** If its OS is Trixie (3.13), the wake
    unit as written cannot be installed at all: no TFLite wheel exists.
@@ -908,13 +834,7 @@ confirmed or moved then, in the open.
    scoring.
 5. **A phone in a pocket cannot record from a web page.** Background
    recording is the app's, and the app needs a Mac to build.
-6. **The Linux half of the card is written and not installed.** No driver
-   is recorded there; `gpu/setup-linux.sh` checks for one and installs
-   none, and `avatar/setup-linux.sh` does the same. The face has never
-   run there. Its changes to Ditto are in git now (`avatar/patches/`) and
-   its installer is written; neither has been tried on the workstation.
-   Until the face is installed and measured there, the workstation under
-   Linux has transcription and no face.
+6. **Competing Linux GPU allocations.** The workstation LLM held 14.6 GB at boot and the face needed 3.5 GB. Make the model on demand, verify avatar startup, then measure secretary transcription admission, unload and restoration before enabling both workloads. [Runbook](../avatar/README.md#linux-gpu-startup-and-recovery)
 7. **No echo cancellation** on the Whisplay; replies may come from the
    workstation's speakers.
 8. **node1 trusts any local process as the panel**, so consent on a screen
@@ -927,22 +847,14 @@ confirmed or moved then, in the open.
     sign-in is not to be switched on for this; if it does not work, the
     worker under Windows is there from the first sign-in and the plan says
     so, and the CPU on Douglas carries the time before.
-11. **Windows' Application Control** already refuses one of CUDA's DLLs on
-    this machine (`avatar/README.md`). Whether it lets ctranslate2's load
-    is not known. If it does not, the Windows engine is written on PyTorch,
-    which is known to load there.
+11. **Windows Application Control.** Event 3077 blocked the CUDA driver binding after the earlier optional `nvrtc` block. Use the static portrait and voice until a compatible renderer passes under the current policy. Windows transcription also requires its own test. [Windows options](../avatar/README.md#windows-application-control)
 12. **Under Windows the card is shared** with the desktop, the simulator
     and games. The rule is settled (D9): background work gives way by
     itself, work someone waits for goes to the CPU, the face stays the
     owner's to start and stop. What is not settled is the numbers: no
     threshold is set until the contention has been measured on the card.
     The names in `GPU_YIELD_TO` are to be checked against `tasklist`.
-13. **Two names for one machine** on the tailnet (to confirm). The worker
-    is found whichever answers and known by its card, so nothing has to be
-    named; whether the card gives the same id under both systems is the one
-    thing that rests on, and `GPU_MACHINE` settles it by hand if not. node1
-    still reaches the face by the LAN address, which the workstation has
-    not always kept.
+13. **Discovery.** The tailnet names are `dougwindows` and `linuxmachine`. Each client’s live `AVATAR_URL` held a single address. Configure both names, verify failover after a change of boot, and confirm the GPU worker presents one logical identity.
 
 ### Probes
 
@@ -1046,9 +958,7 @@ built there, its speed and its pictures compared with Windows'.
 
 ## What is built, and what that shows
 
-Everything in the left column is shown by a test that runs here and in CI,
-with no card, no model and no tailnet. Nothing in the right column has
-been tried: each needs the machine named.
+The table records what the tests exercise and which hardware checks remain open. The Linux face and seed rows include the subsequent workstation runs.
 
 | Part | Shown by the tests | Not shown: needs the machines |
 |---|---|---|
@@ -1059,9 +969,9 @@ been tried: each needs the machine named.
 | `gpu/setup-windows.ps1`, `avatar/export-ditto-patch.ps1` | That they are ASCII, and (by reading them as text) that the Windows installer writes the same settings the Linux one does | **Never parsed or run here**: there is no PowerShell here. `avatar/export-ditto-patch.ps1` has since been run by the owner on the workstation, and what it wrote is in `avatar/patches/`. `gpu/setup-windows.ps1` has been run nowhere: the account, its right to run a task, the task starting with nobody signed in, CUDA in that session, the firewall rule, Tailscale unattended |
 | `tools/gpu-bench.py` | Its arithmetic, and a whole run against the real worker with a scripted card | Every number it exists to produce |
 | The card on the screens | The agent, deck-api and the screens' logic by their tests; and the whole chain run by hand here (worker, compute, agent, deck-api, a browser): the panel and the phone page looked at, both switches thrown from the phone, the workstation taken away and brought back as the other system | The panel itself and a real phone |
-| The changes Windows made to Ditto (`avatar/patches/`), written out by the owner on the workstation | That the patch applies to upstream at `c3e47ee`, that the two files it changes still parse, and that a checkout it has been applied to is recognised as having it | That Ditto with them runs against the card under Linux |
-| The face under Linux: `avatar/setup-linux.sh`, `avatar/douglas-avatar.service` | The installer run whole into a scratch folder, with stand-ins for what changes a machine and for what is not here (the card, pip, PyTorch, the hub, the engine build) and a real git against a stand-in for upstream: what it puts where and keeps, what it refuses, the patch applied once, the GPU worker told, nothing set to start at boot. `systemd-analyze verify` reads the unit. And by hand here: the Python build it names fetched from its release, its SHA-256 the one pinned, and run; each of the 78 pins of Windows' list found for Linux and Python 3.10 on PyPI; the service and its tests under Python 3.10.20 with the list's numpy, OpenCV and imageio and the stand-in renderer, its loops written with no `ffmpeg` on the PATH | **Never run on the workstation, and Ditto has drawn nothing under Linux.** The driver; pip resolving the list with PyTorch's and NVIDIA's indexes, which could not be reached from here; the checkpoints fetched (huggingface.co could not be reached either: that step has never run); the twelve engines built; CUDA inside the unit's fences, and the device-node helper; every number the face was measured by under Windows |
-| `avatar/bench/frames.py` and the seed (`X-Seed`) | Against the real service with a renderer that draws noise: one seed twice is the same to the last bit, another seed or none is not; a drawing that began late, stopped early or is another size is said to be so; a bar that is not met fails | Anything about Ditto: what a seed leaves between two of its drawings on one system, and how far Linux's are from Windows'. No bar has been chosen |
+| Ditto patch | The Linux installer applied the exported patch to the pinned checkout. The resulting real renderer completed the service trials. | Windows under the current Application Control policy. |
+| Linux avatar service | The operator ran the installer, built twelve engines in about 90 seconds and used CUDA inside the systemd unit. All 45 service benchmark turns completed. [Measurements and raw runs](../avatar/README.md#linux-service-benchmarks) | Boot priority, service restoration, real phone and panel playback. |
+| Seeded render | The operator reported 105/105 identical frames when rendering the same input twice on Linux. | Windows repeatability and cross-platform comparison. |
 | His face found under either system (`AVATAR_URL` with both names; deck-api and the voice pipeline) | By their tests, against stand-ins for the face on one machine: every request to the address in use; one that cannot be reached moves the next asking to the next and is not asked twice; an HTTP error moves nothing; one address behaves as before | The workstation's two real names on the tailnet; how long node1 and Douglas wait for the one that is not up; a restart into the other system with a screen showing his face |
 | `douglas-secretary`: sessions, pieces, keeping, deleting, the doors | The real service, with the real `douglas-compute` beside it: consent refused and given, one at a time, pieces in every order, pauses and gaps, a client gone and back, the service killed in mid-meeting, each door refusing the other's questions, no title and no word in a journal | The unit under real systemd and its sandbox; the disk it is kept on; a meeting of real length |
 | A meeting written down | Spans cut at quiet, handed over, their times put back; a private meeting never leaving Douglas. **With a recogniser that makes its words up** | Everything about the words: accuracy, speed, what a real room and DougVoice's microphones give it |
@@ -1073,35 +983,17 @@ been tried: each needs the machine named.
 
 ## Not verified, and why
 
-- Anything on node1, DougVoice, Douglas or the workstation: not reachable.
+- End-to-end acceptance of the integration on node1, DougVoice, Douglas and the workstation.
 - How a newer `wyoming-satellite` than PyPI's behaves: only 1.0.0, which is
   what `setup.sh` installs, was read.
 - The size of openWakeWord's training data and the time it takes: from its
   documentation as remembered, not run.
-- Whether ctranslate2 drives a 50-series card under either system: the
-  face's README shows PyTorch and TensorRT doing so under Windows, no more.
-- Anything about the workstation's Linux: its distribution and Python, its
-  driver, which card draws its desktop, whether Ditto and TensorRT run
-  there and how fast.
-- The face's installer on a real system. It has been run into a scratch
-  folder with stand-ins and nowhere else. `download.pytorch.org`,
-  `pypi.nvidia.com` and `huggingface.co` could not be reached from here,
-  so that PyTorch's and TensorRT's pinned builds are there for Linux, and
-  that the checkpoints can be fetched the way the installer fetches them,
-  was not seen.
-- The face's unit under a real systemd with the card: whether its fences
-  leave CUDA working, and whether NVIDIA's helper for the device nodes is
-  needed there, or enough.
-- What a seed leaves between two drawings by the real renderer, on one
-  system or between the two. `bench/frames.py` was run against a renderer
-  that draws noise, which shows the tool and nothing about Ditto.
-- The workstation's two names on the tailnet, and how long node1 and
-  Douglas wait for the one that is not up: the rule was tested against
-  stand-ins on one machine.
+- Whether CTranslate2 transcribes real speech on this GPU and how much memory it needs alongside the other workstation workloads.
+- Whether the current Windows policy permits a compatible renderer, whether its seeded output repeats, and how its pictures compare with Linux.
+- Live client failover timing between the two tailnet names and service recovery after a boot change.
 - `avatar/export-ditto-patch.ps1`, here: the owner ran it on the
   workstation, and what was checked here is what it wrote.
-- Whether each system is a tailnet node of its own; how long a change of
-  system takes; whether either system sleeps when left alone.
+- How long a change of system takes and whether either boot sleeps when left alone.
 - Whisper's memory and speed on the card, and how long one window takes:
   none was measured, and the bars above are proposals.
 - How Safari on the owner's phone treats a long recording with the screen

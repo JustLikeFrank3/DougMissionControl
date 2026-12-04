@@ -190,8 +190,7 @@ avatar/douglas-avatar.service   that unit: reached from the workstation itself a
                          tailnet, and from nowhere else
 avatar/bench/frames.py   keeps what his face draws for a WAV and says how far apart two
                          such drawings are: how Linux is held against Windows
-avatar/requirements-ditto-linux.lock.txt   not there yet: what setup-linux.sh installed,
-                         written on the workstation and committed from there
+avatar/requirements-ditto-linux.lock.txt   package versions from the installed Linux renderer
 tools/make-mac-fixtures.sh  run on a Macintosh: makes the HFS+, APFS and FileVault disks
                          only a Macintosh can, for Retro Lab's tests to read
 tools/screenshots.mjs    renders every surface at 2560x720 for the images above
@@ -2860,12 +2859,7 @@ with a browser on the panel and the phone page. They do not show that
 `faster-whisper` drives this card under either system, how fast, or with
 how much memory; that the Windows task runs with nobody signed in and
 finds CUDA there; that either PowerShell script runs at all (there is no
-PowerShell where this was written); or anything about a real tailnet. His
-face under Linux is a piece of work of its own. Its installer
-(`avatar/setup-linux.sh`), its unit and the tool that holds what it draws
-against what Windows draws are written and tested without the card; it has
-not been installed there, and Ditto has drawn nothing under Linux
-(`avatar/README.md`, "Under Linux", says what was run and what was not).
+PowerShell where this was written). The Linux avatar is installed and the real Ditto service completed 45 short, long and interrupted turns. GPU transcription, client playback and service restoration still need hardware acceptance. [Linux benchmarks](avatar/README.md#linux-service-benchmarks) · [Integration handoff](docs/DOUGLAS-INTEGRATION-HANDOFF.md)
 
 #### Secretary Mode
 

@@ -79,7 +79,7 @@ converted. And handing the feature extractor the whole WAV at once takes the
 card away from the first frames: holding it a second ahead of the drawing
 cut the first frame from 570 ms to 345 ms.
 
-### Through the service (`bench/service_bench.py`: HTTP, JPEG and all)
+### Windows service benchmarks
 
 Final settings: 512 px, 6 steps, JPEG quality 80.
 
@@ -112,6 +112,17 @@ three loops are 210–270 KB each and are fetched once.
 
 Peak power during a run was about 160 W and the card reached 70 °C.
 
+### Linux service benchmarks
+
+The same RTX 5060 Ti ran Ditto under Linux with the installed systemd unit. These measurements cover the HTTP service boundary. Phone playback, panel lip sync and the integrated secretary workload have separate acceptance tests.
+
+| Workload | Linux | Windows, 30 November | Raw runs |
+|---|---|---|---|
+| Short replies, median first frame / fps | 149 ms / 34.9 (30 turns) | 304 ms / 27.0 (32 turns) | [Linux](bench/results/final-30turn.linux.json) · [Windows](bench/results/final-30turn.json) |
+| 50-second reply, median first frame / fps | 167 ms / 34.6 (3 turns) | 322 ms / 26.1 (3 turns) | [Linux](bench/results/final-long.linux.json) · [Windows](bench/results/final-long.json) |
+| Interruption, median / p95 / worst | 240 / 248 / 250 ms (12 turns) | 144 / 256 / 258 ms (12 turns) | [Linux](bench/results/final-cancel.linux.json) · [Windows](bench/results/final-cancel.json) |
+
+All 45 Linux turns and 47 Windows turns succeeded. The Linux short-turn JPEG median was 23.3 KiB and the interruption median was 23.4 KiB. Both corresponding Windows medians were 19.8 KiB. The cause is unknown. The operator also reports that repeating one seeded Linux render produced 105 identical frames out of 105.
 ### Not measured, and why
 
 - **Anything on Doug Prime's Pi 4B**: decode rate, CPU, memory, how the
@@ -138,20 +149,22 @@ Peak power during a run was about 160 W and the card reached 70 °C.
   224 ms after playback began and the rest were in step. That is on one
   machine; over the LAN to a Pi it will be later, and it is best effort by
   design: the speaker never says "now".
-- **Linux.** Every number here is Windows'. The spec prefers Linux for the
-  render service, and there is now an installer for it ("Under Linux",
-  below). The service's own tests pass under Linux with its stand-in
-  renderer, but **Ditto has not drawn a picture there**: no first picture,
-  no frames a second, no memory, and no comparison with what Windows draws.
-  Upstream's Linux-only pieces stay unused there too: Linux is given the
-  same changes Windows has.
+- **Windows visual parity.** Repeat the real seeded render on Windows under the current policy, then compare it with Linux on the same WAV and portrait.
 
 ## Setting it up
 
-Under Windows the workstation's part is done by hand, as below. Under Linux
-one script does it ("Under Linux"). Under neither is his face set to start
-by itself, and no screen shows it until its switch there is put on.
+The Linux installer runs the face as a systemd service. Enable it for the approved workstation boot order after checking GPU ownership. Windows animation stays off pending a policy-compatible renderer.
 
+### Windows Application Control
+
+On 3 December 2026, Code Integrity event 3077 recorded a block on `cuda\bindings\_internal\driver.cp310-win_amd64.pyd` under policy `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`. The earlier optional `nvrtc` import was a separate failure. Historical Windows timings above predate this driver-binding block.
+
+The available paths to evaluate are:
+
+1. Keep Windows animation off and use voice with the static portrait. This is the approved fallback.
+2. Test Ditto’s existing `AVATAR_DITTO_BACKEND=pytorch` CUDA path under the active policy. Verify a real frame, timings and interruption before enabling it.
+3. Evaluate a vendor-signed compatible build of the required bindings if one becomes available. Validate it under the same policy and rerun the service benchmarks.
+4. Run animation on the Linux boot of this workstation. Clients can discover either boot. Windows visual parity remains open while the Windows renderer is unavailable.
 ### The workstation
 
 About 26 GB in all, kept outside the repository (here `C:\DougAvatar`).
@@ -168,9 +181,7 @@ About 26 GB in all, kept outside the repository (here `C:\DougAvatar`).
    - `core/utils/blend/__init__.py`: the Cython blend replaced with the same
      blend in numpy (no C compiler here);
    - `core/utils/tensorrt_utils.py`: `cuda-python` 13 moved its bindings, and
-     `nvrtc` is made optional. Windows' Application Control policy refuses
-     to load that one DLL; it is only used to name an error. The policy was
-     left as it is.
+     `nvrtc` is optional because Ditto only uses it to name an error. See the Windows Application Control finding above for the later driver-binding block.
 4. `python avatar/bench/ditto_build_trt.py --ditto <checkout> --fp16 decoder warp_network`
    builds the twelve engines for this card (about five minutes) and writes
    the config that names them.
@@ -204,12 +215,7 @@ that for the one run.
 
 ### Under Linux
 
-The same service, the same Ditto at the same commit with the same changes,
-and engines built again: an engine belongs to the system and the card that
-built it. `avatar/setup-linux.sh` does there what the six steps above do by
-hand under Windows. **It has not been run on the workstation, and Ditto has
-never drawn a picture under Linux.** What was run, and where, is at the end
-of this section.
+Ditto ran on `linuxmachine` under Ubuntu 26.04, kernel 7.0, NVIDIA driver 595.99.02 and Secure Boot. The system Python was 3.14. The installer fetched its pinned Python 3.10, installed the Linux packages, downloaded the checkpoints and built the twelve local TensorRT engines in about 90 seconds, according to the workstation operator. The service rendered with CUDA inside its systemd unit. [Linux service benchmarks](#linux-service-benchmarks)
 
 **The changes to Ditto come from Windows.** They were made there by hand
 (step 3 above) and were on that disk and nowhere else. They have been
@@ -254,16 +260,7 @@ is missing. What it does, in this order, and what it leaves:
    the end of its life in October 2026. It is kept because it is what
    Windows runs and the two are meant to be the same; moving both to a
    newer one is a later change, made to both.
-5. **The packages**, in `/opt/douglas-avatar/venv`. Until this system has a
-   list of its own, the list is Windows' (`requirements-ditto.lock.txt`)
-   without the two packages only Windows needs (`pyreadline3`, `colorama`),
-   from the same two extra indexes; what only Linux needs (the CUDA
-   libraries, which are wheels there) pip adds. What was then installed is
-   written to `/opt/douglas-avatar/requirements-ditto-linux.lock.txt`, and
-   the script asks for that file to be copied into the checkout as
-   `avatar/requirements-ditto-linux.lock.txt` and committed: once it is
-   there, it is the list. Then PyTorch and TensorRT are loaded and PyTorch
-   asked whether it sees the card. If not, it stops there.
+5. **Packages.** The installer uses the [Linux lock](requirements-ditto-linux.lock.txt) in `/opt/douglas-avatar/venv`. Shared packages have the same pins as the [Windows lock](requirements-ditto.lock.txt). Linux omits `pyreadline3` and `colorama` and adds the NVIDIA runtime wheels and Triton. The installer checks that PyTorch sees the GPU and that TensorRT imports.
 6. **Ditto**, cloned into `/opt/douglas-avatar/ditto-talkinghead` and put
    at the commit `patches/ditto-upstream.txt` names (`c3e47ee` if there is
    no such file). Then the changes: where nothing differs from that commit,
@@ -304,17 +301,35 @@ is missing. What it does, in this order, and what it leaves:
 `AVATAR_SKIP_ENGINE=1` leaves steps 4 to 8 as they are: for a change to the
 code alone.
 
-**The unit.** Under Windows the face is a program in a window; under Linux
-it is a systemd unit, because nothing in it wants a desktop there. It is
-the owner's to start and stop all the same, and **the script does not set
-it to start at boot**:
+#### Linux GPU startup and recovery
 
-```
-sudo systemctl stop douglas-avatar      # the off switch, as closing the window is under Windows
-sudo systemctl start douglas-avatar
-sudo systemctl enable douglas-avatar    # only if it is to start with the system
-sudo ./avatar/setup-linux.sh off        # stopped, and not at boot; nothing is removed
-```
+On `linuxmachine`, the operator measured roughly 14.6 GB of VRAM for the workstation model managed by `llamactl` and 3.5 GB for the avatar on a 16 GB card. The Linux avatar has boot priority. The workstation model is on demand. Run these checks on the RTX workstation. Douglas’s AMD inference service is separate.
+
+1. Inspect the active profile, enabled units, current GPU processes and free VRAM. Record the initial unit states for rollback.
+
+   ```sh
+   hostname
+   systemctl status llama-server@balanced.service douglas-avatar.service --no-pager
+   systemctl is-enabled llama-server@balanced.service douglas-avatar.service
+   nvidia-smi
+   ```
+
+2. Once the workstation model is idle, stop its instance. Verify its GPU allocation has been released before starting the face. If `llamactl` immediately brings it back, resolve that autostart first.
+
+   ```sh
+   sudo systemctl disable --now llama-server@balanced.service
+   nvidia-smi
+   sudo systemctl start douglas-avatar.service
+   ```
+
+3. Use the existing service token to check readiness without printing the token. Confirm `ok` is true and the renderer is Ditto. Also check the authenticated endpoint from a client on the tailnet.
+
+   ```sh
+   sudo sh -c 'printf "Authorization: Bearer %s\n" "$(cat /etc/dualboot/avatar.token)" | curl -fsS -H @- http://127.0.0.1:9112/health'
+   sudo systemctl enable douglas-avatar.service
+   ```
+
+4. After a restart, verify the face is ready, the workstation LLM is idle, and the worker reports the expected card and workload. To use the model on demand, finish active GPU jobs, stop the face, verify free VRAM, then start `llama-server@balanced.service`. Stop the model and verify memory release before restoring the face. For rollback restore the enablement recorded in step 1. Secretary transcription needs its own measured admission and restoration tests before sharing this configuration.
 
 Stopped, it holds none of the card; running, its share, whether or not
 anybody is talking: stop it before a flight, as under Windows. A crash is
@@ -340,9 +355,10 @@ the tailnet under Windows and another under Linux. `AVATAR_URL`, in node1's
 both, with a space between:
 
 ```
-AVATAR_URL=http://<its name under Windows>:9112 http://<its name under Linux>:9112
+AVATAR_URL=http://dougwindows:9112 http://linuxmachine:9112
 AVATAR_TOKEN=<the one token both systems have>
 ```
+The live configuration check on 3 December found one address on each client. Applying the two-name setting and verifying failover are deployment tasks.
 
 Every request goes to the address in use. When that one cannot be reached,
 the next asking tries the next: one asking never waits for two, so a
@@ -352,10 +368,7 @@ before, is still one address.
 
 #### Before it is offered under Linux
 
-It is offered there when the same speech, drawn under both systems, comes
-out as near the same as Windows comes to itself, and it meets the budgets
-it met under Windows ("Measured on this workstation"). Neither has been
-tried.
+The service timing runs are complete. Windows seeded repeatability, a same-input cross-platform picture comparison, and the phone and panel checks remain outstanding.
 
 "The same" needs saying carefully. Ditto samples the movement from noise
 and does not seed it (upstream's `core/models/lmdm.py` draws it with
@@ -377,11 +390,7 @@ measures; it passes nothing unless given a bar (`--at-least`).
    C:\DougAvatar\env-ditto\Scripts\python.exe avatar\bench\frames.py compare hello.windows.frames hello.windows-2.frames --json windows-itself.json
    ```
 
-   That is how far apart "the same" is on one system. Whether it is the
-   same to the last bit with the real renderer is not known: nobody has
-   run it. The seed is set with the card in hand, before anything is
-   drawn; if something else in Ditto depends on timing, this is where it
-   shows, as a distance, and that distance is then the measure.
+   This establishes the Windows baseline if a compatible renderer becomes available. The Linux operator reported 105 identical frames in two seeded renders.
 2. **Linux against Windows.** The same WAV and the same seed, there; then
    `hello.windows.frames` copied over and the two compared, with a sheet
    of some pairs to look at (Windows above, Linux below):
@@ -450,25 +459,7 @@ Run where this was written, a Linux container with no card:
 - The patch the workstation wrote is in `patches/`; what was checked of it
   here is in that folder's own note.
 
-Not run, and needing the workstation under Linux:
-
-- The driver, and whether the card is seen at all.
-- That pip resolves and installs the list from those two indexes, and that
-  `cuda-python` 13 finds the CUDA 12 runtime PyTorch's wheels bring.
-- The fetching of the checkpoints. Hugging Face could not be reached from
-  here; that step is written from the library's documentation and has
-  never run.
-- That TensorRT builds the twelve engines there, and how long it takes.
-- That the unit's fences leave CUDA working. The helper for the device
-  nodes is there because a service that may not become root is known to
-  need it on some systems; it is untried on this one.
-- First picture, frames a second, memory, cutting in: every number in
-  "Measured on this workstation", for Linux.
-- The comparison above, both halves. With the real renderer, nobody yet
-  knows what a seed leaves between two drawings.
-- That Ditto, with the changes, runs against the card there. The patch is
-  in the repository (`patches/`, whose own note says what it holds and
-  what was checked of it here); what it has not done is run under Linux.
+On the Linux workstation the operator completed the installer, engine build and real-renderer trials described above. The open hardware checks are end-to-end playback, wake and secretary coexistence, GPU admission and recovery, cold boot, client failover and Windows visual parity. [Integration handoff](../docs/DOUGLAS-INTEGRATION-HANDOFF.md)
 
 ### node1
 
