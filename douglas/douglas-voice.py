@@ -428,7 +428,21 @@ SPEAKER_URL = E("SPEAKER_URL", "")
 # card): told about what is spoken in the house, so a screen there can show
 # him saying it, silently. Unset, which it is until somebody sets it,
 # nothing is sent anywhere. Only the sound goes, never the words.
-AVATAR_URL = E("AVATAR_URL", "").rstrip("/")
+#
+# The workstation is one machine with two names on the tailnet, one under
+# each of its systems, and only one of them is up at a time. AVATAR_URL may
+# therefore name more than one address, with spaces between: the first is
+# asked until it does not answer, then the next (see FaceAt).
+
+
+def face_addresses(said: str) -> list[str]:
+    """What AVATAR_URL names: one address, or several with spaces between
+    (a comma is taken for a space), each without the stroke at its end. In
+    the order given, which is the order they are tried in."""
+    return [u for u in (x.rstrip("/") for x in said.replace(",", " ").split()) if u]
+
+
+AVATAR_URL = " ".join(face_addresses(E("AVATAR_URL", "")))
 AVATAR_TOKEN = E("AVATAR_TOKEN", "")
 SPEAKER_PROBE_S = float(E("SPEAKER_PROBE_S", "1.5"))
 SPEAKER_RETRY_S = float(E("SPEAKER_RETRY_S", "20"))
@@ -1156,17 +1170,101 @@ def tone_loop() -> None:
         time.sleep(TONE_REFRESH_S if ok else min(600.0, TONE_REFRESH_S))
 
 
+def face_unreached(e: BaseException) -> bool:
+    """Whether a request to his face failed to reach anything: refused, timed
+    out, no such name. A service that answered, with whatever status, was
+    reached, and is still the one to ask."""
+    return isinstance(e, OSError) and not isinstance(e, urllib.error.HTTPError)
+
+
+def face_host(url: str) -> str:
+    """The machine one of his face's addresses names, for the journal and for
+    the list of what he can do. Nothing where it names none, or is no address."""
+    try:
+        return urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+class FaceAt:
+    """Which of the workstation's addresses his face is asked at. One is in
+    use, and everything that asks his face asks there. When a request does
+    not reach it, the next asking goes to the next address, round and round:
+    the one that failed is not sent again somewhere else, so that an asking
+    costs one wait at most, as it did with one address, and the voice waits
+    for none of them. With one address there is nowhere to move to, and
+    nothing here does anything.
+
+    It is given what AVATAR_URL says, or something to call for it: the
+    pipeline's own follows the setting as it stands."""
+
+    def __init__(self, said) -> None:
+        self._said = said if callable(said) else (lambda: said)
+        self._lock = threading.Lock()
+        self._read: str | None = None
+        self._all: list[str] = []
+        self._i = 0
+        self._answered = ""             # the address that answered last
+
+    def _list(self) -> list[str]:
+        said = self._said()
+        if said != self._read:          # another setting: begun again from its first
+            self._read, self._all, self._i, self._answered = said, face_addresses(said), 0, ""
+        return self._all
+
+    def url(self) -> str:
+        """The address in use, or nothing where none was given."""
+        with self._lock:
+            known = self._list()
+            return known[self._i] if known else ""
+
+    def missed(self, url: str) -> None:
+        """A request to this address reached nothing. If it is still the one
+        in use, the next is: two things that failed at the same address move
+        it on once, not twice and back to where it was."""
+        with self._lock:
+            known = self._list()
+            if len(known) < 2 or known[self._i] != url:
+                return
+            self._i = (self._i + 1) % len(known)
+        # Not said: with the workstation off there is a move for everything
+        # he says, which is most of the time. What is said is an answer.
+
+    def answered(self, url: str) -> None:
+        """A request to this address was answered, with whatever status. Said
+        once in the journal when it is not the address that answered before,
+        and only where there is more than one: that is the workstation having
+        started as its other system. Names only: where it is asked says
+        nothing of what it is asked."""
+        with self._lock:
+            if len(self._list()) < 2 or self._answered == url:
+                return
+            self._answered = url
+        log(f"his face answers at {face_host(url) or '?'}")
+
+
+# The pipeline's own: his face in the house and a reading of himself ask at
+# the same address, and each learns from the other's miss.
+FACE_AT = FaceAt(lambda: AVATAR_URL)
+
+
 class Face:
     """Tells douglas-avatar what is being said in the house, for a screen
     there to mirror. It is never waited for: what it is told goes on a short
     queue that one thread empties, and a queue that is full, a workstation
     that is off or a request that fails loses a face and nothing else. The
-    voice does not know whether anybody is watching."""
+    voice does not know whether anybody is watching.
+
+    Where there is more than one address for it, each thing it is told goes
+    to the one in use when it is sent. A turn whose sound reached nothing is
+    a face lost for that turn, as it is with the workstation off; the next
+    turn is told at the other address."""
 
     MOST = 12_000_000                   # bytes of WAV: two minutes of his voice
 
-    def __init__(self, url: str, token: str = "", send=None) -> None:
-        self.url, self.token = url, token
+    def __init__(self, url: str, token: str = "", send=None, at: "FaceAt | None" = None) -> None:
+        self.at, self.token = at or FaceAt(url), token
+        self._to = ""                   # where the request now being sent is going
         self._send = send or self._post
         self._q: "queue.Queue[tuple[str, str, bytes]]" = queue.Queue(maxsize=6)
         self._now = ""                  # the turn the workstation was last told is being spoken
@@ -1179,15 +1277,26 @@ class Face:
             headers["Authorization"] = f"Bearer {self.token}"
         if body:
             headers["Content-Type"] = "audio/wav"
-        req = urllib.request.Request(self.url + path, data=body, headers=headers, method="POST")
+        req = urllib.request.Request(self._to + path, data=body, headers=headers, method="POST")
         urllib.request.urlopen(req, timeout=3).close()
+
+    @property
+    def url(self) -> str:
+        """The address it is told at just now."""
+        return self.at.url()
 
     def _run(self) -> None:
         while True:
             path, turn, body = self._q.get()
+            self._to = self.at.url()                 # the address in use, as this one is sent
             try:
                 self._send(path, turn, body)
+                self.at.answered(self._to)
             except Exception as e:                   # noqa: BLE001 - a face lost, never a turn
+                if face_unreached(e):
+                    self.at.missed(self._to)         # not sent again: the next thing told goes to the other
+                elif isinstance(e, urllib.error.HTTPError):
+                    self.at.answered(self._to)       # it said no, which is an answer: it is there
                 if time.time() - self._said > 60:    # once a minute at most: it is often simply off
                     self._said = time.time()
                     log(f"his face was not told ({type(e).__name__}); the voice goes on without it")
@@ -6613,12 +6722,20 @@ def face_read() -> dict | None:
     flight, or the face has not been started there. Never waited for long."""
     if not AVATAR_URL:
         return None
-    req = urllib.request.Request(AVATAR_URL + "/health", headers=(
+    url = FACE_AT.url()
+    req = urllib.request.Request(url + "/health", headers=(
         {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}))
     try:
         with urllib.request.urlopen(req, timeout=1.5) as r:
+            FACE_AT.answered(url)
             got = json.loads(r.read(20_000))
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        # Under its other system the workstation has another name: the next
+        # reading is taken there. This one is not taken twice.
+        if face_unreached(e):
+            FACE_AT.missed(url)
+        elif isinstance(e, urllib.error.HTTPError):
+            FACE_AT.answered(url)
         return None
     return got if isinstance(got, dict) else None
 
@@ -6639,10 +6756,11 @@ def caps_face() -> list[dict]:
     is drawn. Not whether it is being drawn this minute, which changes with
     the workstation's every start and stop and is a reading (tool_self): in
     this list each such change would be news, and his instructions read
-    over again by the model server."""
+    over again by the model server. Which of the workstation's two names it
+    is asked at is the node, and a node that changes is not such news."""
     there = bool(AVATAR_URL)
     return [{"id": "face", "name": FACE_NAME, "category": "presence", "description": FACE_IS,
-             "node": as_data(urllib.parse.urlsplit(AVATAR_URL).hostname or "", 40) if there else "",
+             "node": as_data(face_host(FACE_AT.url()), 40) if there else "",
              "status": {"implemented": "yes", "deployed": "yes" if there else "no",
                         "available": "yes" if there else "no", "software_tested": "unknown",
                         "hardware_verified": "na"},
@@ -10791,7 +10909,7 @@ def main() -> None:
                     snd_format=lambda: sat.snd_format if sat else (22050, 2, 1),
                     linked=lambda: bool(sat and sat.connected),
                     speaker=Speaker(SPEAKER_URL) if SPEAKER_URL else None,
-                    face=Face(AVATAR_URL, AVATAR_TOKEN) if AVATAR_URL else None)
+                    face=Face(AVATAR_URL, AVATAR_TOKEN, at=FACE_AT) if AVATAR_URL else None)
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
     if audmod is not None:
         link, why = wake_link(lambda name, at: PIPE.ears.detected(name, at))
