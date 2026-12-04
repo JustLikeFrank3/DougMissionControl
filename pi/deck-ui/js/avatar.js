@@ -107,10 +107,11 @@ export function presentation(s) {
   if (s.dropped) return 'idle';
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
+  if (s.pending) return 'approval';
   if (s.awaiting) return 'thinking';
   var server = s.server;
   if (s.quiet && (server === 'thinking' || server === 'listening')) return 'idle';
-  if (server === 'thinking' || server === 'listening') return server;
+  if (['thinking', 'listening', 'sleeping', 'error'].indexOf(server) >= 0) return server;
   if (server === 'speaking') return s.mirror ? 'speaking' : 'idle';   // heard elsewhere: not this screen's to mouth
   return 'idle';
 }
@@ -219,7 +220,7 @@ export function createAvatar(opts) {
   }
 
   function setStatus(st) {
-    up = !!(st && st.up);
+    up = !!(st && st.up && st.animated !== false);
     loops = (st && st.loops) || [];
     var now = (st && st.look) || '';
     if (now !== look) {                    // a different portrait: what is on screen is the old one
@@ -228,7 +229,7 @@ export function createAvatar(opts) {
       if (state !== 'off') still.src = api(byLook('/api/avatar/portrait', look));
       else still.removeAttribute('src');
     }
-    if (!up) stop();
+    if (!up && cur) stop();
     if (state !== 'off') setLoop(state === 'speaking' ? 'idle' : state);
   }
 
@@ -342,9 +343,7 @@ export function createAvatar(opts) {
   }
 
   /* Show him saying this WAV. clock() is the voice's own position in ms
-     (negative or NaN until it has started). Resolves when the voice may
-     start: a few frames are in hand, or 700 ms have gone, or there will be
-     none. It never rejects, and never says the voice may not start. */
+     (negative or NaN until it has started). Starts optional frame fetching and returns immediately. Playback never waits. */
   function speak(wav, turn, clock) {
     if (state === 'off' || !up || reduced || typeof fetch !== 'function' || !window.ReadableStream) {
       return Promise.resolve(false);
@@ -359,14 +358,7 @@ export function createAvatar(opts) {
       body: JSON.stringify({ audio: toBase64(new Uint8Array(wav)), turn: turn || '' }),
     }).then(function (resp) { return pump(resp, s, mine, parser); })
       .catch(function () { s.failed = true; });
-    return new Promise(function (resolve) {
-      (function wait() {
-        if (mine !== epoch) return resolve(false);
-        var waited = performance.now() - s.t0;
-        if (prerollDone(s.count, waited, s.failed || (s.ended && !s.count))) return resolve(s.count > 0);
-        setTimeout(wait, 20);
-      })();
-    });
+    return Promise.resolve(true);
   }
 
   /* The house is hearing him somewhere else: show it, silently. The stream

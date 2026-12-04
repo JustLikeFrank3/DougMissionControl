@@ -10,7 +10,7 @@
    whatever held them, so the one component that draws them watches this. */
 
 import type { Deck } from './deck';
-import { frameParser, pickFrame, prerollDone } from './lib/avatar';
+import { frameParser, pickFrame } from './lib/avatar';
 import { toBase64 } from './lib/pcm';
 
 type Speech = {
@@ -106,9 +106,7 @@ export class Face {
   }
 
   /** Show him saying this WAV. clock() is the voice's own position in ms
-      (NaN when it is no longer this speech's). Resolves when the voice may
-      start: a few frames are in hand, or 700 ms have gone, or there will be
-      none. It never rejects, and never says the voice may not start. */
+      (NaN when it is no longer this speech's). Starts optional frame fetching; playback never waits. */
   speak(wav: Uint8Array, turn: string, clock: () => number): Promise<boolean> {
     if (!this.usable) return Promise.resolve(false);
     this.stop();
@@ -117,13 +115,6 @@ export class Face {
     this.cur = s;
     const mine = this.epoch;
     this.pump(s, mine, wav);
-    return new Promise((resolve) => {
-      const wait = () => {
-        if (mine !== this.epoch) return resolve(false);
-        if (prerollDone(s.count, Date.now() - s.t0, s.failed || (s.ended && !s.count))) return resolve(s.count > 0);
-        setTimeout(wait, 20);
-      };
-      wait();
-    });
+    return Promise.resolve(true);
   }
 }

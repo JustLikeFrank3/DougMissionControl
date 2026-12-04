@@ -1,0 +1,46 @@
+"""Offline renderer verification; no GPU, speech service, or network required."""
+import hashlib
+import importlib.util
+import pathlib
+import threading
+import time
+import resource
+try:
+    import numpy as np
+    import cv2
+except ImportError as e:
+    print(f"SKIP: robot renderer requires NumPy and OpenCV ({e.name})")
+    raise SystemExit(0)
+
+root = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("avatar", root / "douglas-avatar.py")
+av = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(av)
+robot = av.Robot(str(root / "assets/douglas-canonical.jpeg"), 512)
+silent = np.zeros(16000, dtype=np.float32)
+loud = .22*np.sin(np.arange(16000)*2*np.pi*200/16000).astype(np.float32)
+stop = threading.Event()
+still = next(robot.frames(silent, stop))
+assert np.array_equal(still, robot.still)
+speaking = next(robot.frames(loud, stop))
+assert not np.array_equal(still, speaking)
+h,w = still.shape[:2]
+assert np.array_equal(still[:int(h*.4)], speaking[:int(h*.4)])
+assert abs(w/h-1206/1177)<.01
+for state in av.STATES:
+    ctrl = {0: {"robot_state": state}}
+    frame = next(robot.frames(silent, stop, ctrl))
+    assert frame.shape == still.shape
+stop.set()
+assert not list(robot.frames(loud, stop))
+stop.clear()
+pcm = np.tile(loud, 10)
+t = time.perf_counter()
+n=0
+for frame in robot.frames(pcm, stop):
+    assert av.Stage.jpeg(frame)[:2] == b'\xff\xd8'
+    n+=1
+elapsed = time.perf_counter()-t
+assert n == 250
+print(f"Robot renderer + JPEG: {n} frames in {elapsed:.3f}s ({n/elapsed:.1f} fps); process peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.1f} MiB")
+print("canonical SHA256:", hashlib.sha256((root / "assets/douglas-canonical.jpeg").read_bytes()).hexdigest())

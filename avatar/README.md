@@ -569,3 +569,51 @@ python3 pi/deck-api/test_avatar.py        # the routes, with a stand-in workstat
 bash tests/test_deck_ui.sh                # the frame stream, which frame, what the face does, the Flight Deck's rules
 python3 douglas/test_douglas_voice.py     # the house is told, never waited for; an overtaken reply keeps no sound
 ```
+
+## Robot identity migration
+
+The default renderer is now `robot`, not Ditto. It uses existing OpenCV
+and NumPy on CPU. The canonical JPEG is in `assets/`; no facial landmark
+detector, TensorRT, or new inference model is needed. Ditto was validated
+against a human portrait, not this robot; do not feed the robot to Ditto
+without separate validation. The original human image remains at
+`AVATAR_PORTRAIT`, untouched. For an operator-selected legacy presentation,
+set `AVATAR_RENDERER=ditto` on the workstation and `AVATAR_IDENTITY=legacy`
+in node1's boot.env; restore robot by setting both values to `robot`.
+The old human portrait is site-local, so no new copy is committed.
+
+### Deploy (existing installation; no production changes made by tests)
+
+1. Back up the existing avatar environment, portrait, code and cache
+   configuration. Do not delete or overwrite the human portrait.
+2. On Linux, install this revision's `douglas-avatar.py` and
+   `assets/douglas-canonical.jpeg` under `/opt/douglas-avatar/` (0644).
+   Set `AVATAR_RENDERER=robot` in `/opt/douglas-avatar/avatar.env`.
+   Restart only the avatar unit when idle. The existing venv and ffmpeg
+   are sufficient; do not rebuild Ditto or unload the LLM just for this.
+   On Windows, use the same checked-out files and set the same renderer in
+   avatar.env before launching with run-avatar.ps1. Keep the existing
+   AVATAR_PORTRAIT setting for rollback. For a fresh CPU-only service use
+   Python with numpy, opencv-python, imageio and imageio-ffmpeg, not the
+   heavyweight Ditto installer.
+3. Deploy node1's deck-api and entire deck-ui together (including assets)
+   using the normal deployment procedure. With the workstation offline,
+   /api/avatar reports static and serves the local image. It refuses
+   old-engine frame streams rather than briefly displaying a human.
+4. Rebuild the native phone app to include its bundled derivative. The web
+   UI receives the update with node1. Deploy the new DougVoice script and
+   packed RGB565 file via its setup procedure. Set DOUGVOICE_AVATAR=legacy
+   in the face service environment to restore its prior status-disc design.
+5. Check authenticated health: renderer robot, backend cpu, then existing
+   voice playback and state tests. The renderer's optional loop encoding
+   runs asynchronously; first boot may display the still before loops are
+   ready. Configure both Windows/Linux addresses as before.
+
+Performance from an offline 512px synthetic audio fixture on the development
+environment: 250 procedural frames including JPEG encoding in 0.468 s
+(534 fps), 70.6 MiB peak process RSS. This is not a live conversation,
+GPU comparison, network benchmark, or a Windows acceptance result. The
+old player waited up to 700 ms for pre-roll; production browser and native
+players now start first and defer frame work. Historical Ditto GPU figures
+above are not directly comparable. Real-room/audio-clock visual acceptance
+and end-to-end latency and GPU availability checks remain deployment gates.

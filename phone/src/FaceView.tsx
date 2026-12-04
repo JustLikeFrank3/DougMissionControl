@@ -52,7 +52,7 @@ function Loop({ uri }: { uri: string }) {
     p.audioMixingMode = 'mixWithOthers';
     p.play();
   });
-  return <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false}
+  return <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false}
                     allowsPictureInPicture={false} pointerEvents="none" />;
 }
 
@@ -60,14 +60,14 @@ function Speaking({ face }: { face: Face }) {
   const [uri, setUri] = useState<string | null>(null);
   useEffect(() => face.watch(setUri), [face]);
   if (!uri) return null;
-  return <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="none"
+  return <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="none"
                 transition={0} />;
 }
 
-export function FaceView({ face, state, loops, look, still }:
-  { face: Face; state: FaceState; loops: string[]; look: string; still: boolean }) {
+export function FaceView({ face, state, loops, look, still, identity }:
+  { face: Face; state: FaceState; loops: string[]; look: string; still: boolean; identity?: string }) {
   const { deck } = useDeck();
-  const portrait = useMemo(() => deck.image(byLook('/api/avatar/portrait', look)), [deck, look]);
+  const portrait = useMemo(() => identity === "robot" ? require("../assets/douglas-robot.jpg") : deck.image(byLook('/api/avatar/portrait', look)), [deck, look, identity]);
   const name = loopFor(state, loops, still);
   const [loop, setLoop] = useState({ name: '', look: '', uri: '' });
   useEffect(() => {
@@ -79,7 +79,7 @@ export function FaceView({ face, state, loops, look, still }:
   if (state === 'off') return null;
   return (
     <View style={st.face} accessible accessibilityRole="image" accessibilityLabel={'Douglas, ' + state}>
-      <Image source={portrait} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
+      <Image source={portrait} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory-disk" />
       {name && loop.name === name && loop.look === look && loop.uri ? <Loop key={loop.uri} uri={loop.uri} /> : null}
       <Speaking face={face} />
     </View>
@@ -88,5 +88,5 @@ export function FaceView({ face, state, loops, look, still }:
 
 const st = StyleSheet.create({
   face: { width: 272, height: 272, alignSelf: 'center', borderRadius: 12, overflow: 'hidden',
-          backgroundColor: '#1c2630' },
+          backgroundColor: '#373737' },
 });

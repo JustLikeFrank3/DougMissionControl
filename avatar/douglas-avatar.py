@@ -45,7 +45,7 @@ when no token is set.
 Environment (avatar.env beside this file, or the process's own):
   AVATAR_BIND, AVATAR_PORT     where to listen                    (127.0.0.1, 9112)
   AVATAR_TOKEN                 what a caller must present
-  AVATAR_RENDERER              ditto | fake                       (ditto)
+  AVATAR_RENDERER              robot | ditto | fake               (robot)
   AVATAR_DITTO_ROOT            a checkout of ditto-talkinghead with checkpoints
   AVATAR_DITTO_BACKEND         trt | pytorch                      (trt)
   AVATAR_PORTRAIT              the portrait (PNG/JPEG/WebP)
@@ -71,8 +71,8 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 25
-STATES = ("idle", "listening", "thinking")
-LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6}
+STATES = ("idle", "listening", "thinking", "approval", "error", "sleeping")
+LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6, "approval": 4, "error": 2, "sleeping": 6}
 LOOP_VERSION = 3                       # bump to redraw the loops
 FRAMES_TYPE = "application/x-douglas-frames"
 MAX_WAV = 12_000_000                   # bytes: two minutes of 48 kHz mono is under this
@@ -96,8 +96,9 @@ load_env()
 E = os.environ.get
 BIND, PORT = E("AVATAR_BIND", "127.0.0.1"), int(E("AVATAR_PORT", "9112"))
 TOKEN = E("AVATAR_TOKEN", "")
-RENDERER = E("AVATAR_RENDERER", "ditto")
-PORTRAIT = E("AVATAR_PORTRAIT", "")
+RENDERER = E("AVATAR_RENDERER", "robot")
+PORTRAIT = (os.path.join(HERE, "assets", "douglas-canonical.jpeg") if RENDERER == "robot"
+            else E("AVATAR_PORTRAIT", ""))
 SIZE = max(128, min(1080, int(E("AVATAR_SIZE", "512"))))
 QUALITY = max(1, min(95, int(E("AVATAR_JPEG_QUALITY", "80"))))
 CACHE = E("AVATAR_CACHE", os.path.join(HERE, "cache"))
@@ -179,6 +180,86 @@ class Fake:
             h = int(min(1.0, loud * 6) * self.size * 0.2)
             if h:
                 img[self.size - h:, self.size // 3: 2 * self.size // 3] = (30, 30, 30)
+            yield img
+
+
+class Robot:
+    """Portrait-space, CPU-only animation; no recognition or human landmarks."""
+    name, backend = "robot", "cpu"
+
+    def __init__(self, portrait, size):
+        import cv2
+        img = cv2.imread(portrait)
+        if img is None:
+            raise RuntimeError("canonical robot portrait missing")
+        h, w = img.shape[:2]
+        # Even dimensions for the existing MP4 encoder.
+        k = size / max(h, w)
+        self.still = cv2.cvtColor(cv2.resize(img, (round(w*k/2)*2, round(h*k/2)*2)), cv2.COLOR_BGR2RGB)
+
+    def frames(self, pcm, cancel, ctrl=None):
+        import cv2
+        import numpy as np
+        import math
+        h, w = self.still.shape[:2]
+        n = math.ceil(len(pcm) / 640)
+        smooth = 0.
+        for i in range(n):
+            if cancel.is_set():
+                return
+            t = i / FPS
+            state = (ctrl or {}).get(i, {}).get("robot_state", "speaking")
+            part = pcm[i*640:(i+1)*640]
+            loud = float(np.sqrt(np.mean(part**2))) if len(part) else 0.
+            smooth = 0.35*smooth + 0.65*min(1., loud*7)
+            img = self.still.copy()
+            # Open the existing smile by locally stretching its central pixels.
+            # At silence the portrait remains unchanged; no generated teeth.
+            if smooth > .025:
+                x0,x1,y0,y1 = int(w*.37),int(w*.64),int(h*.64),int(h*.72)
+                roi = img[y0:y1,x0:x1]
+                yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
+                cy = roi.shape[0]*.43
+                fall = np.sin(np.pi*xx/max(1,roi.shape[1]-1))**2
+                fall *= np.sin(np.pi*yy/max(1,roi.shape[0]-1))**2
+                yy = yy - (yy-cy)*(.43*smooth)*fall
+                img[y0:y1,x0:x1] = cv2.remap(roi,xx,yy,cv2.INTER_LINEAR)
+            # Blink by compressing the eye texture towards its horizontal axis.
+            blink = max(0., 1.-abs(t%5.7-3.1)/.11)
+            if state == "sleeping":
+                blink = .94
+                img = cv2.convertScaleAbs(img, alpha=.62)
+            for cx in (.386,.617):
+                x0,x1 = int(w*(cx-.066)),int(w*(cx+.066))
+                y0,y1 = int(h*.44),int(h*.56)
+                roi = img[y0:y1,x0:x1]
+                if blink:
+                    yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
+                    cy = roi.shape[0]/2
+                    weight = np.sin(np.pi*xx/max(1,roi.shape[1]-1))**2
+                    yy = cy+(yy-cy)*(1+2*blink*weight)
+                    img[y0:y1,x0:x1] = cv2.remap(roi,xx,yy,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+                boost = .12 if state == "listening" else (.06*(1+math.sin(t*2+cx*8)) if state == "thinking" else 0)
+                if boost:
+                    img[y0:y1,x0:x1] = cv2.convertScaleAbs(img[y0:y1,x0:x1],alpha=1+boost)
+            # The teal forehead plate is already part of the canonical design.
+            if state in ("thinking", "approval", "error"):
+                y0,y1,x0,x1 = int(h*.224),int(h*.25),int(w*.45),int(w*.53)
+                pulse = (.03+.06*(1+math.sin(t*2.2+2))) if state == "thinking" else 0.
+                if state == "approval":
+                    pulse = .025 + .04*(1+math.sin(t*2))
+                    img[int(h*.47):int(h*.53),int(w*.35):int(w*.42)] = cv2.convertScaleAbs(
+                        img[int(h*.47):int(h*.53),int(w*.35):int(w*.42)], alpha=1+pulse)
+                elif state == "error":
+                    pulse = -.13*max(0,1-t)
+                if pulse:
+                    img[y0:y1,x0:x1] = cv2.convertScaleAbs(img[y0:y1,x0:x1],alpha=1+pulse)
+            if state != "speaking":
+                dy = math.sin(t*1.2)*h*.0015
+                angle = math.sin(t*.75)*.25
+                mat = cv2.getRotationMatrix2D((w/2,h/2),angle,1)
+                mat[1,2] += dy
+                img = cv2.warpAffine(img,mat,(w,h),borderMode=cv2.BORDER_REPLICATE)
             yield img
 
 
@@ -314,11 +395,13 @@ class Ditto:
 
 
 def make_renderer():
+    if RENDERER == "robot":
+        return Robot(PORTRAIT, SIZE)
     if RENDERER == "fake":
         return Fake(PORTRAIT, SIZE)
     if RENDERER == "ditto":
         return Ditto(PORTRAIT, SIZE)
-    raise RuntimeError(f"AVATAR_RENDERER={RENDERER!r}: ditto or fake")
+    raise RuntimeError(f"AVATAR_RENDERER={RENDERER!r}: robot, ditto or fake")
 
 
 # ── the stage: one thing drawn at a time ─────────────────────────────────
@@ -436,7 +519,7 @@ class Stage:
         if not PORTRAIT or not os.path.isfile(PORTRAIT):
             return
         key = self._loop_key()
-        for state in STATES:
+        for state in (STATES if self.renderer.name == "robot" else STATES[:3]):
             path = os.path.join(CACHE, f"loop-{state}-{key}.mp4")
             try:
                 if not os.path.isfile(path):
@@ -455,7 +538,12 @@ class Stage:
         import numpy as np
         n, k = LOOP_SECONDS[state] * FPS, FPS // 2
         pcm = np.zeros(((n + k) * 640,), dtype=np.float32)
-        frames = [f for f in self.draw(pcm, f"loop-{state}", loop_ctrl(state, n + k))]
+        if self.renderer.name == "robot":
+            # Background loops are independent of speech and streamed, not retained.
+            ctrl = {i: {"robot_state": state} for i in range(n)}
+            write_mp4(self.renderer.frames(pcm[:n*640], threading.Event(), ctrl), path)
+            return
+        frames = [f for f in self.draw(pcm, f"loop-{state}", loop_ctrl(state, n+k))]
         if len(frames) < n + k:
             raise RuntimeError(f"{len(frames)} of {n + k} frames")
         for i in range(k):
@@ -470,7 +558,8 @@ class Stage:
                "look": self.look}
         if self.error:
             out["error"] = self.error
-        out.update(card())
+        if RENDERER != "robot":
+            out.update(card())
         return out
 
 

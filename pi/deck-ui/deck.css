@@ -1466,3 +1466,7 @@ html, body {
 .mtv .mem-acts .warn .hold { background: var(--am); }
 .mtv .mem-empty { margin: 0; }
 .mtv .mem-acts .hold-btn { touch-action: none; }
+
+/* Preserve canonical robot proportions; letterbox with its charcoal backdrop. */
+.deckface .av { background: #373737; }
+.av .av-still, .av .av-loop, .av .av-speak { object-fit: contain; }

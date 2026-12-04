@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 os.environ["DEFAULT_SURFACE"] = "evals"
 import deck_api as d
+d.AVATAR_IDENTITY = "legacy"
 
 fails = []
 def check(label, got, want):
@@ -350,6 +351,18 @@ check("render", call("/api/avatar/render", {"audio": B64})[0], 403)
 check("what he is doing", call("/api/avatar/state")[0], 403)
 check("with it", call("/api/avatar?token=DECK")[0], 200)
 d.Handler._proxied = real
+
+print("-- canonical robot fallback and legacy isolation --")
+d.AVATAR_IDENTITY = "robot"
+d.ROBOT_PORTRAIT = pathlib.Path(__file__).resolve().parents[1] / "deck-ui/assets/douglas-robot.jpg"
+d.AVATAR_URL = ""
+st = json.loads(call("/api/avatar")[2])
+check("robot is usable without workstation", (st["up"], st["animated"], st["identity"]), (True, False, "robot"))
+check("canonical derivative served locally", call("/api/avatar/portrait")[2] == d.ROBOT_PORTRAIT.read_bytes(), True)
+check("no render without animated worker", call("/api/avatar/render", {"audio": B64})[0], 404)
+d.AVATAR_URL = was_url
+d._avatar.update(at=0, got=None)
+check("legacy upstream cannot draw canonical robot", json.loads(call("/api/avatar")[2])["animated"], False)
 
 server.shutdown()
 print(f"\n{'ALL PASS' if not fails else str(len(fails)) + ' FAILED: ' + ', '.join(fails)}")

@@ -35,7 +35,7 @@ import { createAvatar, presentation, deckMode, deckShows, stillAway } from './av
 var KEY = 'deck-avatar', STILL_KEY = 'deck-avatar-still';
 var IDLE_MS = 2000, BUSY_MS = 500, STATUS_MS = 15000;
 var LABEL = { classic: 'FACE · OFF', auto: 'FACE · AUTO', always: 'FACE · ALWAYS' };
-var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', idle: '' };
+var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', approval: 'AWAITING APPROVAL', error: 'ERROR', sleeping: 'SLEEPING', idle: '' };
 
 var mode = 'classic', face = null, status = null, voice = null, grave = false;
 var timer = null, timerMs = 0, statusTimer = null, last = 'off';
@@ -49,6 +49,7 @@ function state() {
     meeting: !!(voice && voice.meeting),
     dropped: !voice,
     server: voice ? voice.state : '',
+    pending: !!(voice && voice.pending),
     quiet: !!(voice && voice.quiet),        // a turn typed somewhere else: not this screen's to show
     mirror: true,                           // the house's speech is this screen's to show, silently
   });

@@ -806,6 +806,7 @@ function paintFace() {
     dropped: polled && !lastDgl,
     recording: !!(rec && rec.live),
     playing: !!speaking,
+    pending: !!voice.pending,
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
     server: d.agent ? voice.state : '',
     quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show
@@ -1048,15 +1049,15 @@ function playSpeech(buf, turn) {
     var started = player.play();
     if (started && started.catch) started.catch(function () { over(true); });
   }
-  // With his face on, the voice waits for the first few pictures: 700 ms at
-  // most, and not at all if the workstation has none to give. The player is
-  // the same one, played the same way; the face reads its clock.
+  // Start sound first. Even WAV serialization belongs to optional work.
+  start();
   if (face && faceOn && face.state !== 'off') {
-    face.speak(buf, turn, function () {
-      return speaking === mine ? player.currentTime * 1000 : NaN;
-    }).then(start);
-  } else {
-    start();
+    setTimeout(function () {
+      if (speaking !== mine || !faceOn || meetingHidesFace) return;
+      face.speak(buf, turn, function () {
+        return speaking === mine ? player.currentTime * 1000 : NaN;
+      });
+    }, 0);
   }
   paintAsk();
 }

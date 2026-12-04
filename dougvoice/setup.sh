@@ -87,6 +87,7 @@ fi
 
 # ── 6. our code, config and units ────────────────────────────────────────
 install -m 755 "$here/dougvoice.py" "$OPT/dougvoice.py"
+install -m 644 "$here/douglas-robot.rgb565" "$OPT/douglas-robot.rgb565"
 for u in dougvoice-face dougvoice-satellite dougvoice-wake; do
     install -m 644 "$here/$u.service" "/etc/systemd/system/$u.service"
 done

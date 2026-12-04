@@ -327,6 +327,14 @@ def render(state: str) -> bytes:
             rows[y][(cx + inner + 1) * 2:(cx + dx + 1) * 2] = disc * (dx - inner)
         else:
             rows[y][(cx - dx) * 2:(cx + dx + 1) * 2] = disc * (2 * dx + 1)
+    if state in ("idle", "listening", "thinking", "speaking") and os.environ.get("DOUGVOICE_AVATAR", "robot") != "legacy":
+        try:
+            with open(os.path.join(os.path.dirname(__file__), "douglas-robot.rgb565"), "rb") as f:
+                portrait = f.read()
+            if len(portrait) == LCD_W * 234 * 2:
+                rows[:234] = [bytearray(portrait[i:i+LCD_W*2]) for i in range(0,len(portrait),LCD_W*2)]
+        except OSError:
+            pass
     _text(rows, state.upper(), 236, 3, fg)
     return b"".join(rows)
 

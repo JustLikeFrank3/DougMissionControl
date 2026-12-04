@@ -529,3 +529,50 @@ changes.
   the panel is the only output (`selftest.html` reports worst corner offset).
 - Which metric names your `:9105` / `:9106` exporters actually publish —
   `test_telemetry.py` covers two shapes, but yours are the ones that matter.
+
+## Douglas — canonical avatar identity (2026-12-04)
+
+The owner's supplied self-portrait is the immutable visual reference:
+`avatar/assets/douglas-canonical.jpeg` (1206 × 1177, SHA-256
+`25dfb51219b3468f77ea022aad1b66bc11b5b9c2c8e9ec8e3d901158544119d7`).
+Do not recolor, humanize, crop off antennae, or regenerate it. The image
+itself takes precedence over a verbal color description.
+
+| Token | Hex | Role |
+|---|---|---|
+| charcoal | `#373737` | letterbox/background |
+| copper | `#B66C40` | mechanical materials |
+| amber | `#FFB33D` | eye illumination/attention |
+| teal | `#36C9C1` | earpieces and processing accent |
+
+Assets: API fallback `pi/deck-ui/assets/douglas-robot.jpg`, native bundle
+`phone/assets/douglas-robot.jpg`, 240×234 packed RGB565 satellite portrait
+`dougvoice/douglas-robot.rgb565`. All are derivatives of the exact source.
+Retain the original human portrait in its existing workstation configuration
+and select it with legacy mode; it is not included in this repository.
+
+### State and motion
+
+| State | Trigger | Robot presentation |
+|---|---|---|
+| idle | existing pipeline idle | infrequent blink, minute pose tilt |
+| listening | local recording or pipeline state | mild eye illumination |
+| thinking | actual pending reply/pipeline state | small asynchronous amber/teal brightness shifts |
+| speaking | actual playback, house mirror | mouth deformation follows the 40 ms PCM envelope and audio clock |
+| approval | explicit pending approval | restrained amber pulse; approval controls still take precedence |
+| error | explicit error state, when provided | subdued brief dim |
+| sleeping | explicit sleeping state, when provided | dimmed portrait and compressed eyes |
+
+Offline, reduced-motion or unavailable animation: still portrait, no synthetic
+speech or invented operational activity. The current pipeline emits idle,
+listening, thinking and speaking; pending is independent. No sleep/error
+event producer has been added, so those poses are available but not
+automatically inferred. The satellite has a local static portrait and
+existing LED/state labels; it does not receive a PCM playback clock. Meeting
+recording/paused indicators and approval/critical notices retain priority.
+No UI layouts or microphone/wake/approval logic are replaced.
+
+Desktop and mobile web share the same renderer and status contract;
+native mobile bundles the robot derivative. Use containment, not stretch.
+The existing face on/off and Flight Deck display modes are unchanged;
+reduced-motion disables video/frames in the existing clients.

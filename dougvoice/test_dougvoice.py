@@ -7,6 +7,7 @@
 import asyncio
 import importlib.util
 import os
+import pathlib
 import sys
 
 FAILS = 0
@@ -167,6 +168,7 @@ print("face")
 check("rgb565 white", dv.rgb565(255, 255, 255), b"\xff\xff")
 check("rgb565 pure red, high byte first", dv.rgb565(255, 0, 0), b"\xf8\x00")
 check("rgb565 pure blue", dv.rgb565(0, 0, 255), b"\x00\x1f")
+os.environ["DOUGVOICE_AVATAR"] = "legacy"
 for s in dv.STATES:
     f = dv.render(s)
     check(f"{s}: full 240x280 RGB565 frame", len(f), 240 * 280 * 2)
@@ -282,6 +284,11 @@ check("proxies openWakeWord, button injects a detection", asyncio.run(wake_shim(
       ("openwakeword", "detection", "ok_nabu", ["describe", "audio-chunk"]))
 check("without openWakeWord it answers describe itself; button still wakes",
       asyncio.run(wake_shim(False))[:3], ("dougvoice-button", "detection", "ok_nabu"))
+
+os.environ.pop("DOUGVOICE_AVATAR", None)
+portrait = (pathlib.Path(dv.__file__).parent / "douglas-robot.rgb565").read_bytes()
+check("robot portrait on the satellite", dv.render("idle")[:len(portrait)] == portrait, True)
+check("recording indicator remains independent", dv.render("recording")[:len(portrait)] == portrait, False)
 
 print("dougvoice tests passed" if not FAILS else f"{FAILS} FAILED")
 sys.exit(1 if FAILS else 0)

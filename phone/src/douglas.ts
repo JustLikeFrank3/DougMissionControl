@@ -56,7 +56,7 @@ export type Douglas = {
   houseIn: () => void;
   houseOut: (action: 'stop' | 'cancel') => void;
   // His face: off until asked for, and kept that way on this phone.
-  face: { driver: Face; state: FaceState; loops: string[]; look: string; still: boolean; label: string;
+  face: { driver: Face; state: FaceState; loops: string[]; look: string; still: boolean; identity?: string; label: string;
           toggle: () => void };
 };
 
@@ -80,7 +80,7 @@ export function useDouglas(): Douglas {
   const [still, setStill] = useState(false);
   const [faceSt, faceCheck] = usePoll('/api/avatar', 15000);
   const face = useMemo(() => new Face(deck), [deck]);
-  face.usable = faceOn && !!(faceSt && faceSt.up) && !still;
+  face.usable = faceOn && !!(faceSt && faceSt.up && faceSt.animated !== false) && !still;
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setStill, () => {});
     const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setStill);
@@ -259,11 +259,12 @@ export function useDouglas(): Douglas {
       player.addListener('playbackStatusUpdate', (st) => {
         if (speaking.current === mine && st.didJustFinish) { stopSpeaking(); bump(); }
       });
-      // With his face on, the voice waits for the first few pictures: 700 ms
-      // at most, and not at all if the workstation has none to give.
-      await face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
-      if (speaking.current !== mine) return;    // cut off while the face was getting ready
+      // Start playback without awaiting the optional face.
       player.play();
+      setTimeout(() => {
+        if (speaking.current === mine)
+          void face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
+      }, 0);
     } catch {
       stopSpeaking();
       say('This phone could not play his reply. It is in the log above.', 8000);
@@ -442,6 +443,8 @@ export function useDouglas(): Douglas {
   const voice = k.d && k.d.agent ? k.d.voice || {} : {};
   const faceState = presentation({
     on: faceOn && !!(faceSt && faceSt.up),
+    meeting: !!voice.meeting_working || !!k.d?.secretary?.working || ['recording', 'paused'].includes(k.d?.secretary?.current?.state || voice.recording?.state),
+    pending: !!voice.pending,
     dropped: k.polled && !k.d,
     recording: !!(rec.current && rec.current.live),
     playing: !!speaking.current,
@@ -457,7 +460,7 @@ export function useDouglas(): Douglas {
 
   return {
     face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [],
-            look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
+            identity: faceSt?.identity, look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
             label: faceLabel(faceOn, faceSt), toggle: toggleFace },
     d: k.d, view, bad: !!held, eyes: sight.current.eyes, edge: sight.current.edge,
     text, setText, shot, setShot, send, queue, say, refresh: () => tick(true),
