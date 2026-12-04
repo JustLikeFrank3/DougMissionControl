@@ -157,8 +157,8 @@ About 26 GB in all, kept outside the repository (here `C:\DougAvatar`).
    and its checkpoints from Hugging Face `digital-avatar/ditto-talkinghead`
    (revision `e4a2f60328ee`; only `ditto_cfg`, `ditto_onnx`, `ditto_pytorch`
    are needed).
-3. Three small changes to that checkout, all for Windows and a current
-   toolchain (they are comments in the files they touch):
+3. Three small changes to that checkout, in two files, all for Windows and
+   a current toolchain (they are comments in the files they touch):
    - `core/utils/blend/__init__.py`: the Cython blend replaced with the same
      blend in numpy (no C compiler here);
    - `core/utils/tensorrt_utils.py`: `cuda-python` 13 moved its bindings, and

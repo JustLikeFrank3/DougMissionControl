@@ -3,14 +3,18 @@
 # repository and not only on this disk.
 #
 # His face has only ever been run under Windows, from a checkout of
-# antgroup/ditto-talkinghead with three small changes made by hand
-# (avatar/README.md says which). Setting the face up under Linux starts from
-# the same upstream commit and wants to know exactly what those changes
-# were: which are Windows' own, and which any current toolchain needs.
+# antgroup/ditto-talkinghead with three small changes made by hand, in two
+# files (avatar/README.md says which). Setting the face up under Linux
+# starts from the same upstream commit and wants to know exactly what those
+# changes were: which are Windows' own, and which any current toolchain
+# needs.
 #
-# Run ON THE WORKSTATION, in Windows, from a checkout of this repository:
-#     .\avatar\export-ditto-patch.ps1
-#     .\avatar\export-ditto-patch.ps1 -Ditto D:\somewhere\ditto-talkinghead
+# Run ON THE WORKSTATION, in Windows, from a checkout of this repository.
+# Windows does not run a .ps1 unasked ("running scripts is disabled on this
+# system"), so it is started the way the other scripts here are, which lifts
+# that for the one run and changes no policy:
+#     powershell -ExecutionPolicy Bypass -File avatar\export-ditto-patch.ps1
+#     powershell -ExecutionPolicy Bypass -File avatar\export-ditto-patch.ps1 -Ditto D:\somewhere\ditto-talkinghead
 #
 # It writes avatar\patches\ditto-windows.patch (what `git diff` says against
 # the commit the checkout is on) and avatar\patches\ditto-upstream.txt (where
