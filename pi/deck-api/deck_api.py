@@ -76,6 +76,9 @@ following its journald output. flightsim-boot.sh is unmodified.
                                  to something proposed for Douglas's memory
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
+    POST /api/douglas/mute       {"on":true|false}: the house's microphone muted,
+                                 or not. While it is, no press and no wake word
+                                 is heard; it is kept on Douglas across a restart
                                  the owner puts a memory right or takes it away
     GET  /api/cameras            DougRing: switches, cameras, health, journal (owner)
     POST /api/cameras            {"op":"switch|enable|disable|name|forget|refresh", ...}
@@ -1900,7 +1903,8 @@ def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
     """Two things only the owner's screens ask of Douglas, each passed to his
     agent in the one shape it has. `approval`: the answer to a change of his
     that is waiting for a yes, by the number of what was read back.
-    `switch`: one of his tools, on or off."""
+    `switch`: one of his tools, on or off. `chat`: his conversations.
+    `mute`: the house's microphone, muted or not."""
     if not DOUGLAS_AGENT_TOKEN:
         return 502, {"ok": False, "message": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
     if what == "approval" and "ack" in body:
@@ -1929,6 +1933,11 @@ def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
             return 400, {"ok": False, "message": "a conversation is asked for by op (new, switch, rename, "
                                                  "delete) and its number"}
         ask = {"op": op, "id": cid, "title": " ".join(title.split())[:80]}
+    elif what == "mute":
+        # The house's microphone, muted or not: kept on Douglas, by his pipeline.
+        if not isinstance(body.get("on"), bool):
+            return 400, {"ok": False, "message": "the microphone is muted with on: true or false"}
+        ask = {"on": body["on"]}
     else:
         tool, on = body.get("tool"), body.get("on")
         if not isinstance(tool, str) or not re.fullmatch(r"[a-z_]{1,24}", tool) or not isinstance(on, bool):
@@ -3805,6 +3814,12 @@ class Handler(BaseHTTPRequestHandler):
             op = body.get("op")
             self._note((op if op in ("new", "switch", "rename", "delete") else "not a thing to do")
                        + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/mute":
+            code, out = douglas_owner("mute", body)
+            self._note(("muted" if body.get("on") is True else "not muted" if body.get("on") is False
+                        else "not a switch") + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
         if path == "/api/douglas/switch":

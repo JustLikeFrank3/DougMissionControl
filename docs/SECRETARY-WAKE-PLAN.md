@@ -37,8 +37,21 @@ Douglas, so a restart of the workstation costs the piece in hand and not
 the recording; the worker is found on the tailnet and not named; no
 automatic sign-in is used to make it available; and the face under Linux
 is a deliverable of its own that nothing else waits for. "The GPU worker"
-is rewritten to say what is there. Secretary Mode itself, the audio states
-and the wake word are still a plan, and D1 to D6 are still open.
+is rewritten to say what is there.
+
+**Fourth revision.** The rest of what needs no hardware is built: Secretary
+Mode (the service, a meeting written down through `douglas-compute`, the
+summary and its check, what waits for a yes, the screens, a meeting saved
+as a PDF), the audio states in the voice pipeline, mute, a meeting recorded
+with the house's microphones, DougVoice's face for all of it, and the wake
+word on a stock word with its detector and installer. Steps 5 to 11 and 13
+of "Sequence" say what each is; "As built" under the wake word and the
+audio state says where the building departed from the plan; and "What is
+built, and what that shows" has a row for each. D1 to D6 have not been
+answered. So that the work could go on, each was taken as recommended
+below, and each is cheap to change: they are marked. **Still nothing has
+been deployed**, and what was measured here was measured on a container
+with a synthesiser's voice, not on the machines.
 
 ## What the brief assumed, and what is so
 
@@ -488,6 +501,53 @@ the LED is red. It survives a restart.
 every two seconds. Nothing is written, logged or sent to the recogniser or
 the model until a detection is accepted. The journal has counts.
 
+**As built** (`douglas/douglas-wake.py`, `wake-setup.sh`, and `Ears` and
+`WakeLink` in the pipeline), and where it is not the plan above:
+
+- The detector is a service of its own, `douglas-wake`, on loopback, in a
+  Python of its own; the pipeline stays on the one Ubuntu ships. The
+  pipeline refuses a detector that is not on loopback. `openwakeword` 0.6.0
+  is installed without its dependencies, because it asks for
+  `tflite-runtime`, which has no build for Python 3.12 or later and is not
+  used; the three model files are fetched from its release and checked
+  against hashes in the installer.
+- **Where an utterance ends is found by level, not by a VAD model.** The
+  pipeline measures loudness against the room's own floor: 0.8 s of quiet
+  after speech, 5 s of none, 20 s at most. Less than a quarter of a second
+  of sound does not end a turn at the first pause (it may be the word's
+  own tail, and whoever said it may be drawing breath); if nothing follows
+  it goes to the recogniser at five seconds, since it may have been
+  "stop". It was the way to keep the pipeline on the standard library and
+  to have something to measure. If a real room shows it is not good
+  enough, `pysilero-vad` goes behind the same two calls.
+- **No tone.** A detection lights the face (the satellite is told
+  `voice-started`, as on a press) and says nothing. A tone is a setting to
+  add once it has been heard on the real speaker.
+- **Mute is on the screens, and at the pipeline.** Not a long press on
+  DougVoice's button (anyone in the room could lift it), and not at the
+  codec: DougVoice goes on sending and the pipeline drops it. Muting the
+  capture on the Pi itself, so that silence is what leaves the device, is
+  still worth doing and needs the device to try it on. Muted, the LED is
+  dark, not red: red is a recording's.
+- What followed the word is kept by arithmetic on the detector's own
+  clock: it says how far into the stream the word ended, the pipeline
+  knows how much it had sent, and the difference is taken from the ring.
+  Tested with the stand-in to the sample. **The real model names that
+  moment late**: 0.10 to 0.28 s after the end of a synthesised "hey
+  jarvis", across eight voices. Taken at its word, the pipeline lost the
+  start of anything said in the same breath, and threw "hey jarvis stop"
+  away as silence. So the turn begins 0.3 s before the moment named
+  (`WAKE_BACK_S`), and that much is weighed with the rest. Run again
+  with the real detector behind the real pipeline: the question, "stop",
+  and a sentence after a second's pause each reached the recogniser
+  whole. Whether a first word is ever clipped for a real speaker is one
+  of the bars and has not been measured; `WAKE_BACK_S`, and
+  `WAKE_SETTLE_S` for a model that names the moment early, are what to
+  move if it is.
+- `douglas-wake.py score` runs the detector over recordings and says how
+  many times it heard the word and how sure it was: the tool for the
+  false-accept and false-reject bars, on the owner's own voice.
+
 ### Audio state
 
 `voice.json`'s `state` stays exactly as it is: `idle`, `listening`,
@@ -536,6 +596,28 @@ nothing.
 On a phone the microphone is the phone's: its HOLD TO TALK is disabled
 while it records, and its audio session stays in recording, so nothing of
 his is played there.
+
+**As built** (`douglas/douglas_audio.py`, and `Ears` in the pipeline):
+
+- The shape is smaller than the one above, and carries nothing that names
+  a meeting: `{"mode", "mic", "muted", "wake", "word": "off"|"on"|"away",
+  "session": {"scope", "state", "fed"}, "counts"}`. `word` is whether the
+  detector is answering; `fed`, for a meeting with the house's
+  microphones, whether its sound is reaching `douglas-secretary`. The id,
+  the time and the jobs are the secretary's and the ledger's to say, and
+  the screens have them from there.
+- **A recording is refused only while he is listening**, not while he is
+  thinking. A meeting that begins while he is thinking or speaking ends
+  what he was about to say: it is not spoken, and a typed turn is answered
+  in writing. Listening is different because someone is in the middle of
+  saying something to him.
+- The pipeline learns of a recording from a small file `douglas-secretary`
+  writes, read four times a second, and believes it for a short while
+  only: a service that has died does not silence him for good.
+- Arbitration is there with one microphone in it, as planned.
+- **No tone** at the start or end of a meeting with the house's
+  microphones. What says so in the room is DougVoice's face: RECORDING, a
+  red disc and a steady red light.
 
 ### What is watched
 
@@ -608,27 +690,33 @@ is deployed only with the owner's word. Steps 1 to 4 (the card) and step 5
    through a restart into each.
 4. **The face under Linux**, a deliverable of its own ("The face under
    Linux is a deliverable of its own"). Nothing below waits for it.
-5. **The service**: sessions, pieces, keeping and deleting, the two doors,
-   the agent's and the deck's routes. Stand-in recogniser and model. No
-   screen yet.
-6. **Transcription for a meeting**: spans, jobs, and times put back
-   together across spans. `tools/secretary-eval.py` (`--bench` anywhere,
-   `--live` on Douglas) measures speed, accuracy, and what a turn costs
-   while it runs.
-7. **Summary and check**, measured for faithfulness on scripted meetings.
-8. **Screens, phone first**: the HTTPS page records, spools and resumes;
-   panel and page show the strip, the session, the transcript, the summary
-   and the candidates; approve, dismiss, delete. *Secretary Mode is usable
-   here.*
-9. **Audio state**: `douglas_audio.py`, the `audio` object, the refusals.
-   Every existing voice test passes unchanged.
-10. **House recording** through DougVoice from the panel, after a real room
-    has been recorded and scored.
-11. **Wake, on a stock word**: detector, pre-roll, VAD, tone, gating,
-    counts. Also puts the README right about wake mode.
+5. **The service** *(built; to be installed)*: sessions, pieces, keeping
+   and deleting, the two doors, the agent's and the deck's routes.
+6. **Transcription for a meeting** *(built against the stand-in
+   recogniser)*: spans, jobs, and times put back together across spans.
+   `tools/secretary-eval.py`, which is to measure speed, accuracy and what
+   a turn costs while it runs, **is not written**: everything it would
+   print needs the real recogniser, which could not be fetched here.
+7. **Summary and check** *(built)*: the check is tested against a model
+   that lies on purpose. How faithful the real model's notes are on
+   scripted meetings is not measured.
+8. **Screens, phone first** *(built; run in a browser here)*: the page
+   records, spools and resumes; panel and page show the mark, the meeting,
+   the transcript, the summary and what waits for a yes; approve, dismiss,
+   delete; and a meeting saved as a PDF.
+9. **Audio state** *(built)*: `douglas_audio.py`, the `audio` object, the
+   refusals. Every voice test that was there passes unchanged.
+10. **House recording** through DougVoice *(built, and off:
+    `SECRETARY_HOUSE=1` is the owner's to set)*, from the panel and the
+    phone page. A real room has not been recorded and scored, which the
+    plan put first; that is the first thing to do with it on Douglas.
+11. **Wake, on a stock word** *(built; to be installed)*: detector,
+    pre-roll, where an utterance ends, gating, counts, installer. No VAD
+    model and no tone: see "As built" under the wake word.
 12. **"Hey Douglas"**: trained on the card, scored on the owner's voice,
-    threshold set.
-13. **Mute** on DougVoice and the screens.
+    threshold set. Not begun: it needs the card.
+13. **Mute** *(built on the screens and in the pipeline; not at
+    DougVoice's codec or button)*.
 14. **The app**: background audio, file spool. Needs a Mac and a build.
 15. **Diarization on the card; drawing on the card, behind the same door; a
     second satellite.**
@@ -790,8 +878,24 @@ powercfg /a
 - **D5. A service of its own**, `douglas-secretary`, as argued above.
 - **D6. The app** in this work, or after it.
 
-D1 to D6 are open. D7 to D10 are settled, in the owner's words, and what
-was built follows them:
+D1 to D6 are open: the owner has not answered them. What was built since
+took each as recommended, so that the work could go on, and each can be
+turned round:
+
+- D1: on Douglas, against the stream. The Pi's own wake mode is untouched
+  and still there.
+- D2: silence everywhere, and push-to-talk refused, on every device.
+- D3: his accent colour for the mark on the screens. On DougVoice itself
+  the light is red, because a red light is what a recording has
+  everywhere; that is an exception to say yes or no to.
+- D4: 7 days, 90 days, a private meeting the shorter; settings, all three.
+  The folder is closed to every other user and **not encrypted**.
+- D5: a service of its own.
+- D6: after this work. The app is not touched, and a phone records from
+  the page.
+
+D7 to D10 are settled, in the owner's words, and what was built follows
+them:
 
 - **D7. `douglas-compute` is a service of its own on Douglas.** *Approved.*
   "Douglas owns the persistent job ledger, scheduling, retries and worker
@@ -845,6 +949,13 @@ been tried: each needs the machine named.
 | `tools/gpu-bench.py` | Its arithmetic, and a whole run against the real worker with a scripted card | Every number it exists to produce |
 | The card on the screens | The agent, deck-api and the screens' logic by their tests; and the whole chain run by hand here (worker, compute, agent, deck-api, a browser): the panel and the phone page looked at, both switches thrown from the phone, the workstation taken away and brought back as the other system | The panel itself and a real phone |
 | The face under Linux | Nothing: it is not begun. The tool that exports the Windows changes is written | All of it |
+| `douglas-secretary`: sessions, pieces, keeping, deleting, the doors | The real service, with the real `douglas-compute` beside it: consent refused and given, one at a time, pieces in every order, pauses and gaps, a client gone and back, the service killed in mid-meeting, each door refusing the other's questions, no title and no word in a journal | The unit under real systemd and its sandbox; the disk it is kept on; a meeting of real length |
+| A meeting written down | Spans cut at quiet, handed over, their times put back; a private meeting never leaving Douglas. **With a recogniser that makes its words up** | Everything about the words: accuracy, speed, what a real room and DougVoice's microphones give it |
+| Summary, check, and what waits for a yes | Every way a note fails the check; a model that lies on purpose dropped; nothing in his memory without a hold, through the real `douglas-memory` | How good the real model's notes are, and how many true ones the check drops |
+| The meetings' screens, and the PDF | Their logic by test; and in a browser here, against the whole chain: a meeting recorded on the phone page from a made-up microphone, reloaded in the middle, stopped from the panel, approved, deleted, saved as a PDF that two other readers opened | A real iPhone: the microphone with the screen locked or the page in the background, where a saved PDF goes; the panel's own touch screen |
+| The audio states, mute, a meeting with the house's microphones | The rules by themselves; the real pipeline with the real `douglas-secretary` and a fake satellite: silenced at once, each refusal, pieces handed over, a door that is shut, mute across a restart; and in a browser against the whole chain with the real pipeline in it, from the panel and the phone page | DougVoice's real microphones and what a meeting recorded with them sounds like to the recogniser; DougVoice in the Pi's own wake mode, where nothing reaches Douglas to record |
+| The wake word | The real pipeline against the real detector program with a stand-in for its model: a turn begun with what followed the word, each way it ends, each thing that keeps the word from counting, the detector killed and back. The real installer run into a scratch folder with the network. The real openWakeWord given a synthesiser's speech: "hey jarvis" heard 16 of 16, "jarvis" and an unrelated sentence never, "hey douglas" never (0.48 at its nearest, against 0.5), "hey travis" 4 of 8 | **Every bar in "Acceptance" for it.** A person's voice, a room, a television; false accepts over a day; his own voice from either speaker; a first word clipped; the detector's cost on Douglas; Python 3.12 there (it was run on 3.13 here); the unit under systemd |
+| DougVoice's face | Its logic, the frames and the light by test, and that what `douglas-agent` says is what it reads | The Whisplay itself: what the red looks like across a room, and the poll once a second being soon enough |
 
 ## Not verified, and why
 
@@ -864,3 +975,16 @@ been tried: each needs the machine named.
   none was measured, and the bars above are proposals.
 - How Safari on the owner's phone treats a long recording with the screen
   kept on.
+- The wake word with a person's voice. What was run was a synthesiser
+  (`espeak-ng`) into a file: enough to say the path works and that a
+  near-rhyme wakes him, and not a measurement of anything in "Acceptance".
+- Whether level alone finds the end of what a real speaker says in a real
+  room, with a television on, or with DougVoice's own gain.
+- Whether he wakes himself: the cooldown is tested as a rule, and no sound
+  of his has been played at a microphone.
+- `faster-whisper` and its models, here: huggingface.co could not be
+  reached, so no real transcript of anything has been made.
+- The tests named in "Tests" that were planned and are not there:
+  `pi/deck-api/test_secretary.py` (the routes are in
+  `test_douglas_routes.py`), `phone/__tests__/secretary.test.ts` (the app
+  is D6), and `tools/secretary-eval.py`.

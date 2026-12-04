@@ -30,7 +30,7 @@ import { retroView } from './retro.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
-import { meetingsView, recMark } from './secretary.js';
+import { meetingsView, recMark, micView } from './secretary.js';
 
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
@@ -191,17 +191,22 @@ function paint(d) {
       ? (d.secretary.current ? 'REC' : d.secretary.waiting ? String(d.secretary.waiting) : '') : '';
   }
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
+  // Who has the house's microphone: a press that would be refused says why
+  // on the button, rather than being a press that goes nowhere.
+  var mic = agent ? micView(voice.audio) : null;
+  if (meetings) meetings.mic(agent ? voice.audio : null);
 
   var ptt = $('dgl-ptt');
   ptt.dataset.state = vstate;
   // Usable only when there is a pipeline to hear it; otherwise the button
   // is honestly off rather than a press that goes nowhere.
-  ptt.disabled = vstate === 'absent' && !pressed;
+  ptt.disabled = (vstate === 'absent' || !!(mic && mic.press && vstate === 'idle')) && !pressed;
   $('dgl-ptt-s').textContent = !agent ? 'NO AGENT'
-    : vstate === 'absent' ? 'NO VOICE PIPELINE' : VOICE_SUB[vstate];
+    : vstate === 'absent' ? 'NO VOICE PIPELINE' : mic && mic.press && vstate === 'idle' ? mic.press : VOICE_SUB[vstate];
 
   rows($('dgl-voice-rows'), [
     ['dougvoice', !agent ? '—' : voice.satellite ? 'connected' : 'not connected'],
+    ['microphone', mic ? mic.short : '—'],
     ['last heard', agent && voice.last_turn ? fmtAgo(voice.last_turn) : '—'],
   ]);
   // Asking needs the agent and a pipeline that is not mid-turn.
@@ -363,7 +368,8 @@ export function wireDouglas() {
   gcard = cardPanel(gc, { post: post, changed: tick, title: true });
   // Meetings, to read and to answer for. Nothing is recorded from here.
   meetings = meetingsView($('dgl-mt'), {
-    get: getJSON, post: post,
+    get: getJSON, post: post, by: 'panel', changed: tick,
+    mute: function (on) { return post('/api/douglas/mute', { on: on }); },
     type: function (title, text, save) { openKeyboard(title, save, text); },
     why: 'The panel has no microphone: a meeting is recorded from the phone page, and shows here while it goes on.',
   });

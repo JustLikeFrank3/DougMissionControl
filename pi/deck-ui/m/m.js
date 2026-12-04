@@ -21,7 +21,7 @@ import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, ca
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
-import { meetingsView, createRecorder, openStore, recMark, count as recCount } from '../js/secretary.js';
+import { meetingsView, createRecorder, openStore, recMark, micView, count as recCount } from '../js/secretary.js';
 
 var $ = function (id) { return document.getElementById(id); };
 var KEY = 'dmc-deck-token';
@@ -379,6 +379,9 @@ function paintAsk() {
   var d = lastDgl || {};
   var agent = !!d.agent, voice = d.voice || {};
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
+  // Who has the house's microphone. While a meeting is being recorded he
+  // takes no spoken turn from anywhere; muted, he takes none from the house.
+  var mic = agent ? micView(voice.audio) : null;
   var ptt = $('dgl-ptt');
   if (canRecord) {
     // This phone's own microphone: the button is about what the phone is
@@ -387,15 +390,16 @@ function paintAsk() {
     var mine = rec ? (rec.live ? 'listening' : 'idle') : speaking ? 'speaking'
       : (ask && ask.kind === 'voice') || awaiting ? 'thinking' : 'idle';
     ptt.dataset.state = mine;
-    ptt.disabled = false;
+    ptt.disabled = !!(mic && mic.meeting) && mine === 'idle';
     $('dgl-ptt-s').textContent = rec ? (rec.live ? 'LISTENING…' : 'STARTING…')
-      : speaking ? 'SPEAKING…' : mine === 'thinking' ? 'THINKING…' : 'READY';
+      : speaking ? 'SPEAKING…' : mine === 'thinking' ? 'THINKING…' : ptt.disabled ? mic.press : 'READY';
     $('dgl-ptt-where').textContent = 'this phone\'s microphone and speaker';
   } else if (polled) {
+    var refused = !!(mic && mic.press) && vstate === 'idle';
     ptt.dataset.state = vstate;
-    ptt.disabled = vstate === 'absent' && !pressed;
+    ptt.disabled = (vstate === 'absent' || refused) && !pressed;
     $('dgl-ptt-s').textContent = !lastDgl ? 'NO LINK' : !agent ? 'NO AGENT'
-      : vstate === 'absent' ? 'NO VOICE PIPELINE' : VOICE_SUB[vstate];
+      : vstate === 'absent' ? 'NO VOICE PIPELINE' : refused ? mic.press : VOICE_SUB[vstate];
   }
   if (polled) {
     // The camera is offered once he has said he can see, and stays through a
@@ -1238,7 +1242,9 @@ openStore(canRecord ? window.indexedDB : null).then(function (store) {
     });
   }
   meetings = meetingsView($('mt'), {
-    get: getJSON, post: post, recorder: recorder, pdf: meetingPdf,
+    get: getJSON, post: post, recorder: recorder, pdf: meetingPdf, by: 'phone',
+    mute: function (on) { return post('/api/douglas/mute', { on: on }); },
+    changed: function () { tickDouglas(true); },
     why: canRecord ? '' : 'This page can record a meeting only where the phone lets it have the microphone: ' +
                           'open it over HTTPS (TALK THROUGH THIS PHONE, on his card).',
   });
@@ -1277,6 +1283,7 @@ function paintMeetings(sec, asked) {
   $('mt-card').hidden = !sec && !holds;
   if (asked !== false) recHeard = { cur: sec && sec.ok ? sec.current || null : null, at: Date.now() };
   if (meetings && (sec || asked)) meetings.frame(sec);
+  if (meetings) meetings.mic(lastDgl && lastDgl.agent && lastDgl.voice ? lastDgl.voice.audio : null);
   var pill = $('mt-pill');
   pill.textContent = !sec ? '—' : !sec.ok ? 'NO ANSWER'
     : sec.current ? (sec.current.state === 'paused' ? 'PAUSED' : 'REC')

@@ -468,6 +468,8 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .mtv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .mt-rec { display: flex; flex-direction: column; gap: 8px; }
 .mt-rec:empty { display: none; }
+.mt-mic { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--ln); border-radius: 8px; }
+.mt-mic[hidden] { display: none; }
 .mt-rec[data-state="recording"], .mt-rec[data-state="starting"] { padding: 12px; border: 1px solid var(--acc);
                                                                   background: #22142a; }
 .mt-rec[data-state="paused"], .mt-rec[data-state="interrupted"], .mt-rec[data-state="stopping"] {

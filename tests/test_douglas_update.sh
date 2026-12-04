@@ -73,7 +73,7 @@ elif [ ! -f /etc/douglas/voice.env ]; then
 fi
 
 # It installs each file it names from the checkout, and runs only installers that are there.
-for f in douglas-voice.py douglas-tts.py douglas_capabilities.py douglas-voice.service work-setup.sh setup.sh memory-setup.sh switch-setup.sh retro-setup.sh compute-setup.sh secretary-setup.sh; do
+for f in douglas-voice.py douglas-tts.py douglas_capabilities.py douglas_audio.py douglas-voice.service work-setup.sh setup.sh memory-setup.sh switch-setup.sh retro-setup.sh compute-setup.sh secretary-setup.sh wake-setup.sh; do
     [ -f "$repo_dir/douglas/$f" ] || fail "update.sh names douglas/$f, which is not in the checkout"
     grep -q "$f" "$up" || fail "update.sh no longer names $f"
 done
@@ -90,6 +90,12 @@ PY
 [ "$(stat -c %a "$tmpdir/BUILD")" = 644 ] || fail "the build's file is not one every program of his can read"
 "$up" --stamp >/dev/null 2>&1 && fail "no file named for the build was taken"
 grep -q 'douglas_capabilities.py' "$repo_dir/douglas/provision.sh" || fail "provision.sh does not install the list's module"
+# What the microphone may be used for is a module beside the pipeline: without it he
+# starts, and has no mute, no wake word and no way to keep quiet through a meeting.
+grep -q 'douglas_audio.py" /opt/douglas/douglas_audio.py' "$repo_dir/douglas/provision.sh" || fail "provision.sh does not install the microphone's module"
+grep -q 'douglas_audio.py" /opt/douglas/douglas_audio.py' "$up" || fail "update.sh does not install the microphone's module"
+# An update brings the detector's program up to date and leaves its engine alone.
+grep -q 'WAKE_SKIP_ENGINE=1 part "douglas-wake"' "$up" || fail "update.sh would fetch the wake word's engine again on every update"
 grep -q 'douglas_capabilities.py' "$repo_dir/douglas/mcp-setup.sh" || fail "mcp-setup.sh does not install the list's module"
 
 # work-setup.sh: which gh it takes for too old (Ubuntu 24.04's cannot print a pull request any more).

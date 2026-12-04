@@ -6,6 +6,12 @@
    another. The panel has no microphone and records nothing: it shows that a
    recording is under way, can stop one, and reads what was made of it.
 
+   Where the house's own microphones are switched on for meetings on Douglas
+   (SECRETARY_HOUSE=1), either screen can begin one with them, with the same
+   word, and pause, mark and stop it: the sound goes from DougVoice to
+   Douglas and through no screen. And either screen says who has the
+   house's microphone, and can mute it.
+
    The rules that are not negotiable are kept here, not left to a caller:
 
      - Nothing is recorded without the word that those present have agreed.
@@ -72,6 +78,44 @@ export function recMark(cur, heardMs, nowMs) {
   return {
     state: state, scope: cur.scope || '', asked: !!cur.asked,
     text: (state === 'paused' ? 'PAUSED ' : state === 'interrupted' ? 'REC · NO SOUND ' : 'REC ') + count(t),
+  };
+}
+
+/**
+ * Who has the house's microphone, as his pipeline says it (`voice.audio` in
+ * his status), in words for a screen and as what a switch may do. null where
+ * the pipeline does not say: an older one, or none.
+ */
+export function micView(audio) {
+  if (!audio || typeof audio.mode !== 'string') return null;
+  var m = audio.mode, s = audio.session || {};
+  var meeting = m === 'recording' || m === 'recording_paused', house = meeting && s.scope === 'house';
+  var word = audio.word === 'on' ? 'The wake word is listened for.'
+    : audio.word === 'away' ? 'The wake word is switched on, but its detector is not answering.' : '';
+  var text, short;
+  if (house) {
+    short = m === 'recording' ? 'a meeting has it' : 'a meeting, paused';
+    text = (m === 'recording' ? 'A meeting is being recorded with it.'
+                              : 'A meeting recorded with it is paused: it is not being listened to.') +
+      (s.fed === false ? ' douglas-secretary is not taking the sound: it waits on Douglas, in memory, until it does.' : '');
+  } else if (meeting) {
+    short = 'silent for a meeting';
+    text = 'A meeting is being recorded on a phone. Douglas says nothing in the house, and takes no press, until it is over.';
+  } else if (audio.muted) {
+    short = 'muted';
+    text = 'Muted: no press is heard' + (word ? ', and no wake word' : '') + '.';
+  } else if (m === 'listening') {
+    short = 'he is listening';
+    text = 'Douglas is listening.';
+  } else {
+    short = audio.word === 'on' ? 'the wake word' : audio.word === 'away' ? 'no detector' : 'on a press';
+    text = word || 'It is heard on a press of the button, and not otherwise.';
+  }
+  return {
+    text: text, short: short, muted: !!audio.muted, meeting: meeting,
+    warn: s.fed === false || (!meeting && !audio.muted && audio.word === 'away'),
+    canMute: !house,                    // a meeting that has it is paused or stopped, not muted from under
+    press: meeting ? 'A MEETING IS BEING RECORDED' : audio.muted ? 'THE MICROPHONE IS MUTED' : '',
   };
 }
 
@@ -887,12 +931,13 @@ function holdButton(cls, text, fire) {
 export function meetingsView(host, opts) {
   var rec = opts.recorder || null;
   var recBox = el('div', 'mt-rec'), note = el('div', 'mem-note'), list = el('div', 'mt-list');
-  var detail = el('div', 'mt-detail'), foot = el('div', 'mt-foot');
+  var detail = el('div', 'mt-detail'), foot = el('div', 'mt-foot'), micBox = el('div', 'mt-mic');
   var open = '', lastList = '', lastRec = '', over = null, heard = { cur: null, at: 0 }, sheet = null, timer = null;
-  var shown = 0;
+  var shown = 0, mic = null, lastMic = null;
   host.classList.add('mtv');
   host.innerHTML = '';
-  [recBox, note, list, detail, foot].forEach(function (e) { host.appendChild(e); });
+  [recBox, note, micBox, list, detail, foot].forEach(function (e) { host.appendChild(e); });
+  micBox.hidden = true;
   detail.hidden = true;
 
   function get(query) { return opts.get(ROUTE + '?' + query); }
@@ -906,11 +951,17 @@ export function meetingsView(host, opts) {
 
   /* -- the recording ---------------------------------------------------- */
 
-  function consentSheet() {
+  /** `house`: with the house's microphones, begun here and recorded on Douglas;
+      otherwise with this phone's own. */
+  function consentSheet(house) {
     var box = el('div', 'mt-sheet');
     box.appendChild(el('b', '', 'BEFORE YOU RECORD'));
     box.appendChild(el('p', '', 'Everyone who can be heard has to know that this is being recorded, and to have ' +
                                 'agreed to it. Say so out loud before you hold the button.'));
+    if (house) {
+      box.appendChild(el('p', '', 'It is recorded with DougVoice\'s microphone, where that stands in the house. ' +
+                                  'Douglas says nothing aloud, and takes no press, until it is over.'));
+    }
     box.appendChild(el('p', 'mt-dim', (over && over.keeps ? over.keeps + ' ' : '') +
                                       'It shows on every screen while it goes on, and can be stopped from any of them.'));
     var title = el('input', 'mt-title');
@@ -928,12 +979,18 @@ export function meetingsView(host, opts) {
     var acts = el('div', 'mem-acts');
     var go = holdButton('go', 'THEY HAVE AGREED · HOLD TO RECORD', function () {
       sheet = null;
-      rec.begin(title.value.trim(), tick.checked);
+      if (!house) return rec.begin(title.value.trim(), tick.checked);
+      post({ op: 'start', id: sessionId(), scope: 'house', consent: true, by: opts.by || 'panel',
+             title: title.value.trim(), private: tick.checked }).then(function (a) {
+        say(a, 'Recording, with the house\'s microphones.');
+        refresh();
+      });
+      paintRec(true);
     });
     // The sound has to be started inside a touch, and the hold ends after one.
-    go.addEventListener('pointerdown', function () { rec.prime(); });
+    if (!house) go.addEventListener('pointerdown', function () { rec.prime(); });
     acts.appendChild(go);
-    acts.appendChild(button('', 'NOT NOW', function () { sheet = null; rec.unprime(); paintRec(true); }));
+    acts.appendChild(button('', 'NOT NOW', function () { sheet = null; if (rec) rec.unprime(); paintRec(true); }));
     box.appendChild(acts);
     return box;
   }
@@ -990,9 +1047,24 @@ export function meetingsView(host, opts) {
     } else if (mark) {
       // Under way, and not by this screen: said, and stoppable.
       recBox.appendChild(el('div', 'mt-count', mark.text));
-      recBox.appendChild(el('div', 'mt-dim', (mark.scope === 'house' ? 'The house\'s microphones are listening.'
-        : 'A phone is listening.') + (mark.state === 'interrupted' ? ' No sound has arrived for some time.' : '') +
+      var house = mark.scope === 'house';
+      recBox.appendChild(el('div', 'mt-dim', (!house ? 'A phone is listening.'
+        : mark.state === 'paused' ? 'The house\'s microphones are not listening.' : 'The house\'s microphones are listening.') +
+        (mark.state === 'interrupted' ? ' No sound has arrived for some time.' : '') +
         (mark.asked ? ' It has been going a long time: is it still wanted?' : '')));
+      // A phone's recording is paused and marked on that phone; the house's has no screen of its own.
+      if (house && mark.state === 'paused') {
+        acts.appendChild(button('go', 'RECORD ON', function () {
+          post({ op: 'resume', id: cur.id }).then(function (a) { say(a, 'Recording.'); refresh(); });
+        }));
+      } else if (house) {
+        acts.appendChild(button('warn', 'PAUSE', function () {
+          post({ op: 'pause', id: cur.id }).then(function (a) { say(a, 'Paused.'); refresh(); });
+        }));
+        acts.appendChild(button('', 'MARK THIS PLACE', function () {
+          post({ op: 'bookmark', id: cur.id, note: '' }).then(function (a) { say(a, 'Marked.'); });
+        }));
+      }
       acts.appendChild(holdButton('warn', 'HOLD TO STOP', function () {
         post({ op: 'stop', id: cur.id }).then(function (a) { say(a, 'Stopped.'); refresh(); });
       }));
@@ -1001,13 +1073,45 @@ export function meetingsView(host, opts) {
         var start = button('go', 'RECORD A MEETING', function () { sheet = consentSheet(); paintRec(true); });
         start.disabled = !!over.full;
         acts.appendChild(start);
-        if (over.full) recBox.appendChild(el('div', 'mt-dim bad', 'There is no room for more sound: delete a meeting first.'));
-      } else if (opts.why) {
+      }
+      if (over.house) {
+        // Switched on on Douglas (SECRETARY_HOUSE): any screen may begin one, since none of them is its microphone.
+        var hs = button(rec ? '' : 'go', 'RECORD WITH THE HOUSE\'S MICROPHONES', function () {
+          sheet = consentSheet(true);
+          paintRec(true);
+        });
+        hs.disabled = !!over.full;
+        acts.appendChild(hs);
+      } else if (!rec && opts.why) {
         recBox.appendChild(el('div', 'mt-dim', opts.why));
+      }
+      if (over.full && acts.children.length) {
+        recBox.appendChild(el('div', 'mt-dim bad', 'There is no room for more sound: delete a meeting first.'));
       }
     }
     if (v && v.note && !sheet) recBox.appendChild(el('div', 'mem-note bad', v.note));
     if (acts.children.length) recBox.appendChild(acts);
+  }
+
+  /* -- the house's microphone ------------------------------------------- */
+
+  function paintMic(force) {
+    var v = opts.mute ? micView(mic) : null;
+    var key = JSON.stringify([v, !!open]);
+    if (!force && key === lastMic) return;
+    if (!force && micBox.querySelector('.arming')) return;     // not from under a finger
+    lastMic = key;
+    micBox.innerHTML = '';
+    micBox.hidden = !v || !!open;
+    if (micBox.hidden) return;
+    micBox.appendChild(el('div', 'lbl', 'THE HOUSE\'S MICROPHONE'));
+    micBox.appendChild(el('div', 'mt-dim' + (v.warn ? ' bad' : ''), v.text));
+    var acts = el('div', 'mem-acts');
+    function told(a) { say(a, a && a.ok ? (a.message === 'muted' ? 'Muted.' : 'No longer muted.') : ''); if (opts.changed) opts.changed(); }
+    // A touch takes away, a hold gives back.
+    if (v.muted) acts.appendChild(holdButton('go', 'HOLD TO UN-MUTE', function () { opts.mute(false).then(told); }));
+    else if (v.canMute) acts.appendChild(button('warn', 'MUTE IT', function () { opts.mute(true).then(told); }));
+    if (acts.children.length) micBox.appendChild(acts);
   }
 
   /* -- the list --------------------------------------------------------- */
@@ -1124,6 +1228,7 @@ export function meetingsView(host, opts) {
     open = id;
     lastList = '';
     paintList();
+    paintMic();
     detail.hidden = false;
     if (!again) { detail.innerHTML = ''; detail.appendChild(el('div', 'mem-empty', 'Reading…')); note.textContent = ''; }
     var q = 'id=' + encodeURIComponent(id);
@@ -1271,6 +1376,7 @@ export function meetingsView(host, opts) {
     detail.innerHTML = '';
     lastList = '';
     paintList();
+    paintMic();
   }
 
   // The count goes on between tellings, on whichever screen this is.
@@ -1285,6 +1391,8 @@ export function meetingsView(host, opts) {
       if (rec) rec.heard(sec && sec.ok ? (sec.current || null) : undefined);
       paintRec();
     },
+    /** Who has the house's microphone (`voice.audio`), as every frame has it. */
+    mic: function (audio) { mic = audio || null; paintMic(); },
     paint: function () { paintRec(true); },
     open: function (id) { return show(id); },
     close: function () { if (timer) clearInterval(timer); close(); },

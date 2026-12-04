@@ -1422,6 +1422,36 @@ test('a recording is named by this device, afresh each time, in what the service
 
 test('the mark every screen shows: none without a recording, counted from the service and not from this screen', () => {
   assert.equal(sec.recMark(null, 0, 0), null);
+
+  // Who has the house's microphone, in words: as his pipeline says it.
+  assert.equal(sec.micView(null), null, 'a pipeline that does not say is not guessed at');
+  assert.equal(sec.micView({ muted: true }), null);
+  var mv = sec.micView({ mode: 'standby', mic: '', muted: false, wake: false, word: 'off' });
+  assert.deepEqual([mv.short, mv.text, mv.muted, mv.canMute, mv.press, mv.warn],
+    ['on a press', 'It is heard on a press of the button, and not otherwise.', false, true, '', false]);
+  mv = sec.micView({ mode: 'standby', mic: 'wake', muted: false, wake: true, word: 'on' });
+  assert.deepEqual([mv.short, mv.text, mv.warn], ['the wake word', 'The wake word is listened for.', false]);
+  mv = sec.micView({ mode: 'standby', mic: '', muted: false, wake: false, word: 'away' });
+  assert.deepEqual([mv.short, mv.warn], ['no detector', true], 'a word switched on with nothing listening for it is said');
+  mv = sec.micView({ mode: 'muted', mic: '', muted: true, wake: false, word: 'on' });
+  assert.deepEqual([mv.short, mv.text, mv.muted, mv.press, mv.warn],
+    ['muted', 'Muted: no press is heard, and no wake word.', true, 'THE MICROPHONE IS MUTED', false]);
+  assert.equal(sec.micView({ mode: 'muted', muted: true, word: 'off' }).text, 'Muted: no press is heard.');
+  mv = sec.micView({ mode: 'recording', mic: '', muted: false, word: 'on', session: { scope: 'phone', state: 'recording' } });
+  assert.deepEqual([mv.short, mv.meeting, mv.canMute, mv.press],
+    ['silent for a meeting', true, true, 'A MEETING IS BEING RECORDED']);
+  assert.ok(mv.text.indexOf('says nothing in the house') > 0);
+  mv = sec.micView({ mode: 'recording', mic: 'session', muted: false, word: 'off',
+                     session: { scope: 'house', state: 'recording', fed: true } });
+  assert.deepEqual([mv.short, mv.text, mv.canMute, mv.warn],
+    ['a meeting has it', 'A meeting is being recorded with it.', false, false],
+    'a meeting that has the microphone is paused or stopped, never muted from under');
+  mv = sec.micView({ mode: 'recording', mic: 'session', word: 'off', session: { scope: 'house', state: 'recording', fed: false } });
+  assert.ok(mv.warn && mv.text.indexOf('not taking the sound') > 0, 'sound that is going nowhere is said');
+  assert.equal(sec.micView({ mode: 'recording_paused', word: 'off', session: { scope: 'house', state: 'paused' } }).short,
+    'a meeting, paused');
+  assert.equal(sec.micView({ mode: 'listening', mic: 'turn', word: 'on' }).short, 'he is listening');
+  assert.equal(sec.micView({ mode: 'speaking', mic: '', word: 'on' }).press, '');
   assert.equal(sec.recMark({ state: 'stopped', elapsed_s: 40 }, 0, 0), null, 'a stopped one is not under way');
   assert.equal(sec.recMark(undefined), null);
   const cur = { id: 'm1', state: 'recording', scope: 'phone', elapsed_s: 754.4 };

@@ -447,6 +447,14 @@ check("what is not a switch is not passed on: no tool, a name that is not one, a
       ([post("/api/douglas/switch", b)[0] for b in ({}, {"tool": "search"}, {"tool": "search", "on": "off"},
                                                      {"tool": "../etc", "on": True}, {"tool": "Search Engine", "on": True},
                                                      {"tool": ["search"], "on": True})], len(ASKED) - n), ([400] * 6, 0))
+code, out, log = post("/api/douglas/mute", {"on": True, "tool": "search"})
+check("the microphone's mute is passed on as on or off and nothing else, and the journal has which",
+      (code, ASKED[-1][1], ASKED[-1][3], log.strip()),
+      (200, "/mute", {"on": True}, "http: /api/douglas/mute from 127.0.0.1: muted refused"))
+n = len(ASKED)
+check("what is not true or false is not passed on",
+      ([post("/api/douglas/mute", b)[0] for b in ({}, {"on": "true"}, {"on": 1}, {"on": None})], len(ASKED) - n),
+      ([400] * 4, 0))
 print("-- Retro Lab, for the owner --")
 class Retro(Memory):
     """Douglas's agent, as far as its /retro goes."""
@@ -822,6 +830,10 @@ check("so do an answer and a switch: from another machine, nothing without the d
       ([owners(p, q, b) for p, b in (("/api/douglas/approval", {"id": "a1b2c3d4", "yes": True}),
                                      ("/api/douglas/switch", {"tool": "search", "on": True}))
         for q in ("", "?token=wrong", "?token=deck-token")], len(ASKED) - n), ([403, 403, 200, 403, 403, 200], 2))
+n = len(ASKED)
+check("and the microphone's mute",
+      ([owners("/api/douglas/mute", q, {"on": True}) for q in ("", "?token=wrong", "?token=deck-token")],
+       len(ASKED) - n), ([403, 403, 200], 1))
 n = len(ASKED)
 check("and so does the card's switch",
       ([owners("/api/douglas/compute", q, {"op": "card", "on": False}) for q in ("", "?token=wrong", "?token=deck-token")],

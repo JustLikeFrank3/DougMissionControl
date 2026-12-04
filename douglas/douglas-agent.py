@@ -16,6 +16,9 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                               "via":"phone","id":"..."}
                              a turn recorded on a phone's own microphone,
                              relayed to the pipeline's /hear
+    POST /mute?token=<t>     {"on":true|false}  the house's microphone muted,
+                             or not: the owner's switch, relayed to the
+                             pipeline, which keeps it across a restart
     POST /approval?token=<t> {"id":"<number>","yes":true|false,"via":"deck|phone"}
                              the owner's answer, on one of their screens, to
                              the change that is waiting; relayed to the
@@ -641,8 +644,37 @@ def voice_state() -> dict:
             # The conversation in front of him and the ones that are kept,
             # where they are: a number, a name and when, for each.
             "chats": _chats(v.get("chats")),
+            # Who has the house's microphone: a turn, a meeting, the wake
+            # word or nobody, and whether it is muted.
+            "audio": _audio(v.get("audio")),
             "tools": ({str(k)[:24]: s for k, s in list(v["tools"].items())[:40] if s in ("on", "off", "absent")}
                       if isinstance(v.get("tools"), dict) else None)}
+
+
+AUDIO_MODES = ("muted", "standby", "listening", "thinking", "speaking", "recording", "recording_paused")
+AUDIO_COUNTS = ("heard", "accepted", "off", "muted", "recording", "busy", "speaking", "cooldown", "outvoiced")
+
+
+def _audio(a) -> dict | None:
+    """Who has the house's microphone, as the pipeline says: passed on only
+    in the shape it is known to have. A mode, who has it, whether it is
+    muted, how the wake word stands and how often it was heard; of a meeting
+    only that there is one. None from a pipeline that does not keep track."""
+    if not isinstance(a, dict) or a.get("mode") not in AUDIO_MODES:
+        return None
+    out = {"mode": a["mode"], "mic": a["mic"] if a.get("mic") in ("turn", "session", "wake") else "",
+           "muted": a.get("muted") is True, "wake": a.get("wake") is True,
+           "word": a["word"] if a.get("word") in ("on", "away") else "off"}
+    m = a.get("session")
+    if isinstance(m, dict):
+        out["session"] = {"scope": "house" if m.get("scope") == "house" else "phone",
+                          "state": "paused" if m.get("state") == "paused" else "recording"}
+        if isinstance(m.get("fed"), bool):
+            out["session"]["fed"] = m["fed"]
+    c = a.get("counts")
+    if isinstance(c, dict):
+        out["counts"] = {k: c[k] for k in AUDIO_COUNTS if isinstance(c.get(k), int) and not isinstance(c.get(k), bool)}
+    return out
 
 
 def _pending(p) -> dict | None:
@@ -737,6 +769,37 @@ def relay_chat(body: dict) -> tuple[int, dict]:
                                              "and its number"}
     url = VOICE_PTT_URL.replace("/ptt", "/chat", 1) if VOICE_PTT_URL else ""
     return _relay(url, {"op": op, "id": cid, "title": " ".join(title.split())[:80]}, op, timeout=5)
+
+
+def relay_mute(body: dict) -> tuple[int, dict]:
+    """The house's microphone muted, or not: the owner's switch, passed to
+    the pipeline, which keeps it. True or false, and nothing that only
+    looks like one."""
+    if not isinstance(body.get("on"), bool):
+        return 400, {"ok": False, "message": "on must be true or false"}
+    url = VOICE_PTT_URL.replace("/ptt", "/mute", 1) if VOICE_PTT_URL else ""
+    return _relay(url, {"on": body["on"]}, "muted" if body["on"] else "not muted", timeout=5)
+
+
+def may_record(scope: object) -> str:
+    """Why a recording may not begin this moment, or "". Somebody he is
+    listening to is not cut off by one. And one that is to be made with the
+    house's microphones is not begun where they could not hear it: the
+    screens would say REC over a recording of nothing."""
+    v = voice_state()
+    if v.get("state") == "listening":
+        return "Douglas is listening to someone: try again in a moment."
+    if scope != "house":
+        return ""
+    a = v.get("audio")
+    if v.get("state") == "absent" or not a:
+        return ("The house's microphones cannot be recorded from: his voice pipeline is not running, or is not "
+                "one that can.")
+    if not v.get("satellite"):
+        return "The house's microphones cannot be heard: DougVoice is not connected."
+    if a.get("muted"):
+        return "The house's microphone is muted. Un-mute it first."
+    return ""
 
 
 def _job(j) -> dict | None:
@@ -1404,6 +1467,10 @@ def secretary_change(body: dict) -> tuple[int, dict]:
         except ValueError:
             return 200, {"ok": False, "why": "audio", "text": "A piece's sound comes as base64."}
         return secretary("piece", body, SECRETARY_CHANGES, sound)
+    if op == "start":
+        no = may_record(body.get("scope"))
+        if no:
+            return 200, {"ok": False, "why": "voice", "text": no}
     code, out = secretary(op, body, SECRETARY_CHANGES)
     w = out.get("write") if op == "approve" and out.get("ok") else None
     if not isinstance(w, dict):
@@ -2022,7 +2089,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
         if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
-                        "/compute", "/secretary"):
+                        "/compute", "/secretary", "/mute"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
@@ -2053,7 +2120,7 @@ class Handler(BaseHTTPRequestHandler):
                 SECRETARY_SHORT.at = 0.0
             return self._send(code, out)
         relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval, "/page": relay_page,
-                 "/switch": relay_switch, "/chat": relay_chat}.get(path, relay_ptt)
+                 "/switch": relay_switch, "/chat": relay_chat, "/mute": relay_mute}.get(path, relay_ptt)
         code, out = relay(body if isinstance(body, dict) else {})
         return self._send(code, out)
 

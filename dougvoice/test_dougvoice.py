@@ -101,6 +101,43 @@ check("and back", T.current(62), "idle")
 T.douglas({"state": "weird", "satellite": True}, 63)
 check("unknown state from Douglas is ignored", T.current(63), "idle")
 
+print("what this microphone is being used for")
+HOUSE = {"mode": "recording", "mic": "session", "muted": False, "session": {"scope": "house", "state": "recording", "fed": True}}
+check("a meeting recorded with the house's microphones: recording", dv.mic_of(HOUSE), "recording")
+check("paused", dv.mic_of({**HOUSE, "mode": "recording_paused", "session": {"scope": "house", "state": "paused"}}), "paused")
+check("one recorded by a phone has the phone's microphone, not this one",
+      dv.mic_of({"mode": "recording", "mic": "", "muted": False, "session": {"scope": "phone", "state": "recording"}}), None)
+check("muted", dv.mic_of({"mode": "muted", "mic": "", "muted": True}), "muted")
+check("muted, and a meeting with the house's microphones all the same: it is the recording that is said",
+      dv.mic_of({**HOUSE, "muted": True}), "recording")
+check("nothing of the kind", dv.mic_of({"mode": "standby", "mic": "wake", "muted": False}), None)
+check("an older Douglas, or anything not in its shape, says nothing",
+      [dv.mic_of(a) for a in (None, "recording", [], {"session": "house"}, {"muted": "yes"}, {"session": {"scope": 1}})],
+      [None] * 6)
+T = dv.StateTracker()
+T.douglas({"state": "idle", "satellite": True, "audio": HOUSE}, 100)
+check("Douglas says a meeting is being recorded here: the face says so", T.current(100), "recording")
+T.hint("listening", 101)
+T.event("synthesize", 101.5)
+check("and nothing here overrules it: not a press, not the satellite", T.current(102), "recording")
+T.douglas({"state": "idle", "satellite": True,
+           "audio": {**HOUSE, "mode": "recording_paused", "session": {"scope": "house", "state": "paused"}}}, 103)
+check("paused", T.current(103), "paused")
+check("Douglas no longer answering is still offline: what he last said is not kept up",
+      T.current(103 + dv.DOUGLAS_TIMEOUT_S + 1), "offline")
+T = dv.StateTracker()
+T.douglas({"state": "idle", "satellite": True, "audio": HOUSE}, 200)
+T.douglas({"state": "idle", "satellite": True, "audio": {"mode": "standby", "mic": "", "muted": False}}, 201)
+check("the meeting over: idle again", T.current(201), "idle")
+T.douglas({"state": "idle", "satellite": True, "audio": {"mode": "muted", "mic": "", "muted": True}}, 202)
+check("muted", T.current(202), "muted")
+T.douglas({"state": "speaking", "satellite": True, "audio": {"mode": "speaking", "mic": "", "muted": True}}, 203)
+check("muted, he may still speak: that is what shows", T.current(203), "speaking")
+T.douglas({"state": "idle", "satellite": True, "audio": {"mode": "muted", "mic": "", "muted": True}}, 204)
+check("and muted again when he has", T.current(204), "muted")
+T.douglas({"state": "idle", "satellite": True}, 205)
+check("a Douglas that says nothing about the microphone: as it always was", T.current(205), "idle")
+
 # ── button ───────────────────────────────────────────────────────────────
 print("button")
 B = dv.Button("stream")
@@ -113,10 +150,14 @@ check("its release sends nothing", B.release(21), None)
 check("press while offline = nothing", B.press("offline", 30), None)
 check("its release sends nothing", B.release(31), None)
 check("release with no press = nothing", B.release(32), None)
+check("press while a meeting is recorded here, paused, or muted = nothing",
+      [B.press(s, 40) for s in dv.MIC_STATES], [None] * 3)
+check("its release sends nothing", B.release(41), None)
 W = dv.Button("wake")
 check("wake mode: press = wake", W.press("idle", 0), "wake")
 check("wake mode: release = nothing (VAD ends the turn)", W.release(3), None)
 check("wake mode: offline = nothing", W.press("offline", 4), None)
+check("wake mode: a meeting recorded here, or muted = nothing", [W.press(s, 5) for s in dv.MIC_STATES], [None] * 3)
 
 # ── what it looks like ───────────────────────────────────────────────────
 print("face")
@@ -138,6 +179,22 @@ check("thinking LED breathes", dv.led_rgb("thinking", 0.3) != dv.led_rgb("thinki
 check("thinking LED never goes dark",
       min(max(dv.led_rgb("thinking", t / 10)) for t in range(13)) > 0, True)
 check("unknown state LED = off", dv.led_rgb("nope", 0), (0, 0, 0))
+for s in dv.MIC_STATES:
+    f = dv.render(s)
+    check(f"{s}: full 240x280 RGB565 frame", len(f), 240 * 280 * 2)
+    centre = (130 * 240 + 120) * 2
+    check(f"{s}: centre pixel ({'ring' if s in dv.RINGS else 'disc'})", f[centre:centre + 2],
+          dv.rgb565(0, 0, 0) if s in dv.RINGS else dv.rgb565(*dv.COLOURS[s]))
+check("their words are in the font too", all(c in dv.FONT for s in dv.MIC_STATES for c in s.upper()), True)
+check("and none looks like another state, or like each other",
+      len({dv.render(s) for s in dv.STATES + dv.MIC_STATES}), len(dv.STATES) + 3)
+check("a recording's light is red, steady and as bright as any here",
+      (dv.led_rgb("recording", 0), dv.led_rgb("recording", 0.4), max(dv.led_rgb("recording", 0)) >= max(dv.led_rgb("listening", 0))),
+      ((255, 0, 40), (255, 0, 40), True))
+check("and is not the dim red of offline", dv.led_rgb("recording", 0) != dv.led_rgb("offline", 0), True)
+check("paused: lit, and not the recording's", (max(dv.led_rgb("paused", 0)) > 0, dv.led_rgb("paused", 0) != dv.led_rgb("recording", 0)),
+      (True, True))
+check("muted: dark", dv.led_rgb("muted", 0), (0, 0, 0))
 
 
 # ── Wyoming framing ──────────────────────────────────────────────────────

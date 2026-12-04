@@ -35,6 +35,9 @@
 #   one (./webui-setup.sh). Not installed here, since it answers on the
 #   network to whoever holds its token: douglas-mcp, his memory and his view
 #   of the machines for the owner's other programs to read (./mcp-setup.sh).
+#   Not installed here either, since each is the owner's to switch on:
+#   meetings recorded and written down (./compute-setup.sh, then
+#   ./secretary-setup.sh) and the wake word (./wake-setup.sh).
 #
 # Idempotent: every config file under /etc/douglas is written only if it is
 # missing, so re-running upgrades code and units and keeps your settings.
@@ -371,6 +374,7 @@ install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 # The list of what he can do: a module the pipeline loads from beside itself.
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
+install -m 644 "$here/douglas_audio.py" /opt/douglas/douglas_audio.py
 "$here/update.sh" --stamp /opt/douglas/BUILD || true
 env=/etc/douglas/voice.env
 if [ ! -f "$env" ]; then

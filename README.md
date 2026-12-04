@@ -118,6 +118,13 @@ douglas/douglas-secretary.py  Secretary Mode: a meeting recorded when the owner 
                          meeting is as a document)
 douglas/douglas_pdf.py   a document of words written out as a PDF, with nothing but
                          the Python that ships with Ubuntu: how a meeting is saved
+douglas/douglas_audio.py what the house's microphone may be used for at any moment,
+                         by itself: who has it, what is refused, when a wake word
+                         counts, where an utterance ends. The pipeline loads it
+                         from beside itself
+douglas/douglas-wake.py  the wake word's detector: openWakeWord behind a small
+                         Wyoming server on loopback, in a Python of its own, that
+                         keeps no sound (douglas/wake-setup.sh installs it)
 pi/deck-ui/js/secretary.js   the meetings' screens, one file for the panel and the phone
                          page; the phone page is what records
 gpu/douglas-gpu.py       :9113 on the workstation, the same file under Windows and
@@ -2846,6 +2853,24 @@ on it shows on every screen, REC and the time on the phone page and in
 the panel's top bar. The phone that is recording can pause it and mark a
 place in it (MARK THIS PLACE); any screen can stop it, with a hold.
 
+**With the house's microphones**, where the owner has switched that on
+(`SECRETARY_HOUSE=1` in `secretary.env`, then `secretary-setup.sh` again:
+that is what gives the voice pipeline the door for sound). The panel and
+the phone page then both offer RECORD WITH THE HOUSE'S MICROPHONES, with
+the same question and the same hold. It is refused while Douglas is
+listening to someone, while DougVoice is not connected, and while the
+microphone is muted, and each refusal says which. When it begins he
+stops speaking, at once, and says nothing in the house until it is over.
+The pipeline hands what DougVoice sends to `douglas-secretary` twenty
+seconds at a time and keeps none of it; if the service is being
+restarted, up to ten minutes wait in memory, and past that the oldest
+piece is dropped and shows as a gap. A meeting recorded this way is
+paused, gone on with, marked and stopped from any screen, since no one
+screen holds the microphone. Besides REC on every screen, DougVoice
+itself says RECORDING, with a steady red light, for as long as it goes
+on (see "The house's microphone" below). It needs DougVoice in stream
+mode: with a wake word on the Pi itself nothing reaches Douglas to record.
+
 The phone records with its own microphone. The sound is cut into pieces
 of twenty seconds and each is kept on the phone until Douglas has
 answered for it, so a link that drops loses nothing, a phone out of reach
@@ -2910,9 +2935,9 @@ sudo ./douglas/secretary-setup.sh
 
 It makes the user, the two doors (the owner's, which `douglas-agent`'s
 unit is given, and one for sound from the house's microphones, which
-nothing is given unless `SECRETARY_HOUSE=1`), and writes
-`/etc/douglas/secretary.env` if there is none. Nothing is recorded by
-installing it. `check` says what it would run with:
+nothing is given unless `SECRETARY_HOUSE=1`, and then only the voice
+pipeline), and writes `/etc/douglas/secretary.env` if there is none.
+Nothing is recorded by installing it. `check` says what it would run with:
 
 ```
 sudo systemd-run --pipe --wait --quiet -p User=douglas-secretary \
@@ -2946,12 +2971,145 @@ taken apart and read back, and that no title and no word is in a
 journal. In a browser here, against the whole chain: a meeting recorded
 on the phone page from a made-up microphone, marked, paused, stopped,
 written down, summarized, approved into the real memory, saved as a PDF
-that two other programs opened, and stopped from the panel. They do not
+that two other programs opened, and stopped from the panel; and a
+meeting recorded with the house's microphones, from the panel and from
+the phone page, with the real voice pipeline in the chain and a made-up
+DougVoice sending it sound: begun, refused while muted, paused, gone on
+with, marked, stopped and written down. They do not
 show that a real iPhone lets the page keep its microphone with the
 screen locked or in the background, or saves the PDF where the owner
-expects; what `faster-whisper` makes of a real room; how good the notes
-of the real model are, only that bad ones are dropped; or anything about
-the units under real systemd.
+expects; what `faster-whisper` makes of a real room, or of DougVoice's
+microphones across one; how good the notes of the real model are, only
+that bad ones are dropped; or anything about the units under real systemd.
+
+#### The house's microphone
+
+DougVoice sends its microphone to Douglas for as long as it is connected,
+and always has: the voice pipeline decides whether a sound is listened
+to, and until now it listened only while a button was held. A wake word,
+a mute and a meeting are added to that, under one rule
+(`douglas/douglas_audio.py`, which is the rules by themselves): at any
+moment the microphone has one holder, or none.
+
+| He is | The house's microphone | A press | The wake word | He speaks |
+|---|---|---|---|---|
+| in standby | the detector's, where the wake word is on; otherwise nobody's | begins a turn | begins a turn | yes |
+| listening | the turn's | nothing new | not listened for | no |
+| thinking, speaking | nobody's | cuts him short | not listened for | he is, or is about to |
+| muted | nobody's: what arrives is dropped | refused | not listened for | yes |
+| recording a meeting | the meeting's, if it is recorded with the house's microphones; nobody's, if a phone is recording | refused | not listened for | no: a typed message is answered in writing |
+| recording, paused | nobody's | refused | not listened for | no |
+
+Every screen says which it is: a line under the talk button, and a box on
+MEETINGS (THE HOUSE'S MICROPHONE) that also has the mute. The talk button
+is greyed out and says why when a press would be refused. A phone's own
+microphone is the phone's: a turn spoken into one is taken while the
+house's is muted, and refused during a meeting like everything else.
+
+**None of this has been installed or run on the machines yet.** What was
+run here, and what could not be, is at the end of this section.
+
+**The wake word** is off until it is installed:
+
+```
+sudo ./douglas/wake-setup.sh          # on Douglas, after update.sh
+sudo ./douglas/wake-setup.sh off
+```
+
+It installs a detector of its own, `douglas-wake`: openWakeWord 0.6.0 on
+onnxruntime, in a Python of its own under `/opt/douglas-wake`, behind a
+small Wyoming server on `127.0.0.1:10400`. The three model files come
+from openWakeWord's release on github.com and are installed only if each
+is, byte for byte, the file this was tried with. Before anything is
+switched on the detector is asked whether it starts; then `WAKE=1` is
+written to `voice.env`, unless there is a `WAKE=` line there already,
+which is the owner's and is left as it is.
+
+The word is **"hey jarvis"**, a stock word standing in. openWakeWord
+ships no "hey douglas", and a model for it has to be trained, which
+wants the workstation (`docs/SECRETARY-WAKE-PLAN.md`). A model of your
+own goes in `/etc/douglas/wake.env` as a path.
+
+It changes nothing about where sound goes. In standby the pipeline
+passes what DougVoice sends to the detector, on the same machine, and
+keeps the last two seconds in memory. When the word is heard he listens
+as if the button were held, until whoever spoke has been quiet for 0.8
+seconds. Five seconds with nothing said and he stops listening; twenty
+seconds is the most such a turn may be, and what has been said by then
+is what he answers. The detector names the end of the word a tenth to
+three tenths of a second after it (measured), by when someone speaking
+in one breath is into the next word, so the turn begins three tenths of
+a second before the moment it names. Where an utterance ends is judged
+by loudness against the room's own level, nothing cleverer, and less
+than a quarter of a second of sound does not end a turn at the first
+pause: it may be the last of the word, and it may be "stop", so it is
+waited on for the five seconds and then given to the recogniser. The word is not listened for while
+he is muted, during a meeting, while he is listening, thinking or
+speaking, or for a second and a half after he has spoken or a turn has
+ended, so that his own voice does not wake him; each of those is
+counted, and the counts are in his status. Nothing of standby is written anywhere: the pipeline
+has its two seconds in memory and the detector scores what it is sent
+and drops it. The pipeline will not send sound to a detector that is not
+on loopback, and the detector will not answer anywhere else.
+
+To try the word with a voice and a room of your own, and the threshold
+with it, record a few seconds (`arecord -f S16_LE -r 16000 -c 1 one.wav`
+on any machine with a microphone) and have the detector score it:
+
+```
+sudo -u douglas-wake /opt/douglas-wake/venv/bin/python -I /opt/douglas/douglas-wake.py score one.wav two.wav
+```
+
+Each line says how many times the word was heard, where, and how sure
+the detector was at its surest, beside the threshold it has to pass.
+
+**Mute.** MUTE IT, on MEETINGS, is a touch; HOLD TO UN-MUTE is a hold. It
+is a mute on Douglas and not at the microphone: DougVoice goes on
+sending, and the pipeline drops what arrives without passing it to
+anything. Muted, a press is refused, on the panel and on DougVoice's own
+button, and the wake word is not listened for; he still speaks. It is
+kept in a file (`/var/lib/douglas/muted`), so a restart or a power cut
+does not un-mute him. A meeting that has the house's microphones cannot
+be muted from under it (stop the meeting), and one cannot be begun while
+he is muted. The route is `POST /api/douglas/mute {"on": true}`, behind
+the deck's token.
+
+**At the microphone.** DougVoice's face has three more things to say,
+which Douglas alone decides and nothing on the Pi overrules: RECORDING,
+a red disc and a steady red light as bright as any it shows, while a
+meeting is recorded with the house's microphones; PAUSED, an amber ring;
+and MUTED, a grey ring and no light. Its button does nothing in any of
+the three. A meeting recorded by a phone is not shown as RECORDING
+there: that microphone is not the one being recorded.
+
+| File | Settings |
+|---|---|
+| `/etc/douglas/voice.env` | `WAKE` (`0`; `wake-setup.sh` writes `1`), `WAKE_HOST`/`WAKE_PORT` (`127.0.0.1`, `10400`: loopback or nothing is sent), `WAKE_WORD` (`hey_jarvis`), `WAKE_LEAD_S` (2: how much of standby is held in memory), `WAKE_QUIET_S`/`WAKE_NONE_S`/`WAKE_MOST_S` (0.8, 5, 20: where a turn the word began ends), `WAKE_BACK_S` (0.3: how long before the moment the detector names the turn begins), `WAKE_SETTLE_S` (0; for a detector that names a moment before the word is over, how long after it nothing is weighed as speech), `WAKE_COOLDOWN_S` (1.5), `VOICE_MUTE_FILE` (`muted`, beside the transcript), `VOICE_SECRETARY_STATE` (`/run/douglas-secretary-state/state.json`: where `douglas-secretary` says a recording is under way) and `VOICE_SECRETARY_SOCKET` (`/run/douglas-secretary/capture.sock`: its door for sound) |
+| `/etc/douglas/wake.env` | `WAKE_WORD` (`hey_jarvis`, or the path of a model), `WAKE_THRESHOLD` (0.5), `WAKE_REFRACTORY_S` (2), `WAKE_PORT` (10400; changed here, it is changed in `voice.env` as well) |
+
+What was run here, and what it shows. The rules and the pipeline are
+tested with the real `douglas-secretary` and the real detector program
+beside them, the detector with a stand-in for its model (it takes a loud
+tone for the word). The whole chain was then run by hand with a browser
+on the panel and the phone page: muted and un-muted, the word "said" to
+a made-up DougVoice and a turn begun, the word ignored while muted and
+during a meeting. The real installer was run into a scratch folder with
+the network: it built the Python, fetched the three models and the
+detector started. And the real openWakeWord, through `douglas-wake.py`,
+was given speech from a synthesiser (`espeak-ng`, four voices at two
+speeds): it heard "hey jarvis" 16 times of 16, alone and at the head of
+a sentence; never heard "jarvis" alone or an unrelated sentence; never
+passed "hey douglas", though one voice came to 0.48 against a threshold
+of 0.5; and took "hey travis" for the word in 4 of 8. With that detector
+behind the real pipeline, "hey jarvis what time is it" in one breath
+reached the recogniser with the whole of the question, "hey jarvis stop"
+with the whole of "stop", and "hey jarvis", a second's pause and a
+sentence with the sentence. That is a robot's voice into a file. It says the path works and that a near-rhyme can wake
+him; it says nothing of how often a real room does, how often a real
+voice is missed, or how either changes with the threshold. Those, where a
+turn ends for a real speaker, what DougVoice's microphones make of a
+voice across a room, the unit under real systemd, and the face on the
+real Whisplay are all still to be measured on the machines.
 
 #### Updating Douglas
 
@@ -2964,8 +3122,11 @@ sudo ./douglas/update.sh
 ```
 
 It installs the voice pipeline and his voice, runs the installers of the
-workshop, the agent, his memory, the switches, `douglas-compute` and
-`douglas-secretary` where those are installed already, brings old defaults in `/etc/douglas/voice.env` up to date (only a
+workshop, the agent, his memory, the switches, `douglas-compute`,
+`douglas-secretary` and the wake word's detector where those are
+installed already (the detector's program and unit; its Python and its
+models are left as they are), brings old defaults in
+`/etc/douglas/voice.env` up to date (only a
 value that is still the old default, and it says each change), restarts
 `douglas-voice` once, and says what is up. It will not run while a job is
 under way or someone is talking to him, unless `FORCE=1`. It is not
@@ -2994,7 +3155,7 @@ and installs three units, configured from `/etc/dougvoice/dougvoice.env`:
 | Unit | Does |
 |---|---|
 | `dougvoice-satellite` | `wyoming-satellite` on `:10700`, mic and speaker through the `whisplaysound` ALSA card |
-| `dougvoice-face` | the LCD and LED show **offline / idle / listening / thinking / speaking**; the button is push-to-talk |
+| `dougvoice-face` | the LCD and LED show **offline / idle / listening / thinking / speaking**, and **recording / paused / muted** when Douglas says that of this microphone; the button is push-to-talk |
 | `dougvoice-wake` | local openWakeWord, only when `WAKE_WORD` is set |
 
 **The driver is PiSugar's own.** It comes from
@@ -3012,6 +3173,12 @@ the satellite's own events (`--event-uri`), Douglas's voice state polled from
 moment it is pressed. Douglas unreachable, no pipeline on Douglas, or the
 pipeline not connected to the satellite all show **offline**, a red ring.
 "Thinking" breathes amber on the LED, so a long answer still looks alive.
+Over all of those, while Douglas says a meeting is being recorded with
+the house's microphones the face says **recording** (a red disc, and the
+LED a steady bright red) or **paused**, and while he says the microphone
+is muted it says **muted** whenever he is not speaking. The button does
+nothing in those three: a meeting is stopped, and a mute lifted, from the
+owner's screens.
 
 **Push-to-talk, two ways:**
 
@@ -3021,7 +3188,9 @@ pipeline not connected to the satellite all show **offline**, a red ring.
   to `douglas-agent`'s `/ptt`, the same path the deck's on-screen button
   uses. Hold to talk. A tap shorter than 0.25 s cancels, and a press while
   Douglas is thinking or speaking cancels the turn. If a wake word is wanted
-  in this mode, it runs on Douglas, against the stream.
+  in this mode, it runs on Douglas, against the stream
+  (`douglas/wake-setup.sh`; see "The house's microphone"). A meeting
+  recorded with the house's microphones needs this mode too.
 - *Wake mode* (`WAKE_WORD=ok_nabu`, then re-run `setup.sh`). openWakeWord runs
   on the Pi, and the satellite streams only after a detection. The face sits
   between the two as the satellite's wake service, and the button injects a
@@ -3156,6 +3325,9 @@ python3 douglas/test_douglas_compute.py # the ledger for the card, with the real
 python3 gpu/test_gpu_bench.py           # the tool that measures the card: its arithmetic, and a run against the real worker
 python3 douglas/test_douglas_secretary.py   # Secretary Mode: the real service and the real ledger, a stand-in recogniser and model
 python3 douglas/test_douglas_pdf.py     # the PDF writer: the file taken apart the way a reader takes it
+python3 douglas/test_douglas_audio.py   # who has the house's microphone: the rules, by themselves
+python3 douglas/test_douglas_wake.py    # the wake word's detector, with a stand-in for its model
+python3 douglas/test_douglas_ears.py    # the real pipeline: a meeting, mute and the wake word, with the real secretary and detector beside it
 python3 dougvoice/test_dougvoice.py     # no Pi, HAT or Douglas needed
 (cd phone && npm ci && npm run typecheck && npm test)   # the phone app: its types and its pure logic
 ```
@@ -3201,6 +3373,10 @@ by hand: `RETRO_TEST_REAL=1 python3 douglas/test_douglas_retro.py`.
 | `tests/test_gpu_setup.sh` | `gpu/setup-linux.sh` and `douglas/compute-setup.sh` whole, under a scratch root with stand-ins for `systemctl`, `useradd`, `nvidia-smi` and `tailscale`: what is installed and with which modes; the token made once, kept, and replaced only when one is given; a second run changing nothing; `off`; a machine with no card; the installed worker started and given a job; `check` from the installed layout; every setting an installer writes being one its program reads, and the Windows installer writing the same ones as the Linux one (read as text: it is not run) |
 | `douglas/test_douglas_secretary.py` | the rules by themselves (a timeline with its pauses and gaps, where a recording is cut, every way a note fails the check: no line named, a line that is not there, its telling words not in the line, a who or a by-when no line says, something floated passed off as decided; and a meeting laid out as a document, whole, notes only and transcript only); then `douglas-secretary` as it is run, with the real `douglas-compute` beside it, a recogniser that makes its words up and a stand-in for the model: a start refused without the word that those present agreed, the same id twice being one meeting, one at a time; pieces in order, twice, early and too long; a pause, a mark, a gap; a phone that goes away and comes back; a stop that waits for what is still on its way; spans handed over and their times put back, a private meeting never leaving Douglas; the summary a part at a time, dropped while someone is talking to him; what is proposed waiting for a yes, written only through the agent, and nothing proposed from a private meeting; the PDF read back, refused while it is still being recorded, and left nowhere on the disk; keeping and deleting; each door refusing the other's questions; the service killed in mid-meeting; and no title and no word in the journal |
 | `douglas/test_douglas_pdf.py` | `douglas_pdf.py`, by taking what it writes apart with the standard library: the letters there are and what becomes of one there is not; widths and where a line ends; the table of objects and every offset in it; pages counted and numbered; nothing drawn outside the margins; a heading never left alone at the foot of a page; a title with more than plain letters in it written as a file's own description is read; and the same words making the same file |
+| `douglas/test_douglas_audio.py` | `douglas_audio.py`: what `douglas-secretary`'s small file is believed for and for how long; the seven modes; who has the microphone in each; what a press, a phone's turn and a spoken reply are refused for, and in which words; when a wake word counts and what each one that does not is counted as; one word heard by several microphones; the two seconds that are all standby keeps; speech told from a room by level; where an utterance ends; and the fixed shape the screens are told in |
+| `douglas/test_douglas_wake.py` | `douglas-wake.py` with its stand-in for a model: sound of other rates and channels brought to what the model takes; frames; a detection said once and not again inside the refractory time; the wire, with headers that lie; that it answers on loopback only, opens no file but a recording it is asked to score, and counts and nothing else; `check`; and `score` on recordings with the word twice, never, at the very end, and not a recording at all |
+| `douglas/test_douglas_ears.py` | the real pipeline with the rules in it: unchanged where there is no meeting, no mute and no wake word; a phone's meeting silencing him, at once and in mid-sentence, and a press, a phone's turn and a notice refused; the file not believed when it is old; a meeting with the house's microphones cut into pieces, handed to a door that is shut, renumbered, dropped past ten minutes, and handed to the real `douglas-secretary`; mute kept across a restart, refused under a meeting, and passed through `douglas-agent`; the wake word with the real detector program: a turn begun with what followed the word, ended by quiet, by nothing said and by the longest it may be, each thing that keeps it from counting, and the detector killed and started again; what DougVoice's face makes of each; and that no sound is written and no word is in the journal |
+| `tests/test_wake_setup.sh` | `douglas/wake-setup.sh` whole, under a scratch root with stand-ins for `systemctl`, `useradd` and the detector's Python: refused where the pipeline is older than the wake word; nothing switched on when the detector does not start; what is installed; the switch written once under the installer's own line, and the owner's own left alone on and off; a model file that is not the one it was tried with refused and not left behind; openWakeWord installed alone, without the runtime there is no build of; the installed detector started and asked; the unit read as text; and every setting written being one a program reads. With the three model files to hand (`WAKE_TEST_MODELS`) the fetch is run through as well |
 | `tests/test_secretary_setup.sh` | `douglas/secretary-setup.sh` whole, under a scratch root with stand-ins for `systemctl` and `useradd`: what is installed and with which modes; the doors and who is given each (the pipeline only where `SECRETARY_HOUSE=1`); a second run changing nothing; `off`; the installed service started, a meeting begun, stopped and saved as a PDF from the installed layout; and every setting the installer writes being one the program reads |
 | `douglas/test_douglas_tts.py` | the Kokoro voice service against a stand-in model: a reply as audio-start, chunks and audio-stop at the model's rate; the default voice, a named one, and a name the model lacks; silence for nothing to say; a model failure as an error event with the service still up; nonsense and half an event on the wire; three replies at once spoken one at a time; `describe`; and a journal with sizes and timings but never the words |
 | `dougvoice/test_dougvoice.py` | the satellite's command line in both modes; which state the face shows as satellite events, Douglas's polls and the button race each other; push-to-talk semantics; the LCD frames and LED colours; Wyoming framing; and the wake shim end to end on real sockets |
@@ -3443,6 +3619,24 @@ See [Which OS a cold boot lands in](#which-os-a-cold-boot-lands-in).
   behind their tokens, and kept by neither: once it is on the phone it is
   a file like any other, outside everything above. Journals have ids,
   counts and sizes, and never a title or a word that was said.
+- The house's microphone is sent to Douglas whenever DougVoice is
+  connected; that was so before there was a wake word and the wake word
+  does not change it. What changes is what the pipeline does with sound
+  nobody asked it to hear: in standby it goes to `douglas-wake`, on
+  loopback, and the last two seconds are held in memory; nothing of it is
+  written, by either. The pipeline refuses a detector that is not on
+  loopback and the detector refuses to answer anywhere else. Its unit has
+  no device, so no microphone of its own, no folder it may write to, no
+  address but this machine's, and none of Douglas's keys or files. The
+  model files it runs are fetched once, by the installer, and taken only
+  if each matches the hash in this repository. A wake word starts a turn
+  and nothing else: it cannot begin a recording, and what it lets in goes
+  through the same turn a held button does, with the same approvals.
+  Muted, sound is dropped at the pipeline before anything is given it;
+  the mute is Douglas's, not the microphone's, so it is as good as the
+  pipeline is, and DougVoice itself is still sending. A meeting recorded
+  with the house's microphones is said at the microphone as well as on
+  the screens, and silences him: he cannot be made to speak into one.
 - There are two ways to reboot the workstation into Windows, and both are
   credential-guarded. The Pi's ssh key is bound in `authorized_keys` to
   `command="sudo /usr/local/bin/boot-to-windows"` with `restrict`, and the
