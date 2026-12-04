@@ -22,8 +22,8 @@
 #
 # What it does not do: install the NVIDIA driver (say `ubuntu-drivers
 # install` yourself, and restart), set any threshold (tools/gpu-bench.py
-# measures them), or touch his face. The face under Linux is a piece of
-# work of its own (docs/SECRETARY-WAKE-PLAN.md).
+# measures them), or touch his face. The face under Linux has an
+# installer of its own (avatar/setup-linux.sh).
 #
 # Idempotent. It restarts the worker, which keeps nothing: a job in hand is
 # sent again by Douglas.
@@ -141,7 +141,8 @@ GPU_TRANSCRIBE_MODEL=$model
 GPU_TRANSCRIBE_DEVICE=cuda
 GPU_TRANSCRIBE_MODEL_DIR=/var/lib/douglas-gpu/models
 ${libs:+LD_LIBRARY_PATH=$libs}
-# His face, if it is ever run on this system: watched, never started here.
+# His face, where it is installed on this system (avatar/setup-linux.sh, which
+# writes the two lines for it): watched, never started here.
 #GPU_FACE_URL=http://127.0.0.1:9112
 # Programs the background lane gives way to while they run, by name.
 #GPU_YIELD_TO=

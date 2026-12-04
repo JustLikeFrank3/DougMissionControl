@@ -9,6 +9,12 @@ Wants=network-online.target
 [Service]
 User=douglas-gpu
 Group=douglas-gpu
+# The device nodes CUDA wants are made by a helper of NVIDIA's that runs as
+# root. This service and its engines may not become root (NoNewPrivileges),
+# so the helper is run once before it, by systemd; it is no error where it
+# is not there. Without it, on a system whose driver does not make those
+# nodes at boot, an engine finds no card and Douglas does the work himself.
+ExecStartPre=-+/usr/bin/nvidia-modprobe -u -c=0
 # -I: nothing from the environment or a user's own packages is loaded into
 # the worker. An engine is run with the Python gpu.env names for it.
 ExecStart=/usr/bin/python3 -I /opt/douglas-gpu/douglas-gpu.py

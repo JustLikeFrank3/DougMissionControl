@@ -1,0 +1,56 @@
+[Unit]
+Description=douglas-avatar - Douglas's face: his portrait, moved by the sound of his voice (Linux)
+# Not started at boot unless the owner enables it: it holds its share of the
+# card for as long as it runs, and stopping it is the off switch for the
+# whole feature, as closing its window is under Windows.
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=douglas-avatar
+Group=douglas-avatar
+# The device nodes CUDA wants are made by a helper of NVIDIA's that runs as
+# root. This service may not become root (NoNewPrivileges), so the helper is
+# run once before it, by systemd, and it is no error where it is not there.
+ExecStartPre=-+/usr/bin/nvidia-modprobe -u -c=0
+# The Python of its own environment (avatar/setup-linux.sh makes it). -I:
+# nothing from the environment or a user's own packages is loaded into it.
+# Its settings are avatar.env beside the program, which it reads itself.
+ExecStart=/opt/douglas-avatar/venv/bin/python -I /opt/douglas-avatar/douglas-avatar.py
+WorkingDirectory=/var/lib/douglas-avatar
+# Everything a library would keep goes in its own folder: the rest of the
+# disk is read-only to it.
+Environment=HOME=/var/lib/douglas-avatar NUMBA_CACHE_DIR=/var/lib/douglas-avatar/numba MPLCONFIGDIR=/var/lib/douglas-avatar/mpl
+Environment=HF_HUB_OFFLINE=1
+# Who reaches it: this machine and the tailnet, and nobody else. Windows
+# says the same with a firewall rule. It reaches nothing itself: it is
+# handed speech and hands back pictures.
+IPAddressDeny=any
+IPAddressAllow=localhost 100.64.0.0/10 fd7a:115c:a1e0::/48
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The loops it draws, its libraries' caches, and nothing else. It is given
+# no folder of Douglas's and none of the GPU worker's.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/douglas-avatar
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/opt/douglas-gpu/gpu.env -/var/lib/douglas-gpu -/etc/dualboot
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+# A crash is started again; a stop is a stop.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
