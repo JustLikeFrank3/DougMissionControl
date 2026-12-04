@@ -1339,8 +1339,8 @@ test('what the face does: this screen first, the server after', () => {
   const p = av.presentation;
   assert.equal(p({ on: false, playing: true }), 'off');
   assert.equal(p(null), 'off');
-  assert.equal(p({ on: true, meeting: true, recording: true, playing: true }), 'off');
-  assert.equal(av.deckShows('always', p({ on: true, meeting: true }), false), false);
+  assert.equal(p({ on: true, meeting: true, recording: true, playing: true }), 'listening');
+  assert.equal(av.deckShows('always', p({ on: true, meeting: true }), false), true);
   assert.equal(p({ on: true }), 'idle');
   assert.equal(p({ on: true, recording: true, playing: true, server: 'thinking' }), 'listening',
     'a press is listening at once, before the server knows');
@@ -1348,8 +1348,11 @@ test('what the face does: this screen first, the server after', () => {
     'the server is idle while the phone plays his reply: the phone is the judge');
   assert.equal(p({ on: true, awaiting: true, server: 'idle' }), 'thinking');
   assert.equal(p({ on: true, pending: true, server: 'idle' }), 'approval');
-  assert.equal(p({ on: true, pending: true, meeting: true }), 'off');
+  assert.equal(p({ on: true, pending: true, meeting: true }), 'approval');
   assert.equal(p({ on: true, pending: true, playing: true }), 'speaking');
+  assert.equal(p({ on: true, completed: true }), 'completed');
+  assert.equal(p({ on: true, pending: true, server: 'thinking' }), 'thinking');
+  assert.equal(p({ on: true, server: 'absent' }), 'offline');
   assert.equal(p({ on: true, server: 'sleeping' }), 'sleeping');
   assert.equal(p({ on: true, server: 'error' }), 'error');
   assert.equal(p({ on: true, server: 'idle', error: true }), 'error');
@@ -1359,7 +1362,7 @@ test('what the face does: this screen first, the server after', () => {
   assert.equal(p({ on: true, server: 'speaking' }), 'idle',
     'speech heard somewhere else is not this screen\'s to mouth');
   assert.equal(p({ on: true, server: 'speaking', mirror: true }), 'speaking', 'unless it is a mirror');
-  assert.equal(p({ on: true, dropped: true, playing: true, server: 'speaking' }), 'idle',
+  assert.equal(p({ on: true, dropped: true, playing: true, server: 'speaking' }), 'offline',
     'no link: nothing is pretended');
   assert.equal(p({ on: true, server: 'idle' }), 'idle', 'a typed turn answered in writing never moves the mouth');
   assert.equal(p({ on: true, server: 'thinking', quiet: true }), 'idle',

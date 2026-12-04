@@ -1,3 +1,4 @@
+@import url("../avatar.css");
 /* m.css — the deck at phone width. Same palette and the same rule as the
    panel: colour means state (green up, amber busy, red fault) and nothing
    else. One column, thumb-sized targets, no horizontal scroll. */

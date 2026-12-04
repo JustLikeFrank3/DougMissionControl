@@ -56,7 +56,7 @@ export type Douglas = {
   houseIn: () => void;
   houseOut: (action: 'stop' | 'cancel') => void;
   // His face: off until asked for, and kept that way on this phone.
-  face: { driver: Face; state: FaceState; loops: string[]; look: string; still: boolean; identity?: string; label: string;
+  face: { driver: Face; state: FaceState; loops: string[]; look: string; still: boolean; identity?: string; pending: boolean; muted: boolean; recorder: string; label: string;
           toggle: () => void };
 };
 
@@ -76,7 +76,7 @@ export function useDouglas(): Douglas {
   // about to play, and follows the player's own clock; it changes nothing
   // about how that WAV is fetched, and when the workstation is off the app
   // is as it always was.
-  const [faceOn, setFaceOn] = useState(() => !!getPrefs().face);
+  const [faceOn, setFaceOn] = useState(() => getPrefs().face !== false);
   const [still, setStill] = useState(false);
   const [faceSt, faceCheck] = usePoll('/api/avatar', 15000);
   const face = useMemo(() => new Face(deck), [deck]);
@@ -256,8 +256,11 @@ export function useDouglas(): Douglas {
       const player = createAudioPlayer({ uri: file.uri });
       const mine: Speaking = { player, file };
       speaking.current = mine;
+      let heard = false;
       player.addListener('playbackStatusUpdate', (st) => {
-        if (speaking.current === mine && st.didJustFinish) { stopSpeaking(); bump(); }
+        if (speaking.current !== mine) return;
+        if (st.playing) heard = true;
+        if (st.didJustFinish || (heard && !st.playing && !st.isBuffering)) { stopSpeaking(); bump(); }
       });
       // Start playback without awaiting the optional face.
       player.play();
@@ -442,11 +445,11 @@ export function useDouglas(): Douglas {
 
   const voice = k.d && k.d.agent ? k.d.voice || {} : {};
   const faceState = presentation({
-    on: faceOn && !!(faceSt && faceSt.up),
-    meeting: !!voice.meeting_working || !!k.d?.secretary?.working || ['recording', 'paused'].includes(k.d?.secretary?.current?.state || voice.recording?.state),
+    on: faceOn && (faceSt ? !!faceSt.up : k.polled),
+    completed: !!voice.avatar_completed,
     pending: !!voice.pending,
     error: !!voice.avatar_error,
-    dropped: k.polled && !k.d,
+    dropped: k.polled && !k.d?.agent,
     recording: !!(rec.current && rec.current.live),
     playing: !!speaking.current,
     awaiting: !!awaiting.current || !!(ask.current && ask.current.kind === 'voice'),
@@ -468,8 +471,9 @@ export function useDouglas(): Douglas {
   };
 
   return {
-    face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [],
-            identity: faceSt?.identity, look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
+    face: { driver: face, state: faceState, pending: !!voice.pending, muted: !!voice.audio?.muted,
+            recorder: k.d?.secretary?.current?.state || voice.recording?.state || '',  loops: (faceSt && faceSt.loops) || [],
+            identity: faceSt?.identity || (faceSt ? undefined : 'robot'), look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
             label: faceLabel(faceOn, faceSt), toggle: toggleFace },
     d: k.d, view, bad: !!held, eyes: sight.current.eyes, edge: sight.current.edge,
     text, setText, shot, setShot, send, queue, say, refresh: () => tick(true),

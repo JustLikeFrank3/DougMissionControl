@@ -236,7 +236,7 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
       <Head title="DOUGLAS" pill={head.pill} tone={head.cls} />
       {talk ? null : <T size={13} tone={head.subCls || 'mut'}>{head.sub}</T>}
       {talk ? <FaceView face={dgl.face.driver} state={dgl.face.state} loops={dgl.face.loops} look={dgl.face.look} identity={dgl.face.identity}
-                       still={dgl.face.still} /> : null}
+                       pending={dgl.face.pending} muted={dgl.face.muted} recorder={dgl.face.recorder} still={dgl.face.still} /> : null}
       {agent && !talk ? (
         <View style={st.meters}>
           {meters(d).map((m) => (

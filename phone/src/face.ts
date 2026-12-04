@@ -72,19 +72,20 @@ export class Face {
   };
 
   private async pump(s: Speech, mine: number, wav: Uint8Array | null) {
+    let playbackEnd = false;
     const parser = frameParser({
       clock: (age) => {
         const start = performance.now()-age;
         s.clock = () => performance.now()-start;
       },
-      meta: (m) => { if (m.fps > 0) s.fps = m.fps; },
+      meta: (m) => { if (m.fps > 0) s.fps = m.fps; playbackEnd = m.playback_end === true; },
       frame: (index, _pts, data) => {
         if (mine !== this.epoch) return;
         s.frames[index] = data;
         s.count = Math.max(s.count, index + 1);
         if (!this.raf) this.raf = requestAnimationFrame(this.tick);
       },
-      end: (n) => { s.ended = true; s.total = n; },
+      end: (n) => { s.ended = true; s.total = n; if (!wav && playbackEnd && mine === this.epoch) this.stop(true); },
       error: () => { s.failed = true; },
     });
     try {
@@ -100,7 +101,7 @@ export class Face {
       for (;;) {
         const { done, value } = await reader.read();
         if (mine !== this.epoch) { try { reader.cancel(); } catch { /* gone */ } return; }
-        if (done) { s.ended = true; if (s.total === null) s.total = s.count; return; }
+        if (done) { if (!wav && playbackEnd) { this.stop(true); return; } s.ended = true; if (s.total === null) s.total = s.count; return; }
         parser.push(value);
         if (parser.ended) return;
       }

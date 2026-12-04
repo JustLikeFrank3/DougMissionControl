@@ -71,9 +71,9 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 25
-STATES = ("idle", "listening", "thinking", "approval", "error", "sleeping")
-LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6, "approval": 4, "error": 2, "sleeping": 6}
-LOOP_VERSION = 5                       # bump to redraw the loops
+STATES = ("idle", "listening", "thinking", "approval", "error", "sleeping", "completed")
+LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6, "approval": 4, "error": 2, "sleeping": 6, "completed": 2}
+LOOP_VERSION = 6                       # bump to redraw the loops
 FRAMES_TYPE = "application/x-douglas-frames"
 MAX_WAV = 12_000_000                   # bytes: two minutes of 48 kHz mono is under this
 HOUSE_KEEP_S = 150                     # a house turn nobody ended is forgotten after this
@@ -269,6 +269,25 @@ class Robot:
                     radius = ((xx+x0-w*cx)/(.071*w))**2+((yy+y0-.5*h)/(.072*h))**2
                     glass = np.clip((1-radius)*2,0,1)
                     eye[:] = cv2.remap(eye,xx-w*.014*gaze*glass,yy+h*.011*abs(gaze)*glass,cv2.INTER_LINEAR)
+            # Raise a brow without stretching the adjoining socket. The smile
+            # corners use the same soft-edged metal displacement as the brow.
+            def lift(cx, cy, rx, ry, distance):
+                if abs(distance)*h < .08:
+                    return
+                x0,x1 = int(w*(cx-rx)),int(w*(cx+rx))
+                y0,y1 = int(h*(cy-ry)),int(h*(cy+ry))
+                patch = img[y0:y1,x0:x1]
+                yy,xx = np.indices(patch.shape[:2],dtype=np.float32)
+                radius = ((xx+x0-cx*w)/(rx*w))**2 + ((yy+y0-cy*h)/(ry*h))**2
+                weight = np.maximum(0,1-radius)**2
+                patch[:] = cv2.remap(patch,xx,yy+h*distance*weight,cv2.INTER_LINEAR)
+            if state in ("thinking", "error"):
+                lift(.603,.400,.105,.065,.011*gaze if state == "thinking" else .022*self.gesture(t,-.25,.55))
+            if state == "completed":
+                smile = self.gesture(t,-.12,.58)
+                self.open_jaw(img, .34*smile)
+                for corner in (.390,.618):
+                    lift(corner,.658,.060,.055,.017*smile)
             # Mechanical shutter: feather inside the eye sockets instead
             # of warping the faceplate or exposing a rectangular ROI.
             blink = max(0., 1.-abs(t%5.7-3.1)/.11)
@@ -313,8 +332,10 @@ class Robot:
                 light(.49,.233,.06,.023,-.18*max(0,1-t))
             # An occasional almost imperceptible antenna sway. Taper to zero
             # around the base and the edges of the local portrait patch.
-            if state == "idle":
+            if state in ("idle", "thinking"):
                 sway = max(0.,1.-abs(t%8-4.2)/.65)*math.sin((t-4.2)*7)
+                if state == "thinking":
+                    sway = self.gesture(t,.35,.12)*math.sin(t*11)*1.45
                 if sway:
                     for j,(left,right) in enumerate(((.27,.43),(.58,.72))):
                         x0,x1,y1 = int(w*left),int(w*right),int(h*.238)
@@ -327,7 +348,8 @@ class Robot:
                 dy = math.sin(t*1.2)*h*.0015
                 angle = math.sin(t*.75)*.25 + pose*3.4
                 dy += abs(pose)*h*.004
-                mat = cv2.getRotationMatrix2D((w/2,h*.78),angle,1)
+                lean = .012*(.7+.3*math.cos(t*1.05)) if state == "listening" else 0.
+                mat = cv2.getRotationMatrix2D((w/2,h*.78),angle,1+lean)
                 mat[1,2] += dy
                 if not hasattr(self, "_pose_map"):
                     yy,xx = np.indices((h,w),dtype=np.float32)
@@ -829,7 +851,9 @@ class Handler(BaseHTTPRequestHandler):
             h, turn = STAGE.house, self._turn()
             if h and h.turn == turn:
                 if url.path.endswith("started"):
-                    h.started = time.monotonic()
+                    with h.more:
+                        h.started = time.monotonic()
+                        h.more.notify_all()
                 else:
                     h.end()
                     STAGE.cancel(turn)
@@ -892,9 +916,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         try:
-            self._stream_head({"v": 1, "fps": FPS, "turn": h.turn, "seconds": round(h.secs, 2), "house": True})
+            self._stream_head({"v": 1, "fps": FPS, "turn": h.turn, "seconds": round(h.secs, 2), "house": True, "playback_end": True})
             sent = 0
             told = False
+            last_clock = 0.
             while True:
                 with h.more:
                     while (sent >= len(h.frames) and h.total is None and not h.ended
@@ -909,14 +934,20 @@ class Handler(BaseHTTPRequestHandler):
                     if finished and h.started is None and not h.ended and time.monotonic()-h.made < 8:
                         h.more.wait(timeout=.1)
                         continue
-                    over = h.ended or h.stale() or finished
                     started = h.started
-                if started is not None and not told:
+                    now = time.monotonic()
+                    over = h.ended or h.stale() or (finished and
+                            (started is None or now >= started + h.secs))
+                    if finished and not over and now-last_clock < 1:
+                        h.more.wait(timeout=min(.15, max(.01, started+h.secs-now)))
+                        continue
+                if started is not None and (not told or (finished and now-last_clock >= 1)) and not h.ended:
                     # how long ago the room began to hear it, by this machine's clock
                     age = int((time.monotonic() - started) * 1000)
                     self.wfile.write(struct.pack(">III", 0xFFFFFFFF, age, 0))
                     self.wfile.flush()
                     told = True
+                    last_clock = now
                 for data in batch:
                     self._record(sent, data)
                     sent += 1

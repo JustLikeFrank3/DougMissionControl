@@ -38,3 +38,12 @@ with zipfile.ZipFile(root/"dougvoice/douglas-poses.zip","w",zipfile.ZIP_DEFLATED
     for i in range(48):
         t = (18 if i < 24 else 25.7) + (i%24)/6
         store(f"idle-{i}",rgb565(at("idle",t)))
+
+    for state in ("listening","error","completed","sleeping","approval"):
+        for i in range(12):
+            store(f"{state}-{i}",rgb565(at(state,i/6)))
+    for i in range(4):
+        store(f"blink-{i}",rgb565(at("idle",3+i/12)))
+
+    for i in range(8):
+        store(f"sway-{i}",rgb565(at("idle",3.65+i/6)))

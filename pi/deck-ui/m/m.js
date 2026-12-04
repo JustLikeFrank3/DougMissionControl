@@ -775,13 +775,13 @@ function queueAsk(body, kind) {
 // played, and when the workstation is off the page is as it always was.
 var FACE_KEY = 'dmc-avatar';
 var faceOn = (function () {
-  try { return localStorage.getItem(FACE_KEY) === '1'; } catch (e) { return false; }
+  try { return localStorage.getItem(FACE_KEY) !== '0'; } catch (e) { return false; }
 })();
-var face = null, faceStatus = null, faceTimer = 0, meetingHidesFace = false;
+var face = null, faceStatus = null, faceTimer = 0, localRecorderState = '';
 
 function faceCheck() {
   getJSON('/api/avatar').then(function (st) {
-    faceStatus = st;
+    faceStatus = st || faceStatus;
     var btn = $('dgl-face-toggle');
     btn.hidden = !(st && st.configured);               // no workstation set up: nothing to offer
     btn.textContent = faceOn ? (st && st.up ? 'HIDE HIS FACE' : 'HIS FACE IS OFF (WORKSTATION)') : 'SHOW HIS FACE';
@@ -795,7 +795,7 @@ function readFaceVoice() {
   faceReading = true;
   getJSON('/api/avatar/state').then(function (v) {
     faceReading = false;
-    faceVoice = v;
+    faceVoice = v || {state: 'absent'};
     paintFace();
   });
 }
@@ -815,17 +815,19 @@ function paintFace() {
   var d = lastDgl || {}, voice = faceVoice || d.voice || {};
   face.setState(presentation({
     on: faceOn && !!(faceStatus && faceStatus.up),
-    meeting: meetingHidesFace || !!voice.meeting,
+    completed: !!(voice.completed || voice.avatar_completed),
     mirror: true,
-    dropped: polled && !lastDgl,
+    dropped: !faceVoice && polled && !lastDgl,
     recording: !!(rec && rec.live),
     playing: !!speaking,
     pending: !!voice.pending,
     error: !!(voice.avatar_error || voice.error),
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
-    server: d.agent ? voice.state : '',
+    server: voice.state || '',
     quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show
   }));
+  face.setSignals({ pending: voice.pending, muted: voice.muted || (voice.audio && voice.audio.muted),
+    recorder: localRecorderState || voice.recorder || (voice.recording && voice.recording.state) });
   if (face.state === 'speaking' && !speaking) face.mirror();
   else if (face.mirroring) face.stop(true);
 }
@@ -1060,6 +1062,7 @@ function playSpeech(buf, turn) {
   }
   player.onended = function () { over(false); };
   player.onerror = function () { over(true); };
+  player.onpause = function () { if (player.paused && !player.ended) over(false); };
   player.src = mine.url;
   function start() {
     if (speaking !== mine) return;                   // cut off while the face was getting ready
@@ -1070,7 +1073,7 @@ function playSpeech(buf, turn) {
   start();
   if (face && faceOn && face.state !== 'off') {
     setTimeout(function () {
-      if (speaking !== mine || !faceOn || meetingHidesFace) return;
+      if (speaking !== mine || !faceOn) return;
       face.speak(buf, turn, function () {
         return speaking === mine ? player.currentTime * 1000 : NaN;
       });
@@ -1085,7 +1088,7 @@ function stopSpeaking() {
   var was = speaking;
   speaking = null;
   if (player) {
-    player.onended = player.onerror = null;
+    player.onended = player.onerror = player.onpause = null;
     try { player.pause(); } catch (e) { /* not playing */ }
   }
   URL.revokeObjectURL(was.url);
@@ -1319,8 +1322,8 @@ function paintRecCue() {
   var mine = !!v && (v.state === 'recording' || v.state === 'paused');
   var mark = recMark(recHeard.cur, recHeard.at, Date.now()) ||
     (mine ? { state: v.state, scope: 'phone', text: (v.state === 'paused' ? 'PAUSED ' : 'REC ') + recCount(v.elapsed) } : null);
-  var hide = !!mark || !!(lastDgl && lastDgl.secretary && lastDgl.secretary.working > 0);
-  if (hide !== meetingHidesFace) { meetingHidesFace = hide; paintFace(); }
+  var recorderState = mine ? v.state : '';
+  if (localRecorderState !== recorderState) { localRecorderState = recorderState; paintFace(); }
   var cue = $('rec-cue');
   cue.hidden = !mark;
   cue.dataset.state = mark ? mark.state : 'none';

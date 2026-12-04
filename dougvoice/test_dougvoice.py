@@ -288,7 +288,7 @@ check("without openWakeWord it answers describe itself; button still wakes",
 os.environ.pop("DOUGVOICE_AVATAR", None)
 portrait = (pathlib.Path(dv.__file__).parent / "douglas-robot.rgb565").read_bytes()
 check("robot portrait on the satellite", dv.render("idle")[:len(portrait)] == portrait, True)
-check("recording indicator remains independent", dv.render("recording")[:len(portrait)] == portrait, False)
+check("recording indicator remains independent", dv.render("recording")[:len(portrait)] == portrait, True)
 
 visual = dv.StateTracker()
 visual.douglas({"state":"idle", "pending": True, "satellite":True}, 10)
@@ -296,7 +296,24 @@ check("approval is a visual hint, not a button state", (visual.visual(10), visua
 visual.douglas({"state":"idle", "avatar_error":True, "satellite":True}, 11)
 check("error is a visual hint", visual.visual(11), "error")
 check("a stale error is no longer shown", visual.visual(14), "idle")
-check("recording remains a distinct indicator", dv.render("recording")[:len(portrait)] == portrait, False)
+check("recording remains a distinct indicator", dv.render("recording")[:len(portrait)] == portrait, True)
+
+visual.douglas({"state":"speaking", "pending":True, "satellite":True,
+                "audio":{"muted":True}}, 20, "recording")
+check("independent indicators during speech", (visual.visual(20),visual.signals(20)),
+      ("speaking",("recording",True,True)))
+visual.douglas({"state":"thinking", "pending":False, "satellite":True}, 21, "paused")
+check("approval resolves while recording is paused", (visual.visual(21),visual.signals(21)),
+      ("thinking",("paused",False,False)))
+visual.douglas({"state":"idle", "avatar_completed":True, "satellite":True}, 22)
+check("completion ends even if no fresh poll arrives", (visual.visual(22),visual.visual(25)),("completed","idle"))
+visual.event("satellite-disconnected", 26)
+check("offline clears indications", (visual.visual(26),visual.signals(26)), ("offline",("",False,False)))
+visual.douglas({"state":"idle", "satellite":True}, 27)
+check("reconnected idle", visual.visual(27), "idle")
+check("dimmed offline portrait", dv.render("offline")[:len(portrait)] != portrait, True)
+check("both tips pulse while body is available", dv.antenna_band(portrait,.2) != dv.antenna_band(portrait,.9), True)
+check("recording, mute and approval can share one strip",len(dv.indicator_strip("recording",True,True)),240*16*2)
 
 print("dougvoice tests passed" if not FAILS else f"{FAILS} FAILED")
 sys.exit(1 if FAILS else 0)

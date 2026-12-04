@@ -135,6 +135,25 @@ for until, want in ((time.time() + 3, True), (time.time() - 1, False)):
           (agent.voice_brief()["state"], bool(agent.voice_brief().get("avatar_error"))), ("idle", want))
 
 
+for state, outcome, age, want in (("done","complete",1,True), ("done","partial",1,False),
+                                  ("failed","complete",1,False), ("done","complete",5,False)):
+    now = time.time()
+    with open(voice_file, "w") as f:
+        json.dump({"ts":now,"state":"idle","job":{"running":False,"ended":now-age,
+                   "report":{"id":"fixture","state":state,"outcome":outcome}}}, f)
+    check("completion uses a fresh successful ledger outcome", bool(agent.voice_brief().get("completed")), want)
+
+
+motion_file = voice_file + ".motion"
+for age, steps, valid in ((.03,"08",True),(.20,"08",False),(0,"09",False)):
+    with open(motion_file,"w") as f:
+        json.dump({"start":time.monotonic()-age,"steps":steps,"turn":"fixture"},f)
+    cue = agent.avatar_motion()
+    check("only current, bounded jaw steps reach the satellite",bool(cue),valid)
+os.unlink(motion_file)
+check("an interrupted cue is gone",agent.avatar_motion(),{})
+
+
 def brief_line(line):
     with open(voice_file, "w") as f:
         json.dump({"state": "thinking", "line": line, "satellite": True, "ts": time.time()}, f)

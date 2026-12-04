@@ -551,30 +551,22 @@ Assets: API fallback `pi/deck-ui/assets/douglas-robot.jpg`, native bundle
 Retain the original human portrait in its existing workstation configuration
 and select it with legacy mode; it is not included in this repository.
 
-### State and motion
+### Expressions and operational signals
 
-| State | Trigger | Robot presentation |
+| Pose | Source | Motion |
 |---|---|---|
-| idle | existing pipeline idle | mechanical blink and occasional antenna sway; after 18 s Douglas glances aside, shifts his head and settles |
-| listening | local recording or pipeline state | mild eye illumination |
-| thinking | actual pending reply/pipeline state | eyes look upward, the head follows at the neck, pauses, and settles; amber and teal brighten asynchronously |
-| speaking | actual playback, house mirror | jaw opens along the photographed smile seam in proportion to the 40 ms PCM envelope |
-| approval | explicit pending approval | restrained amber pulse; approval controls still take precedence |
-| error | actual voice turn exception (4-second hint) | subdued brief dim |
-| sleeping | explicit sleeping state, when provided | dimmed portrait and compressed eyes |
+| Idle | Idle voice pipeline | Small breathing movement, blinks and antenna sway. At 18 and 26 seconds the eyes lead a glance and the head follows. |
+| Listening | Local push-to-talk or pipeline listening | Brighter eyes and a slight forward lean. |
+| Thinking | An outstanding voice reply or pipeline thinking | Upward gaze, one raised brow, head tilt and antenna twitch. |
+| Speaking | The local player or the house playback clock | The lower plate opens along the original smile seam. Energy from each 40 ms of audio sets the aperture. Interruption closes it. |
+| Awaiting approval | Live owner approval queue | Expectant pose when otherwise idle. Amber light pulses on both copper tips during other activity and clears when the queue resolves. |
+| Completed | Recent finished ledger job, state `done`, outcome `complete` | A brief grin. The event expires after four seconds. |
+| Error | Explicit pipeline error or short-lived voice error flag | Asymmetric raised eyebrow and subdued light. |
+| Sleeping | Explicit sleep state | Dim eyes with mechanical shutters. The current voice pipeline has no sleep producer. |
+| Offline | Missing link or stale voice heartbeat | Dim still portrait, inactive antennae and a text cue. |
 
-Offline, reduced-motion or unavailable animation: still portrait, no synthetic
-speech or invented operational activity. The current pipeline emits idle,
-listening, thinking and speaking; pending is independent. A failed current voice or typed turn produces a short independent avatar
-error hint; it does not change the voice state machine. No sleep event
-producer exists, so the sleeping pose is available but not inferred. The satellite uses local RGB565 pose strips. During house speech it requests
-a bounded 12.5 Hz jaw envelope from Douglas, aligns it to the playback age,
-and updates only the mouth region. Set DOUGVOICE_REDUCED_MOTION=1 to keep
-the static portrait. Meeting
-recording/paused indicators and approval/critical notices retain priority.
-No UI layouts or microphone/wake/approval logic are replaced.
+Secretary Mode contributes a **REC** or **PAUSED** mark. The house microphone contributes **MIC MUTED** independently. Speaking can coincide with these marks and an outstanding approval. Flight Deck docks the portrait while approvals or meetings need the controls. Critical notices keep the display. Recording and microphone permissions remain owned by the voice and Secretary services.
 
-Desktop and mobile web share the same renderer and status contract;
-native mobile bundles the robot derivative. Use containment, not stretch.
-The existing face on/off and Flight Deck display modes are unchanged;
-reduced-motion disables video/frames in the existing clients.
+Desktop and mobile web use the same portrait, expression clips, and signal stylesheet. The native app bundles the portrait. On DougVoice the Whisplay uses RGB565 poses from `dougvoice/douglas-poses.zip`. It samples a 12.5 Hz jaw envelope aligned to house playback and writes the mouth region over SPI. Wyoming events and the house playback cue clear the jaw. The app retains button and wake-word service if the LCD fails.
+
+The browser and native app honor platform reduced motion. DougVoice accepts `DOUGVOICE_REDUCED_MOTION=1`. Status text and steady indicators carry the operational information in static mode. Loss of the workstation renderer leaves the local canonical derivative available on each display. A fresh web profile uses Flight Deck auto mode or shows the mobile portrait. Explicit owner preferences take precedence.

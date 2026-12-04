@@ -2129,7 +2129,7 @@ def _workstation_avatar_status() -> dict:
         out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
                    # which of its names answered: under which system it is drawing
                    node=_avatar_host(answered),
-                   loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking", "approval", "error", "sleeping")],
+                   loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking", "approval", "error", "sleeping", "completed")],
                    size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")),
                    # which portrait it is drawing: a screen asks for the still and the
                    # loops by it, so that a changed portrait is not hidden by its cache
@@ -2193,7 +2193,13 @@ def avatar_state() -> dict:
             out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
             if got.get("avatar_error") is True:
                 out["error"] = True
-            if douglas_recording(got) or got.get("meeting_working") is True:
+            for flag in ("muted", "completed"):
+                if got.get(flag) is True:
+                    out[flag] = True
+            recording = douglas_recording(got)
+            if recording:
+                out["recorder"] = recording["state"]
+            if recording or got.get("meeting_working") is True:
                 out["meeting"] = True
     _avatar_state.update(at=now, got=out)
     return out
@@ -3538,7 +3544,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"ok": False, "message": "animation unavailable"})
             if path.endswith("loop"):
                 state = (query.get("state") or [""])[0]
-                if state not in ("idle", "listening", "thinking", "approval", "error", "sleeping"):
+                if state not in ("idle", "listening", "thinking", "approval", "error", "sleeping", "completed"):
                     return self._json(400, {"ok": False, "message": "invalid avatar state"})
                 upstream, cache = f"/loop?state={state}", "private, max-age=3600"
             elif path.endswith("portrait"):

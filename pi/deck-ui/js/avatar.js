@@ -103,18 +103,18 @@ export function pickFrame(count, fps, ms) {
    editor): he is busy and the face is not in it, so it stays as it was.
    What he says aloud in the house is still mouthed. */
 export function presentation(s) {
-  if (!s || !s.on || s.meeting) return 'off';
-  if (s.dropped) return 'idle';
+  if (!s || !s.on) return 'off';
+  if (s.dropped || s.server === 'absent') return 'offline';
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
-  if (s.pending) return 'approval';
   if (s.error && (!s.server || s.server === 'idle')) return 'error';
   if (s.awaiting) return 'thinking';
   var server = s.server;
   if (s.quiet && (server === 'thinking' || server === 'listening')) return 'idle';
   if (['thinking', 'listening', 'sleeping', 'error'].indexOf(server) >= 0) return server;
   if (server === 'speaking') return s.mirror ? 'speaking' : 'idle';   // heard elsewhere: not this screen's to mouth
-  return 'idle';
+  if (s.completed) return 'completed';
+  return s.pending ? 'approval' : 'idle';
 }
 
 /* Whether the voice may start: enough pictures are in hand, or it has
@@ -178,7 +178,8 @@ export function createAvatar(opts) {
   root.classList.add('av');
   root.innerHTML = '<img class="av-still" alt="Douglas">' +
     '<video class="av-loop" muted loop playsinline preload="auto"></video>' +
-    '<canvas class="av-speak"></canvas>';
+    '<canvas class="av-speak"></canvas><span class="av-lights" aria-hidden="true"></span>' +
+    '<span class="av-status" role="status"></span>' ;
   var still = root.querySelector('.av-still');
   var loop = root.querySelector('.av-loop');
   var canvas = root.querySelector('.av-speak');
@@ -201,11 +202,27 @@ export function createAvatar(opts) {
     }
     if (loop.dataset.name !== name) {
       loop.dataset.name = name;
+      show(loop, false);
+      loop.loop = name !== 'completed';
       loop.src = api(byLook('/api/avatar/loop?state=' + name, look));
     }
+    if (name === 'completed' && loop.ended) return;
     var p = loop.play();
-    if (p && p.catch) p.catch(function () { show(loop, false); });   // not allowed to: the still stands in
-    show(loop, true);
+    if (p && p.then) p.then(function () {
+      if (loop.dataset.name === name && !loop.paused) show(loop, true);
+    }, function () { if (loop.dataset.name === name) show(loop, false); });
+    else show(loop, true);
+  }
+
+  function setSignals(s) {
+    s = s || {};
+    root.classList.toggle('av-pending', !!s.pending);
+    var words = [s.recorder === 'recording' ? '● REC' : s.recorder === 'paused' ? 'REC PAUSED' : '',
+      s.muted ? 'MIC MUTED' : '', s.pending ? 'APPROVAL' : '', state === 'offline' ? 'OFFLINE' : ''].filter(Boolean);
+    var mark = root.querySelector('.av-status'), label = words.join(' · ');
+    if (mark.textContent !== label) mark.textContent = label;
+    mark.dataset.recording = String(s.recorder === 'recording');
+    root.setAttribute('aria-label', ['Douglas', state].concat(words).join(', '));
   }
 
   function setState(next) {
@@ -215,6 +232,7 @@ export function createAvatar(opts) {
     root.dataset.state = next;
     root.hidden = next === 'off';
     if (next === 'off') { stop(); loop.pause(); return; }
+    if (next === 'offline') stop(true);
     if (!still.getAttribute('src')) still.src = api(byLook('/api/avatar/portrait', look));
     // While he speaks the loop underneath is the idle one: it is what shows
     // through if the frames are late, and what he returns to.
@@ -222,6 +240,7 @@ export function createAvatar(opts) {
   }
 
   function setStatus(st) {
+    if (!st) { up = false; loops = []; stop(true); show(loop, false); loop.pause(); return; }
     up = !!(st && st.up && st.animated !== false);
     loops = (st && st.loops) || [];
     var now = (st && st.look) || '';
@@ -314,7 +333,7 @@ export function createAvatar(opts) {
 
   function parserFor(s, mine, extra) {
     return frameParser({
-      meta: function (m) { if (m.fps > 0) s.fps = m.fps; },
+      meta: function (m) { if (m.fps > 0) s.fps = m.fps; s.playbackEnd = m.playback_end === true; },
       frame: function (index, pts, data) {
         if (mine !== epoch) return;
         s.blobs[index] = data;
@@ -322,7 +341,10 @@ export function createAvatar(opts) {
         if (!raf) raf = requestAnimationFrame(tick);
       },
       clock: extra && extra.clock,
-      end: function (n) { s.ended = true; s.total = n; },
+      end: function (n) {
+        s.ended = true; s.total = n;
+        if (s.house && s.playbackEnd && mine === epoch) stop(true);
+      },
       error: function () { s.failed = true; },
     });
   }
@@ -336,7 +358,7 @@ export function createAvatar(opts) {
     function more() {
       return reader.read().then(function (r) {
         if (mine !== epoch) { try { reader.cancel(); } catch (e) { /* gone */ } return; }
-        if (r.done) { s.ended = true; if (s.total === null) s.total = s.count; return; }
+        if (r.done) { if (s.house && s.playbackEnd) { stop(true); return; } s.ended = true; if (s.total === null) s.total = s.count; return; }
         parser.push(r.value);
         if (!parser.ended) return more();
       });
@@ -385,7 +407,7 @@ export function createAvatar(opts) {
   }
 
   return {
-    setState: setState, setStatus: setStatus, speak: speak, mirror: mirror, stop: stop,
+    setState: setState, setSignals: setSignals, setStatus: setStatus, speak: speak, mirror: mirror, stop: stop,
     get state() { return state; },
     get speaking() { return !!cur; },
     get mirroring() { return !!(cur && cur.house); },

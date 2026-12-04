@@ -162,6 +162,16 @@ call("/api/avatar/state")
 check("several screens at once are one question", len(asked), 1)
 
 
+for flag in (True, False):
+    VOICE["says"] = {"state":"speaking", "pending":flag, "muted":flag,
+                     "recording":{"state":"recording" if flag else "paused","scope":"phone"}}
+    d._avatar_state.update(at=0, got=None)
+    v = json.loads(call("/api/avatar/state")[2])
+    check("recording and approval independently track the real voice brief",
+          (v["state"],v["pending"],v.get("muted", False),v["recorder"]),
+          ("speaking",flag,flag,"recording" if flag else "paused"))
+
+
 def face_for(line):
     VOICE["says"] = {"state": "thinking", "pending": False, "line": line}
     d._avatar_state.update(at=0.0, got=None)

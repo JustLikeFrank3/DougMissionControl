@@ -9,7 +9,7 @@ export const PREROLL_FRAMES = 3;     // frames in hand before the voice is start
 export const PREROLL_MAX_MS = 700;   // and the longest the voice is kept waiting for them
 const HOUSE_CLOCK = 0xFFFFFFFF;      // a record that carries a time, not a picture
 
-export type FaceState = 'off' | 'idle' | 'listening' | 'thinking' | 'speaking' | 'approval' | 'error' | 'sleeping';
+export type FaceState = 'off' | 'idle' | 'listening' | 'thinking' | 'speaking' | 'approval' | 'error' | 'sleeping' | 'completed' | 'offline';
 export type FaceStatus = { configured?: boolean; up?: boolean; animated?: boolean; loops?: string[]; look?: string } | null | undefined;
 
 type On = {
@@ -96,20 +96,20 @@ export function pickFrame(count: number, fps: number, ms: number): number {
     face is part of (a chat page, a code editor): he is busy and the face is
     not in it, so it stays as it was. */
 export function presentation(s: {
-  on?: boolean; meeting?: boolean; pending?: boolean; error?: boolean; dropped?: boolean; recording?: boolean; playing?: boolean; awaiting?: boolean;
+  on?: boolean; completed?: boolean; meeting?: boolean; pending?: boolean; error?: boolean; dropped?: boolean; recording?: boolean; playing?: boolean; awaiting?: boolean;
   server?: string; mirror?: boolean; quiet?: boolean;
 } | null): FaceState {
-  if (!s || !s.on || s.meeting) return 'off';
-  if (s.dropped) return 'idle';
+  if (!s || !s.on) return 'off';
+  if (s.dropped || s.server === 'absent') return 'offline';
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
-  if (s.pending) return 'approval';
   if (s.error && (!s.server || s.server === 'idle')) return 'error';
   if (s.awaiting) return 'thinking';
   if (s.quiet && (s.server === 'thinking' || s.server === 'listening')) return 'idle';
   if (s.server === 'thinking' || s.server === 'listening' || s.server === 'error' || s.server === 'sleeping') return s.server;
   if (s.server === 'speaking') return s.mirror ? 'speaking' : 'idle';
-  return 'idle';
+  if (s.completed) return 'completed';
+  return s.pending ? 'approval' : 'idle';
 }
 
 /** Whether the voice may start: enough pictures are in hand, or it has

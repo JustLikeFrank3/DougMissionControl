@@ -47,6 +47,9 @@ def pose(name, phase):
 assert np.mean(abs(pose("thinking",1.).astype(float)-still)) > 3
 assert np.mean(abs(pose("idle",19.3).astype(float)-still)) > 3
 assert np.array_equal(pose("thinking",1.)[-15:],still[-15:])
+assert dark_aperture(pose("completed",.6)) > dark_aperture(still) * 1.4
+assert not np.array_equal(pose("error",.55),pose("idle",.55))
+
 h,w = still.shape[:2]
 assert np.array_equal(still[:int(h*.4)], speaking[:int(h*.4)])
 assert abs(w/h-1206/1177)<.01

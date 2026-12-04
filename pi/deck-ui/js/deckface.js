@@ -35,7 +35,7 @@ import { createAvatar, presentation, deckMode, deckShows, stillAway } from './av
 var KEY = 'deck-avatar', STILL_KEY = 'deck-avatar-still';
 var IDLE_MS = 2000, BUSY_MS = 500, STATUS_MS = 15000;
 var LABEL = { classic: 'FACE · OFF', auto: 'FACE · AUTO', always: 'FACE · ALWAYS' };
-var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', approval: 'AWAITING APPROVAL', error: 'ERROR', sleeping: 'SLEEPING', idle: '' };
+var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', approval: 'AWAITING APPROVAL', error: 'ERROR', sleeping: 'SLEEPING', completed: 'TASK COMPLETE', offline: 'OFFLINE', idle: '' };
 
 var mode = 'classic', face = null, status = null, voice = null, grave = false;
 var timer = null, timerMs = 0, statusTimer = null, last = 'off';
@@ -45,8 +45,8 @@ function stored(key) { try { return localStorage.getItem(key); } catch (e) { ret
 
 function state() {
   return presentation({
-    on: mode !== 'classic' && !!(status && status.up) && !!voice && voice.state !== 'absent',
-    meeting: !!(voice && voice.meeting),
+    on: mode !== 'classic' && !!(status && status.up),
+    completed: !!(voice && voice.completed),
     dropped: !voice,
     server: voice ? voice.state : '',
     pending: !!(voice && voice.pending),
@@ -60,11 +60,14 @@ function paint() {
   var layer = $('deckface');
   var st = state();
   if (dismissed && !stillAway(dismissedIdle, st)) dismissed = false;
-  var blocked = dismissed || grave || !!(voice && voice.pending);
-  var shows = deckShows(mode, st, blocked);
+  var blocked = dismissed || grave;
+  layer.classList.toggle('docked', !!(voice && (voice.pending || voice.meeting)));
+  var signal = voice && (voice.recorder || voice.muted);
+  var shows = deckShows(mode, st, blocked) || (!!signal && mode !== 'classic' && !blocked && st !== 'off');
   layer.hidden = !shows;
   if (!face) return;
   face.setState(shows ? st : 'off');
+  face.setSignals(voice);
   if (shows && st === 'speaking') face.mirror();             // once per speech; it knows if it already is
   else if (last === 'speaking' && st !== 'speaking') face.stop(true);   // it ended, or was cut short
   last = shows ? st : 'off';
@@ -90,7 +93,7 @@ function tick() {
 
 function check() {
   getJSON('/api/avatar').then(function (st) {
-    status = st;
+    status = st || status;
     var btn = $('dgl-face-mode');
     btn.hidden = !(st && st.configured);                     // no workstation set up: nothing to offer
     btn.textContent = LABEL[mode] + (mode !== 'classic' && st && !st.up ? ' (WORKSTATION OFF)' : '');
@@ -120,7 +123,7 @@ export function deckFaceNotices(critical) {
 }
 
 export function wireDeckFace() {
-  mode = deckMode(stored(KEY) || 'classic');
+  mode = deckMode(stored(KEY) || 'auto');
   function cycle(e) {
     if (e) e.stopPropagation();                               // the corner button is not a touch on the face
     mode = mode === 'classic' ? 'auto' : mode === 'auto' ? 'always' : 'classic';

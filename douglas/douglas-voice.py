@@ -1268,7 +1268,7 @@ class Face:
         self.at, self.token = at or FaceAt(url), token
         self._to = ""                   # where the request now being sent is going
         self._send = send or self._post
-        self._q: "queue.Queue[tuple[str, str, bytes, float]]" = queue.Queue(maxsize=6)
+        self._q: "queue.Queue[tuple[str, str, bytes, float, tuple | None]]" = queue.Queue(maxsize=6)
         self.motion_path = None            # optional small, volatile satellite timing cue
         self._motion = ("", "")
         self._now = ""                  # the turn the workstation was last told is being spoken
@@ -1291,7 +1291,12 @@ class Face:
 
     def _run(self) -> None:
         while True:
-            path, turn, body, event_time = self._q.get()
+            path, turn, body, event_time, fmt = self._q.get()
+            if fmt:
+                try:
+                    body = wav_of(body, fmt)
+                except (ValueError, OSError, wave.Error):
+                    continue
             if self.motion_path:
                 try:
                     self._satellite_motion(path, turn, body, event_time)
@@ -1331,19 +1336,18 @@ class Face:
             except FileNotFoundError:
                 pass
 
-    def _put(self, path: str, turn: str, body: bytes = b"") -> None:
+    def _put(self, path: str, turn: str, body: bytes = b"", fmt=None) -> None:
         try:
-            self._q.put_nowait((path, turn, body, time.monotonic()))
+            self._q.put_nowait((path, turn, body, time.monotonic(), fmt))
         except queue.Full:
             pass
 
     def speech(self, turn: str, pcm: bytes, fmt: tuple[int, int, int]) -> None:
         """This is about to be played: draw it."""
-        wav = wav_of(pcm, fmt)
-        if len(wav) > self.MOST:
+        if len(pcm) + 44 > self.MOST:
             return
         self._now = turn
-        self._put("/house", turn, wav)
+        self._put("/house", turn, pcm, fmt)
 
     def started(self, turn: str) -> None:
         """Playback of it began just now, as near as this side can tell."""

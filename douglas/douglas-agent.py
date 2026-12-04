@@ -611,6 +611,8 @@ def voice_brief() -> dict:
                             **({"what": "editor"} if h else {}))
                        if w else None,
             **({"avatar_error": True} if v.get("avatar_error") else {}),
+            **({"completed": True} if v.get("avatar_completed") else {}),
+            **({"muted": True} if (v.get("audio") or {}).get("muted") is True else {}),
             **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
             **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
                if isinstance(r, dict) else {})}
@@ -631,7 +633,13 @@ def voice_state() -> dict:
     heard, shot, line = v.get("heard"), v.get("shot"), v.get("line")
     error_until = v.get("avatar_error_until")
     now = time.time()
+    job = _job(v.get("job"))
+    report = (job or {}).get("report") or {}
+    ended = (job or {}).get("ended")
+    completed = (job and not job["running"] and report.get("state") == "done"
+                 and report.get("outcome") == "complete" and ended and 0 <= now - ended < 4)
     return {"state": str(v.get("state") or "absent"),
+            **({"avatar_completed": True} if completed else {}),
             **({"avatar_error": True} if isinstance(error_until, (int, float)) and now < error_until <= now + 4 else {}),
             # Which line the turn in hand came in on, as a short word or
             # nothing: for a screen in the house to tell a turn it is part
@@ -659,7 +667,7 @@ def voice_state() -> dict:
             # stands: whether he has it, its limits and its counts.
             "settled": _settled(v.get("settled")),
             "paging": _paging(v.get("paging")),
-            "job": _job(v.get("job")),
+            "job": job,
             # The conversation in front of him and the ones that are kept,
             # where they are: a number, a name and when, for each.
             "chats": _chats(v.get("chats")),
