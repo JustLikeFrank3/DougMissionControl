@@ -2324,6 +2324,26 @@ pace. Piper stays installed: if `douglas-tts` is down or fails, the pipeline
 says so in its journal and speaks the reply with Piper (`TTS_FALLBACK_PORT`).
 Kokoro reads naturally but does not act: it will not sigh or lean on a word.
 
+`douglas_v1` blends the local Kokoro speaker embeddings for `bm_daniel`
+(70%) and `bm_fable` (30%) and uses British English phonemes. To audition it
+without changing the running service, run on Douglas with the existing
+Kokoro model and voices installed:
+
+```sh
+/opt/kokoro/bin/python tools/douglas-voice-audition.py /tmp/douglas-audition --reference am_puck
+```
+
+The audition explicitly uses the CPU and writes paired WAV files and
+`timings.json`. First audio is the first PCM chunk received over a local
+Wyoming connection, measured from the start of the request. It excludes
+model reply generation, network delivery to a screen, and playback.
+After audition and deployment, the **Douglas voice** control in Mission
+Control's switches panel selects the preset and shows both weights. Set
+Daniel's percentage and Fable receives the rest. Save applies to the next
+spoken reply across Douglas's playback paths. **Configured default**
+restores the existing voice selection, including a pipeline `TTS_VOICE`
+override if configured. Piper remains the configurable fallback.
+
 **From a phone's own microphone.** `POST /hear` takes a turn recorded
 somewhere else (base64 16-bit mono PCM, with an id) and treats it as a spoken
 turn, except that nothing is played in the house: the reply is synthesised

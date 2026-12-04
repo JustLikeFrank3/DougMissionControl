@@ -182,7 +182,9 @@ SYS = SEEN["messages"][0]["content"]
 check("prompt forbids inventing facts about the house", "Never invent facts" in SYS, True)
 check("prompt admits he has no sensors", "You have no sensors in it" in SYS, True)
 check("and knows nothing outside without a look", "without a look in this turn you do not know" in SYS, True)
-check("prompt separates banter from real questions", ("Banter:" in SYS, "Real questions:" in SYS), (True, True))
+check("prompt separates pure banter from real requests and preserves the task when both occur",
+      ("Banter on its own:" in SYS, "Real questions:" in SYS,
+       "If a joke accompanies a real request, carry out the request" in SYS), (True, True, True))
 NOTE = SEEN["messages"][-1]["content"]
 check("the message says where it came from", "Doug Mission Control touchscreen" in NOTE, True)
 check("and carries today's date", time.strftime("%A %d %B %Y") in NOTE, True)
@@ -655,7 +657,6 @@ try:
 except ValueError:
     opened = "refused"
 check("it will not send something that is not a picture", opened, "refused")
-es.shutdown()
 voice.EYES_URL = ""
 
 print("-- real speakers elsewhere, when they are up --")
@@ -1030,6 +1031,18 @@ check("a data: URL straight from a browser is accepted too",
       say({"text": "and this", "image": "data:image/png;base64," + base64.b64encode(PNG).decode()}),
       (200, "thinking"))
 until(lambda: voice.PIPE.state == "idle" and SAW[-1] == (len(PNG), "and this"))
+voice.PIPE.see = real_see
+before = len(lines())
+check("a mobile photo goes through the agent to the vision endpoint",
+      agent.relay_say({"text": "What color is the bicycle?", "image": base64.b64encode(PNG).decode(),
+                       "via": "phone"}), (200, {"ok": True, "message": "thinking"}))
+until(lambda: voice.PIPE.state == "idle" and len(lines()) >= before + 2)
+vision_messages = EYE["body"]["messages"]
+data_url = vision_messages[1]["content"][0]["image_url"]["url"]
+check("the vision endpoint gets the original image bytes and question, and its observation reaches the answer model",
+      (base64.b64decode(data_url.split(",", 1)[1]), "What color is the bicycle?" in vision_messages[-1]["content"],
+       "A red bicycle." in SHOWN[-1][-1]["content"]), (PNG, True, True))
+es.shutdown()
 check("a picture that is not base64 is refused", say({"text": "x", "image": "not base64!"}),
       (400, "image must be base64"))
 check("so is one the pipeline cannot open, through the agent, with the reason",
@@ -1683,8 +1696,10 @@ def douglas_lines():
 
 voice.EYES_URL = "http://eyes.invalid"
 check("and that words in the brackets are the picture arriving: it is never 'not come through'",
-      ("it did arrive, you have looked at it" in voice.system_prompt(),
-       "never say that it did not come through" in voice.system_prompt()), (True, True))
+      ("brackets say what you saw, the picture arrived, you have looked at it" in voice.system_prompt(),
+       "never say that it did not come through" in voice.system_prompt(),
+       "failed, say the picture arrived and you could not inspect it" in voice.system_prompt()),
+      (True, True, True))
 check("a picture that comes with a message is said to have arrived, and what can be done with it",
       (voice.kept_note(True), voice.kept_note(False)),
       (" The picture itself has arrived and is kept: the edit tool changes it, and the look tool looks at it again.",
@@ -2182,11 +2197,17 @@ check("he is told in that turn that the search is made and what to do with it: a
           "Answer from it now, in two or three sentences: the few things that bear most on the question, not page by page",
           "with the site that says each, and nothing that is not there.",
           "If it does not answer the question, say what it does say and what is missing: the person can have you search "
-          "again in other words.]")], [True] * 5)
+          "again in other words. If asked to choose or recommend")], [True] * 5)
 check("the results are handed to him as the turn's last lookup, with his tools still in what he is shown",
       (NOW["said"][-1]["role"], NOW["said"][-1]["content"].endswith("Answer now from what you have, and call no more tools.]"),
        bool(NOW["tools"])), ("tool", True, True))
 check("that is said for the turn and not kept", "This program has searched the web" in json.dumps(nowp.history), False)
+NOW["asked"].clear(); NOW["calls"].clear()
+NOW["answer"]["web"] = {"query": "public Piper voice catalog"}
+now_says("Research the public Piper voice catalog.")
+check("a delegated research imperative reaches the search tool and gets a sourced result",
+      (NOW["asked"], NOW["calls"], NOW["said"][-1]["role"], "reviews.example" in NOW["said"][-1]["content"]),
+      ([("web", "Research the public Piper voice catalog.")], [("search", "public Piper voice catalog")], "tool", True))
 NOW["asked"].clear(); NOW["calls"].clear()
 NOW["answer"]["web"] = {"query": "intel chief executive"}
 got = now_says("Who runs Intel these days?")
@@ -2444,7 +2465,7 @@ check("the journal says that the program looked again and how long it took, neve
        "name on the tag" in journal.getvalue().lower()), (1, False, False))
 check("and of a picture that arrives, how big it was and how long the look took, never what was in it",
       ("looked at a picture (640x480, 0 KB) in 0.0 s" in journal.getvalue(), "porch" in journal.getvalue().lower()), (True, False))
-check("the journal says a search was made before he answered", journal.getvalue().count("asked for a search: looked up before he answers"), 15)
+check("the journal says a search was made before he answered", journal.getvalue().count("asked for a search: looked up before he answers"), 16)
 check("and when it was the news that was searched in the web's place: how many headlines and how long, never the words",
       ("no web search, so the news was searched: 2 headlines in " in journal.getvalue(),
        journal.getvalue().count("no web search, and the news has no headlines for it"),

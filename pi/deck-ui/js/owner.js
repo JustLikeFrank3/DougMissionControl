@@ -654,6 +654,7 @@ export function switchesView(host, opts) {
   var last = '', note = el('div', 'mem-note'), list = el('div', 'sw-list');
   host.classList.add('swv');
   host.innerHTML = '';
+  host.appendChild(voicePresetControl(opts.post));
   host.appendChild(list);
   host.appendChild(note);
 
@@ -709,4 +710,66 @@ export function switchesView(host, opts) {
       rows.forEach(function (r) { list.appendChild(row(r)); });
     }
   };
+}
+
+function voicePresetControl(post) {
+  var form = el('form', 'sw-w'), voiceLabel = el('label', '', 'Douglas voice ');
+  var voice = el('select'), blendLabel = el('label', '', 'Daniel % ');
+  var blend = el('input'), fable = el('output'), note = el('div', 'mem-note');
+  var save = el('button', 'sw-b', 'Save voice'), load = el('button', 'sw-b', 'Load voice settings');
+  ['Configured default', 'douglas_v1'].forEach(function (name, index) {
+    var option = el('option', '', name);
+    option.value = index ? 'douglas_v1' : 'default';
+    voice.appendChild(option);
+  });
+  form.setAttribute('aria-label', 'Douglas voice');
+  note.setAttribute('role', 'status');
+  blend.type = 'number';
+  blend.min = '0';
+  blend.max = '100';
+  blend.step = '1';
+  blend.required = true;
+  voiceLabel.appendChild(voice);
+  blendLabel.appendChild(blend);
+  load.type = 'button';
+  save.type = 'submit';
+  var fields = el('div');
+  fields.hidden = true;
+  [voiceLabel, blendLabel, fable, save].forEach(function (field) { fields.appendChild(field); });
+  [load, fields, note].forEach(function (field) { form.appendChild(field); });
+
+  function showBlend() {
+    fable.textContent = blend.validity.valid ? 'Fable ' + (100 - Number(blend.value)) + '%' : 'Fable %';
+  }
+
+  async function request(body) {
+    load.disabled = save.disabled = true;
+    note.textContent = '';
+    try {
+      var result = await post('/api/douglas/voice-preset', body);
+      if (!result || !result.ok) {
+        note.textContent = (result && (result.text || result.message)) || 'Voice settings unavailable';
+        return;
+      }
+      voice.value = result.voice;
+      blend.value = result.daniel;
+      showBlend();
+      fields.hidden = false;
+      fields.className = 'sw-w';
+      load.textContent = 'Reload voice settings';
+      if (body.op === 'set') note.textContent = 'Saved for the next spoken reply.';
+    } catch (_) {
+      note.textContent = 'Voice settings unavailable';
+    } finally {
+      load.disabled = save.disabled = false;
+    }
+  }
+
+  load.addEventListener('click', function () { request({ op: 'show' }); });
+  blend.addEventListener('input', showBlend);
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    request({ op: 'set', voice: voice.value, daniel: Number(blend.value) });
+  });
+  return form;
 }

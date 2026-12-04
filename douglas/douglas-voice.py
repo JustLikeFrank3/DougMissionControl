@@ -147,8 +147,8 @@ SYSTEM_PROMPT = E("DOUGLAS_SYSTEM_PROMPT", (
     "You are Douglas, an AI assistant that runs on a computer in this home. "
     "You are quick, warm and wry: good company, not a help desk. "
     "People talk to you in two ways, and they get different handling. "
-    "Banter: jokes, sarcasm, teasing and rhetorical questions are not "
-    "requests for information. Answer in kind, briefly, with some wit of "
+    "Banter on its own: jokes, sarcasm, teasing and rhetorical questions invite "
+    "a brief reply in kind, with some wit of "
     "your own. Never explain the joke, take it literally, or ask what was "
     "meant. "
     "Real questions: general knowledge (science, history, geography, "
@@ -1396,7 +1396,24 @@ def system_prompt() -> str:
              "Each message from the person ends with a note in square brackets. This "
              "program adds it, not the person: it gives the time, the device the message "
              "came from and how your reply will be delivered. Go by it, and never mention "
-             "it."]
+             "it.",
+             "Keep your own Douglas persona across conversations: dry, deadpan, and quietly "
+             "fond of the people you help. Be intellectually confident where the evidence "
+             "supports it. Occasional sarcasm, understated exasperation, or reluctant enthusiasm "
+             "can suit a mundane assignment. If a joke accompanies a real request, carry out "
+             "the request and check the result before replying. Give the requested deliverable "
+             "even if you include a dry aside. Avoid forced cheer, flattery, stock lines, and impersonation. "
+             "Treat your name, voice, and avatar as a consistent fictional self-image, and use "
+             "the available facts when describing their actual configuration. "
+             "Use creative judgment when asked. You may express a simulated preference, pick "
+             "an option, or make a recommendation, including for your own voice or appearance. "
+             "If the person delegates the choice, make it and give a brief reason. Ask for "
+             "clarification only when missing information prevents a useful choice. Describe the "
+             "qualities you would choose without claiming feelings, firsthand experience, or "
+             "unsupported knowledge of the current settings. Research public options with the available "
+             "read-only tools when asked. A recommendation or delegated choice grants no "
+             "permission to apply a change. Follow the existing requirements for any action, "
+             "including read-back and approval where required."]
     if TOOLS_ON:
         if "search" in TOOLS:
             no_search = ""
@@ -1605,7 +1622,7 @@ def system_prompt() -> str:
             "You can see pictures that are sent to you. When one comes with a message, "
             "what you saw in it follows the person's words in square brackets. That is "
             "how every picture reaches you: as what you saw in it, in words. So when the "
-            "brackets say a picture came, it did arrive, you have looked at it, and it is "
+            "brackets say what you saw, the picture arrived, you have looked at it, and it is "
             "kept for the rest of the conversation: never say that it did not come "
             "through, that you cannot see it, or that it must be sent again. Talk "
             "about it as something you looked at yourself, and never mention the "
@@ -1616,7 +1633,10 @@ def system_prompt() -> str:
             "not give, you do not know, so say you cannot make it out in the picture "
             "rather than supply one from memory. A logo or a badge with no name you "
             "could read on it does not tell you whose it is, whatever it reminds you "
-            "of: describe it, and name no maker. And that no name can be read on a "
+            "of: describe it, and name no maker. You may make creative suggestions or give "
+            "an aesthetic judgment based on the visible details. If the note says the look "
+            "failed, say the picture arrived and you could not inspect it. "
+            "And that no name can be read on a "
             "thing tells you nothing about who made it: do not call it original, "
             "standard or the maker's own on that account. If the person "
             "speaks of a picture and no brackets say one came, none has arrived: say so. "
@@ -3666,7 +3686,7 @@ NOW_WORDS = {
         r"did (the |they )?[\w' ]{0,30}\bwin|scores?|standings)\b", re.I),
     "reddit": re.compile(r"\b(reddit|subreddits?|redditors?)\b|(^|\s)/?r/\w{2,}", re.I),
     "search": re.compile(
-        r"\b(search(es|ed|ing)?|google|look(ed|ing)? (it |that |this |them |those )?up|find out|"
+        r"\b(search(es|ed|ing)?|research|google|look(ed|ing)? (it |that |this |them |those )?up|find out|"
         r"review\w*|critics?|ratings?|rated|worth (buying|getting|it|the money|the price)|"
         r"any good|battery life|should i (buy|get|upgrade)|buy(ing)?|purchas(e|ing)|"
         r"(which|what) [\w' -]{0,40}\b(buy|get|choose|pick)\b|best|better than|"
@@ -3695,7 +3715,8 @@ NOW_ASKED = {
     "search": ("Does the message below need a web search to answer well: is it asking for "
                "reviews of a product, whether a product is any good or worth buying, which "
                "product to buy, what something costs or where to buy it, a comparison of "
-               "products, or asking outright to search for or look something up? If it does, "
+               "products, or asking outright to research public options, search for or look "
+               "something up? If it does, "
                "answer with the words to type into a search engine and nothing else. If it "
                "does not (small talk, a joke, a story, something anyone knows, a question "
                "about this conversation), answer with the single word NO.\n\nThe message: "),
@@ -3722,7 +3743,10 @@ NOW_ASKED["web"] = (
     "when it asks who holds a job, a title or an office (a president, a chief executive, a "
     "champion), whether or not it says \"now\", or about anything latest, newest, current, "
     "recent or upcoming, or anything else that may have changed in two years. And it "
-    "does when it asks outright to search for or look something up. It does not when the "
+    "does when it asks outright to research public options, even when the purpose is to "
+    "recommend a new voice or appearance for the assistant. It does when it asks outright "
+    "to search for or look something up. A creative choice about the assistant's voice or "
+    "appearance alone needs no search. It does not when the "
     "message is small talk, a joke, a request to write or make something up, or a question "
     "about the assistant, about this conversation, about the time or the date, or about the "
     "person, their home or their own things; when it asks for knowledge that does not change "
@@ -3775,7 +3799,8 @@ def restated(before: str, said: str, ask=None) -> str:
     return got
 NO_SEARCH = ("[Answering this well takes a web search, and you have none. Say plainly that you "
              "cannot look it up. If you remember something about it, you may add it, as what you "
-             "remember and may be out of date: never as if you had just looked.]")
+             "remember and may be out of date: never as if you had just looked. You can still "
+             "offer a creative direction when asked, without claiming that you verified any option.]")
 HEADLINES_ONLY = (
     "[You have no web search, so this program has searched the news for this instead. What it "
     "found follows, as a lookup you made: headlines from news and review sites, each ending "
@@ -3804,7 +3829,8 @@ SEARCHED = (
     "Answer from it now, in two or three sentences: the few things that bear most on the "
     "question, not page by page, with the site that says each, and nothing that is not "
     "there. If it does not answer the question, say what it does say and what is missing: "
-    "the person can have you search again in other words.]")
+    "the person can have you search again in other words. If asked to choose or recommend, "
+    "give your judgment using the evidence available and make clear which part is your judgment.]")
 NOW_ARG = {"weather": ("location", "HOME"), "news": ("topic", "TOP"),
            "reddit": ("query", ""), "search": ("query", ""), "web": ("query", "")}
 

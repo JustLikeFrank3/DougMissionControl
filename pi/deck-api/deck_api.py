@@ -1904,11 +1904,7 @@ def douglas_ptt(action: str) -> tuple[bool, str]:
 
 
 def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
-    """Two things only the owner's screens ask of Douglas, each passed to his
-    agent in the one shape it has. `approval`: the answer to a change of his
-    that is waiting for a yes, by the number of what was read back.
-    `switch`: one of his tools, on or off. `chat`: his conversations.
-    `mute`: the house's microphone, muted or not."""
+    """Pass validated commands from the owner's screens to Douglas's agent."""
     if not DOUGLAS_AGENT_TOKEN:
         return 502, {"ok": False, "message": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
     if what == "approval" and "ack" in body:
@@ -1942,6 +1938,14 @@ def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
         if not isinstance(body.get("on"), bool):
             return 400, {"ok": False, "message": "the microphone is muted with on: true or false"}
         ask = {"on": body["on"]}
+    elif what == "voice-preset":
+        op, voice, daniel = body.get("op"), body.get("voice"), body.get("daniel")
+        if op == "show":
+            ask = {"op": "show"}
+        elif op == "set" and voice in ("default", "douglas_v1") and type(daniel) is int and 0 <= daniel <= 100:
+            ask = {"op": "set", "voice": voice, "daniel": daniel}
+        else:
+            return 400, {"ok": False, "message": "invalid voice preset or blend"}
     else:
         tool, on = body.get("tool"), body.get("on")
         if not isinstance(tool, str) or not re.fullmatch(r"[a-z_]{1,24}", tool) or not isinstance(on, bool):
@@ -3893,6 +3897,10 @@ class Handler(BaseHTTPRequestHandler):
             code, out = douglas_owner("mute", body)
             self._note(("muted" if body.get("on") is True else "not muted" if body.get("on") is False
                         else "not a switch") + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/voice-preset":
+            code, out = douglas_owner("voice-preset", body)
             return self._json(code, out)
 
         if path == "/api/douglas/switch":

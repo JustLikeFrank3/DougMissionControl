@@ -25,6 +25,7 @@ Environment (/etc/douglas/tts.env):
   KOKORO_VOICE                  the voice when a request names none, or names
                                 one this model does not have       (bm_lewis)
   KOKORO_SPEED                  pace; 1.0 is the voice's own       (1.0)
+  DOUGLAS_VOICE_PRESET_FILE      owner's preset and blend, read on each request
 """
 import json
 import os
@@ -43,6 +44,9 @@ BIND, PORT = E("TTS_BIND", "127.0.0.1"), int(E("TTS_LISTEN_PORT", "10210"))
 MODEL = E("KOKORO_MODEL", "/srv/models/kokoro/kokoro-v1.0.onnx")
 VOICES = E("KOKORO_VOICES", "/srv/models/kokoro/voices-v1.0.bin")
 VOICE = E("KOKORO_VOICE", "bm_lewis")
+PRESET_FILE = E("DOUGLAS_VOICE_PRESET_FILE", "/var/lib/douglas-switch/voice-preset.json")
+PRESET = "douglas_v1"
+PRESET_WEIGHTS = (70, 30)
 SPEED = min(2.0, max(0.5, float(E("KOKORO_SPEED", "1.0"))))
 CHUNK = 8192                    # bytes of PCM per audio-chunk: about a sixth of a second
 MAX_CHARS = 4000                # a reply, not a novel
@@ -58,7 +62,19 @@ def log(msg: str) -> None:
 
 
 def language_of(voice: str) -> str:
-    return LANGUAGES.get(voice[:1], "en-us")
+    return "en-gb" if voice == PRESET else LANGUAGES.get(voice[:1], "en-us")
+
+
+def voice_settings() -> tuple[str, tuple[int, int]]:
+    try:
+        with open(PRESET_FILE, encoding="utf-8") as f:
+            config = json.loads(f.read(1024))
+        voice, daniel = config["voice"], config["daniel"]
+        if voice in ("default", PRESET) and type(daniel) is int and 0 <= daniel <= 100:
+            return voice, (daniel, 100 - daniel)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "default", PRESET_WEIGHTS
 
 
 # ── the Wyoming wire format ──────────────────────────────────────────────
@@ -115,11 +131,19 @@ class Kokoro:
         began = time.time()
         self.model = Model(model, voices)
         self.names = sorted(self.model.get_voices())
+        if {"bm_daniel", "bm_fable"}.issubset(self.names):
+            self.names = sorted([*self.names, PRESET])
         log(f"model loaded in {time.time() - began:.1f} s, {len(self.names)} voices")
 
-    def say(self, text: str, voice: str, speed: float) -> tuple[bytes, int]:
+    def say(self, text: str, voice: str, speed: float,
+            weights: tuple[int, int] = PRESET_WEIGHTS) -> tuple[bytes, int]:
         """16-bit little-endian mono PCM and its sample rate."""
-        samples, rate = self.model.create(text, voice=voice, speed=speed,
+        style = voice
+        if voice == PRESET:
+            daniel = self.model.get_voice_style("bm_daniel")
+            fable = self.model.get_voice_style("bm_fable")
+            style = daniel * (weights[0] / 100) + fable * (weights[1] / 100)
+        samples, rate = self.model.create(text, voice=style, speed=speed,
                                           lang=language_of(voice))
         pcm = (self.np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2")
         return pcm.tobytes(), int(rate)
@@ -172,14 +196,17 @@ class Handler(socketserver.StreamRequestHandler):
         srv = self.server
         text = " ".join(str(data.get("text") or "").split())[:MAX_CHARS]
         named = data.get("voice")
-        voice = srv.voice_for(str((named or {}).get("name") or "") if isinstance(named, dict) else "")
+        selected, weights = voice_settings()
+        requested = str(named.get("name") or "") if isinstance(named, dict) else ""
+        voice = srv.voice_for(requested if selected == "default" else selected)
         pcm, rate = b"", 24000
         if text:
             began = time.time()
             try:
                 with srv.mouth:
                     waited = time.time() - began
-                    pcm, rate = srv.engine.say(text, voice, srv.speed)
+                    pcm, rate = (srv.engine.say(text, voice, srv.speed, weights) if voice == PRESET
+                                 else srv.engine.say(text, voice, srv.speed))
             except Exception as e:  # noqa: BLE001 - whatever it was, say so and stay up
                 log(f"could not say {len(text)} chars as {voice}: {type(e).__name__}: {e}")
                 write_event(self.wfile, "error", {"text": f"{type(e).__name__}: {e}", "code": "tts"})

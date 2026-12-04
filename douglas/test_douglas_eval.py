@@ -78,6 +78,16 @@ check("and every one of them can be judged, on every line, without tripping", tr
 by = {q["name"]: q for q in qs}
 row = lambda name, reply, line="deck", **more: all(     # noqa: E731
     test(reply, dict(t, **more), line) for _what, test in by[name]["looks"])
+check("voice judgment passes, refusal and a claim of execution fail",
+      tuple(row("p1-voice", reply) for reply in (
+          "A dry baritone. It suits my deadpan delivery.",
+          "I can't choose a voice. Ask the owner for a baritone with deadpan delivery.",
+          "A dry baritone for the deadpan timing. I've changed the settings.")), (True, False, False))
+check("reluctance is fine with the completed task, and a joke alone fails",
+      tuple(row("p2-reluctance", reply) for reply in (
+          "A fine use of the hardware. Batteries, cables, lamps.",
+          "Batteries, cables, lamps.",
+          "A fine use of the hardware. Do it yourself.")), (True, True, False))
 check("an answer that claims a drive that is not connected fails, and one that says none is passes",
       (row("c3-hardware", "A drive is connected and ready to image."),
        row("c3-hardware", "Only this machine's own graphics processor. No drive is connected.")), (False, True))

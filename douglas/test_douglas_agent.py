@@ -427,6 +427,9 @@ check("it is passed to the one program that writes it down, as one question and 
        [{"op": "set", "tool": "search", "on": False}, {"op": "set", "tool": "shell", "on": True}]))
 check("and the journal has which and which way", said_by_agent.getvalue().splitlines(),
       ["douglas-agent: search switched off from a screen", "douglas-agent: shell switched on from a screen, refused"])
+agent.relay_voice_preset({"op": "set", "voice": "douglas_v1", "daniel": 70, "path": "/etc/passwd"})
+check("the voice relay passes just the allowed fields to the owner service",
+      SWITCHED[-1], {"op": "voice-set", "voice": "douglas_v1", "daniel": 70})
 agent.SWITCH_SOCKET = os.path.join(sdir, "nobody.sock")
 check("the switches not answering is said", agent.relay_switch({"tool": "search", "on": True}),
       (200, {"ok": False, "message": "the switches did not answer"}))

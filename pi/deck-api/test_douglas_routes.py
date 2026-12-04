@@ -455,6 +455,15 @@ n = len(ASKED)
 check("what is not true or false is not passed on",
       ([post("/api/douglas/mute", b)[0] for b in ({}, {"on": "true"}, {"on": 1}, {"on": None})], len(ASKED) - n),
       ([400] * 4, 0))
+code, _, _ = post("/api/douglas/voice-preset", {"op": "set", "voice": "douglas_v1", "daniel": 70, "extra": True})
+check("only validated voice settings are forwarded to the agent",
+      (code, ASKED[-1][1:]), (200, ("/voice-preset", d.DOUGLAS_AGENT_TOKEN,
+                                   {"op": "set", "voice": "douglas_v1", "daniel": 70})))
+n = len(ASKED)
+check("invalid voices and percentage types never reach the agent",
+      ([post("/api/douglas/voice-preset", {"op": "set", "voice": name, "daniel": weight})[0]
+        for name, weight in (("other", 70), ("douglas_v1", True), ("douglas_v1", 101))], len(ASKED) - n),
+      ([400] * 3, 0))
 print("-- Retro Lab, for the owner --")
 class Retro(Memory):
     """Douglas's agent, as far as its /retro goes."""
