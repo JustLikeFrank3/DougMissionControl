@@ -607,7 +607,7 @@ The old human portrait is site-local, so no new copy is committed.
    old-engine frame streams rather than briefly displaying a human.
 5. Rebuild the native phone app to include its bundled derivative. The web
    UI receives the update with node1. Deploy the new DougVoice script and
-   packed RGB565 file via its setup procedure. Set DOUGVOICE_AVATAR=legacy
+   packed RGB565 file and douglas-poses.zip via its setup procedure. Set DOUGVOICE_AVATAR=legacy
    in the face service environment to restore its prior status-disc design.
 6. Check authenticated health: renderer robot, backend cpu, then existing
    voice playback and state tests. The renderer's optional loop encoding

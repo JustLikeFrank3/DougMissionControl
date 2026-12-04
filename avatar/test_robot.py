@@ -34,6 +34,19 @@ still = next(robot.frames(silent, stop))
 assert np.array_equal(still, robot.still)
 speaking = next(robot.frames(loud, stop))
 assert not np.array_equal(still, speaking)
+# A soft resampling of a closed smile passed the original difference test.
+# Make sure actual dark aperture opens under the photographed lip seam.
+def dark_aperture(frame):
+    h,w = frame.shape[:2]
+    mouth = frame[int(.645*h):int(.76*h),int(.405*w):int(.60*w)]
+    return int(np.all(mouth<55,axis=2).sum())
+assert dark_aperture(speaking) > 1.9 * dark_aperture(still)
+assert np.all(robot._jaw_map[2] > 0)
+def pose(name, phase):
+    return next(robot.frames(silent,stop,{0:{"robot_state":name,"phase":phase}}))
+assert np.mean(abs(pose("thinking",1.).astype(float)-still)) > 3
+assert np.mean(abs(pose("idle",19.3).astype(float)-still)) > 3
+assert np.array_equal(pose("thinking",1.)[-15:],still[-15:])
 h,w = still.shape[:2]
 assert np.array_equal(still[:int(h*.4)], speaking[:int(h*.4)])
 assert abs(w/h-1206/1177)<.01

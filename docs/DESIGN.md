@@ -555,10 +555,10 @@ and select it with legacy mode; it is not included in this repository.
 
 | State | Trigger | Robot presentation |
 |---|---|---|
-| idle | existing pipeline idle | infrequent mechanical blink, minute pose tilt and occasional antenna sway |
+| idle | existing pipeline idle | mechanical blink and occasional antenna sway; after 18 s Douglas glances aside, shifts his head and settles |
 | listening | local recording or pipeline state | mild eye illumination |
-| thinking | actual pending reply/pipeline state | small asynchronous amber/teal brightness shifts |
-| speaking | actual playback, house mirror | mouth deformation follows the 40 ms PCM envelope and audio clock |
+| thinking | actual pending reply/pipeline state | eyes look upward, the head follows at the neck, pauses, and settles; amber and teal brighten asynchronously |
+| speaking | actual playback, house mirror | jaw opens along the photographed smile seam in proportion to the 40 ms PCM envelope |
 | approval | explicit pending approval | restrained amber pulse; approval controls still take precedence |
 | error | actual voice turn exception (4-second hint) | subdued brief dim |
 | sleeping | explicit sleeping state, when provided | dimmed portrait and compressed eyes |
@@ -567,8 +567,10 @@ Offline, reduced-motion or unavailable animation: still portrait, no synthetic
 speech or invented operational activity. The current pipeline emits idle,
 listening, thinking and speaking; pending is independent. A failed current voice or typed turn produces a short independent avatar
 error hint; it does not change the voice state machine. No sleep event
-producer exists, so the sleeping pose is available but not inferred. The satellite has a local static portrait and
-existing LED/state labels; it does not receive a PCM playback clock. Meeting
+producer exists, so the sleeping pose is available but not inferred. The satellite uses local RGB565 pose strips. During house speech it requests
+a bounded 12.5 Hz jaw envelope from Douglas, aligns it to the playback age,
+and updates only the mouth region. Set DOUGVOICE_REDUCED_MOTION=1 to keep
+the static portrait. Meeting
 recording/paused indicators and approval/critical notices retain priority.
 No UI layouts or microphone/wake/approval logic are replaced.
 

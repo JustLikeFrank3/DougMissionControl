@@ -1268,7 +1268,9 @@ class Face:
         self.at, self.token = at or FaceAt(url), token
         self._to = ""                   # where the request now being sent is going
         self._send = send or self._post
-        self._q: "queue.Queue[tuple[str, str, bytes]]" = queue.Queue(maxsize=6)
+        self._q: "queue.Queue[tuple[str, str, bytes, float]]" = queue.Queue(maxsize=6)
+        self.motion_path = None            # optional small, volatile satellite timing cue
+        self._motion = ("", "")
         self._now = ""                  # the turn the workstation was last told is being spoken
         self._said = 0.0                # when a failure was last put in the journal
         threading.Thread(target=self._run, daemon=True).start()
@@ -1289,7 +1291,12 @@ class Face:
 
     def _run(self) -> None:
         while True:
-            path, turn, body = self._q.get()
+            path, turn, body, event_time = self._q.get()
+            if self.motion_path:
+                try:
+                    self._satellite_motion(path, turn, body, event_time)
+                except (OSError, ValueError, wave.Error):
+                    pass
             self._to = self.at.url()                 # the address in use, as this one is sent
             try:
                 self._send(path, turn, body)
@@ -1303,9 +1310,30 @@ class Face:
                     self._said = time.time()
                     log(f"his face was not told ({type(e).__name__}); the voice goes on without it")
 
+    def _satellite_motion(self, path, turn, body, event_time):
+        # This runs on the existing optional face worker. Send only jaw
+        # positions, 12.5 Hz, to the LCD. The playback event owns the clock.
+        if path == "/house":
+            with wave.open(io.BytesIO(body), "rb") as sound:
+                steps = []
+                while part := sound.readframes(max(1,round(sound.getframerate()*.08))):
+                    db = loudness(part,sound.getsampwidth())
+                    steps.append(str(min(8,round(8*(min(1, 8*max(0.,10**(db/20)-.004)))**.75))))
+            self._motion = (turn,"".join(steps))
+        elif path == "/house/started" and self._motion[0] == turn:
+            with open(self.motion_path+".tmp","w") as f:
+                json.dump({"start":event_time,"steps":self._motion[1],"turn":turn},f)
+            os.replace(self.motion_path+".tmp",self.motion_path)
+        elif path == "/house/ended" and self._motion[0] == turn:
+            self._motion = ("","")
+            try:
+                os.unlink(self.motion_path)
+            except FileNotFoundError:
+                pass
+
     def _put(self, path: str, turn: str, body: bytes = b"") -> None:
         try:
-            self._q.put_nowait((path, turn, body))
+            self._q.put_nowait((path, turn, body, time.monotonic()))
         except queue.Full:
             pass
 
@@ -10946,6 +10974,8 @@ def main() -> None:
                     linked=lambda: bool(sat and sat.connected),
                     speaker=Speaker(SPEAKER_URL) if SPEAKER_URL else None,
                     face=Face(AVATAR_URL, AVATAR_TOKEN, at=FACE_AT) if AVATAR_URL else None)
+    if PIPE.face is not None:
+        PIPE.face.motion_path = VOICE_STATE_FILE + ".motion"
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
     if audmod is not None:
         link, why = wake_link(lambda name, at: PIPE.ears.detected(name, at))

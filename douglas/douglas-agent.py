@@ -564,6 +564,20 @@ def llm_metrics() -> dict:
 
 # ── conversation ─────────────────────────────────────────────────────────
 
+def avatar_motion():
+    """Tiny playback cue for the LCD. Both processes use this host's monotonic clock."""
+    try:
+        with open(VOICE_STATE_FILE + ".motion") as f:
+            cue = json.loads(f.read(4096))
+        age = int(1000*(time.monotonic()-cue["start"]))
+        steps = cue["steps"]
+        if 0 <= age < len(steps)*80 and re.fullmatch(r"[0-8]{1,3000}",steps):
+            return {"turn":cue["turn"], "age_ms":age, "steps":steps}
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return {}
+
+
 def voice_brief() -> dict:
     """What the pipeline is doing in one word, and whether something of his
     is waiting for a yes. For a screen that only has to follow him (his
@@ -1943,6 +1957,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
             return self._send(200, status())
+        if path == "/avatar/motion":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            return self._send(200, avatar_motion())
         if path == "/voice":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})

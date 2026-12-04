@@ -73,7 +73,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 25
 STATES = ("idle", "listening", "thinking", "approval", "error", "sleeping")
 LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6, "approval": 4, "error": 2, "sleeping": 6}
-LOOP_VERSION = 4                       # bump to redraw the loops
+LOOP_VERSION = 5                       # bump to redraw the loops
 FRAMES_TYPE = "application/x-douglas-frames"
 MAX_WAV = 12_000_000                   # bytes: two minutes of 48 kHz mono is under this
 HOUSE_KEEP_S = 150                     # a house turn nobody ended is forgotten after this
@@ -197,6 +197,39 @@ class Robot:
         k = size / max(h, w)
         self.still = cv2.cvtColor(cv2.resize(img, (round(w*k/2)*2, round(h*k/2)*2)), cv2.COLOR_BGR2RGB)
 
+    def open_jaw(self, img, amount):
+        """Separate the metal plates along the photographed smile seam."""
+        import cv2
+        import numpy as np
+        h, w = img.shape[:2]
+        x0, x1, y0, y1 = int(.38*w), int(.63*w), int(.638*h), int(.786*h)
+        patch = img[y0:y1, x0:x1]
+        if not hasattr(self, "_jaw_map"):
+            yy, xx = np.indices(patch.shape[:2], dtype=np.float32)
+            u = np.clip(((xx[0]+x0)/w-.387)/.234, 0, 1)
+            # Find the dark lip line near the traced arc, one column at a time.
+            arc = (.659-.007*u+.033*4*u*(1-u))*h-y0
+            grey = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+            seam = np.where(abs(yy-arc)<.009*h, grey.astype(np.float32), 256.).argmin(axis=0).astype(np.float32)
+            seam = cv2.GaussianBlur(seam[None,:], (5,1), 1)
+            self._jaw_map = xx, yy, seam, np.maximum(0., np.sin(np.pi*u))**.85
+        xx, yy, seam, hinge = self._jaw_map
+        gap = .041*h*amount*hinge
+        distance = yy-seam
+        # Preserve the lower rim and taper displacement into the fixed neck.
+        lower = np.clip((yy.shape[0]-1-yy) / np.maximum(1,yy.shape[0]-1-seam-gap),0,1)
+        source = np.where(distance<0, yy, np.where(distance<gap,seam,yy-gap*lower))
+        patch[:] = cv2.remap(patch, xx, source.astype(np.float32), cv2.INTER_LINEAR)
+        depth = np.clip(np.minimum(distance,gap-distance),0,1)[...,None]
+        patch[:] = (patch*(1-.63*depth)).astype(np.uint8)
+
+    @staticmethod
+    def gesture(t, start, hold):
+        """Ease in, hold the thought, then settle."""
+        import math
+        u = min(1.,max(0.,(t-start)/.55),max(0.,(start+hold+1.1-t)/.55))
+        return .5-.5*math.cos(math.pi*u)
+
     def frames(self, pcm, cancel, ctrl=None):
         import cv2
         import numpy as np
@@ -211,19 +244,31 @@ class Robot:
             state = (ctrl or {}).get(i, {}).get("robot_state", "speaking")
             part = pcm[i*640:(i+1)*640]
             loud = float(np.sqrt(np.mean(part**2))) if len(part) else 0.
-            smooth = 0.35*smooth + 0.65*min(1., loud*7)
+            target = min(1., max(0., loud-.004)*8)**.75
+            smooth = 0.30*smooth + 0.70*target
             img = self.still.copy()
-            # Open the existing smile by locally stretching its central pixels.
-            # At silence the portrait remains unchanged; no generated teeth.
-            if smooth > .025:
-                x0,x1,y0,y1 = int(w*.37),int(w*.64),int(h*.64),int(h*.72)
-                roi = img[y0:y1,x0:x1]
-                yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
-                cy = roi.shape[0]*.43
-                fall = np.sin(np.pi*xx/max(1,roi.shape[1]-1))**2
-                fall *= np.sin(np.pi*yy/max(1,roi.shape[0]-1))**2
-                yy = yy - (yy-cy)*(.43*smooth)*fall
-                img[y0:y1,x0:x1] = cv2.remap(roi,xx,yy,cv2.INTER_LINEAR)
+            if smooth > .015:
+                self.open_jaw(img, smooth)
+            # Eyes lead, the neck follows, and both settle independently.
+            sample_t = (ctrl or {}).get(i, {}).get("phase", t)
+            t = sample_t
+            def attention(at):
+                if state == "thinking":
+                    return self.gesture(at,.05,1.0)-.62*self.gesture(at,3.0,.6)
+                if state == "idle":
+                    return -.85*self.gesture(at,18.5,.65)+self.gesture(at,26.,1.35)
+                return 0.
+            gaze = attention(t)
+            pose = attention(t-.22)
+            if gaze:
+                for cx in (.392,.605):
+                    x0,x1 = int(w*(cx-.078)),int(w*(cx+.078))
+                    y0,y1 = int(h*.424),int(h*.575)
+                    eye = img[y0:y1,x0:x1]
+                    yy,xx = np.indices(eye.shape[:2],dtype=np.float32)
+                    radius = ((xx+x0-w*cx)/(.071*w))**2+((yy+y0-.5*h)/(.072*h))**2
+                    glass = np.clip((1-radius)*2,0,1)
+                    eye[:] = cv2.remap(eye,xx-w*.014*gaze*glass,yy+h*.011*abs(gaze)*glass,cv2.INTER_LINEAR)
             # Mechanical shutter: feather inside the eye sockets instead
             # of warping the faceplate or exposing a rectangular ROI.
             blink = max(0., 1.-abs(t%5.7-3.1)/.11)
@@ -280,10 +325,19 @@ class Robot:
                         img[:y1,x0:x1]=cv2.remap(roi,xx,yy,cv2.INTER_LINEAR)
             if state != "speaking":
                 dy = math.sin(t*1.2)*h*.0015
-                angle = math.sin(t*.75)*.25
-                mat = cv2.getRotationMatrix2D((w/2,h/2),angle,1)
+                angle = math.sin(t*.75)*.25 + pose*3.4
+                dy += abs(pose)*h*.004
+                mat = cv2.getRotationMatrix2D((w/2,h*.78),angle,1)
                 mat[1,2] += dy
-                img = cv2.warpAffine(img,mat,(w,h),borderMode=cv2.BORDER_REPLICATE)
+                if not hasattr(self, "_pose_map"):
+                    yy,xx = np.indices((h,w),dtype=np.float32)
+                    neck = np.clip((.883-yy/h)/.107,0,1)
+                    self._pose_map = xx,yy,neck
+                xx,yy,neck = self._pose_map
+                inv = cv2.invertAffineTransform(mat).astype(np.float32)
+                mx = xx + neck*((inv[0,0]-1)*xx+inv[0,1]*yy+inv[0,2])
+                my = yy + neck*(inv[1,0]*xx+(inv[1,1]-1)*yy+inv[1,2])
+                img = cv2.remap(img,mx,my,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
             yield img
 
 
@@ -560,7 +614,8 @@ class Stage:
         and a little of the head. The last half second is blended into the
         first, so that the end meets the beginning."""
         import numpy as np
-        n, k = LOOP_SECONDS[state] * FPS, FPS // 2
+        seconds = 34 if state == "idle" and self.renderer.name == "robot" else LOOP_SECONDS[state]
+        n, k = seconds * FPS, FPS // 2
         pcm = np.zeros(((n + k) * 640,), dtype=np.float32)
         if self.renderer.name == "robot":
             # Background loops are independent of speech and streamed, not retained.
@@ -848,7 +903,13 @@ class Handler(BaseHTTPRequestHandler):
                         if h.stale():
                             break
                     batch = h.frames[sent:sent + 8]
-                    over = h.ended or h.stale() or (h.total is not None and sent >= h.total)
+                    finished = h.total is not None and sent >= h.total
+                    # A fast renderer can finish before the speaker starts.
+                    # Keep the viewer's clock channel alive for the start event.
+                    if finished and h.started is None and not h.ended and time.monotonic()-h.made < 8:
+                        h.more.wait(timeout=.1)
+                        continue
+                    over = h.ended or h.stale() or finished
                     started = h.started
                 if started is not None and not told:
                     # how long ago the room began to hear it, by this machine's clock

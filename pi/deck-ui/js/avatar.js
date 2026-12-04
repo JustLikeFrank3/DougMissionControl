@@ -210,6 +210,7 @@ export function createAvatar(opts) {
 
   function setState(next) {
     if (next === state) return;
+    if (next === 'idle' && loop.dataset.name === 'idle') loop.currentTime = 0;
     state = next;
     root.dataset.state = next;
     root.hidden = next === 'off';

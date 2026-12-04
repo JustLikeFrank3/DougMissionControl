@@ -451,8 +451,16 @@ export function useDouglas(): Douglas {
     playing: !!speaking.current,
     awaiting: !!awaiting.current || !!(ask.current && ask.current.kind === 'voice'),
     server: voice.state || '',
+    mirror: true,
     quiet: !!voice.quiet,                   // a turn typed somewhere else: not this face's to show
   });
+  const houseSpeech = active && face.usable && faceState === 'speaking' && !speaking.current;
+  useEffect(() => {
+    if (!houseSpeech) return;
+    face.mirror();
+    const retry = setInterval(() => face.mirror(), 500);
+    return () => { clearInterval(retry); face.stopMirror(); };
+  }, [face, houseSpeech]);
   const toggleFace = () => {
     setPrefs({ face: !faceOn });
     setFaceOn(!faceOn);

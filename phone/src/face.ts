@@ -71,8 +71,12 @@ export class Face {
     if (s.ended && s.total !== null && ms > (s.total + 2) * 1000 / s.fps) this.stop(true);   // past the last picture
   };
 
-  private async pump(s: Speech, mine: number, wav: Uint8Array) {
+  private async pump(s: Speech, mine: number, wav: Uint8Array | null) {
     const parser = frameParser({
+      clock: (age) => {
+        const start = performance.now()-age;
+        s.clock = () => performance.now()-start;
+      },
       meta: (m) => { if (m.fps > 0) s.fps = m.fps; },
       frame: (index, _pts, data) => {
         if (mine !== this.epoch) return;
@@ -84,10 +88,10 @@ export class Face {
       error: () => { s.failed = true; },
     });
     try {
-      const r = await this.deck.open('/api/avatar/render', {
+      const r = await this.deck.open(wav ? '/api/avatar/render' : '/api/avatar/house', wav ? {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ audio: toBase64(wav), turn: s.turn }),
-      }, s.ctl.signal);
+      } : { method: 'GET' }, s.ctl.signal);
       if (!r || !r.ok || !r.body || (r.headers.get('Content-Type') || '').indexOf('douglas-frames') < 0) {
         s.failed = true;
         return;
@@ -108,6 +112,19 @@ export class Face {
   /** Show him saying this WAV. clock() is the voice's own position in ms
       (NaN when it is no longer this speech's). Starts optional frame fetching; playback never waits. */
   speak(wav: Uint8Array, turn: string, clock: () => number): Promise<boolean> {
+    return this.begin(wav, turn, clock);
+  }
+
+  mirror() {
+    if (this.cur && !this.cur.failed) return;
+    void this.begin(null, '', () => NaN);
+  }
+
+  stopMirror() {
+    if (this.cur && !this.cur.turn) this.stop(true);
+  }
+
+  private begin(wav: Uint8Array | null, turn: string, clock: () => number) {
     if (!this.usable) return Promise.resolve(false);
     this.stop();
     const s: Speech = { turn, clock, ctl: new AbortController(), fps: 25, count: 0, total: null, shown: -1,

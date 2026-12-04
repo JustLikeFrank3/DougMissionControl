@@ -789,29 +789,45 @@ function faceCheck() {
   });
 }
 
+var faceVoice = null, faceVoiceTimer = 0, faceReading = false;
+function readFaceVoice() {
+  if (!faceOn || document.hidden || faceReading) return;
+  faceReading = true;
+  getJSON('/api/avatar/state').then(function (v) {
+    faceReading = false;
+    faceVoice = v;
+    paintFace();
+  });
+}
+
 function faceStart() {
   if (!face) {
     face = createAvatar({ root: $('dgl-face'), api: api, post: post });
   }
   faceCheck();
+  readFaceVoice();
+  if (!faceVoiceTimer) faceVoiceTimer = setInterval(readFaceVoice, 650);
   if (!faceTimer) faceTimer = setInterval(faceCheck, 15000);
 }
 
 function paintFace() {
   if (!face) return;
-  var d = lastDgl || {}, voice = d.voice || {};
+  var d = lastDgl || {}, voice = faceVoice || d.voice || {};
   face.setState(presentation({
     on: faceOn && !!(faceStatus && faceStatus.up),
-    meeting: meetingHidesFace,
+    meeting: meetingHidesFace || !!voice.meeting,
+    mirror: true,
     dropped: polled && !lastDgl,
     recording: !!(rec && rec.live),
     playing: !!speaking,
     pending: !!voice.pending,
-    error: !!voice.avatar_error,
+    error: !!(voice.avatar_error || voice.error),
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
     server: d.agent ? voice.state : '',
     quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show
   }));
+  if (face.state === 'speaking' && !speaking) face.mirror();
+  else if (face.mirroring) face.stop(true);
 }
 
 $('dgl-face-toggle').addEventListener('click', function () {

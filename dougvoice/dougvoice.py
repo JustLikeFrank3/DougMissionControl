@@ -48,6 +48,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 STATES = ("offline", "idle", "listening", "thinking", "speaking")
 # What the microphone here is being used for, when Douglas says so.
@@ -422,6 +423,13 @@ class Face:
         self.tracker = StateTracker()
         self.button = Button(listen_mode(env))
         self.board = open_board(env)
+        self.poses = None
+        if (_env(env,"DOUGVOICE_AVATAR","robot") != "legacy"
+                and _env(env,"DOUGVOICE_REDUCED_MOTION","0") != "1"):
+            try:
+                self.poses = zipfile.ZipFile(os.path.join(os.path.dirname(__file__),"douglas-poses.zip"))
+            except (OSError, zipfile.BadZipFile):
+                pass
         self.shown: str | None = None
         self.led: tuple[int, int, int] | None = None
         self.frames: dict[str, bytes] = {}
@@ -535,6 +543,11 @@ class Face:
 
     # drawing ──
     async def draw_loop(self) -> None:
+        since = retry = 0.
+        cue = ""
+        origin = 0.
+        prior = None
+        request = None
         while True:
             now = time.monotonic()
             state = self.tracker.visual(now)
@@ -542,6 +555,45 @@ class Face:
                 frame = self.frames.get(state) or self.frames.setdefault(state, render(state))
                 await asyncio.to_thread(self.board.draw_image, 0, 0, LCD_W, LCD_H, frame)
                 self.shown = state
+                since, prior, cue, retry = now, None, "", 0.
+                if request:
+                    request.cancel()
+                    request = None
+            age = now - since
+            pose = None
+            if self.poses and state == "speaking":
+                if request and request.done():
+                    got = request.result() or {}
+                    request = None
+                    cue = got.get("steps","")
+                    origin = now - got.get("age_ms",0)/1000
+                index = int((now-origin)/.08)
+                if 0 <= index < len(cue):
+                    pose = "jaw-" + cue[index]
+                else:
+                    pose = "jaw-0"
+                    if not request and now >= retry and self.env.get("DOUGLAS_AGENT_TOKEN"):
+                        request = asyncio.create_task(asyncio.to_thread(self._http,douglas_url(self.env,"/avatar/motion")))
+                        retry = now+.22
+            elif self.poses and state == "thinking":
+                pose = "thinking-" + str(int(age*6)%36)
+            elif self.poses and state == "idle":
+                phase = age%34
+                if 18 <= phase < 22:
+                    pose = "idle-" + str(int((phase-18)*6))
+                elif 25.7 <= phase < 29.7:
+                    pose = "idle-" + str(24+int((phase-25.7)*6))
+            if pose != prior:
+                if pose:
+                    jaw = pose.startswith("jaw")
+                    try:
+                        pixels = self.poses.read(pose)
+                        await asyncio.to_thread(self.board.draw_image,0,148 if jaw else 0,LCD_W,38 if jaw else 234,pixels)
+                    except (KeyError, OSError, zipfile.BadZipFile):
+                        self.poses = None
+                else:
+                    await asyncio.to_thread(self.board.draw_image,0,0,LCD_W,LCD_H,self.frames[state])
+                prior = pose
             rgb = led_rgb(state, now)
             if rgb != self.led:                  # the driver's PWM restarts on every set
                 self.board.set_rgb(*rgb)
