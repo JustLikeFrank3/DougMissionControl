@@ -19,7 +19,14 @@ root = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("avatar", root / "douglas-avatar.py")
 av = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(av)
-robot = av.Robot(str(root / "assets/douglas-canonical.jpeg"), 512)
+canonical = root / "assets/douglas-canonical.jpeg"
+expected = "25dfb51219b3468f77ea022aad1b66bc11b5b9c2c8e9ec8e3d901158544119d7"
+assert hashlib.sha256(canonical.read_bytes()).hexdigest() == expected
+deck = root.parent / "pi/deck-ui/assets/douglas-robot.jpg"
+phone = root.parent / "phone/assets/douglas-robot.jpg"
+assert deck.read_bytes() == phone.read_bytes()
+assert (root.parent / "dougvoice/douglas-robot.rgb565").stat().st_size == 240*234*2
+robot = av.Robot(str(canonical), 512)
 silent = np.zeros(16000, dtype=np.float32)
 loud = .22*np.sin(np.arange(16000)*2*np.pi*200/16000).astype(np.float32)
 stop = threading.Event()

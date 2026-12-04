@@ -807,6 +807,7 @@ function paintFace() {
     recording: !!(rec && rec.live),
     playing: !!speaking,
     pending: !!voice.pending,
+    error: !!voice.avatar_error,
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
     server: d.agent ? voice.state : '',
     quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show

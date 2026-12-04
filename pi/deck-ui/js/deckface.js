@@ -50,6 +50,7 @@ function state() {
     dropped: !voice,
     server: voice ? voice.state : '',
     pending: !!(voice && voice.pending),
+    error: !!(voice && voice.error),
     quiet: !!(voice && voice.quiet),        // a turn typed somewhere else: not this screen's to show
     mirror: true,                           // the house's speech is this screen's to show, silently
   });

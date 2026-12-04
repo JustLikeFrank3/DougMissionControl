@@ -607,6 +607,7 @@ class StateFile:
         self.line = ""                  # which line the turn in hand is on; none between turns
         self.satellite = False
         self.last_turn: float | None = None
+        self.avatar_error_until = 0.0
         self.eyes = False               # a vision model is configured
         self.shot = 0                   # the long side of a photo he can use, if more than a screen sends
         self.heard: dict | None = None  # the last time it listened: how long, how loud, how many words
@@ -622,7 +623,8 @@ class StateFile:
                 log(f"what the screens are shown could not be worked out: {type(e).__name__}")
         return {**more, "state": self.state, "line": self.line, "satellite": self.satellite, "eyes": self.eyes,
                 "shot": self.shot,
-                "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard}
+                "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard,
+                **({"avatar_error_until": self.avatar_error_until} if self.avatar_error_until > time.time() else {})}
 
     def update(self, **kw) -> None:
         """Change any of state / line / satellite / last_turn; writes if
@@ -9320,15 +9322,17 @@ class Pipeline:
         return turn == self._turn
 
     def run_turn(self, audio: bytes, fmt, via: str, turn: int) -> None:
+        fault = False
         try:
             self._run_turn(audio, fmt, via, turn)
         except Exception as e:                   # noqa: BLE001 — never wedge
+            fault = True
             log(f"turn failed: {e}")
             self.send("error", {"text": str(e)[:200]})
         finally:
             with self._lock:
                 if self._current(turn) and self.state != "listening":
-                    self.st.update(state="idle")
+                    self.st.update(state="idle", avatar_error_until=(time.time() + 4 if fault else 0.0))
 
     def _run_turn(self, audio: bytes, fmt, via: str, turn: int) -> None:
         heard = self._listen(audio, fmt, via)
@@ -9343,6 +9347,7 @@ class Pipeline:
         """A recording from elsewhere: the same turn, with the reply's audio
         kept for collection rather than played here."""
         state = "failed"
+        fault = False
         try:
             heard = self._listen(audio, fmt, via)
             if not heard:
@@ -9365,13 +9370,14 @@ class Pipeline:
                         log("a recorded turn was overtaken while its reply was "
                             "being voiced - the sound is not kept")
         except Exception as e:                   # noqa: BLE001 — never wedge
+            fault = True
             log(f"recorded turn failed: {e}")
         finally:
             if state != "spoken":
                 self._outcome(ask_id, state)
             with self._lock:
                 if self._current(turn) and self.state != "listening":
-                    self.st.update(state="idle")
+                    self.st.update(state="idle", avatar_error_until=(time.time() + 4 if fault else 0.0))
 
     def _listen(self, audio: bytes, fmt, via: str) -> str:
         """Speech to words, and a note of how long and how loud it was."""
@@ -9395,17 +9401,19 @@ class Pipeline:
 
     def run_text(self, text: str, via: str, turn: int, speak: bool,
                  image: bytes = b"") -> None:
+        fault = False
         try:
             reply = self._exchange(text, via, turn, readable, speak, image)
             if reply is not None and speak:
                 self._speak(speakable(reply), turn)
         except Exception as e:                   # noqa: BLE001 — never wedge
+            fault = True
             log(f"typed turn failed: {e}")
             self.tr.append("douglas", f"(I could not answer: {str(e)[:120]})", via)
         finally:
             with self._lock:
                 if self._current(turn) and self.state != "listening":
-                    self.st.update(state="idle")
+                    self.st.update(state="idle", avatar_error_until=(time.time() + 4 if fault else 0.0))
 
     def agent(self, messages, tools, wait: float | None = None) -> tuple[bool, dict | str]:
         """A turn in the editor's agent mode (see EDITOR_AGENT): the

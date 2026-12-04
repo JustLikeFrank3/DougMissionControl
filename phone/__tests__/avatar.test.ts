@@ -125,6 +125,7 @@ describe('what the face is doing', () => {
     expect(presentation({ on: true, pending: true, meeting: true, playing: true })).toBe('off');
     expect(presentation({ on: true, server: 'sleeping' })).toBe('sleeping');
     expect(presentation({ on: true, server: 'error' })).toBe('error');
+    expect(presentation({ on: true, server: 'idle', error: true })).toBe('error');
   });
   test('speech the house is hearing is not this phone\'s to mouth', () => {
     expect(presentation({ on: true, server: 'speaking' })).toBe('idle');

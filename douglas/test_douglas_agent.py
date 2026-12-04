@@ -128,6 +128,12 @@ check("fresh heartbeat", agent.voice_state()["state"], "listening")
 check("in brief, for a face to follow: one word and no more",
       agent.voice_brief(), {"state": "listening", "line": "", "pending": False, "page": "", "waiting": None})
 
+for until, want in ((time.time() + 3, True), (time.time() - 1, False)):
+    with open(voice_file, "w") as f:
+        json.dump({"state": "idle", "ts": time.time(), "avatar_error_until": until}, f)
+    check("avatar error is transient and leaves operational state idle",
+          (agent.voice_brief()["state"], bool(agent.voice_brief().get("avatar_error"))), ("idle", want))
+
 
 def brief_line(line):
     with open(voice_file, "w") as f:

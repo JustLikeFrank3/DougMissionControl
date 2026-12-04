@@ -140,6 +140,8 @@ class StateTracker:
         self.polling = False                              # have we a token at all
         self.connected: bool | None = None                # satellite ↔ Douglas
         self.mic: str | None = None                       # one of MIC_STATES, by Douglas
+        self.avatar_pending = False
+        self.avatar_error = False
 
     def hint(self, state: str, now: float) -> None:
         if state in STATES:
@@ -167,6 +169,8 @@ class StateTracker:
         if "satellite" in voice:
             self.connected = bool(voice["satellite"]) if state != "absent" else self.connected
         self.mic = mic_of(voice.get("audio"))
+        self.avatar_pending = bool(voice.get("pending"))
+        self.avatar_error = voice.get("avatar_error") is True
 
     def current(self, now: float) -> str:
         if self.polling:
@@ -186,6 +190,20 @@ class StateTracker:
         state = pick[0] if pick else "idle"
         if self.mic == "muted" and state == "idle":
             return "muted"                       # he may still speak; a press is not heard
+        return state
+
+
+    def visual(self, now: float) -> str:
+        """Presentation-only hints must not affect the physical button."""
+        state = self.current(now)
+        if state != "idle" or self.last_ok is None or now-self.last_ok > 2.5:
+            return state
+        if self.avatar_pending:
+            return "approval"
+        if self.avatar_error:
+            return "error"
+        if self.remote and self.remote[0] == "sleeping":
+            return "sleeping"
         return state
 
 
@@ -246,11 +264,12 @@ COLOURS = {                      # LED and the LCD disc
     "recording": (255, 0, 40),   # the light a recording has everywhere
     "paused": (255, 150, 0),
     "muted": (90, 90, 90),
+    "approval": (255, 150, 0), "error": (180, 85, 40), "sleeping": (35, 35, 35),
 }
 # Recording is steady and as bright as anything here is: it is meant to be
 # seen from across the room. Muted is dark: nothing is being listened to.
 LED_PEAK = {"offline": 0.15, "idle": 0.08, "listening": 1.0, "thinking": 1.0, "speaking": 0.8,
-            "recording": 1.0, "paused": 0.25, "muted": 0.0}
+            "recording": 1.0, "paused": 0.25, "muted": 0.0, "approval": .2, "error": .12, "sleeping": 0.0}
 RINGS = ("offline", "paused", "muted")           # a ring, not a disc: not listening
 
 
@@ -258,7 +277,7 @@ def led_rgb(state: str, t: float) -> tuple[int, int, int]:
     """The LED at time t. Thinking breathes (1.2 s period) so a long answer
     still looks alive; everything else is steady."""
     level = LED_PEAK.get(state, 0.0)
-    if state == "thinking":
+    if state in ("thinking", "approval"):
         level *= 0.2 + 0.8 * (0.5 + 0.5 * math.sin(2 * math.pi * t / 1.2))
     r, g, b = COLOURS.get(state, (0, 0, 0))
     return (round(r * level), round(g * level), round(b * level))
@@ -327,7 +346,7 @@ def render(state: str) -> bytes:
             rows[y][(cx + inner + 1) * 2:(cx + dx + 1) * 2] = disc * (dx - inner)
         else:
             rows[y][(cx - dx) * 2:(cx + dx + 1) * 2] = disc * (2 * dx + 1)
-    if state in ("idle", "listening", "thinking", "speaking") and os.environ.get("DOUGVOICE_AVATAR", "robot") != "legacy":
+    if state in ("idle", "listening", "thinking", "speaking", "approval", "error", "sleeping") and os.environ.get("DOUGVOICE_AVATAR", "robot") != "legacy":
         try:
             with open(os.path.join(os.path.dirname(__file__), "douglas-robot.rgb565"), "rb") as f:
                 portrait = f.read()
@@ -518,7 +537,7 @@ class Face:
     async def draw_loop(self) -> None:
         while True:
             now = time.monotonic()
-            state = self.tracker.current(now)
+            state = self.tracker.visual(now)
             if state != self.shown:
                 frame = self.frames.get(state) or self.frames.setdefault(state, render(state))
                 await asyncio.to_thread(self.board.draw_image, 0, 0, LCD_W, LCD_H, frame)

@@ -2191,6 +2191,8 @@ def avatar_state() -> dict:
                        timeout=2, most=2000)
         if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
             out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
+            if got.get("avatar_error") is True:
+                out["error"] = True
             if douglas_recording(got) or got.get("meeting_working") is True:
                 out["meeting"] = True
     _avatar_state.update(at=now, got=out)
@@ -3529,8 +3531,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "forbidden"})
             if path.endswith("portrait") and AVATAR_IDENTITY != "legacy":
                 try:
-                    return self._send(200, ROBOT_PORTRAIT.read_bytes(), "image/jpeg",
-                                      {"Cache-Control": "private, max-age=3600"})
+                    return self._send(200, ROBOT_PORTRAIT.read_bytes(), "image/jpeg")
                 except OSError:
                     return self._json(503, {"ok": False, "message": "canonical portrait missing"})
             if robot_static() or not avatar_addresses():

@@ -290,5 +290,13 @@ portrait = (pathlib.Path(dv.__file__).parent / "douglas-robot.rgb565").read_byte
 check("robot portrait on the satellite", dv.render("idle")[:len(portrait)] == portrait, True)
 check("recording indicator remains independent", dv.render("recording")[:len(portrait)] == portrait, False)
 
+visual = dv.StateTracker()
+visual.douglas({"state":"idle", "pending": True, "satellite":True}, 10)
+check("approval is a visual hint, not a button state", (visual.visual(10), visual.current(10)), ("approval","idle"))
+visual.douglas({"state":"idle", "avatar_error":True, "satellite":True}, 11)
+check("error is a visual hint", visual.visual(11), "error")
+check("a stale error is no longer shown", visual.visual(14), "idle")
+check("recording remains a distinct indicator", dv.render("recording")[:len(portrait)] == portrait, False)
+
 print("dougvoice tests passed" if not FAILS else f"{FAILS} FAILED")
 sys.exit(1 if FAILS else 0)

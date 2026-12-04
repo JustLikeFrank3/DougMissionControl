@@ -596,6 +596,7 @@ def voice_brief() -> dict:
                              "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None},
                             **({"what": "editor"} if h else {}))
                        if w else None,
+            **({"avatar_error": True} if v.get("avatar_error") else {}),
             **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
             **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
                if isinstance(r, dict) else {})}
@@ -614,7 +615,10 @@ def voice_state() -> dict:
     if time.time() - float(v.get("ts") or 0) > VOICE_STALE_S:
         return {"state": "absent", "satellite": False}
     heard, shot, line = v.get("heard"), v.get("shot"), v.get("line")
+    error_until = v.get("avatar_error_until")
+    now = time.time()
     return {"state": str(v.get("state") or "absent"),
+            **({"avatar_error": True} if isinstance(error_until, (int, float)) and now < error_until <= now + 4 else {}),
             # Which line the turn in hand came in on, as a short word or
             # nothing: for a screen in the house to tell a turn it is part
             # of from one typed somewhere else.

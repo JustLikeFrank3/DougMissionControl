@@ -1352,6 +1352,8 @@ test('what the face does: this screen first, the server after', () => {
   assert.equal(p({ on: true, pending: true, playing: true }), 'speaking');
   assert.equal(p({ on: true, server: 'sleeping' }), 'sleeping');
   assert.equal(p({ on: true, server: 'error' }), 'error');
+  assert.equal(p({ on: true, server: 'idle', error: true }), 'error');
+  assert.equal(p({ on: true, server: 'listening', error: true }), 'listening');
   assert.equal(p({ on: true, server: 'thinking' }), 'thinking');
   assert.equal(p({ on: true, server: 'listening' }), 'listening');
   assert.equal(p({ on: true, server: 'speaking' }), 'idle',

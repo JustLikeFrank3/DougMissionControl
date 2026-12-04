@@ -599,7 +599,9 @@ The old human portrait is site-local, so no new copy is committed.
 3. Deploy the updated GPU worker program with the normal worker release
    procedure; it does not reserve VRAM or give up its lane for the CPU
    robot renderer. Existing legacy and unknown backends remain conservative.
-4. Deploy node1's deck-api and entire deck-ui together (including assets)
+4. Deploy Douglas's agent and voice programs together, using the normal
+   release procedure, to expose the transient error presentation hint.
+   Deploy node1's deck-api and entire deck-ui together (including assets)
    using the normal deployment procedure. With the workstation offline,
    /api/avatar reports static and serves the local image. It refuses
    old-engine frame streams rather than briefly displaying a human.

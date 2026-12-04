@@ -108,6 +108,7 @@ export function presentation(s) {
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
   if (s.pending) return 'approval';
+  if (s.error && (!s.server || s.server === 'idle')) return 'error';
   if (s.awaiting) return 'thinking';
   var server = s.server;
   if (s.quiet && (server === 'thinking' || server === 'listening')) return 'idle';

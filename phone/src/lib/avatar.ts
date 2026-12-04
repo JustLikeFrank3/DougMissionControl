@@ -96,7 +96,7 @@ export function pickFrame(count: number, fps: number, ms: number): number {
     face is part of (a chat page, a code editor): he is busy and the face is
     not in it, so it stays as it was. */
 export function presentation(s: {
-  on?: boolean; meeting?: boolean; pending?: boolean; dropped?: boolean; recording?: boolean; playing?: boolean; awaiting?: boolean;
+  on?: boolean; meeting?: boolean; pending?: boolean; error?: boolean; dropped?: boolean; recording?: boolean; playing?: boolean; awaiting?: boolean;
   server?: string; mirror?: boolean; quiet?: boolean;
 } | null): FaceState {
   if (!s || !s.on || s.meeting) return 'off';
@@ -104,6 +104,7 @@ export function presentation(s: {
   if (s.recording) return 'listening';
   if (s.playing) return 'speaking';
   if (s.pending) return 'approval';
+  if (s.error && (!s.server || s.server === 'idle')) return 'error';
   if (s.awaiting) return 'thinking';
   if (s.quiet && (s.server === 'thinking' || s.server === 'listening')) return 'idle';
   if (s.server === 'thinking' || s.server === 'listening' || s.server === 'error' || s.server === 'sleeping') return s.server;

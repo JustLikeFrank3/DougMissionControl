@@ -445,6 +445,7 @@ export function useDouglas(): Douglas {
     on: faceOn && !!(faceSt && faceSt.up),
     meeting: !!voice.meeting_working || !!k.d?.secretary?.working || ['recording', 'paused'].includes(k.d?.secretary?.current?.state || voice.recording?.state),
     pending: !!voice.pending,
+    error: !!voice.avatar_error,
     dropped: k.polled && !k.d,
     recording: !!(rec.current && rec.current.live),
     playing: !!speaking.current,

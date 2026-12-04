@@ -560,14 +560,14 @@ and select it with legacy mode; it is not included in this repository.
 | thinking | actual pending reply/pipeline state | small asynchronous amber/teal brightness shifts |
 | speaking | actual playback, house mirror | mouth deformation follows the 40 ms PCM envelope and audio clock |
 | approval | explicit pending approval | restrained amber pulse; approval controls still take precedence |
-| error | explicit error state, when provided | subdued brief dim |
+| error | actual voice turn exception (4-second hint) | subdued brief dim |
 | sleeping | explicit sleeping state, when provided | dimmed portrait and compressed eyes |
 
 Offline, reduced-motion or unavailable animation: still portrait, no synthetic
 speech or invented operational activity. The current pipeline emits idle,
-listening, thinking and speaking; pending is independent. No sleep/error
-event producer has been added, so those poses are available but not
-automatically inferred. The satellite has a local static portrait and
+listening, thinking and speaking; pending is independent. A failed current voice or typed turn produces a short independent avatar
+error hint; it does not change the voice state machine. No sleep event
+producer exists, so the sleeping pose is available but not inferred. The satellite has a local static portrait and
 existing LED/state labels; it does not receive a PCM playback clock. Meeting
 recording/paused indicators and approval/critical notices retain priority.
 No UI layouts or microphone/wake/approval logic are replaced.
