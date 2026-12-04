@@ -2726,12 +2726,13 @@ for role in ("assistant", "owner"):
 
 
 def door(role, line):
-    s = socket.socket(socket.AF_UNIX)
-    s.connect(os.path.join(os.environ["RETRO_RUN"], role + ".sock"))
-    s.sendall(line + b"\n")
-    got = json.loads(s.makefile().readline())
-    s.close()
-    return got
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        s.connect(os.path.join(os.environ["RETRO_RUN"], role + ".sock"))
+        if line is not None:
+            s.sendall(line + b"\n")
+        with s.makefile() as stream:
+            return json.loads(stream.readline())
 
 
 check("Douglas's door answers what he may ask", door("assistant", b'{"op": "storage"}')["ok"], True)
@@ -2740,7 +2741,7 @@ check("the owner's does", door("owner", b'{"op": "watch"}')["ok"], True)
 has("a line that is not JSON is one bad question", door("assistant", b"not json")["text"], "tripped over that")
 has("nor is a list", door("assistant", b"[1, 2]")["text"], "not a question Retro Lab understands")
 servers[0].may = {12345}
-check("a caller it does not know is told nothing", door("assistant", b'{"op": "images"}'),
+check("a caller it does not know is refused before sending a request", door("assistant", None),
       {"ok": False, "text": "Retro Lab does not answer that caller."})
 
 print("== what the journal holds")
