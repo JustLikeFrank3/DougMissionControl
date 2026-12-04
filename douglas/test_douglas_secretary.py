@@ -12,12 +12,14 @@ Standard library only, like the service itself.
     python3 douglas/test_douglas_secretary.py
 """
 import array
+import base64
 import http.server
 import importlib.util
 import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import signal
 import socket
@@ -198,6 +200,85 @@ check("a summary is held against the notes it was written from",
                                              "The plumber never called back about anything.")],
       [True, False, False, False])
 
+print("a meeting as a document")
+
+
+class Page:
+    """What a document is told to put down, in order."""
+    def __init__(self):
+        self.put = []
+
+    def heading(self, text, **k):
+        self.put.append(("heading", text))
+
+    def para(self, text, **k):
+        self.put.append(("para", text))
+
+    def row(self, label, text, **k):
+        self.put.append(("row", label, text))
+
+    def rule(self):
+        pass
+
+    def space(self, points):
+        pass
+
+
+MEETING = {"session": {"title": "Kitchen planning", "scope": "phone", "recorded_s": 754, "private": False,
+                       "stage": "ready"},
+           "day": "3 December 2026", "from": "19:02", "to": "19:15", "agreed": "19:02",
+           "consent": {"confirmed": True, "by": "phone"}, "gaps": 1, "gaps_s": 40,
+           "summary": {"state": "done", "text": "They agreed to go with Harlow.",
+                       "counts": {"kept": 2, "dropped": {"is not in the lines it names": 3}}},
+           "items": [{"kind": "decision", "text": "Go with Harlow.", "stamp": "00:04", "owner": "", "due": ""},
+                     {"kind": "action", "text": "Ring them.", "stamp": "01:10", "owner": "Ben", "due": "Friday"}],
+           "marks": [{"at": 83, "note": "the price"}, {"at": 200, "note": ""}],
+           "lines": [{"t0": 4, "text": "We agreed to go with Harlow.", "speaker": None},
+                     {"t0": 70, "text": "Ben will ring them on Friday.", "speaker": "Ann"}],
+           "missing": [{"t0": 300, "len": 95, "why": "the recogniser gave up"}]}
+pg = Page()
+P.compose(pg, MEETING)
+check("its name, then what it was: when, how long, on what, and that those present agreed",
+      pg.put[:4], [("heading", "Kitchen planning"),
+                   ("para", "Recorded 3 December 2026, from 19:02 to 19:15 - 13 minutes of sound, on a phone"),
+                   ("para", "Those present agreed to it: confirmed on the phone at 19:02."),
+                   ("para", "1 gap in the sound, 40 s in all.")])
+check("the summary, and whose it is", pg.put[4:7],
+      [("heading", "Summary"), ("para", "They agreed to go with Harlow."),
+       ("para", "Written by the model on Douglas from 2 notes, each checked against the lines it names; 3 it proposed "
+                "did not hold up and were left out.")])
+check("the notes, each with its time, and who and by when where that was said", pg.put[7:10],
+      [("heading", "Notes"), ("row", "00:04", "Decision: Go with Harlow."),
+       ("row", "01:10", "To do: Ring them. - Ben - by Friday")])
+check("the places marked", pg.put[10:13],
+      [("heading", "Places marked"), ("row", "01:23", "the price"), ("row", "03:20", "marked")])
+check("what was said, with what could not be written down said first", pg.put[13:17],
+      [("heading", "What was said"),
+       ("para", "From 05:00 for 2 minutes: could not be written down (the recogniser gave up)."),
+       ("row", "00:04", "We agreed to go with Harlow."), ("row", "01:10", "Ann: Ben will ring them on Friday.")])
+check("and that a machine wrote it down", pg.put[-1][1][:57], "Written down by a machine on Douglas and not checked by a")
+pg = Page()
+P.compose(pg, MEETING, "notes")
+check("the notes alone: nothing that was said", [x[1] for x in pg.put if x[0] == "heading"],
+      ["Kitchen planning", "Summary", "Notes", "Places marked"])
+pg = Page()
+P.compose(pg, MEETING, "transcript")
+check("what was said alone", [x[1] for x in pg.put if x[0] == "heading"], ["Kitchen planning", "What was said"])
+pg = Page()
+P.compose(pg, dict(MEETING, session={"title": "", "scope": "house", "recorded_s": 4000, "private": True, "stage": ""},
+                   summary={"state": "none", "why": "nothing was said"}, items=[], marks=[], lines=[], missing=[],
+                   consent={}, gaps=0, to=""))
+check("one with no name, no notes and nothing written down says so, and makes nothing up",
+      [x[1] for x in pg.put[:-1]],
+      ["Meeting of 3 December 2026",
+       "Recorded 3 December 2026, from 19:02 - 1 h 06 min of sound, with the house's microphones", "Marked private.",
+       "Summary", "Not summarized: nothing was said.", "What was said",
+       "It had not been written down when this was made."])
+check("a file's name: the day and the title in plain letters",
+      [P.export_name(t, "2026-12-03") for t in ("Kitchen planning", "", "Ångström & Søn: Q4/2026 – review!", "x" * 90)],
+      ["meeting-2026-12-03-kitchen-planning.pdf", "meeting-2026-12-03.pdf", "meeting-2026-12-03-ngstr-m-s-n-q4-2026-review.pdf",
+       "meeting-2026-12-03-" + "x" * 40 + ".pdf"])
+
 # ── the service, as it is run ────────────────────────────────────────────
 
 scratch = tempfile.mkdtemp(prefix="sec-")
@@ -306,6 +387,20 @@ def expected(name: str, ident: str, sound: list) -> list:
             out.append((round(round((at - sp["a"]) / RATE, 3) + sp["t0"], 2),
                         round(round((end - sp["a"]) / RATE, 3) + sp["t0"], 2), crc(run[at * 2:end * 2])))
     return sorted(out)
+
+
+def pdf_words(data: bytes) -> str:
+    """What a PDF of ours says, a line for each thing written on it; a row
+    is its label, a bar, and what it is the label of."""
+    out = []
+    for m in re.finditer(rb"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n", data):
+        page = zlib.decompress(data[m.end():m.end() + int(m.group(1))]).decode("latin-1")
+        rows = {}
+        for d in re.finditer(r"BT /F\d [\d.]+ Tf [\d.]+ g ([\d.]+) ([\d.]+) Td \((.*?)(?<!\\)\) Tj ET", page):
+            text = re.sub(r"\\(\d{3})", lambda o: bytes([int(o.group(1), 8)]).decode("cp1252"), d.group(3))
+            rows.setdefault(d.group(2), []).append((float(d.group(1)), text.replace("\\(", "(").replace("\\)", ")")))
+        out += [" | ".join(t for _x, t in sorted(parts)) for parts in rows.values()]
+    return "\n".join(out)
 
 
 def lines(name: str, ident: str) -> list:
@@ -578,6 +673,19 @@ try:
     time.sleep(1.2)
     check("which a pause is not", ask("b", {"op": "overview"})["current"]["interrupted"], False)
     ask("b", {"op": "cancel", "id": "house-001"})
+    ask("b", {"op": "start", "id": "house-002", "consent": True, "scope": "house"})
+    piece("b", "house-002", 0, speech(1, 3), door="capture")
+    check("a piece with no sound in it is not one, while it is being recorded, whatever it says of itself",
+          ask("b", {"op": "piece", "id": "house-002", "n": 1, "last": True}, door="capture")["why"], "empty")
+    ask("b", {"op": "stop", "id": "house-002"})
+    check("stopped, the pipeline had nothing left: it says so with no sound and the word that this is the end",
+          ask("b", {"op": "piece", "id": "house-002", "n": 1, "last": True}, door="capture"),
+          {"ok": True, "next": 1, "end": True})
+    check("and nothing more is waited for", db("b", "SELECT expects, next FROM sessions WHERE id = 'house-002'"),
+          [{"expects": 1, "next": 1}])
+    check("without that word, no sound is still not a piece",
+          ask("b", {"op": "piece", "id": "house-002", "n": 1}, door="capture")["ok"], False)
+    ask("b", {"op": "delete", "id": "house-002"})
 
     print("parts that fail, are lost, or have to wait")
     six = [speech(1, 300 + n) for n in range(5)]
@@ -878,6 +986,36 @@ try:
     check("nothing is waiting now", ask("d", {"op": "overview"})["waiting"], 0)
     check("there is no such thing as number 7", ask("d", {"op": "approve", "id": "kitchen-01", "n": 7})["why"], "unknown")
 
+    print("handed over as a document")
+    r = ask("d", {"op": "export", "id": "kitchen-01"}, timeout=60)
+    doc = base64.b64decode(r.get("pdf") or "")
+    check("a meeting is given as a PDF, with a name for the file",
+          (r["ok"], r["name"], r["what"], r["pages"], r["bytes"] == len(doc), doc[:8], doc.rstrip()[-5:]),
+          (True, f"meeting-{time.strftime('%Y-%m-%d')}-kitchen-planning.pdf", "all", 1, True, b"%PDF-1.4", b"%%EOF"))
+    words = pdf_words(doc)
+    check("in it: its name, the summary, a note with its time, and what was said",
+          ["Kitchen planning" in words, "1 decision, 2 action items" in words,
+           "00:02 | To do: Ben will ring them on Friday to confirm. - Ben - by Friday" in words,
+           "00:00 | " + SAID[0] in words, "not checked by a person" in words], [True] * 5)
+    check("and nothing of what is proposed for his memory, which is his and not the meeting's",
+          ["Harlow quoted 14000 pounds for the kitchen." in words, "memory" in words.lower()], [False, False])
+    r = ask("d", {"op": "export", "id": "kitchen-01", "what": "notes"}, timeout=60)
+    words = pdf_words(base64.b64decode(r["pdf"]))
+    check("the notes alone have nothing that was said", (r["what"], "To do: Ben will ring" in words, SAID[3] in words),
+          ("notes", True, False))
+    r = ask("d", {"op": "export", "id": "kitchen-01", "what": "transcript"}, timeout=60)
+    words = pdf_words(base64.b64decode(r["pdf"]))
+    check("what was said alone has no notes", (r["what"], "Summary" in words, SAID[3] in words), ("transcript", False, True))
+    check("asked for something there is not, it is all of it", ask("d", {"op": "export", "id": "kitchen-01",
+                                                                      "what": "everything else"}, timeout=60)["what"], "all")
+    check("the pipeline's door cannot have one", ask("d", {"op": "export", "id": "kitchen-01"}, door="capture")["ok"], False)
+    check("nor is there one of a meeting there is not", ask("d", {"op": "export", "id": "kitchen-99"})["why"], "unknown")
+    ask("d", {"op": "start", "id": "going-on-01", "consent": True})
+    check("nor of one still being recorded", ask("d", {"op": "export", "id": "going-on-01"})["why"], "state")
+    ask("d", {"op": "cancel", "id": "going-on-01"})
+    check("it is kept nowhere here: the folder has what it had",
+          [f for _r, _d, fs in os.walk(os.path.join(scratch, "d")) for f in fs if f.endswith(".pdf")], [])
+
     print("other meetings")
     Model.honest = True
     meeting("honest-001", SAID)
@@ -915,6 +1053,7 @@ try:
     journal = open(LOGS["d"]).read()
     check("the journal has counts", "summary ready kitchen-01: 5 notes, 2 proposed, 7 dropped by the check" in journal,
           True)
+    check("and that a document was made, of how many pages", "exported kitchen-01: all, 1 page" in journal, True)
     check("and not a word of the notes, the summary or the transcript",
           [w in journal for w in ("Harlow", "worktops", "electrician", "Kitchen", "Friday")], [False] * 5)
 

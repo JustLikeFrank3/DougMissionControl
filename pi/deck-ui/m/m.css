@@ -514,6 +514,11 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .mt-cand { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--ln); }
 .mt-cand.dismissed .mem-t { color: var(--mut); text-decoration: line-through; }
 .mt-cand.written .mem-p { color: var(--gr); }
+.mt-filed { font-size: 12px; color: var(--mut); overflow-wrap: anywhere; }
+.mt-filed:empty { display: none; }
+.mt-filed.bad { color: var(--rd); }
+.mt-file { display: block; min-height: 44px; padding: 13px 10px; border: 1px solid var(--cy); color: var(--cy);
+           text-decoration: none; text-align: center; letter-spacing: .1em; }
 /* Some of these say a good deal: each as wide as its words, on as many
    rows as that takes, and the longest broken rather than cut off. */
 .mtv .mem-acts button { flex: 1 1 auto; white-space: normal; padding: 8px 10px; line-height: 1.35; }

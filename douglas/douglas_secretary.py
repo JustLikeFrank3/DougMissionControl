@@ -452,3 +452,93 @@ def plain_summary(items: list) -> str:
             tail = ", ".join(x for x in (it.get("owner"), it.get("due")) if x)
             body.append(f"{h}: {it['text'].rstrip('.')}" + (f" ({tail})" if tail else "") + ".")
     return (head[:1].upper() + head[1:] + ". " + " ".join(body))[:1200]
+
+
+# -- a meeting as a document ---------------------------------------------------
+
+EXPORTS = ("all", "notes", "transcript")
+KIND_SAID = {"decision": "Decision", "action": "To do", "question": "Open question", "point": "Discussed"}
+
+
+def length_said(s: float) -> str:
+    """"48 s", "12 minutes", "1 h 05 min"."""
+    s = int(max(0, s))
+    if s < 90:
+        return f"{s} s"
+    if s < 3600:
+        return f"{round(s / 60)} minutes"
+    return f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+def export_name(title: str, day: str) -> str:
+    """What the file is called: the day, and the title in plain letters."""
+    words = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:40].strip("-")
+    return f"meeting-{day}" + (f"-{words}" if words else "") + ".pdf"
+
+
+def compose(doc, m: dict, what: str = "all") -> None:
+    """A meeting set down in a document (douglas_pdf.Doc, or anything with
+    its heading, para, row, rule and space): what it was, the summary and
+    the notes with their times, the places marked, and what was said.
+    `what` is "all", "notes" (everything but what was said) or "transcript"
+    (only that). Nothing is put in that the meeting's own page does not
+    show, and what a machine wrote is said to be a machine's."""
+    s = m["session"]
+    doc.heading(s.get("title") or f"Meeting of {m['day']}", size=18, before=0)
+    facts = [f"Recorded {m['day']}, from {m['from']}" + (f" to {m['to']}" if m.get("to") else "")
+             + f" - {length_said(s.get('recorded_s') or 0)} of sound, "
+             + ("with the house's microphones" if s.get("scope") == "house" else "on a phone")]
+    c = m.get("consent") or {}
+    if c.get("confirmed"):
+        facts.append("Those present agreed to it: confirmed on the " + (c.get("by") or "screen that began it")
+                     + (f" at {m['agreed']}" if m.get("agreed") else "") + ".")
+    if m.get("gaps"):
+        facts.append(f"{m['gaps']} gap{'' if m['gaps'] == 1 else 's'} in the sound, "
+                     f"{length_said(m.get('gaps_s') or 0)} in all.")
+    if s.get("private"):
+        facts.append("Marked private.")
+    for f in facts:
+        doc.para(f, size=9, grey=0.4, after=1)
+    doc.rule()
+
+    if what != "transcript":
+        sm = m.get("summary")
+        if sm and sm.get("state") == "done":
+            doc.heading("Summary")
+            doc.para(sm.get("text") or "")
+            counts = sm.get("counts") or {}
+            dropped = sum(v for v in (counts.get("dropped") or {}).values() if isinstance(v, int))
+            kept = counts.get("kept") or 0
+            doc.para(f"Written by the model on Douglas from {kept} note{'' if kept == 1 else 's'}, each checked "
+                     "against the lines it names" + (f"; {dropped} it proposed did not hold up and were left out"
+                                                     if dropped else "") + ".", size=8, grey=0.4)
+        elif sm:
+            doc.heading("Summary")
+            doc.para("Not summarized" + (f": {sm['why']}" if sm.get("why") else "") + "."
+                     if sm.get("state") == "none" else "Still being summarized when this was made.", grey=0.4)
+        if m.get("items"):
+            doc.heading("Notes")
+            for it in m["items"]:
+                tail = "".join(f" - {x}" for x in (it.get("owner"), f"by {it['due']}" if it.get("due") else "") if x)
+                doc.row(it.get("stamp") or "", f"{KIND_SAID.get(it.get('kind'), 'Note')}: {it.get('text') or ''}{tail}")
+        if m.get("marks"):
+            doc.heading("Places marked")
+            for k in m["marks"]:
+                doc.row(stamp(k.get("at") or 0), k.get("note") or "marked")
+
+    if what != "notes":
+        doc.heading("What was said")
+        for g in m.get("missing") or []:
+            doc.para(f"From {stamp(g['t0'])} for {length_said(g['len'])}: could not be written down"
+                     + (f" ({g['why']})" if g.get("why") else "") + ".", size=9, grey=0.4)
+        if not m.get("lines"):
+            doc.para("Nothing has been written down." if s.get("stage") in ("ready", "failed")
+                     else "It had not been written down when this was made.", grey=0.4)
+        for line in m.get("lines") or []:
+            who = f"{line['speaker']}: " if line.get("speaker") else ""
+            doc.row(stamp(line.get("t0") or 0), who + (line.get("text") or ""))
+
+    doc.space(10)
+    doc.rule()
+    doc.para("Written down by a machine on Douglas and not checked by a person: names and figures may be wrong. "
+             "Times are from the start of the recording.", size=8, grey=0.4)

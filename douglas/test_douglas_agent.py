@@ -1303,6 +1303,14 @@ check("what was said, a page at a time, for the owner's screen",
 got = call("/secretary?token=t&op=summary&id=meet-agent-1")[1]
 check("the summary and what is proposed", (got["summary"]["text"], [c["state"] for c in got["candidates"]]),
       ("They will go with Harlow.", ["proposed"] * 3))
+code, got = call("/secretary?token=t&op=export&id=meet-agent-1&what=notes")
+check("a meeting as a document, for the owner's screen to save: a PDF, and a name for the file",
+      (code, got["ok"], got["what"], got["name"], base64.b64decode(got["pdf"])[:8], got["bytes"] > 500),
+      (200, True, "notes", f"meeting-{time.strftime('%Y-%m-%d')}-kitchen-planning.pdf", b"%PDF-1.4", True))
+check("asked for by looking and not by changing: making one changes nothing",
+      (call("/secretary?token=t", {"op": "export", "id": "meet-agent-1"})[0], "export" in agent.SECRETARY_CHANGES),
+      (400, False))
+check("and one longer than a page of a transcript is not cut off on the way", agent.SECRETARY_EXPORT_MAX > 4_000_000, True)
 # His memory, at its owner's door again: the one above was closed to show what the agent says of that.
 mdoor = memsvc.Server(os.path.join(tmp, "owner-again.sock"), memsvc.Door)
 mdoor.role, mdoor.desk = "owner", desk

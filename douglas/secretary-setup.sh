@@ -13,7 +13,8 @@
 #            douglas-secretary-capture (who may hand in sound from the
 #            house's microphones: his voice pipeline, and only where
 #            SECRETARY_HOUSE=1 is set in secretary.env)
-#   code     /opt/douglas/douglas-secretary.py, douglas_secretary.py
+#   code     /opt/douglas/douglas-secretary.py, douglas_secretary.py, and
+#            douglas_pdf.py, which writes a meeting out as a document
 #   units    douglas-secretary.service and its two doors; a drop-in for
 #            douglas-agent that gives the unit the owner's group; and,
 #            where douglas-compute is installed, a drop-in that gives this
@@ -80,6 +81,7 @@ getent passwd douglas-secretary >/dev/null \
 install -d -m 755 "$opt" "$R/etc/douglas" "$sysd"
 install -m 755 "$here/douglas-secretary.py" "$opt/douglas-secretary.py"
 install -m 644 "$here/douglas_secretary.py" "$opt/douglas_secretary.py"
+install -m 644 "$here/douglas_pdf.py" "$opt/douglas_pdf.py"
 
 install -d -m 700 "$var"
 chown -R douglas-secretary:douglas-secretary "$var"

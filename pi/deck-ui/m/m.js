@@ -1238,7 +1238,7 @@ openStore(canRecord ? window.indexedDB : null).then(function (store) {
     });
   }
   meetings = meetingsView($('mt'), {
-    get: getJSON, post: post, recorder: recorder,
+    get: getJSON, post: post, recorder: recorder, pdf: meetingPdf,
     why: canRecord ? '' : 'This page can record a meeting only where the phone lets it have the microphone: ' +
                           'open it over HTTPS (TALK THROUGH THIS PHONE, on his card).',
   });
@@ -1249,6 +1249,26 @@ openStore(canRecord ? window.indexedDB : null).then(function (store) {
   }
   if (lastDgl) paintMeetings(lastDgl.agent ? lastDgl.secretary : null, !!lastDgl.agent);
 });
+
+// A meeting as a PDF, fetched and then held here for the phone to save. The
+// last one fetched is let go of when another is: a document is not small.
+var pdfHeld = '';
+function meetingPdf(id, what) {
+  var gone = { ok: false, text: 'node1 did not answer' };
+  return fetch(api('/api/douglas/secretary/pdf?id=' + encodeURIComponent(id) + '&what=' + encodeURIComponent(what)))
+    .then(function (r) {
+      if (r.ok && (r.headers.get('Content-Type') || '').indexOf('application/pdf') === 0) {
+        var named = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+        return r.blob().then(function (b) {
+          if (pdfHeld) URL.revokeObjectURL(pdfHeld);
+          pdfHeld = URL.createObjectURL(b);
+          return { ok: true, name: named ? named[1] : 'meeting.pdf', url: pdfHeld };
+        });
+      }
+      return r.json().then(function (j) { return j && j.text ? { ok: false, text: j.text } : gone; },
+                           function () { return gone; });
+    }, function () { return gone; });
+}
 
 function paintMeetings(sec, asked) {
   var holds = !!recorder && recorder.view().state !== 'idle';

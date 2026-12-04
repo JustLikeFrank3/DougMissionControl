@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Douglas routes' journal lines: what a question leaves behind for whoever
 has to work out, later, why a phone's SEND went grey. No Pi, no Douglas needed."""
-import io, json, os, pathlib, socket, sys, threading, urllib.error, urllib.request
+import base64, io, json, os, pathlib, socket, sys, threading, urllib.error, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 os.environ["DEFAULT_SURFACE"] = "evals"
 import deck_api as d
@@ -696,6 +696,12 @@ class Meetings(Memory):
                          else {"ok": False, "why": "consent", "text": "Those present have to have agreed."}),
                "piece": ({"ok": True, "next": 1} if (got or {}).get("audio") else {"ok": False, "why": "audio"}),
                "approve": {"ok": True, "candidate": {"n": 0, "written": True}, "memory": {"id": 9, "what": "kept"}},
+               "export": {"meet-1": {"ok": True, "name": "meeting-2026-12-03-kitchen-planning.pdf", "pages": 1,
+                                     "pdf": base64.b64encode(b"%PDF-1.4 the words of it %%EOF").decode()},
+                          "meet-odd-name": {"ok": True, "name": '../../x".pdf', "pdf": base64.b64encode(b"%PDF-1.4").decode()},
+                          "meet-not-pdf": {"ok": True, "name": "x.pdf", "pdf": base64.b64encode(b"<html>").decode()},
+                          "meet-live": {"ok": False, "why": "state", "text": "It is still being recorded."}
+                          }.get(q.get("id"), {"ok": False, "text": "There is no such session."}),
                "delete": {"ok": True}}.get(op, {"ok": False, "text": "There is no such meeting."})
         body = json.dumps(out).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -754,7 +760,46 @@ check("what is not a change is not passed on: a look asked for as one, the agent
       (code, [post("/api/douglas/secretary", {"op": op, "id": "meet-1", "n": 0})[0] for op in ("overview", "transcript", "written")],
        len(ASKED) - n, log.strip()),
       (400, [400] * 3, 0, "http: /api/douglas/secretary from 127.0.0.1: secretary not a change refused"))
+def spdf(query, headers=None):
+    """(status, type, what the file is to be called, the bytes or the reply, what the journal got)."""
+    journal, real = io.StringIO(), sys.stderr
+    sys.stderr = journal
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/secretary/pdf?{query}", headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                kind, body = r.headers.get_content_type(), r.read()
+                got = (r.status, kind, r.headers.get("Content-Disposition"), body if kind == "application/pdf" else json.loads(body))
+        except urllib.error.HTTPError as e:
+            got = (e.code, e.headers.get_content_type(), None, json.loads(e.read()))
+    finally:
+        sys.stderr = real
+    return got + (journal.getvalue().strip(),)
+got = spdf("id=meet-1&what=notes&junk=1")
+check("a meeting as a PDF, to save: the document as it was made, and what to call the file",
+      got[:4], (200, "application/pdf", 'attachment; filename="meeting-2026-12-03-kitchen-planning.pdf"',
+                b"%PDF-1.4 the words of it %%EOF"))
+check("asked of the agent as a look, with which meeting and which part and nothing else",
+      ASKED[-1], ("GET", "/secretary", d.DOUGLAS_AGENT_TOKEN, {"op": "export", "id": "meet-1", "what": "notes"}))
+check("the journal has that one was made, and not of which meeting",
+      got[4], "http: /api/douglas/secretary/pdf from 127.0.0.1: secretary export")
+spdf("id=meet-1&what=the+lot")
+check("a part there is not is all of it", ASKED[-1][3]["what"], "all")
+n = len(ASKED)
+check("what is not a meeting's id is not asked about at all",
+      ([spdf(q)[0] for q in ("id=", "id=..%2F..%2Fetc", "id=a+b", "what=notes")], len(ASKED) - n), ([400] * 4, 0))
+got = spdf("id=meet-live")
+check("where there is none to be had, the reason is passed on, and the journal says it was refused",
+      (got[0], got[3], got[4]), (200, {"ok": False, "text": "It is still being recorded."},
+                                 "http: /api/douglas/secretary/pdf from 127.0.0.1: secretary export refused"))
+check("a name that is not a plain file's is not used", spdf("id=meet-odd-name")[2], 'attachment; filename="meeting.pdf"')
+check("and what is not a PDF is not passed off as one", spdf("id=meet-not-pdf")[:2], (502, "application/json"))
+check("the other way of asking about a meeting does not hand one over",
+      slook("op=export&id=meet-1")[0], 400)
 d.DECK_TOKEN = "deck-token"
+check("from anywhere but the panel itself, it wants the deck token",
+      [spdf(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("id=meet-1", "id=meet-1&token=wrong", "id=meet-1&token=deck-token")],
+      [403, 403, 200])
 n = len(ASKED)
 check("from anywhere but the panel itself, a meeting wants the deck token: to read it, and to record one",
       ([slook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=overview", "op=overview&token=deck-token", "op=overview&token=wrong")],

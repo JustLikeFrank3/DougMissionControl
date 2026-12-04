@@ -46,7 +46,7 @@ echo "passwd douglas" >> "$known"
 mkdir -p "$D/etc/douglas"
 printf 'AGENT_TOKEN=not-a-real-token\n' > "$D/etc/douglas/agent.env"
 out="$(run_ss)"
-for f in douglas-secretary.py douglas_secretary.py; do
+for f in douglas-secretary.py douglas_secretary.py douglas_pdf.py; do
     cmp -s "$repo_dir/douglas/$f" "$o/$f" || fail "$f was not installed as it is in the checkout"
 done
 for u in douglas-secretary.service douglas-secretary-owner.socket douglas-secretary-capture.socket; do
@@ -167,6 +167,12 @@ try:
     assert not open_to_others, open_to_others
     assert ask("owner", op="cancel", id="setup-test-1")["ok"] is True
     assert json.load(open(path))["recording"] is False
+    # A meeting can be handed over as a document: what writes one was installed beside it.
+    assert ask("owner", op="start", id="setup-test-3", consent=True, title="What it is about")["ok"] is True
+    assert ask("owner", op="stop", id="setup-test-3")["ok"] is True
+    got = ask("owner", op="export", id="setup-test-3")
+    assert got["ok"] is True and __import__("base64").b64decode(got["pdf"]).startswith(b"%PDF-"), got
+    assert not [f for r, ds, fs in os.walk(tmp) for f in fs if f.endswith(".pdf")]      # and kept nowhere
 finally:
     p.terminate(); p.wait(10)
 PY

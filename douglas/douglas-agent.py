@@ -80,6 +80,9 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                              proposed from it. /status carries the short of
                              it: whether one is being recorded and for how
                              long, with no title and nothing that was said.
+                             op=export&id=[&what=all|notes|transcript] is
+                             one of them as a PDF, in base64, with a name
+                             for the file: made when asked for, kept nowhere.
     POST /secretary?token=<t>  {"op":"start","id":"...","consent":true} a
                              recording begun by the screen that holds the
                              microphone; {"op":"piece","n":0,"audio":"<base64>"}
@@ -203,6 +206,7 @@ COMPUTE_ANSWER_MAX = 400_000             # two hundred jobs, in numbers
 # them and what was made of it, for the owner's own screens.
 SECRETARY_OWNER_SOCKET = os.environ.get("SECRETARY_OWNER_SOCKET", "")
 SECRETARY_ANSWER_MAX = 900_000           # a thousand lines of a transcript
+SECRETARY_EXPORT_MAX = 4_500_000         # a whole meeting as a document, in base64
 SECRETARY_BODY_MAX = 2 * 1024 * 1024     # forty seconds of sound, as base64, and its envelope
 # What this machine is asked about itself, beyond the meters: the services
 # worth knowing the health of, the file systems worth knowing the room on,
@@ -1342,7 +1346,7 @@ def compute_findings(c: dict, find) -> None:
 # lists, so that a GET changes nothing. `written` is on neither: it is
 # what this program says once an approved thing is in his memory.
 SECRETARY_LOOKS = {"overview": (), "session": ("id",), "transcript": ("id", "from", "limit", "words"),
-                   "summary": ("id",)}
+                   "summary": ("id",), "export": ("id", "what")}
 SECRETARY_CHANGES = {"start": ("id", "scope", "consent", "by", "title", "private"),
                      "piece": ("id", "n", "t0", "last"), "pause": ("id", "at"), "resume": ("id", "at"),
                      "bookmark": ("id", "at", "note"), "stop": ("id", "pieces"), "finish": ("id",),
@@ -1352,7 +1356,8 @@ SECRETARY_CHANGES = {"start": ("id", "scope", "consent", "by", "title", "private
 SECRETARY_OWN = {"written": ("id", "n")}
 
 
-def secretary(op: object, fields: dict, allowed: dict, sound: bytes = b"", wait: float = 20.0) -> tuple[int, dict]:
+def secretary(op: object, fields: dict, allowed: dict, sound: bytes = b"", wait: float = 20.0,
+              most: int = SECRETARY_ANSWER_MAX) -> tuple[int, dict]:
     """One question to douglas-secretary through the owner's door, and its
     answer as the service gave it. A piece of sound goes after its line."""
     if not isinstance(op, str) or op not in allowed:
@@ -1374,8 +1379,8 @@ def secretary(op: object, fields: dict, allowed: dict, sound: bytes = b"", wait:
             s.connect(SECRETARY_OWNER_SOCKET)
             s.sendall(json.dumps(ask).encode() + b"\n" + sound)
             with s.makefile("rb") as f:
-                line = f.readline(SECRETARY_ANSWER_MAX + 1)
-        if len(line) > SECRETARY_ANSWER_MAX:
+                line = f.readline(most + 1)
+        if len(line) > most:
             return 200, {"ok": False, "text": "That is more than can be shown at once: ask for less."}
         out = json.loads(line)
         if not isinstance(out, dict):
@@ -1902,7 +1907,10 @@ class Handler(BaseHTTPRequestHandler):
                 if str(q.get(k) or "").isdigit():
                     q[k] = int(q[k])
             q["words"] = q.get("words") in ("1", "true")
-            code, out = secretary(q.get("op"), q, SECRETARY_LOOKS)
+            if q.get("op") == "export":               # a meeting as a document: longer to make, and longer
+                code, out = secretary("export", q, SECRETARY_LOOKS, wait=60.0, most=SECRETARY_EXPORT_MAX)
+            else:
+                code, out = secretary(q.get("op"), q, SECRETARY_LOOKS)
             return self._send(code, out)
         if path == "/retro/file":
             if not self._authorised():

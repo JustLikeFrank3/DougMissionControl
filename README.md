@@ -109,6 +109,17 @@ douglas/douglas-compute.py  work that wants the workstation's graphics card, kep
                          under either system, and his own CPU when the card is not
                          to be had (douglas/compute-setup.sh installs it;
                          douglas_compute.py is the rules, by themselves)
+douglas/douglas-secretary.py  Secretary Mode: a meeting recorded when the owner asks,
+                         kept on Douglas under a user of its own, written down through
+                         douglas-compute, summarized by the model he has loaded, and
+                         kept apart from his memory (douglas/secretary-setup.sh
+                         installs it; douglas_secretary.py is the rules, by themselves:
+                         the timeline, the check every note has to pass, and what a
+                         meeting is as a document)
+douglas/douglas_pdf.py   a document of words written out as a PDF, with nothing but
+                         the Python that ships with Ubuntu: how a meeting is saved
+pi/deck-ui/js/secretary.js   the meetings' screens, one file for the panel and the phone
+                         page; the phone page is what records
 gpu/douglas-gpu.py       :9113 on the workstation, the same file under Windows and
                          Linux: the card behind one door, for the whole fleet. It
                          keeps nothing, gives way to the owner's own use of the
@@ -2809,6 +2820,139 @@ finds CUDA there; that either PowerShell script runs at all (there is no
 PowerShell where this was written); or anything about a real tailnet. His
 face under Linux is a piece of work of its own and is not begun.
 
+#### Secretary Mode
+
+A meeting recorded when the owner asks, kept on Douglas, written down and
+summarized there, and kept apart from what Douglas remembers
+(`docs/SECRETARY-WAKE-PLAN.md` has the design). It is a service of its
+own, `douglas-secretary` (`douglas/douglas-secretary.py`), under a user of
+its own, and on purpose: the voice pipeline holds every key Douglas has
+and writes the record his memories are made from, so hours of other
+people's speech are kept somewhere it cannot open.
+
+**None of this has been installed or run on the machines yet.** It is
+built and tested with a stand-in recogniser and a stand-in model, and the
+whole chain was run by hand here with a browser on the phone page and the
+panel. What that shows and what it cannot is at the end of this section.
+
+**Recording.** On the phone page, under MEETINGS, RECORD A MEETING puts
+the question first: "Everyone who can be heard has to know that this is
+being recorded, and to have agreed to it. Say so out loud before you hold
+the button." The recording begins on a hold of THEY HAVE AGREED, and the
+service refuses a start that does not carry that word. Nothing else
+starts one: no schedule, no calendar, nothing he hears, and no tool of
+his. There is one at a time, the whole house over. For as long as it goes
+on it shows on every screen, REC and the time on the phone page and in
+the panel's top bar. The phone that is recording can pause it and mark a
+place in it (MARK THIS PLACE); any screen can stop it, with a hold.
+
+The phone records with its own microphone. The sound is cut into pieces
+of twenty seconds and each is kept on the phone until Douglas has
+answered for it, so a link that drops loses nothing, a phone out of reach
+of the house sends what it has when it is back, and a page reloaded in
+the middle goes on from where it was. What a reload does lose is the
+piece that was not yet cut, twenty seconds at most, and the gap shows on
+the meeting's timeline rather than being closed up.
+
+**Written down.** Stopped, the sound is cut at quiet places and each
+span is a job for `douglas-compute`: done on the workstation's card, or
+on Douglas's own CPU when the card is not to be had. A meeting marked
+PRIVATE is written down on Douglas only and nothing is proposed from it.
+Nothing is sent to a service outside the house, ever.
+
+**Summarized, and checked by program.** The model Douglas has loaded is
+asked, by its alias, for notes: what was discussed, what was decided,
+what somebody took on, what was left open. None is kept on the model's
+word. Each has to name the lines it rests on; the lines have to be there
+and the note's telling words in them; who and by when are kept only where
+a line says so; something only floated is not a decision. What does not
+hold is dropped, and how many were is shown. The summary is written from
+the notes that stood, and every note on the page has the time of the line
+it rests on. No voice is put to a name: the recogniser as built does not
+tell voices apart, and a note says who only where a line does.
+
+**What needs a yes.** Things that look worth his remembering are
+proposed, under PROPOSED FOR HIS MEMORY, each with the line it rests on.
+Each waits for the owner: a hold puts it in his memory (as it stands, or
+reworded first), a touch dismisses it. Until then nothing of a meeting is
+in his memory, and his memory never reads a transcript. What is put there
+says which meeting it came from. A private meeting proposes nothing.
+
+**As a document.** A meeting's page on the phone has SAVE AS PDF, and
+PDF OF THE NOTES ONLY once there is a summary. The document has what the
+page has: what it was about, when and for how long, that those present
+agreed, the summary, the notes with their times, the places marked and
+what was said, with the gaps where there are any, and a line at the foot
+saying it was written down by a machine and not checked by a person.
+What was proposed for his memory is not in it. It is made when it is
+asked for and kept nowhere on Douglas or the Pi: the file is the phone's
+from then on, and where it goes is the owner's doing. The route is
+`GET /api/douglas/secretary/pdf?id=<meeting>&what=all|notes|transcript`,
+behind the deck's token like the rest. `douglas/douglas_pdf.py` writes
+it, with no library and no font carried in the file, so its letters are
+those of Western European writing; a character they do not have is shown
+as "?" and the document says how many there were.
+
+**Kept, and deleted.** The sound is kept for seven days after it has
+been written down (`SECRETARY_KEEP_AUDIO_D`; `SECRETARY_DROP_AUDIO=1`
+keeps none), the meeting for ninety after it stopped (`SECRETARY_KEEP_D`),
+a private meeting for the shorter of the two. HOLD TO DELETE on its page
+removes its sound, its words and its rows at once and leaves one line:
+the day, and that a meeting was deleted. The folder
+(`/var/lib/douglas-secretary`) is closed to every other user on Douglas.
+It is not encrypted.
+
+**Installing**, on Douglas, after `compute-setup.sh`:
+
+```
+sudo ./douglas/secretary-setup.sh
+```
+
+It makes the user, the two doors (the owner's, which `douglas-agent`'s
+unit is given, and one for sound from the house's microphones, which
+nothing is given unless `SECRETARY_HOUSE=1`), and writes
+`/etc/douglas/secretary.env` if there is none. Nothing is recorded by
+installing it. `check` says what it would run with:
+
+```
+sudo systemd-run --pipe --wait --quiet -p User=douglas-secretary \
+     -p EnvironmentFile=/etc/douglas/secretary.env \
+     python3 -I /opt/douglas/douglas-secretary.py check
+```
+
+`sudo ./douglas/secretary-setup.sh off` stops it all and leaves what was
+recorded where it is. The screens are the Pi's: `sudo ./pi/setup-deck.sh`
+there.
+
+**The watch** raises a notice for a recording that no sound has reached
+for ten minutes, one that has gone on for two hours (it stops by itself
+at four), the room for recordings nearly used up, a meeting none of which
+could be written down, and, as information, a meeting that is ready and
+has things waiting for a yes. A meeting is named in a notice by its day,
+never by its title or by anything that was said.
+
+| File | Settings |
+|---|---|
+| `/etc/douglas/secretary.env` | `SECRETARY_HOUSE` (`0`: only a phone records), `SECRETARY_KEEP_AUDIO_D`/`SECRETARY_KEEP_D`/`SECRETARY_DROP_AUDIO` (7, 90, 0), `SECRETARY_QUOTA_MB` (4096: past it no recording is begun), `SECRETARY_ASK_H`/`SECRETARY_MOST_H` (2, 4), `SECRETARY_QUIET_S` (600: no piece for this long is shown as interrupted), `SECRETARY_SETTLE_S`/`SECRETARY_AWAIT_H` (600, 24: how long a stopped meeting's last pieces are waited for), `SECRETARY_SPAN_S`/`SECRETARY_LOOK_S` (300, 30), `SECRETARY_LANGUAGE` (empty: the recogniser finds out), `SECRETARY_COMPUTE` (`douglas-compute`'s door; empty: nothing is written down), `SECRETARY_LLM_URL`/`SECRETARY_LLM_MODEL` (`http://127.0.0.1:8081`, `douglas`; no URL: nothing is summarized), `SECRETARY_SLOT`, `SECRETARY_LLM_TOKENS` (1500), `SECRETARY_PART_CHARS` (0: as much as a slot holds) |
+| `/etc/douglas/agent.env` | `SECRETARY_OWNER_SOCKET` (written by the installer; without it the screens say it is not installed) |
+
+What the tests show, and what they cannot. They run the real service,
+the real ledger beside it and the real installer under a scratch root,
+with a recogniser and a model that are stand-ins: consent refused and
+given, pieces in and out of order, a pause and a gap, a phone that goes
+away and comes back, the spans and their times put back, every way a
+note fails the check, a yes and a no, deleting, the two doors, the PDF
+taken apart and read back, and that no title and no word is in a
+journal. In a browser here, against the whole chain: a meeting recorded
+on the phone page from a made-up microphone, marked, paused, stopped,
+written down, summarized, approved into the real memory, saved as a PDF
+that two other programs opened, and stopped from the panel. They do not
+show that a real iPhone lets the page keep its microphone with the
+screen locked or in the background, or saves the PDF where the owner
+expects; what `faster-whisper` makes of a real room; how good the notes
+of the real model are, only that bad ones are dropped; or anything about
+the units under real systemd.
+
 #### Updating Douglas
 
 Nothing deploys itself: each machine has a checkout, and its programs are
@@ -2820,8 +2964,8 @@ sudo ./douglas/update.sh
 ```
 
 It installs the voice pipeline and his voice, runs the installers of the
-workshop, the agent, his memory, the switches and `douglas-compute` where
-those are installed already, brings old defaults in `/etc/douglas/voice.env` up to date (only a
+workshop, the agent, his memory, the switches, `douglas-compute` and
+`douglas-secretary` where those are installed already, brings old defaults in `/etc/douglas/voice.env` up to date (only a
 value that is still the old default, and it says each change), restarts
 `douglas-voice` once, and says what is up. It will not run while a job is
 under way or someone is talking to him, unless `FORCE=1`. It is not
@@ -3010,6 +3154,8 @@ python3 douglas/test_douglas_work.py    # his workshop: a stand-in GitHub and mo
 python3 gpu/test_douglas_gpu.py         # the card's worker: a scripted card and a stand-in engine, no GPU
 python3 douglas/test_douglas_compute.py # the ledger for the card, with the real worker run twice over as the workstation's two systems
 python3 gpu/test_gpu_bench.py           # the tool that measures the card: its arithmetic, and a run against the real worker
+python3 douglas/test_douglas_secretary.py   # Secretary Mode: the real service and the real ledger, a stand-in recogniser and model
+python3 douglas/test_douglas_pdf.py     # the PDF writer: the file taken apart the way a reader takes it
 python3 dougvoice/test_dougvoice.py     # no Pi, HAT or Douglas needed
 (cd phone && npm ci && npm run typecheck && npm test)   # the phone app: its types and its pure logic
 ```
@@ -3053,6 +3199,9 @@ by hand: `RETRO_TEST_REAL=1 python3 douglas/test_douglas_retro.py`.
 | `douglas/test_douglas_compute.py` | the rules by themselves (where a job goes and why, what an outcome changes, who is believed, cutting a recording at a point and putting the times back); then `douglas-compute` as it is run, with `gpu/douglas-gpu.py` beside it twice as Windows and Linux on one card: found at both addresses and counted once, an impostor asked who it is and shown no token; a job to its end, the same id twice, a private one that never leaves; the workstation changing system in mid-job, the transcript the same as one made in one go and the second system sent only the rest; the card away, then his own CPU after the wait; someone waiting never waiting; a game; a conversation; cancel and forget; an input that cannot be done tried once on each; the owner's two switches; the service killed with a job running; the engine dying every time; no word and no token in any journal or at the owner's door |
 | `gpu/test_gpu_bench.py` | `tools/gpu-bench.py`: percentiles, and what is suggested from what was measured (nothing, where nothing was); then a whole run against the real worker with a scripted card, the steps that need a person answered by the test |
 | `tests/test_gpu_setup.sh` | `gpu/setup-linux.sh` and `douglas/compute-setup.sh` whole, under a scratch root with stand-ins for `systemctl`, `useradd`, `nvidia-smi` and `tailscale`: what is installed and with which modes; the token made once, kept, and replaced only when one is given; a second run changing nothing; `off`; a machine with no card; the installed worker started and given a job; `check` from the installed layout; every setting an installer writes being one its program reads, and the Windows installer writing the same ones as the Linux one (read as text: it is not run) |
+| `douglas/test_douglas_secretary.py` | the rules by themselves (a timeline with its pauses and gaps, where a recording is cut, every way a note fails the check: no line named, a line that is not there, its telling words not in the line, a who or a by-when no line says, something floated passed off as decided; and a meeting laid out as a document, whole, notes only and transcript only); then `douglas-secretary` as it is run, with the real `douglas-compute` beside it, a recogniser that makes its words up and a stand-in for the model: a start refused without the word that those present agreed, the same id twice being one meeting, one at a time; pieces in order, twice, early and too long; a pause, a mark, a gap; a phone that goes away and comes back; a stop that waits for what is still on its way; spans handed over and their times put back, a private meeting never leaving Douglas; the summary a part at a time, dropped while someone is talking to him; what is proposed waiting for a yes, written only through the agent, and nothing proposed from a private meeting; the PDF read back, refused while it is still being recorded, and left nowhere on the disk; keeping and deleting; each door refusing the other's questions; the service killed in mid-meeting; and no title and no word in the journal |
+| `douglas/test_douglas_pdf.py` | `douglas_pdf.py`, by taking what it writes apart with the standard library: the letters there are and what becomes of one there is not; widths and where a line ends; the table of objects and every offset in it; pages counted and numbered; nothing drawn outside the margins; a heading never left alone at the foot of a page; a title with more than plain letters in it written as a file's own description is read; and the same words making the same file |
+| `tests/test_secretary_setup.sh` | `douglas/secretary-setup.sh` whole, under a scratch root with stand-ins for `systemctl` and `useradd`: what is installed and with which modes; the doors and who is given each (the pipeline only where `SECRETARY_HOUSE=1`); a second run changing nothing; `off`; the installed service started, a meeting begun, stopped and saved as a PDF from the installed layout; and every setting the installer writes being one the program reads |
 | `douglas/test_douglas_tts.py` | the Kokoro voice service against a stand-in model: a reply as audio-start, chunks and audio-stop at the model's rate; the default voice, a named one, and a name the model lacks; silence for nothing to say; a model failure as an error event with the service still up; nonsense and half an event on the wire; three replies at once spoken one at a time; `describe`; and a journal with sizes and timings but never the words |
 | `dougvoice/test_dougvoice.py` | the satellite's command line in both modes; which state the face shows as satellite events, Douglas's polls and the button race each other; push-to-talk semantics; the LCD frames and LED colours; Wyoming framing; and the wake shim end to end on real sockets |
 
@@ -3274,6 +3423,26 @@ See [Which OS a cold boot lands in](#which-os-a-cold-boot-lands-in).
   is never sent off Douglas. Nothing is sent to any service outside the
   house: the model is fetched once at setup and the engines run with the
   hub switched off.
+- A recorded meeting is other people's speech, so it is kept by a service
+  that is nothing else. `douglas-secretary` runs as its own user, with no
+  network of its own beyond loopback (the model server) and the ledger's
+  door, and holds none of Douglas's tokens. The voice pipeline, which
+  holds them all, cannot read a meeting: the only door it can be given
+  takes sound in and says whether a recording is under way, and it is
+  given that only where `SECRETARY_HOUSE=1`. A recording is begun only
+  through the owner's door, by a request that says those present agreed;
+  nothing Douglas hears, is told or works out can begin one, and no tool
+  of his reaches the service. It shows on every screen while it goes on.
+  Nothing of a meeting reaches his memory except one proposed note at a
+  time, on a hold of the owner's, and what is written says where it came
+  from. The folder is `0700` and not encrypted: whoever is root on
+  Douglas can read it, and so can whoever has the disk. Sound goes to the
+  workstation's card over the tailnet, to a worker that proves it holds
+  the token and keeps nothing; a private meeting never leaves Douglas. A
+  PDF is made on request, passed through `douglas-agent` and the deck
+  behind their tokens, and kept by neither: once it is on the phone it is
+  a file like any other, outside everything above. Journals have ids,
+  counts and sizes, and never a title or a word that was said.
 - There are two ways to reboot the workstation into Windows, and both are
   credential-guarded. The Pi's ssh key is bound in `authorized_keys` to
   `command="sudo /usr/local/bin/boot-to-windows"` with `restrict`, and the

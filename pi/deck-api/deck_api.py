@@ -65,6 +65,9 @@ following its journald output. flightsim-boot.sh is unmodified.
                                  recorded and written down by douglas-secretary.
                                  Whether one is being recorded now is in
                                  /api/douglas already ("secretary")
+    GET  /api/douglas/secretary/pdf ?id=<meeting>[&what=all|notes|transcript]: one
+                                 of them as a PDF, to save: its summary and notes,
+                                 the places marked and what was said
     POST /api/douglas/secretary  {"op":"start","id":"...","consent":true} a recording
                                  begun, {"op":"piece","n":0,"audio":"<base64>"} its
                                  sound, {"op":"pause|resume|bookmark|stop|finish|cancel|
@@ -2287,6 +2290,38 @@ def douglas_secretary(op: object, fields: dict, change: bool) -> tuple[int, dict
     return 200, got
 
 
+SECRETARY_EXPORTS = ("all", "notes", "transcript")
+PDF_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,90}\.pdf")
+
+
+def douglas_meeting_pdf(ident: object, what: object) -> tuple[int, bytes | dict, str]:
+    """A meeting as a PDF, for the owner's screen to save: the document
+    douglas-secretary made of it, and a name for the file. It is made when
+    asked for, handed on, and kept nowhere on the way."""
+    if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{5,39}", ident):
+        return 400, {"ok": False, "text": "That is not a meeting."}, ""
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}, ""
+    ask = {"op": "export", "id": ident, "what": what if what in SECRETARY_EXPORTS else "all"}
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/secretary?token={DOUGLAS_AGENT_TOKEN}&{urlencode(ask)}"
+    try:
+        with urllib.request.urlopen(url, timeout=75) as r:
+            got = json.loads(r.read(6_000_000).decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}, ""
+    if not isinstance(got, dict) or not got.get("ok"):
+        text = str(got.get("text") or "") if isinstance(got, dict) else ""
+        return 200, {"ok": False, "text": text[:300] or "There is no document of that."}, ""
+    try:
+        data = base64.b64decode(str(got.get("pdf") or ""), validate=True)
+    except ValueError:
+        data = b""
+    if not data.startswith(b"%PDF-"):
+        return 502, {"ok": False, "text": "What came back is not a PDF."}, ""
+    name = str(got.get("name") or "")
+    return 200, data, name if PDF_NAME.fullmatch(name) else "meeting.pdf"
+
+
 def douglas_transcript(before: object, limit: object, chat: object = "") -> tuple[int, dict]:
     """Older lines of his conversation, for a screen scrolled up past what
     /api/douglas carries. Only numbers are passed on to the agent."""
@@ -3198,12 +3233,14 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
 
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, more: dict | None = None) -> None:
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in (more or {}).items():
+                self.send_header(k, v)
             if self.close_connection:
                 self.send_header("Connection", "close")
             self.end_headers()
@@ -3458,6 +3495,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "forbidden"})
             fields = {k: v[0] for k, v in query.items()}
             code, out = douglas_secretary(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
+        # A meeting as a PDF, to save: asked for by the owner, on the owner's
+        # screen. That one was made is noted; which meeting is not.
+        if path == "/api/douglas/secretary/pdf":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            code, out, name = douglas_meeting_pdf((query.get("id") or [""])[0], (query.get("what") or [""])[0])
+            self._note("secretary export" + ("" if isinstance(out, bytes) else " refused"))
+            if isinstance(out, bytes):
+                return self._send(200, out, "application/pdf", {"Content-Disposition": f'attachment; filename="{name}"'})
             return self._json(code, out)
 
         # A running machine's screen or sound, passed on as it comes, for as

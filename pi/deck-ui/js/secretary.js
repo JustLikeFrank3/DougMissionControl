@@ -881,6 +881,7 @@ function holdButton(cls, text, fire) {
  *   opts.count                              an element for how many wait for a yes
  *   opts.recorder                           the phone's, where the page may have the microphone
  *   opts.why                                why this screen cannot record, said where the button would be
+ *   opts.pdf(id, what)                      where the screen can save a file: resolves to {ok, name, url} or {ok: false, text}
  * Returns { refresh(), frame(secretary), close() }.
  */
 export function meetingsView(host, opts) {
@@ -1220,6 +1221,14 @@ export function meetingsView(host, opts) {
           post({ op: 'finish', id: id }).then(function (r) { say(r); show(id, true); refresh(); });
         }));
       }
+      // As a document, where this screen has somewhere to save one.
+      var filed = el('div', 'mt-filed');
+      if (opts.pdf && !live && (s.lines || sum)) {
+        acts.appendChild(button('', 'SAVE AS PDF', function () { hand(id, 'all', filed); }));
+        if (s.lines && sum && sum.state === 'done') {
+          acts.appendChild(button('', 'PDF OF THE NOTES ONLY', function () { hand(id, 'notes', filed); }));
+        }
+      }
       if (!live) {
         acts.appendChild(holdButton('bad', 'HOLD TO DELETE: SOUND, WORDS AND ALL', function () {
           post({ op: 'delete', id: id }).then(function (r) {
@@ -1229,6 +1238,29 @@ export function meetingsView(host, opts) {
         }));
       }
       detail.appendChild(acts);
+      detail.appendChild(filed);
+    });
+  }
+
+  /* The meeting as a PDF: asked for, and then offered to be saved. The
+     offer stays where it is, to be touched, since not every phone saves a
+     file that a page hands it without being asked twice. */
+  function hand(id, what, into) {
+    into.classList.remove('bad');
+    into.textContent = 'Making the document…';
+    opts.pdf(id, what).then(function (r) {
+      if (open !== id) return;
+      into.textContent = '';
+      if (!r || !r.ok) {
+        into.classList.add('bad');
+        into.textContent = (r && r.text) || 'node1 did not answer';
+        return;
+      }
+      var a = el('a', 'mt-file', 'SAVE ' + r.name);
+      a.href = r.url;
+      a.download = r.name;
+      into.appendChild(a);
+      a.click();
     });
   }
 

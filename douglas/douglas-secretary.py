@@ -27,7 +27,8 @@ after a hole is moved.
 
 Stopped, a session waits for the pieces still on their way: the device
 says how many there were (`stop` with `pieces`, or `last: true` on the
-last one), and they are waited for for SECRETARY_AWAIT_H, since a phone
+last one, or on a piece with no sound in it where the last had already
+gone), and they are waited for for SECRETARY_AWAIT_H, since a phone
 out of reach of the house still has them; `finish` says not to wait. If
 nobody said how many, it waits until none has come for SECRETARY_SETTLE_S.
 Then the sound is cut at quiet places into spans of
@@ -56,6 +57,12 @@ yes or no to each, on his own screens. This service writes to no memory:
 `approve` hands the text to douglas-agent, which writes it through the
 memory's owner door and says so with `written`. A private session proposes
 nothing.
+
+A session can be handed over as a document: `export` makes a PDF of what
+its page shows (the summary and the notes with their times, the places
+marked, what was said), with douglas_pdf.py from beside this file. It is
+made when the owner asks for it, given in the answer and kept nowhere
+here; where it goes after that is the owner's doing.
 
 Two doors, told apart by which a caller can open:
 
@@ -119,6 +126,7 @@ Environment (/etc/douglas/secretary.env):
   SECRETARY_OWNERS, SECRETARY_CAPTURERS   who may open each door when it is
                              run by hand (systemd's groups say so otherwise)
 """
+import base64
 import http.client
 import importlib.util
 import json
@@ -139,9 +147,11 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def beside(name: str):
+def beside(name: str, needed: bool = True):
     path = os.path.join(HERE, name + ".py")
     if not os.path.isfile(path):
+        if not needed:
+            return None
         sys.exit(f"douglas-secretary: {name}.py is not beside this file")
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
@@ -151,6 +161,7 @@ def beside(name: str):
 
 
 P = beside("douglas_secretary")
+PDF = beside("douglas_pdf", needed=False)      # what writes a meeting out as a document; without it, none is
 
 
 def E(name: str, default: str = "") -> str:
@@ -168,6 +179,7 @@ HOUSE = E("SECRETARY_HOUSE", "0") == "1"
 QUOTA = int(float(E("SECRETARY_QUOTA_MB", "4096")) * (1 << 20))
 PIECE_MOST_S = float(E("SECRETARY_PIECE_MOST_S", "40"))
 PIECE_MAX = int(PIECE_MOST_S * P.RATE * 2)
+EXPORT_MAX = 3_000_000              # a document handed over in one answer: hundreds of pages of words
 QUIET_S = float(E("SECRETARY_QUIET_S", "600"))
 ASK_S = float(E("SECRETARY_ASK_H", "2")) * 3600
 MOST_S = float(E("SECRETARY_MOST_H", "4")) * 3600
@@ -406,7 +418,7 @@ class Secretary:
 
     # -- the doors ----------------------------------------------------------
 
-    OWNER = ("overview", "session", "transcript", "summary", "start", "piece", "pause", "resume", "bookmark",
+    OWNER = ("overview", "session", "transcript", "summary", "export", "start", "piece", "pause", "resume", "bookmark",
              "stop", "finish", "cancel", "delete", "title", "private", "again", "summarize", "approve",
              "written", "dismiss")
     CAPTURE = ("state", "piece")
@@ -482,6 +494,12 @@ class Secretary:
             if n > s["next"]:
                 return {"ok": False, "why": "out of order", "next": s["next"],
                         "text": f"Piece {s['next']} is the one wanted."}
+            if not body and a.get("last") is True and s["state"] == "stopped":
+                # No sound, and the word that this is the end: there is no more to wait for.
+                if s["expects"] is None:
+                    self.ledger.set(s["id"], expects=n)
+                    self.wake()
+                return {"ok": True, "next": n, "end": True}
             fault = P.piece_fault(len(body), PIECE_MOST_S)
             if fault:
                 return {"ok": False, "why": fault, "next": s["next"],
@@ -767,6 +785,54 @@ class Secretary:
                 "missing": [{"t0": round(sp["t0"], 2), "len": round(sp["dur"], 2), "why": sp["why"]}
                             for sp in self.ledger.q("SELECT t0, dur, why FROM spans WHERE session = ? "
                                                     "AND state = 'failed' ORDER BY k", s["id"])]}
+
+    def op_export(self, a: dict) -> dict:
+        """A meeting as a PDF, for the owner to keep or to hand to those
+        who were there: what it was, the summary and notes, the places
+        marked and what was said (`what`: all, notes, or transcript). It is
+        made when asked for and kept nowhere here: the answer is the
+        document, as base64, and its name."""
+        s, no = self.known(a)
+        if no:
+            return no
+        what = a.get("what") if a.get("what") in P.EXPORTS else "all"
+        if PDF is None:
+            return {"ok": False, "why": "absent", "text": "This cannot make a PDF: douglas_pdf.py is not beside it."}
+        if s["state"] in P.LIVE:
+            return {"ok": False, "why": "state", "text": "It is still being recorded."}
+        pieces = self.ledger.q("SELECT n, t0, dur, bytes FROM pieces WHERE session = ? ORDER BY n", s["id"])
+        events = self.ledger.q("SELECT at, kind, note FROM events WHERE session = ? ORDER BY at, k", s["id"])
+        gaps = P.gaps(pieces, events, (s["stopped"] or s["started"]) - s["started"])
+        about = self.op_summary({"id": s["id"]})
+        consent = json.loads(s["consent"])
+        clock = lambda t: time.strftime("%H:%M", time.localtime(t))        # noqa: E731
+        m = {"session": self.short(s), "day": time.strftime("%-d %B %Y", time.localtime(s["started"])),
+             "from": clock(s["started"]), "to": clock(s["stopped"]) if s["stopped"] else "",
+             "consent": consent, "agreed": clock(consent["at"]) if isinstance(consent.get("at"), (int, float)) else "",
+             "gaps": len(gaps), "gaps_s": sum(g["len"] for g in gaps),
+             "summary": about.get("summary"), "items": about.get("items") or [],
+             "marks": [e for e in events if e["kind"] == "bookmark"], "lines": [], "missing": []}
+        if what != "notes":
+            m["lines"] = self.ledger.q("SELECT t0, text, speaker FROM lines WHERE session = ? ORDER BY t0, span, i",
+                                       s["id"])
+            m["missing"] = [{"t0": sp["t0"], "len": sp["dur"], "why": sp["why"]} for sp in self.ledger.q(
+                "SELECT t0, dur, why FROM spans WHERE session = ? AND state = 'failed' ORDER BY k", s["id"])]
+        now = self.now()
+        doc = PDF.Doc(s["title"] or f"Meeting of {m['day']}",
+                      footer="from Douglas, " + time.strftime("%-d %B %Y", time.localtime(now)),
+                      when=time.strftime("%Y%m%d%H%M%S", time.gmtime(now)) + "Z")
+        P.compose(doc, m, what)
+        if doc.lost:                               # said in the document itself, not passed off
+            doc.para(f"{doc.lost} character{'' if doc.lost == 1 else 's'} that this document's letters do not have "
+                     f"{'is' if doc.lost == 1 else 'are'} shown as ?.", size=8, grey=0.4)
+        data = doc.pdf()
+        if len(data) > EXPORT_MAX:
+            return {"ok": False, "why": "too long", "text": "That is too long to hand over as one document: "
+                    "ask for the notes and for what was said separately."}
+        self.note("exported", s["id"], f"{what}, {len(doc.pages)} page{'' if len(doc.pages) == 1 else 's'}")
+        return {"ok": True, "name": P.export_name(s["title"], time.strftime("%Y-%m-%d", time.localtime(s["started"]))),
+                "what": what, "pages": len(doc.pages), "bytes": len(data), "lost": doc.lost,
+                "pdf": base64.b64encode(data).decode("ascii")}
 
     # -- writing it down ----------------------------------------------------
 
