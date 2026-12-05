@@ -1114,7 +1114,7 @@ class Secretary:
                     published = json.loads(prior["report"])
                     if prior["by"] != "synthesis" or not published.get("sections"):
                         return {"ok":False,"why":"state","text":"A verified report is required for this edit."}
-                    checkpoint["verified"] = [c for group in published["sections"] for c in group["claims"]]
+                    checkpoint["verified"] = published.get("inventory") or [c for group in published["sections"] for c in group["claims"]]
                 plan.update(report_only=True, started_at=self.now())
                 self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report=?,tries=0,retry=0 "
                               "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), json.dumps(checkpoint), s["id"])
@@ -1411,7 +1411,7 @@ class Secretary:
                 warnings = []
                 totals = {"proposed":0, "rejected":0, "duplicates":0}
                 claims = R.publish(inventory, items, lines, ask, limit, warnings, totals)
-                report = dict(claims=claims, warnings=sorted(set(warnings)), **totals)
+                report = dict(inventory=inventory, claims=claims, warnings=sorted(set(warnings)), **totals)
         else:
             report = R.build(items, lines, ask, limit=limit)
         calls = [v[1] for v in cache.values()]
@@ -1452,7 +1452,7 @@ class Secretary:
         warnings.extend(report["warnings"])
         by = "synthesis"
         groups = [{"kind":key,"title":title,"claims":claims} for key,title,claims in R.grouped(report)]
-        report = {"version":1,"sections":groups}
+        report = {"version":1,"sections":groups,"inventory":report.get("inventory",[])}
         text = " ".join(f"{c['text']} [{', '.join(P.stamp(t) for t in c['times'])}]" for group in groups
                         if group["kind"]=="executive" for c in group["claims"])
         if not text:
@@ -1529,7 +1529,8 @@ class Secretary:
                                  "stamp": P.stamp(it["at"]), "lines": json.loads(it["lines"]),
                                  "times": json.loads(it["times"]), "owner": it["owner"], "due": it["due"]})
         if m["by"] == "synthesis" and state in ("done","partial"):
-            out["report"] = json.loads(m["report"])
+            stored = json.loads(m["report"])
+            out["report"] = {"version":stored["version"],"sections":stored["sections"]}
         if m["by"] in ("extractive","synthesis"):
             P.decision_history(out["items"])
             out["sections"] = [{"kind": kind, "title": title, "items": ids} for kind, title in P.SECTIONS.items()

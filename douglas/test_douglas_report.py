@@ -76,6 +76,8 @@ def main():
     assert R.normalize("S A R I F scan with S B O M software; M C P server.")=="SARIF scan with SBOM software; MCP server."
     assert R.normalize("harness pipeline uses light speed and release on demand.")=="Harness pipeline uses LightSpeed and Release on Demand."
     assert R.normalize("renovate dependency versions.")=="Renovate dependency versions."
+    mismatched=[dict(text="The lender can collect the paintings."),dict(text="Runoff damaged the sculpture base.")]
+    assert R.related_evidence("Runoff damage near the sculpture.",mismatched,[0])[0]==1
     # A writer can omit the only actionable theme; the coverage pass contributes it,
     # and the verifier must see the original commitment again.
     calls=[]
@@ -108,6 +110,7 @@ def main():
     inventory=[dict(text=r["text"],section="finding" if i<17 else "recommendation",lines=[i],times=[r["t0"]])
                for i,r in enumerate(facts)]
     def editor(stage, instruction, data):
+        if stage=="narrow":return {}
         if stage=="publish":
             if data["questions"][0][0]==4:
                 return {"answers":[dict(lens=5,text="Someone approved a million-dollar replacement.",refs=[0,17],detail=[])]}

@@ -217,6 +217,8 @@ def main():
             assert edited["summary"]["state"]=="done" and module.NOTES not in invoked[calls_before:]
             assert module.R.MAP not in invoked[calls_before:]
             assert edited["candidates"]==rerun["candidates"]
+            assert "inventory" not in edited["report"]
+            assert json.loads(sql.one("SELECT report FROM summaries WHERE session=?",ident)["report"])["inventory"]
             # Restart on persisted part boundaries. Repeated summaries never borrow a previous generation's evidence.
             ledger.to_summarize(ledger.session(ident))
             ledger.summarize(ledger.session(ident))
