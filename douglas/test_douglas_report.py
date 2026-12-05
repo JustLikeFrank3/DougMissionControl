@@ -93,6 +93,15 @@ def main():
                            [2],items,lines) is None
     assert R.checked_claim({"section":"executive","text":"Lender-764 has approval."},[3],items,lines) is None
     assert R.checked_claim({"section":"finding","text":"Alex reported pressure loss."},[0],maintenance,water) is None
+    vocabulary={0:"Museum Loan Desk (MLD) manages outgoing frames.", 18:"The museum lender is waiting.",
+                19:"Send the paperwork to mld today.", 36:"The mixed-case identifier mld appears here."}
+    anchors=R.resolved_terms(vocabulary)
+    assert vocabulary[19]=="Send the paperwork to Museum Loan Desk (MLD) today."
+    assert anchors=={19:{0}} and vocabulary[36]=="The mixed-case identifier mld appears here."
+    unknown={2:"Send it to mld for the museum."}
+    assert not R.resolved_terms(unknown) and unknown[2]=="Send it to mld for the museum."
+    conflict={0:"Museum Loan Desk (MLD)",1:"Market Lending Division (MLD)",2:"The museum referred it to mld."}
+    assert not R.resolved_terms(conflict)
     empty,_=fixture(["...", " "],["point","point"])
     assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
     many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],
