@@ -1254,12 +1254,12 @@ export function meetingsView(host, opts) {
 
       var sum = m && m.ok && m.summary;
       if (sum) {
-        detail.appendChild(el('div', 'lbl', sum.by === 'extractive' ? 'EXECUTIVE SUMMARY' : 'SUMMARY'));
+        detail.appendChild(el('div', 'lbl', (sum.by === 'extractive' || sum.by === 'synthesis') ? 'EXECUTIVE SUMMARY' : 'SUMMARY'));
         if (sum.state === 'done' || sum.state === 'partial') {
           if (sum.why) detail.appendChild(el('div', 'mt-where warn', sum.why));
           detail.appendChild(el('div', 'mt-sum', sum.text));
           var c = sum.counts || {}, d = c.dropped || {}, dropped = Object.keys(d).reduce(function (n, k) { return n + d[k]; }, 0);
-          if (sum.by === 'extractive') {
+          if (sum.by === 'extractive' || sum.by === 'synthesis') {
             detail.appendChild(el('div', 'mem-p', (m.items || []).length + ' verified findings from ' +
               sum.parts_done + ' of ' + sum.parts + ' transcript sections. ' + dropped + ' proposals failed evidence checks.'));
           } else {
@@ -1267,7 +1267,20 @@ export function meetingsView(host, opts) {
               (c.kept === 1 ? '' : 's') + ', each checked against the lines it names' +
               (dropped ? '; ' + dropped + ' it proposed did not hold up and were left out' : '') + '.'));
           }
-          var sections = m.sections || [{ title: '', items: (m.items || []).map(function (it) { return it.n; }) }];
+          var report = m.report && m.report.sections;
+          (report || []).forEach(function (group) {
+            if (group.kind === 'executive') return;
+            detail.appendChild(el('div', 'lbl', group.title));
+            group.claims.forEach(function (claim) {
+              if (!claim.text || !claim.times || !claim.times.length) return;
+              var row = el('div', 'mt-item');
+              row.appendChild(el('span', 'mt-at', claim.times.map(count).join(', ')));
+              row.appendChild(el('span', 'mt-said', claim.text + (claim.owner ? ' · ' + claim.owner : '') +
+                (claim.due ? ' · by ' + claim.due : '')));
+              detail.appendChild(row);
+            });
+          });
+          var sections = report ? [] : m.sections || [{ title: '', items: (m.items || []).map(function (it) { return it.n; }) }];
           var notes = new Map((m.items || []).map(function (it) { return [it.n, it]; }));
           sections.forEach(function (section) {
             if (section.title) detail.appendChild(el('div', 'lbl', section.title));
@@ -1295,7 +1308,7 @@ export function meetingsView(host, opts) {
       }
 
       if (s.stage) {
-        detail.appendChild(el('div', 'lbl', 'WHAT WAS SAID'));
+        detail.appendChild(el('div', 'lbl', m && m.report ? 'APPENDIX · FULL TIMESTAMPED TRANSCRIPT' : 'WHAT WAS SAID'));
         var lines = el('div', 'mt-lines'), btn = button('mem-more', 'MORE', function () { more(id, shown, lines, btn); });
         detail.appendChild(lines);
         detail.appendChild(btn);

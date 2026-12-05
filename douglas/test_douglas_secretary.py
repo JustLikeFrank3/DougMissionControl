@@ -839,7 +839,7 @@ try:
     class Model(http.server.BaseHTTPRequestHandler):
         """The model server: /props, and a reply written a little at a time."""
         asked, dropped, down, honest, garble, delay = [], 0, False, False, False, 0.0
-        finish = "stop"
+        finish_reason = "stop"
 
         def log_message(self, *a):
             pass
@@ -867,10 +867,22 @@ try:
                     reply = '<think>nothing here</think>{"items": [], "memories": [], "reminders": [], "empty_reason": "housekeeping"}'
                 else:
                     reply = "Here are the notes.\n" + json.dumps(lies(user))
-            elif Model.honest:
-                reply = "They agreed to go with Harlow for the kitchen, and Ben will ring them on Friday to confirm."
             else:
-                reply = "They agreed to go with Harlow. Ben rings them on Friday. The work starts on 3 March."
+                data = json.loads(user)
+                if system.startswith("Prepare evidence"):
+                    reply = {"claims":[{"text":row[2],"lines":[row[0]]} for row in data]}
+                elif system.startswith("Audit this draft"):
+                    reply = {"additional":[]}
+                elif system.startswith("You are the editor"):
+                    ref = lambda words: [i for i,text in data if words in text]
+                    reply = {"claims":[
+                        {"section":"executive","text":"Harlow was selected for the kitchen.","refs":ref("agreed")},
+                        {"section":"action","text":"Ben will ring them on Friday to confirm.","refs":ref("Ben will")},
+                        {"section":"decision","text":"The work starts on 3 March.","refs":ref("agreed")}]}
+                else:
+                    reply = {"verdicts":[{"id":row["id"],"supported":"3 March" not in row["claim"],
+                                          "lines":[s[0] for s in row["source"]]} for row in data]}
+                reply = json.dumps(reply)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -880,9 +892,9 @@ try:
                         {"choices": [{"delta": {"content": reply[i:i + 40]}}]}).encode() + b"\n\n")
                     self.wfile.flush()
                     time.sleep(Model.delay)
-                if Model.finish == "disconnect":
+                if Model.finish_reason == "disconnect":
                     return
-                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": Model.finish}]}).encode() + b"\n\n")
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": Model.finish_reason}]}).encode() + b"\n\n")
                 self.wfile.write(b"data: [DONE]\n\n")
             except OSError:
                 Model.dropped += 1
@@ -953,8 +965,8 @@ try:
     check("something only floated is a point, not a decision; a name and a date nobody said are taken off",
           (c["demoted"], c["owners_removed"], c["dues_removed"], c["proposed"], c["kept"]), (1, 1, 1, 14, 6))
     check("a summary with a date that is in no note is not used: one is made from the notes instead",
-          (r["summary"]["by"], "3 March" in r["summary"]["text"], SAID[1] in r["summary"]["text"]),
-          ("extractive", False, True))
+          (r["summary"]["by"], "3 March" in r["summary"]["text"], "Harlow was selected" in r["summary"]["text"]),
+          ("synthesis", False, True))
     check("what is proposed for his memory: only what was said",
           [(k["kind"], k["text"], k["due"], k["state"], k["written"]) for k in r["candidates"]],
           [("memory", "Harlow quoted 14000 pounds for the kitchen.", "", "proposed", False),
@@ -994,11 +1006,11 @@ try:
     doc = base64.b64decode(r.get("pdf") or "")
     check("a meeting is given as a PDF, with a name for the file",
           (r["ok"], r["name"], r["what"], r["pages"], r["bytes"] == len(doc), doc[:8], doc.rstrip()[-5:]),
-          (True, f"meeting-{time.strftime('%Y-%m-%d')}-kitchen-planning.pdf", "all", 1, True, b"%PDF-1.4", b"%%EOF"))
+          (True, f"meeting-{time.strftime('%Y-%m-%d')}-kitchen-planning.pdf", "all", 2, True, b"%PDF-1.4", b"%%EOF"))
     words = pdf_words(doc)
     check("in it: its name, the summary, a note with its time, and what was said",
           ["Kitchen planning" in words, "Executive summary" in words,
-           "00:02 | Ben will ring them on Friday to confirm. - Ben - by Friday" in words,
+           "Ben will ring them on Friday to confirm. - Ben - by Friday" in words,
            "00:00 | " + SAID[0] in words, "not checked by a person" in words], [True] * 5)
     check("and nothing of what is proposed for his memory, which is his and not the meeting's",
           ["Harlow quoted 14000 pounds for the kitchen." in words, "memory" in words.lower()], [False, False])
@@ -1023,8 +1035,8 @@ try:
     Model.honest = True
     meeting("honest-001", SAID)
     r = summary("honest-001")
-    check("the executive summary uses cited source wording", (r["summary"]["by"], "[00:00]" in r["summary"]["text"]),
-          ("extractive", True))
+    check("the executive summary cites its paraphrase", (r["summary"]["by"], "[00:01]" in r["summary"]["text"]),
+          ("synthesis", True))
     meeting("private-01", SAID, private=True)
     r = summary("private-01")
     check("a private session is summarized, and proposes nothing", (len(r["items"]), r["candidates"]), (4, []))
@@ -1033,14 +1045,14 @@ try:
     r = summary("weather-01")
     check("a meeting with nothing in it yields nothing, and no summary is asked for",
           (r["items"], r["candidates"], r["summary"]["by"], r["summary"]["text"], len(Model.asked) - asked),
-          ([], [], "extractive", "No substantive findings were retained.", 1))
+          ([], [], "synthesis", "No substantive findings were retained.", 1))
     for ending, reason in [("length", "incomplete model output"), ("disconnect", "incomplete model stream")]:
-        Model.finish = ending
+        Model.finish_reason = ending
         meeting("stream-" + ending, ["Hello.", "Nice weather."])
         result = summary("stream-" + ending, "partial")["summary"]
         check("valid JSON on an incomplete stream stays visibly partial",
               (result["parts_done"], reason in result["why"]), (0, True))
-    Model.finish = "stop"
+    Model.finish_reason = "stop"
     Model.garble = True
     meeting("garbled-01", ["Hello.", "Nice weather."])
     r = summary("garbled-01", "partial")
@@ -1062,7 +1074,7 @@ try:
     journal = open(LOGS["d"]).read()
     check("the journal has counts", "summary ready kitchen-01: 4 notes, 2 proposed, 7 dropped by the check" in journal,
           True)
-    check("and that a document was made, of how many pages", "exported kitchen-01: all, 1 page" in journal, True)
+    check("and that a document was made, of how many pages", "exported kitchen-01: all, 2 pages" in journal, True)
     check("and not a word of the notes, the summary or the transcript",
           [w in journal for w in ("Harlow", "worktops", "electrician", "Kitchen", "Friday")], [False] * 5)
 

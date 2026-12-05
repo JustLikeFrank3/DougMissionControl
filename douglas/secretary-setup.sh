@@ -80,6 +80,7 @@ getent passwd douglas-secretary >/dev/null \
 
 install -d -m 755 "$opt" "$R/etc/douglas" "$sysd"
 install -m 755 "$here/douglas-secretary.py" "$opt/douglas-secretary.py"
+install -m 644 "$here/douglas_report.py" "$opt/douglas_report.py"
 install -m 644 "$here/douglas_secretary.py" "$opt/douglas_secretary.py"
 install -m 644 "$here/douglas_pdf.py" "$opt/douglas_pdf.py"
 

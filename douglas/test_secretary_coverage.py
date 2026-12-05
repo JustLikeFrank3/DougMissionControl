@@ -85,6 +85,26 @@ def main():
         if not args.live:
             def scripted(messages):
                 prompt = messages[-1]["content"]
+                system = messages[0]["content"]
+                if system != module.NOTES:
+                    data = json.loads(prompt)
+                    if system == module.R.MAP:
+                        return json.dumps({"claims":[{"text":row[2],"lines":[row[0]]} for row in data]})
+                    if system == module.R.FOCUS:
+                        return json.dumps({"claims":[]})
+                    if system == module.R.CURATE:
+                        return json.dumps({"keep":[r[0] for r in data]})
+                    if system == module.R.SELECT:
+                        return json.dumps({"selected":[]})
+                    if system == module.R.BRIEF:
+                        return json.dumps({"claims":[]})
+                    if system == module.R.COVER:
+                        return json.dumps({"additional":[]})
+                    if system == module.R.EDIT:
+                        return json.dumps({"claims":[{"section":"executive" if "TLS" in text else "finding",
+                                                      "text":text,"refs":[i]} for i,text in data]})
+                    return json.dumps({"verdicts":[{"id":row["id"],"supported":True,
+                                                    "lines":[s[0] for s in row["source"]]} for row in data]})
                 visible = [int(n) for n in re.findall(r"^\[(\d+)\]",prompt,re.M)]
                 if not visible:
                     return "The meeting covered the pilot."
@@ -146,6 +166,8 @@ def main():
         assert assignments == {("Mira","Friday"),("Omar","Monday"),("Lena","Tuesday")}, assignments
         assert INVENTED not in sm["text"] and "[00:" not in sm["text"]  # minute zero contains only setup
         assert all(it["text"] != rows[90]["text"] or it["text"] not in sm["text"] for it in items)
+        assert out["report"]["version"]==1
+        assert all(c["text"] and c["lines"] and c["times"] for g in out["report"]["sections"] for c in g["claims"])
         counts=sm["counts"]
         spans=counts["chunks"]
         if args.live:
@@ -159,10 +181,34 @@ def main():
         assert all(sentence not in json.dumps(counts) for _,_,sentence,_ in FINDINGS)
         sql.x("UPDATE sessions SET consent=? WHERE id=?", json.dumps({"confirmed":True}), ident)
         exported = ledger.op_export({"id":ident})
-        assert pdf_contains(exported,b"Executive summary") and pdf_contains(exported,b"What was said")
+        assert pdf_contains(exported,b"Executive summary") and pdf_contains(exported,b"Full timestamped transcript")
         assert pdf_contains(exported,b"Goodbye everyone.")
         if not args.live:
             assert counts["dropped"]["is not in the lines it names"]==1
+            # Rebuild just the brief from the unchanged extraction. Memory decisions and transcript survive.
+            before = [dict(r) for r in sql.q("SELECT * FROM lines WHERE session=? ORDER BY span,i",ident)]
+            sql.x("INSERT INTO candidates(session,n,kind,text,at,lines,state) VALUES(?,91,'memory','fixture',0,'[0]','dismissed')",ident)
+            assert ledger.op_summarize({"id":ident,"report_only":True})["ok"]
+            invoked = []
+            def interrupted(messages):
+                invoked.append(messages[0]["content"])
+                if invoked[-1] == module.R.EDIT and invoked.count(module.R.EDIT)==1:
+                    raise module.Held()
+                return scripted(messages)
+            ledger.model=interrupted
+            ledger.summarize(ledger.session(ident))
+            assert ledger.session(ident)["stage"]=="summarizing"
+            digests = invoked.count(module.R.MAP)
+            ledger=module.Secretary()
+            ledger.model=interrupted
+            ledger.summarize(ledger.session(ident))
+            rerun=ledger.op_summary({"id":ident})
+            assert invoked.count(module.R.MAP)==digests and module.NOTES not in invoked
+            assert rerun["summary"]["state"]=="done" and rerun["report"]==out["report"]
+            assert any(c["n"]==91 and c["state"]=="dismissed" for c in rerun["candidates"])
+            assert before==sql.q("SELECT * FROM lines WHERE session=? ORDER BY span,i",ident)
+            assert rerun["summary"]["counts"]["synthesis"]["inference_calls"]>0
+            assert "calls" not in json.loads(sql.one("SELECT report FROM summaries WHERE session=?",ident)["report"])
             # Restart on persisted part boundaries. Repeated summaries never borrow a previous generation's evidence.
             ledger.to_summarize(ledger.session(ident))
             ledger.summarize(ledger.session(ident))

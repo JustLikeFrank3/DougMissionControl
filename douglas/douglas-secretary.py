@@ -129,6 +129,8 @@ Environment (/etc/douglas/secretary.env):
 from contextlib import contextmanager
 import uuid
 import base64
+import hashlib
+import resource
 import http.client
 import importlib.util
 import json
@@ -163,6 +165,7 @@ def beside(name: str, needed: bool = True):
 
 
 P = beside("douglas_secretary")
+R = beside("douglas_report")
 PDF = beside("douglas_pdf", needed=False)      # what writes a meeting out as a document; without it, none is
 
 
@@ -273,6 +276,9 @@ class Ledger:
         self.db.executescript(SCHEMA)
         if "generation" not in {r["name"] for r in self.q("PRAGMA table_info(summaries)")}:
             self.db.execute("ALTER TABLE summaries ADD COLUMN generation TEXT NOT NULL DEFAULT ''")
+
+        if "report" not in {r["name"] for r in self.q("PRAGMA table_info(summaries)")}:
+            self.db.execute("ALTER TABLE summaries ADD COLUMN report TEXT NOT NULL DEFAULT '{}'")
 
     @contextmanager
     def transaction(self):
@@ -851,7 +857,7 @@ class Secretary:
              "from": clock(s["started"]), "to": clock(s["stopped"]) if s["stopped"] else "",
              "consent": consent, "agreed": clock(consent["at"]) if isinstance(consent.get("at"), (int, float)) else "",
              "gaps": len(gaps), "gaps_s": sum(g["len"] for g in gaps),
-             "summary": about.get("summary"), "items": about.get("items") or [],
+             "report":about.get("report"), "summary": about.get("summary"), "items": about.get("items") or [],
              "marks": [e for e in events if e["kind"] == "bookmark"], "lines": [], "missing": []}
         if what != "notes":
             m["lines"] = self.ledger.q("SELECT t0, text, speaker FROM lines WHERE session = ? ORDER BY t0, span, i",
@@ -1095,7 +1101,20 @@ class Secretary:
             return {"ok": True, "session": self.short(s)}
         if not LLM_URL:
             return {"ok": False, "why": "no model", "text": "No model is set to summarize with."}
-        self.to_summarize(s)
+        if a.get("report_only") is True:
+            with self.ledger.transaction():
+                prior = self.ledger.one("SELECT * FROM summaries WHERE session=?", s["id"])
+                if not prior or prior["state"] not in ("done","partial") or not prior["generation"]:
+                    return {"ok":False,"why":"state","text":"Verified extraction is required."}
+                plan = json.loads(prior["counts"])
+                if not plan.get("chunks"):
+                    return {"ok":False,"why":"state","text":"No verified extraction ranges are available."}
+                plan.update(report_only=True, started_at=self.now())
+                self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report='{}',tries=0,retry=0 "
+                              "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), s["id"])
+                self.ledger.set(s["id"], stage="summarizing")
+        else:
+            self.to_summarize(s)
         self.wake()
         return {"ok": True, "session": self.short(self.session(s["id"]))}
 
@@ -1104,7 +1123,7 @@ class Secretary:
         starts talking to Douglas: the server stops writing when nobody is
         reading."""
         u = urllib.parse.urlsplit(LLM_URL)
-        payload = {"model": LLM_MODEL, "messages": messages, "max_tokens": LLM_TOKENS, "temperature": 0,
+        payload = {"model": LLM_MODEL, "messages": messages, "max_tokens": self.inference.get("output_budget", LLM_TOKENS), "temperature": 0,
                    "stream": True, "cache_prompt": True, "stream_options": {"include_usage": True},
                    "chat_template_kwargs": {"enable_thinking": False}, "response_format": {"type": "json_object"}}
         if LLM_SLOT.isdigit():
@@ -1237,7 +1256,7 @@ class Secretary:
         ident = job["session"]
         start = time.monotonic()
         cut = P.parts(lines, self.room())
-        planning = {"context_window": self.context, "context_reported": self.context_known,
+        planning = {"started_at": self.now(), "context_window": self.context, "context_reported": self.context_known,
                     "tokenizer": self.tokenizer, "output_budget": LLM_TOKENS, "model": LLM_MODEL,
                     "served_model": self.served_model, "slot": LLM_SLOT or "automatic",
                     "system_instruction_chars": len(NOTES), "memory_context_tokens": 0,
@@ -1334,6 +1353,55 @@ class Secretary:
                           int(not warning), ident)
         return
 
+    def report_call(self, stage, instruction, data):
+        """A bounded local inference. Persist content only in its owning meeting, never in operational metrics."""
+        messages = [{"role":"system","content":instruction},{"role":"user","content":R.encode(data)}]
+        budget, method = self.prompt_budget(messages)
+        stats = {"stage":stage,"input_tokens":self.token_count(instruction + messages[1]["content"])[0],
+                 "output_tokens":0,"usage_source":"estimated","budget_source":method}
+        output_budget = min(3200, self.context-budget-16)
+        stats["output_budget"] = max(0, output_budget)
+        self.inference = stats
+        start = time.monotonic()
+        reply = ""
+        if output_budget < min(LLM_TOKENS,512):
+            stats["warning"] = "synthesis input exceeds slot budget"
+        else:
+            reply = self.model(messages)
+            if stats["usage_source"] != "server":
+                stats["output_tokens"] = (len(reply.encode())+2)//3
+        stats["inference_ms"] = round(1000*(time.monotonic()-start))
+        content = P.as_json(reply) if not stats.get("warning") else {}
+        return content if isinstance(content,dict) else {}, stats
+
+    def write_report(self, job, planning, items, lines):
+        work = json.loads(job["report"])
+        cache = work.setdefault("calls", {})
+        work.setdefault("started_at", self.now())
+        self.context = planning["context_window"]
+        self.tokenizer = planning["tokenizer"]
+
+        def ask(stage, instruction, data):
+            if self.closing or self.talking() or not self.current_summary(job):
+                raise Held()
+            key = hashlib.sha256(R.encode([stage, instruction, data]).encode()).hexdigest()
+            if key not in cache:
+                answer, stats = self.report_call(stage,instruction,data)
+                cache[key] = [answer, stats]
+                self.ledger.x("UPDATE summaries SET report=?,tries=0,retry=0 WHERE session=? AND generation=?",
+                              json.dumps(work), job["session"], job["generation"])
+            return cache[key][0]
+
+        report = R.build(items, lines, ask, limit=max(500,min(6300,self.context-LLM_TOKENS-1500)))
+        calls = [v[1] for v in cache.values()]
+        metrics = dict(calls=calls, inference_calls=len(calls), input_tokens=sum(c["input_tokens"] for c in calls),
+                       output_tokens=sum(c["output_tokens"] for c in calls),
+                       elapsed_ms=round(1000*(self.now()-work["started_at"])),
+                       worker_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                       proposed=report["proposed"], rejected=report["rejected"], duplicates=report["duplicates"],
+                       published=len(report["claims"]))
+        return report, metrics
+
     def finish_summary(self, s, job, planning, lines, todo):
         ident = job["session"]
         start = time.monotonic()
@@ -1349,30 +1417,50 @@ class Secretary:
         if s["holes"]:
             warnings.append("transcription has missing spans")
         P.decision_history(all_["items"])
-        text, by = P.executive(all_["items"]), "extractive"
+        try:
+            report, usage = self.write_report(job, planning, all_["items"], lines)
+        except Held:
+            return
+        except ModelDown:
+            if job["tries"] + 1 < LLM_TRIES:
+                self.ledger.x("UPDATE summaries SET tries=tries+1,retry=? WHERE session=? AND generation=?",
+                              self.now()+LLM_RETRY_S, ident, job["generation"])
+                return
+            report = {"version":1,"claims":[],"warnings":["synthesis model unavailable"],"rejected":0}
+            usage = {}
+        warnings.extend(report["warnings"])
+        by = "synthesis"
+        groups = [{"kind":key,"title":title,"claims":claims} for key,title,claims in R.grouped(report)]
+        report = {"version":1,"sections":groups}
+        text = " ".join(f"{c['text']} [{', '.join(P.stamp(t) for t in c['times'])}]" for group in groups
+                        if group["kind"]=="executive" for c in group["claims"])
+        if not text:
+            text = "No executive conclusion passed verification." if all_["items"] else "No substantive findings were retained."
         state = "partial" if warnings else "done"
         why = "Incomplete synopsis. " + "; ".join(warnings) if warnings else ""
         metrics = [dict(k=p["k"], first=p["a"], end=p["b"], **r["metrics"]) for p,r in zip(todo, records)]
         all_["counts"].update(planning, chunks=metrics, chunks_processed=job["parts_done"],
                               findings_retained=len(all_["items"]),
                               transcript_tokens=sum(m["transcript_tokens"] for m in metrics),
-                              synthesis_ms=round(1000*(time.monotonic()-start)), warnings=warnings, summary=by)
+                              synthesis_ms=usage.get("elapsed_ms",round(1000*(time.monotonic()-start))), synthesis=usage,
+                              report_generation_ms=round(1000*(self.now()-planning.get("started_at",self.now()))),
+                              warnings=warnings, summary=by)
         with self.ledger.transaction():
             if not self.current_summary(job):
                 return
-            for table in ("items", "candidates"):
+            for table in (() if planning.get("report_only") else ("items","candidates")):
                 self.ledger.x(f"DELETE FROM {table} WHERE session = ?", ident)
-            for n, it in enumerate(all_["items"]):
+            for n, it in enumerate([] if planning.get("report_only") else all_["items"]):
                 self.ledger.x("INSERT INTO items (session, n, kind, text, at, lines, times, owner, due) "
                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", ident, n, it["kind"], it["text"], it["at"],
                               json.dumps(it["lines"]), json.dumps(it["times"]), it["owner"], it["due"])
-            for n, c in enumerate([] if self.session(ident)["private"] else all_["candidates"]):
+            for n, c in enumerate([] if planning.get("report_only") or self.session(ident)["private"] else all_["candidates"]):
                 self.ledger.x("INSERT INTO candidates (session, n, kind, text, at, lines, due) "
                               "VALUES (?, ?, ?, ?, ?, ?, ?)", ident, n, c["kind"], c["text"], c["at"],
                               json.dumps(c["lines"]), c["due"])
             self.ledger.x("UPDATE summaries SET state = ?, why = ?, text = ?, by = ?, model = ?, made = ?, "
-                          "counts = ? WHERE session = ?", state, why, text, by, LLM_MODEL, self.now(),
-                          json.dumps(all_["counts"]), ident)
+                          "counts = ?, report = ? WHERE session = ?", state, why, text, by, LLM_MODEL, self.now(),
+                          json.dumps(all_["counts"]), json.dumps(report), ident)
             self.ledger.set(ident, stage="ready")
         dropped = sum(all_["counts"]["dropped"].values())
         self.note("summary ready" if not warnings else "summary incomplete", ident, f"{len(all_['items'])} notes, {len(all_['candidates'])} proposed, "
@@ -1419,7 +1507,9 @@ class Secretary:
             out["items"].append({"n": it["n"], "kind": it["kind"], "text": it["text"], "at": it["at"],
                                  "stamp": P.stamp(it["at"]), "lines": json.loads(it["lines"]),
                                  "times": json.loads(it["times"]), "owner": it["owner"], "due": it["due"]})
-        if m["by"] == "extractive":
+        if m["by"] == "synthesis" and state in ("done","partial"):
+            out["report"] = json.loads(m["report"])
+        if m["by"] in ("extractive","synthesis"):
             P.decision_history(out["items"])
             out["sections"] = [{"kind": kind, "title": title, "items": ids} for kind, title in P.SECTIONS.items()
                                if (ids := [it["n"] for it in out["items"] if it["kind"] == kind])]

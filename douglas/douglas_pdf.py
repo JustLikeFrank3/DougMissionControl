@@ -209,6 +209,11 @@ class Doc:
             self._text(self.left + column, self.y, text_line, size, font, 0.0)
         self.y -= after
 
+    def page_break(self) -> None:
+        if self.pages[-1]:
+            self.pages.append([])
+            self.y = self.top
+
     def rule(self) -> None:
         self._room(10)
         self.y -= 6

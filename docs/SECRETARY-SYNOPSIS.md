@@ -55,3 +55,15 @@ The optional model evaluation runs on Douglas with the existing local inference 
 python3 douglas/test_secretary_coverage.py --live
 python3 douglas/test_secretary_coverage.py --live --baseline --service-dir /path/to/original/douglas
 ```
+
+## Writing the meeting report
+
+The previous executive view picked one extract from each quarter of the notes. Extraction labels became section headings, allowing fragments and misclassified questions into the PDF. The writer now constructs a separate report after extraction. Each digest uses numbered, verified source lines. A read-only editorial view removes obvious filler, normalizes technical spellings in context and suppresses adjacent verbatim repeats from one speaker. The appendix uses the stored original transcript.
+
+An editor combines related evidence, and a coverage pass looks for consequential omissions. For longer records, independent selection preserves specific mechanisms, tradeoffs and proposed investigations. A separate verifier receives each proposed sentence and its original cited speech. It must affirm the entire claim and return valid source lines. Deterministic checks also constrain identifiers, numbers, commitments, attributions and deadlines. Executive conclusions rewritten from approved detail go through the same verifier. Missing or malformed results produce a visible warning. Machine judgments can still overlook evidence or misinterpret ambiguous speech.
+
+The owner summary response retains the extracted items and adds a versioned report with nonempty sections, claims, source line IDs and timestamps. The deck, mobile view and PDF use that report. Older records retain their original presentation. The owner socket accepts `report_only: true` on `summarize` for a completed verified extraction. This reuses the evidence and preserves decisions on memory proposals. Synthesis checkpoints live in the meeting's summary row, survive voice interruptions, and disappear with that row on deletion. On publication, the final report replaces the temporary checkpoint.
+
+Operational counts include stage and call latency, input and output token counts, worker process peak RSS in KiB, and end-to-end generation time. RSS includes the Secretary process lifetime. The model server runs in a separate process. For a report-only rerun the generation timer starts with the rerun. Source text and paraphrases stay out of metrics and journals.
+
+Run `python3 douglas/test_douglas_report.py` alongside the extraction, Secretary integration, installer, PDF and deck tests. The public fixtures contain invented meetings. Private meeting evaluation uses the owner's on-host rubric, a pinned transcript fingerprint, and the locally configured model.

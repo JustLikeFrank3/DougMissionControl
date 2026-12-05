@@ -631,7 +631,22 @@ def compose(doc, m: dict, what: str = "all") -> None:
 
     if what != "transcript":
         sm = m.get("summary")
-        if sm and sm.get("state") in ("done", "partial"):
+        report = m.get("report")
+        if report and sm and sm.get("state") in ("done","partial"):
+            if sm.get("why"):
+                doc.para(sm["why"], size=9)
+            if not any(g["kind"]=="executive" for g in report["sections"]):
+                doc.heading("Executive summary")
+                doc.para(sm["text"])
+            for group in report["sections"]:
+                doc.heading(group["title"])
+                for claim in group["claims"]:
+                    extra = "".join(" - " + value for value in (
+                        claim.get("owner"), "by " + claim["due"] if claim.get("due") else "") if value)
+                    if claim["text"] and claim["times"]:
+                        citations = ", ".join(dict.fromkeys(stamp(t) for t in claim["times"]))
+                        doc.para(claim["text"] + extra + "  [" + citations + "]")
+        elif sm and sm.get("state") in ("done", "partial"):
             doc.heading("Executive summary" if sm.get("by") == "extractive" else "Summary")
             if sm.get("why"):
                 doc.para(sm["why"])
@@ -651,7 +666,7 @@ def compose(doc, m: dict, what: str = "all") -> None:
             doc.heading("Summary")
             doc.para("Not summarized" + (f": {sm['why']}" if sm.get("why") else "") + "."
                      if sm.get("state") == "none" else "Still being summarized when this was made.", grey=0.4)
-        if m.get("items"):
+        if not report and m.get("items"):
             doc.heading("Notes")
             structured = sm and sm.get("by") == "extractive"
             groups = ([([it for it in m["items"] if it["kind"] == kind], title)
@@ -672,7 +687,9 @@ def compose(doc, m: dict, what: str = "all") -> None:
                 doc.row(stamp(k.get("at") or 0), k.get("note") or "marked")
 
     if what != "notes":
-        doc.heading("What was said")
+        if what == "all" and m.get("report"):
+            doc.page_break()
+        doc.heading("Appendix - Full timestamped transcript" if m.get("report") else "What was said")
         for g in m.get("missing") or []:
             doc.para(f"From {stamp(g['t0'])} for {length_said(g['len'])}: could not be written down"
                      + (f" ({g['why']})" if g.get("why") else "") + ".", size=9, grey=0.4)
