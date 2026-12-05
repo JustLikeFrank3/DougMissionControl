@@ -15,12 +15,15 @@
 #
 #   * the voice pipeline and his voice: douglas-voice.py and douglas-tts.py
 #     into /opt/douglas, and douglas-voice's unit; with them
-#     douglas_capabilities.py, which keeps the list of what he can do
+#     douglas_capabilities.py, which keeps the list of what he can do, and
+#     douglas_audio.py, which keeps what the house's microphone may be
+#     used for at any moment
 #   * /opt/douglas/BUILD: which commit this was installed from, and whether
 #     the checkout had changes of its own. He reads it, so that he can say
 #     what build he is and tell when it changed
-#   * the workshop, the agent, his memory, the switches and Retro Lab, each by its own
-#     installer, and only those that are installed here already
+#   * the workshop, the agent, his memory, the switches, Retro Lab,
+#     douglas-compute, douglas-secretary and the wake word's detector, each
+#     by its own installer, and only those that are installed here already
 #   * settings in /etc/douglas/voice.env that an older version wrote and a
 #     newer one reads differently (see settings_up below): only a value that
 #     is still the old default is changed, and each change is said
@@ -138,6 +141,7 @@ step "douglas-voice"
 install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
+install -m 644 "$here/douglas_audio.py" /opt/douglas/douglas_audio.py
 install -m 644 "$here/douglas-voice.service" /etc/systemd/system/douglas-voice.service
 build_stamp /opt/douglas/BUILD
 systemctl daemon-reload
@@ -163,6 +167,18 @@ part "douglas-switch" /opt/douglas/douglas-switch.py switch-setup.sh
 # After the agent, which it restarts. A job that is under way in Retro Lab is
 # picked up again when its service starts: an acquisition goes on from its map.
 part "douglas-retro" /opt/douglas/douglas-retro.py retro-setup.sh
+# After the agent too. It keeps its ledger: a job that was under way is picked
+# up from what had come back for it.
+part "douglas-compute" /opt/douglas/douglas-compute.py compute-setup.sh
+# After douglas-compute, whose door for work it is given. A recording that is
+# under way goes on: its pieces are kept by whatever is recording it and
+# handed over when the service is back, and a meeting being written down is
+# picked up from the spans that are done.
+part "douglas-secretary" /opt/douglas/douglas-secretary.py secretary-setup.sh
+# The wake word's detector: its program and its unit, and the engine left as
+# it is (its packages and models are wake-setup.sh's own business, by hand).
+# It is asked whether it still starts before it is put back.
+WAKE_SKIP_ENGINE=1 part "douglas-wake" /opt/douglas/douglas-wake.py wake-setup.sh
 # douglas-mcp is left as it is (see the top of this file), but it loads the
 # list's module from beside itself, which was just brought up to date: it is
 # started again where it is running, so that the two do not disagree.
@@ -175,7 +191,8 @@ systemctl is-active --quiet douglas-tts 2>/dev/null && { systemctl restart dougl
 step "status"
 sleep 3
 port="$(envval "$voice" VOICE_PTT_PORT)"; port="${port:-10800}"
-for u in douglas-voice douglas-work douglas-job douglas-agent douglas-memory douglas-switch douglas-retro; do
+for u in douglas-voice douglas-work douglas-job douglas-agent douglas-memory douglas-switch douglas-retro douglas-compute \
+         douglas-secretary douglas-wake; do
     systemctl cat "$u" >/dev/null 2>&1 || continue
     if systemctl is-active --quiet "$u"; then
         printf '  up    %s\n' "$u"

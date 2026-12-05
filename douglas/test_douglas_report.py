@@ -1,0 +1,148 @@
+"""Run offline report-contract regressions with invented meetings and adversarial writer output."""
+import copy
+import importlib.util
+import json
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("report", Path(__file__).with_name("douglas_report.py"))
+R = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(R)
+
+def fixture(sentences, kinds):
+    lines = [dict(t0=i*70.,t1=i*70.+4,text=s,speaker="") for i,s in enumerate(sentences)]
+    items = [dict(lines=[i],kind=k,owner="",due="") for i,k in enumerate(kinds)]
+    return lines, items
+
+def render(lines, items, claims, rejected=()):
+    before = copy.deepcopy(lines)
+    stages = []
+    def model(stage,instruction,data):
+        stages.append(stage)
+        if stage == "digest":
+            return {"claims":[dict(text=row[2],lines=[row[0]]) for row in data]}
+        if stage == "edit":
+            return {"claims":claims}
+        if stage == "coverage":
+            return {"additional":[]}
+        assert stage == "verify"
+        # Judge sees original source with speaker and ID, never a writer's justification.
+        for entry in data:
+            assert all(t==lines[n]["text"] and who==lines[n]["speaker"] for n,who,t in entry["source"])
+        return {"verdicts":[dict(id=e["id"],supported=e["claim"] not in [claims[i]["text"] for i in rejected],lines=[r[0] for r in e["source"]])
+                            for e in data]}
+    report = R.build(items,lines,model)
+    assert lines==before and stages[0]=="digest" and stages[-1]=="verify"
+    assert all(c["times"] == [lines[n]["t0"] for n in c["lines"]] for c in report["claims"])
+    return report
+
+def proposal(section,text,*refs):
+    return dict(section=section,text=text,refs=list(refs))
+
+def main():
+    lines,items=fixture(["Um, we, we agreed to extend the gallery opening.",
+                         "The infrared trial may reduce glare; this has not been established.",
+                         "Priya will contact the lender by Thursday.",
+                         "Application record Lender-742.", "Which frames can travel safely?","The gallery is closed on Sundays."],
+                        ["decision","hypothesis","action","question","question","point"])
+    items[2].update(owner="Priya",due="Thursday")
+    draft=[proposal("executive","The gallery agreed to a longer opening.",0),
+           proposal("finding","The lighting trial could help with glare, but its effect remains unconfirmed.",1),
+           proposal("action","Priya will contact the lender.",2),
+           proposal("question","Which frames are safe to transport?",4),
+           proposal("question","Application Lender-742.",3),
+           proposal("decision","The trial eliminated glare.",1),
+           proposal("action","Marta will contact the lender.",2),
+           proposal("decision","The gallery will stay open for 90 days.",0),
+           proposal("finding","Sunday openings are available.",5),
+           proposal("finding","The lighting trial could help with glare, but its effect remains unconfirmed.",1),
+           proposal("executive","An unseen source supports this.",100)]
+    report=render(lines,items,draft,{8})
+    assert [c["text"] for c in report["claims"]]==[c["text"] for c in draft[:4]]
+    assert (report["claims"][2]["owner"],report["claims"][2]["due"])==("Priya","Thursday")
+    assert not report["warnings"] and "decision" not in [key for key,_,_ in R.grouped(report)]
+    # A separate meeting: supplier changes depend on funding, and the pool's pump test failed.
+    water,maintenance=fixture(["No pump passed the pressure test.","Funding for a replacement is unconfirmed.",
+                               "We agreed to inspect the seals before buying a pump."],["discovery","risk","decision"])
+    claims=[proposal("executive","A failed pressure test prompted a seal inspection.",0,2),
+            proposal("finding","Replacement funding remains uncertain.",1),
+            proposal("decision","The group agreed to inspect the seals before purchasing equipment.",2),
+            proposal("action","The council approved replacement funding.",1),
+            proposal("finding","All pumps passed the pressure test.",0)]
+    out=render(water,maintenance,claims,{3,4})
+    assert [c["text"] for c in out["claims"]]==[c["text"] for c in claims[:3]]
+    assert R.normalize("um, open rewrite recipes update package versions.")=="OpenRewrite recipes update package versions."
+    assert R.normalize("harness the wind and renovate the gallery.")=="harness the wind and renovate the gallery."
+    assert R.normalize("ID-A7b runs 3.1.4, perhaps.")=="ID-A7b runs 3.1.4, perhaps."
+    assert R.normalize("S A R I F scan with S B O M software; M C P server.")=="SARIF scan with SBOM software; MCP server."
+    assert R.normalize("harness pipeline uses light speed and release on demand.")=="Harness pipeline uses LightSpeed and Release on Demand."
+    assert R.normalize("renovate dependency versions.")=="Renovate dependency versions."
+    mismatched=[dict(text="The lender can collect the paintings."),dict(text="Runoff damaged the sculpture base.")]
+    assert R.related_evidence("Runoff damage near the sculpture.",mismatched,[0])[0]==1
+    # A writer can omit the only actionable theme; the coverage pass contributes it,
+    # and the verifier must see the original commitment again.
+    calls=[]
+    def omission(stage, instruction, data):
+        calls.append(stage)
+        if stage=="digest":
+            return {"claims":[{"text":row[2],"lines":[row[0]]} for row in data]}
+        if stage=="edit":return {"claims":[proposal("executive","Replacement funding remains uncertain.",1)]}
+        if stage=="coverage":return {"additional":[proposal("decision","The team agreed to inspect the seals.",2)]}
+        return {"verdicts":[dict(id=e["id"],supported=True,lines=[r[0] for r in e["source"]]) for e in data]}
+    recovered = R.build(maintenance,water,omission)
+    assert calls==["digest","edit","coverage","verify"]
+    assert [c["section"] for c in recovered["claims"]]==["executive","decision"]
+    assert R.checked_claim({"section":"action","text":"Priya will contact the lender by Tuesday."},
+                           [2],items,lines) is None
+    assert R.checked_claim({"section":"executive","text":"Lender-764 has approval."},[3],items,lines) is None
+    assert R.checked_claim({"section":"finding","text":"Alex reported pressure loss."},[0],maintenance,water) is None
+    vocabulary={0:"Museum Loan Desk (MLD) manages outgoing frames.", 18:"The museum lender is waiting.",
+                19:"Send the paperwork to mld today.", 36:"The mixed-case identifier mld appears here."}
+    anchors=R.resolved_terms(vocabulary)
+    assert vocabulary[19]=="Send the paperwork to Museum Loan Desk (MLD) today."
+    assert anchors=={19:{0}} and vocabulary[36]=="The mixed-case identifier mld appears here."
+    unknown={2:"Send it to mld for the museum."}
+    assert not R.resolved_terms(unknown) and unknown[2]=="Send it to mld for the museum."
+    conflict={0:"Museum Loan Desk (MLD)",1:"Market Lending Division (MLD)",2:"The museum referred it to mld."}
+    assert not R.resolved_terms(conflict)
+    # An editorial rewrite never turns a rejected multi-clause next step into an unrelated fact.
+    facts, selected=fixture([f"Inspect exhibit {i} for water damage." for i in range(18)],["point"]*18)
+    facts[17]["text"]="Investigate runoff around the sculpture."
+    inventory=[dict(text=r["text"],section="finding" if i<17 else "recommendation",lines=[i],times=[r["t0"]])
+               for i,r in enumerate(facts)]
+    def editor(stage, instruction, data):
+        if stage=="narrow":return {}
+        if stage=="publish":
+            if data["questions"][0][0]==4:
+                return {"answers":[dict(lens=5,text="Someone approved a million-dollar replacement.",refs=[0,17],detail=[])]}
+            return {"answers":[]}
+        return {"verdicts":[dict(id=r["id"],supported=False,lines=[]) for r in data]}
+    tally=dict(proposed=0,rejected=0,duplicates=0)
+    compact=R.publish(inventory,selected,facts,editor,6000,[],tally)
+    assert compact[0]["text"]==facts[17]["text"] and compact[0]["times"]==[17*70.]
+    assert not any("million" in c["text"] for c in compact) and tally["rejected"]==1
+    empty,_=fixture(["...", " "],["point","point"])
+    assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
+    many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],
+                          ["discovery"]*1400)
+    sizes=[]
+    def bounded(stage,instruction,data):
+        sizes.append((stage,len(R.encode(data).encode())))
+        if stage=="digest":
+            return {"claims":[dict(text="The trial found equipment constraints.",lines=[data[0][0]])]}
+        if stage in ("edit","consolidate"):
+            return {"claims":[proposal("executive","The trials identified equipment constraints.",0)]}
+        if stage=="focus":return {"claims":[]}
+        if stage=="publish":
+            return {"answers":[dict(lens=data["questions"][0][0],text="The trials identified equipment constraints.",
+                                    refs=[data["findings"][0][0]],detail=[])]}
+        if stage=="select":return {"selected":[]}
+        if stage=="coverage":return {"additional":[]}
+        return {"verdicts":[dict(id=e["id"],supported=True,lines=[e["source"][0][0]]) for e in data]}
+    result=R.build(selected,many,bounded,limit=2000)
+    assert result["claims"] and sum(stage=="digest" for stage,_ in sizes)>20
+    assert all(size<6500 for _,size in sizes)
+    assert not R.build(maintenance,water,lambda *args:{})["claims"]
+    print("Report contract, grounding, attribution, themes, normalization and long-input gates passed.")
+
+if __name__=="__main__":
+    main()

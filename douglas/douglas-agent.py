@@ -16,6 +16,9 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                               "via":"phone","id":"..."}
                              a turn recorded on a phone's own microphone,
                              relayed to the pipeline's /hear
+    POST /mute?token=<t>     {"on":true|false}  the house's microphone muted,
+                             or not: the owner's switch, relayed to the
+                             pipeline, which keeps it across a restart
     POST /approval?token=<t> {"id":"<number>","yes":true|false,"via":"deck|phone"}
                              the owner's answer, on one of their screens, to
                              the change that is waiting; relayed to the
@@ -60,6 +63,38 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
         What it plays, live: plain samples, 16 bits, one channel.
                              one recovered file, its PDF, an image or a zip
                              of several, as it is, for the owner to keep
+    GET  /compute?token=<t>&op=overview|jobs[&state=&limit=]
+                             the workstation's card and the work sent to it,
+                             as douglas-compute keeps it: which system the
+                             workstation is in, whether its card is to be
+                             had and why not, what is under way and where,
+                             what waits, what was done on Douglas instead.
+                             Numbers and reasons, never what was said.
+                             /status carries the short of it.
+    POST /compute?token=<t>  {"op":"card","on":false} the card not used at
+                             all, whichever system the workstation is in;
+                             {"op":"lane","batch":"shut"} the worker's own
+                             switch, kept there for the system it is in
+                             now; and {"op":"cancel|forget|look", ...}
+    GET  /secretary?token=<t>&op=overview|session|transcript|summary[&id=]
+                             meetings recorded and written down by
+                             douglas-secretary: which are kept, what was
+                             said in one and when, its summary and what is
+                             proposed from it. /status carries the short of
+                             it: whether one is being recorded and for how
+                             long, with no title and nothing that was said.
+                             op=export&id=[&what=all|notes|transcript] is
+                             one of them as a PDF, in base64, with a name
+                             for the file: made when asked for, kept nowhere.
+    POST /secretary?token=<t>  {"op":"start","id":"...","consent":true} a
+                             recording begun by the screen that holds the
+                             microphone; {"op":"piece","n":0,"audio":"<base64>"}
+                             its sound; pause, resume, bookmark, stop,
+                             finish, cancel, delete, title, private, again,
+                             summarize; and {"op":"approve|dismiss","n":0}.
+                             A yes is the one way a word of a meeting
+                             reaches his memory: written through the
+                             memory's owner door, as the owner's own note.
     GET  /capabilities?token=<t>
                              what Douglas can do right now: the list his own
                              pipeline keeps and writes beside its state file
@@ -116,9 +151,11 @@ home LAN and a tailnet, not something to put on the internet.
 
 from __future__ import annotations
 
+import base64
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -164,12 +201,22 @@ RETRO_OWNER_SOCKET = os.environ.get("RETRO_OWNER_SOCKET", "")
 RETRO_BODY_MAX = 2 * 1024 * 1024         # a megabyte of an upload, as base64, and its envelope
 RETRO_ANSWER_MAX = 8_000_000             # a picture of a running machine's screen comes this way
 MEMORY_ANSWER_MAX = 240_000              # what the panel's relay will carry on
+# The owner's door of douglas-compute: the workstation's card and the work
+# sent to it, for Mission Control.
+COMPUTE_OWNER_SOCKET = os.environ.get("COMPUTE_OWNER_SOCKET", "")
+COMPUTE_ANSWER_MAX = 400_000             # two hundred jobs, in numbers
+# The owner's door of douglas-secretary: meetings recorded, what was said in
+# them and what was made of it, for the owner's own screens.
+SECRETARY_OWNER_SOCKET = os.environ.get("SECRETARY_OWNER_SOCKET", "")
+SECRETARY_ANSWER_MAX = 900_000           # a thousand lines of a transcript
+SECRETARY_EXPORT_MAX = 4_500_000         # a whole meeting as a document, in base64
+SECRETARY_BODY_MAX = 2 * 1024 * 1024     # forty seconds of sound, as base64, and its envelope
 # What this machine is asked about itself, beyond the meters: the services
 # worth knowing the health of, the file systems worth knowing the room on,
 # where the model files are and where the programs are installed.
 AGENT_UNITS = tuple((os.environ.get("AGENT_UNITS") or
                      "llama-server llama-eyes douglas-voice douglas-memory douglas-work douglas-job douglas-retro "
-                     "douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
+                     "douglas-compute douglas-secretary douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
                      "wyoming-whisper wyoming-piper").split())
 AGENT_DISKS = tuple((os.environ.get("AGENT_DISKS") or "/ /srv/models").split())
 MODELS_DIR = os.environ.get("MODELS_DIR", "/srv/models")
@@ -195,6 +242,10 @@ WATCH_DISK = tuple(float(x) for x in (os.environ.get("WATCH_DISK") or "10/5").sp
 WATCH_CRITICAL = set((os.environ.get("WATCH_CRITICAL") or
                       "llama-server douglas-voice douglas-memory deck-api").split())
 WATCH_TASK_DAYS = float(os.environ.get("WATCH_TASK_DAYS", "7"))   # a task left open this long is said so
+# The workstation's card not answering for this long is said: changing from
+# one system to the other takes a couple of minutes, and that is not news.
+WATCH_CARD_AWAY_S = float(os.environ.get("WATCH_CARD_AWAY_S", "600"))
+WATCH_QUEUE_S = float(os.environ.get("WATCH_QUEUE_S", "1800"))    # work that has waited this long is said so
 SYS = os.environ.get("SYSFS_ROOT", "/sys")     # overridable for tests
 PROC = os.environ.get("PROCFS_ROOT", "/proc")
 
@@ -532,13 +583,22 @@ def voice_brief() -> dict:
     h = None if p else (v.get("handed") or None)
     w = p or h
     page = (w or {}).get("page") or {}
+    # And, only while one is under way, that a meeting is being recorded:
+    # for the mark every screen shows for as long as it goes on. How it
+    # stands and for how long by the service's clock; no title, and nothing
+    # of what is said in it.
+    s = SECRETARY_SHORT()
+    r = s.get("current") if isinstance(s, dict) and s.get("ok") else None
     return {"state": v["state"], "line": v.get("line") or "", "pending": bool(p),
             "page": "" if not page else "acked" if page.get("acked") else
                     "sent" if (page.get("sent") or {}).get("to") else "due",
             "waiting": dict({"id": w["id"], "asked": w["asked"], "until": w["until"],
                              "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None},
                             **({"what": "editor"} if h else {}))
-                       if w else None}
+                       if w else None,
+            **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
+            **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
+               if isinstance(r, dict) else {})}
 
 
 def voice_state() -> dict:
@@ -585,8 +645,37 @@ def voice_state() -> dict:
             # The conversation in front of him and the ones that are kept,
             # where they are: a number, a name and when, for each.
             "chats": _chats(v.get("chats")),
+            # Who has the house's microphone: a turn, a meeting, the wake
+            # word or nobody, and whether it is muted.
+            "audio": _audio(v.get("audio")),
             "tools": ({str(k)[:24]: s for k, s in list(v["tools"].items())[:40] if s in ("on", "off", "absent")}
                       if isinstance(v.get("tools"), dict) else None)}
+
+
+AUDIO_MODES = ("muted", "standby", "listening", "thinking", "speaking", "recording", "recording_paused")
+AUDIO_COUNTS = ("heard", "accepted", "off", "muted", "recording", "busy", "speaking", "cooldown", "outvoiced")
+
+
+def _audio(a) -> dict | None:
+    """Who has the house's microphone, as the pipeline says: passed on only
+    in the shape it is known to have. A mode, who has it, whether it is
+    muted, how the wake word stands and how often it was heard; of a meeting
+    only that there is one. None from a pipeline that does not keep track."""
+    if not isinstance(a, dict) or a.get("mode") not in AUDIO_MODES:
+        return None
+    out = {"mode": a["mode"], "mic": a["mic"] if a.get("mic") in ("turn", "session", "wake") else "",
+           "muted": a.get("muted") is True, "wake": a.get("wake") is True,
+           "word": a["word"] if a.get("word") in ("on", "away") else "off"}
+    m = a.get("session")
+    if isinstance(m, dict):
+        out["session"] = {"scope": "house" if m.get("scope") == "house" else "phone",
+                          "state": "paused" if m.get("state") == "paused" else "recording"}
+        if isinstance(m.get("fed"), bool):
+            out["session"]["fed"] = m["fed"]
+    c = a.get("counts")
+    if isinstance(c, dict):
+        out["counts"] = {k: c[k] for k in AUDIO_COUNTS if isinstance(c.get(k), int) and not isinstance(c.get(k), bool)}
+    return out
 
 
 def _pending(p) -> dict | None:
@@ -681,6 +770,37 @@ def relay_chat(body: dict) -> tuple[int, dict]:
                                              "and its number"}
     url = VOICE_PTT_URL.replace("/ptt", "/chat", 1) if VOICE_PTT_URL else ""
     return _relay(url, {"op": op, "id": cid, "title": " ".join(title.split())[:80]}, op, timeout=5)
+
+
+def relay_mute(body: dict) -> tuple[int, dict]:
+    """The house's microphone muted, or not: the owner's switch, passed to
+    the pipeline, which keeps it. True or false, and nothing that only
+    looks like one."""
+    if not isinstance(body.get("on"), bool):
+        return 400, {"ok": False, "message": "on must be true or false"}
+    url = VOICE_PTT_URL.replace("/ptt", "/mute", 1) if VOICE_PTT_URL else ""
+    return _relay(url, {"on": body["on"]}, "muted" if body["on"] else "not muted", timeout=5)
+
+
+def may_record(scope: object) -> str:
+    """Why a recording may not begin this moment, or "". Somebody he is
+    listening to is not cut off by one. And one that is to be made with the
+    house's microphones is not begun where they could not hear it: the
+    screens would say REC over a recording of nothing."""
+    v = voice_state()
+    if v.get("state") == "listening":
+        return "Douglas is listening to someone: try again in a moment."
+    if scope != "house":
+        return ""
+    a = v.get("audio")
+    if v.get("state") == "absent" or not a:
+        return ("The house's microphones cannot be recorded from: his voice pipeline is not running, or is not "
+                "one that can.")
+    if not v.get("satellite"):
+        return "The house's microphones cannot be heard: DougVoice is not connected."
+    if a.get("muted"):
+        return "The house's microphone is muted. Un-mute it first."
+    return ""
 
 
 def _job(j) -> dict | None:
@@ -1180,6 +1300,271 @@ def retro_findings(r: dict, find) -> None:
              "raised.", 60, 600)
 
 
+# ── the card ─────────────────────────────────────────────────────────────
+
+# The workstation's card and the work sent to it are kept by douglas-compute,
+# which has two doors as well: one for the programs that have work done, and
+# the owner's, which is the one this has the key to. Nothing with words in
+# it comes through that door: how much, where and why, never what was said.
+# Looking and changing are separate lists here too, so that a GET changes
+# nothing; `look` (go and see whether the workstation is there, now) is a
+# change because it sends something out.
+COMPUTE_LOOKS = {"overview": (), "jobs": ("state", "limit")}
+COMPUTE_CHANGES = {"card": ("on",), "lane": ("batch",), "cancel": ("id", "group"),
+                   "forget": ("id", "group", "finished"), "look": ()}
+
+
+def compute(op: object, fields: dict, allowed: dict, wait: float = 20.0) -> tuple[int, dict]:
+    """One question to douglas-compute through the owner's door, and its
+    answer as the service gave it. `allowed` is which questions this request
+    may ask."""
+    if not isinstance(op, str) or op not in allowed:
+        return 400, {"ok": False, "text": "That is not something to ask about the card this way."}
+    if not COMPUTE_OWNER_SOCKET:
+        return 200, {"ok": False, "absent": True, "text": "douglas-compute is not installed on Douglas."}
+    ask: dict = {"op": op}
+    for name in allowed[op]:
+        v = fields.get(name)
+        if isinstance(v, (bool, int)):
+            ask[name] = v
+        elif isinstance(v, str):
+            ask[name] = v[:200]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(wait)
+            s.connect(COMPUTE_OWNER_SOCKET)
+            s.sendall(json.dumps(ask).encode() + b"\n")
+            with s.makefile("rb") as f:
+                line = f.readline(COMPUTE_ANSWER_MAX + 1)
+        if len(line) > COMPUTE_ANSWER_MAX:
+            return 200, {"ok": False, "text": "That is more than can be shown at once: ask for less."}
+        out = json.loads(line)
+        if not isinstance(out, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return 200, {"ok": False, "text": "douglas-compute on Douglas did not answer."}
+    return 200, out
+
+
+def compute_short() -> dict | None:
+    """The card and its work in short, for a status that is read every two
+    seconds: which system the workstation is in, whether its card is to be
+    had and why not, what is under way and where, what waits and what was
+    done here instead. Passed on only in the shape it is known to have.
+    None where douglas-compute is not installed; where it is and does not
+    answer, that, which is a different thing to show."""
+    if not COMPUTE_OWNER_SOCKET:
+        return None
+    got = compute("overview", {}, COMPUTE_LOOKS, wait=1.5)[1]
+    if not got.get("ok"):
+        return {"ok": False, "text": str(got.get("text") or "douglas-compute on Douglas did not answer.")[:200]}
+    part = lambda k: got[k] if isinstance(got.get(k), dict) else None                      # noqa: E731
+    rows = lambda k, n: [x for x in (got.get(k) or []) if isinstance(x, dict)][:n]        # noqa: E731
+    return {"ok": True, "now": got.get("now"), "card_on": bool(got.get("card_on")),
+            "worker": part("worker") or {"known": False, "present": False},
+            "card": part("card"), "lane": part("lane"), "face": part("face"), "engines": part("engines"),
+            "measured": got.get("thresholds_measured"), "worker_job": part("worker_job"),
+            "here": part("here") or {}, "queue": part("queue") or {}, "active": rows("active", 6),
+            "fallback": part("fallback") or {}, "day": part("day") or {}, "speed": part("speed") or {},
+            "failed": len(rows("failed", 10)), "unproven": len(rows("unproven", 5)),
+            "events": rows("events", 5), "text": str(got.get("text") or "")[:400]}
+
+
+COMPUTE_SHORT = Kept(compute_short, 2)     # every screen asks every two seconds: one question between them
+
+
+def compute_findings(c: dict, find) -> None:
+    """What douglas-compute says holds now, each as the notice it would be.
+    Work being done on Douglas because somebody is playing a game on the
+    workstation is not one: that is the card doing what it was told, and
+    the panel shows it. These are the things that are not meant to happen."""
+    w = c.get("worker") if isinstance(c.get("worker"), dict) else {}
+    if c.get("card_on") and w.get("known") and not w.get("present"):
+        find("compute:away", "compute", "the workstation's card", "warning",
+             "The workstation's card is not answering Douglas, and has not for longer than changing from one "
+             "system to the other takes. What would be done on it is done on Douglas instead, more slowly.",
+             WATCH_CARD_AWAY_S, 60)
+    if c.get("unproven"):
+        find("compute:unproven", "compute", "the workstation's card", "warning",
+             "A machine answers where the card's worker would and cannot show that it holds a token Douglas has "
+             f"({', '.join(str(u.get('host'))[:60] for u in c['unproven'] if isinstance(u, dict))}): nothing is "
+             "sent to it. If it is the workstation under its other system, that system's token is missing "
+             "from COMPUTE_GPU_TOKEN on Douglas.", 120, 300)
+    for name, e in sorted((c.get("engines") if isinstance(c.get("engines"), dict) else {}).items()):
+        if isinstance(e, dict) and e.get("state") == "failed":
+            find(f"compute:engine:card:{name}", "compute", "the workstation's card", "warning",
+                 f"The {name} engine on the workstation's card does not start"
+                 + (f" under {str(w.get('os')).capitalize()}" if w.get("os") else "")
+                 + f": {str(e.get('why') or 'no reason was given')[:200]}. That work is done on Douglas instead.",
+                 120, 300)
+    here = (c.get("here") or {}).get("engine") if isinstance(c.get("here"), dict) else None
+    if isinstance(here, dict) and here.get("state") == "failed":
+        find("compute:engine:here", "compute", "douglas-compute", "warning",
+             "The engine that does the card's work on Douglas, when the card is not to be had, does not start: "
+             f"{str(here.get('why') or 'no reason was given')[:200]}.", 120, 300)
+    for j in c.get("failed") or []:
+        if isinstance(j, dict):
+            find(f"compute:failed:{j.get('id')}", "compute", "douglas-compute", "warning",
+                 f"Work sent to the card failed and was given up on ({j.get('kind')}, job {str(j.get('id'))[:80]}): "
+                 f"{str(j.get('why') or 'no reason was given')[:200]}", 0, 0)
+    q = c.get("queue") if isinstance(c.get("queue"), dict) else {}
+    # A long queue that is being worked through is not this: this is work
+    # that waits while nothing at all is under way, on the card or here.
+    if q.get("queued") and not q.get("running") and (q.get("oldest_s") or 0) >= WATCH_QUEUE_S:
+        why = ", ".join(str(x)[:80] for x in q.get("waiting") or [])
+        find("compute:waiting", "compute", "douglas-compute", "warning",
+             "Work for the card has been waiting for a long time and is being done nowhere"
+             + (f": {why}." if why else "."), 0, 120)
+
+
+# ── meetings ─────────────────────────────────────────────────────────────
+#
+# douglas-secretary records a meeting, has it written down and summarized,
+# and keeps all of it where the pipeline cannot open it. This has the key
+# to its owner's door, for the owner's screens and for nothing else: no
+# tool of Douglas's comes through here. Looks and changes are separate
+# lists, so that a GET changes nothing. `written` is on neither: it is
+# what this program says once an approved thing is in his memory.
+SECRETARY_LOOKS = {"overview": (), "session": ("id",), "transcript": ("id", "from", "limit", "words"),
+                   "summary": ("id",), "export": ("id", "what")}
+SECRETARY_CHANGES = {"start": ("id", "scope", "consent", "by", "title", "private"),
+                     "piece": ("id", "n", "t0", "last"), "pause": ("id", "at"), "resume": ("id", "at"),
+                     "bookmark": ("id", "at", "note"), "stop": ("id", "pieces"), "finish": ("id",),
+                     "cancel": ("id",), "delete": ("id",), "title": ("id", "title"), "private": ("id", "on"),
+                     "again": ("id",), "summarize": ("id",), "approve": ("id", "n", "text"),
+                     "dismiss": ("id", "n")}
+SECRETARY_OWN = {"written": ("id", "n")}
+
+
+def secretary(op: object, fields: dict, allowed: dict, sound: bytes = b"", wait: float = 20.0,
+              most: int = SECRETARY_ANSWER_MAX) -> tuple[int, dict]:
+    """One question to douglas-secretary through the owner's door, and its
+    answer as the service gave it. A piece of sound goes after its line."""
+    if not isinstance(op, str) or op not in allowed:
+        return 400, {"ok": False, "text": "That is not something to ask about a meeting this way."}
+    if not SECRETARY_OWNER_SOCKET:
+        return 200, {"ok": False, "absent": True, "text": "douglas-secretary is not installed on Douglas."}
+    ask: dict = {"op": op}
+    for name in allowed[op]:
+        v = fields.get(name)
+        if isinstance(v, (bool, int)) or (isinstance(v, float) and math.isfinite(v)):
+            ask[name] = v
+        elif isinstance(v, str):
+            ask[name] = v[:300]
+    if sound:
+        ask["bytes"] = len(sound)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(wait)
+            s.connect(SECRETARY_OWNER_SOCKET)
+            s.sendall(json.dumps(ask).encode() + b"\n" + sound)
+            with s.makefile("rb") as f:
+                line = f.readline(most + 1)
+        if len(line) > most:
+            return 200, {"ok": False, "text": "That is more than can be shown at once: ask for less."}
+        out = json.loads(line)
+        if not isinstance(out, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return 200, {"ok": False, "text": "douglas-secretary on Douglas did not answer."}
+    return 200, out
+
+
+def secretary_change(body: dict) -> tuple[int, dict]:
+    """Something the owner's screen has done about a meeting. Two things
+    are more than passing it on. A piece of sound comes as base64 and goes
+    on as what it is. And a yes to something proposed for his memory is
+    written there, through the memory's owner door, as the owner's own
+    note, and only then called written: nothing else ever puts a word of a
+    meeting in his memory."""
+    op = body.get("op")
+    if op == "piece":
+        try:
+            sound = base64.b64decode(str(body.get("audio") or ""), validate=True)
+        except ValueError:
+            return 200, {"ok": False, "why": "audio", "text": "A piece's sound comes as base64."}
+        return secretary("piece", body, SECRETARY_CHANGES, sound)
+    if op == "start":
+        no = may_record(body.get("scope"))
+        if no:
+            return 200, {"ok": False, "why": "voice", "text": no}
+    code, out = secretary(op, body, SECRETARY_CHANGES)
+    w = out.get("write") if op == "approve" and out.get("ok") else None
+    if not isinstance(w, dict):
+        return code, out
+    text = (str(w.get("text") or "").rstrip(". ") + "." + (f" By {w['due']}." if w.get("due") else "")
+            + f" (From {w.get('from') or 'a meeting'}.)")
+    kept = memory("add", {"kind": "task" if w.get("kind") == "reminder" else "fact", "subject": "", "text": text},
+                  MEMORY_CHANGES)[1]
+    if not kept.get("ok") or kept.get("what") == "refused":
+        why = str(kept.get("text") or "") if not kept.get("ok") else "a firmer memory of his says otherwise"
+        return 200, {"ok": False, "why": "memory", "candidate": out.get("candidate"),
+                     "text": "Approved, but it is not in his memory: " + (why or "the memory did not take it")[:300]}
+    secretary("written", {"id": body.get("id"), "n": body.get("n")}, SECRETARY_OWN)
+    return 200, {"ok": True, "candidate": dict(out.get("candidate") or {}, written=True),
+                 "memory": {"id": kept.get("id"), "what": kept.get("what")}}
+
+
+def secretary_short() -> dict | None:
+    """Whether a meeting is being recorded and for how long, and how many
+    are kept, being written down or waiting for a yes: for a status read
+    every two seconds, and for the mark every screen shows while a
+    recording is under way. No title and nothing that was said. None where
+    douglas-secretary is not installed."""
+    if not SECRETARY_OWNER_SOCKET:
+        return None
+    got = secretary("overview", {}, SECRETARY_LOOKS, wait=1.5)[1]
+    if not got.get("ok"):
+        return {"ok": False, "text": str(got.get("text") or "douglas-secretary on Douglas did not answer.")[:200]}
+    cur = got.get("current") if isinstance(got.get("current"), dict) else None
+    disk = got.get("disk") if isinstance(got.get("disk"), dict) else {}
+    return {"ok": True, "now": got.get("now"),
+            "current": {k: cur.get(k) for k in ("id", "scope", "state", "started", "elapsed_s", "recorded_s",
+                                                "pieces", "interrupted", "asked", "private")} if cur else None,
+            "kept": got.get("kept"), "working": len(got.get("working") or []), "waiting": got.get("waiting"),
+            "disk": {k: disk.get(k) for k in ("used", "quota", "full")}, "house": bool(got.get("house")),
+            "model": bool(got.get("model")), "text": str(got.get("text") or "")[:300]}
+
+
+SECRETARY_SHORT = Kept(secretary_short, 2)
+
+
+def secretary_findings(c: dict, find, now: float) -> None:
+    """What douglas-secretary says holds now, each as the notice it would
+    be. Never a title or a word that was said: a meeting is named by its day."""
+    cur = c.get("current") if isinstance(c.get("current"), dict) else None
+    lim = c.get("limits") if isinstance(c.get("limits"), dict) else {}
+    if cur and cur.get("interrupted"):
+        find("secretary:interrupted", "secretary", "the recording", "warning",
+             "A meeting is being recorded and no sound has reached Douglas for some time: the device that is "
+             "recording has lost its link, or has stopped. What it kept is sent when it can be. The recording "
+             "can be finished with what is here, or thrown away, from Mission Control.", 0, 60)
+    if cur and cur.get("asked"):
+        most = lim.get("most_s") or 0
+        find("secretary:long", "secretary", "the recording", "warning",
+             f"A recording has been under way for {(cur.get('elapsed_s') or 0) / 3600:.1f} hours. Is it still "
+             "wanted?" + (f" It stops by itself at {most / 3600:g}." if most else ""), 0, 0)
+    if (c.get("disk") or {}).get("full"):
+        find("secretary:full", "secretary", "douglas-secretary", "warning",
+             "The room set aside for recordings is nearly used up. A recording under way stops being kept "
+             "when it is full: delete sessions that are no longer wanted.", 0, 300)
+    for s in c.get("sessions") or []:
+        if not isinstance(s, dict):
+            continue
+        when = day(s.get("started"))
+        if s.get("stage") == "failed":
+            find(f"secretary:failed:{s.get('id')}", "secretary", "douglas-secretary", "warning",
+                 f"None of the meeting recorded on {when} could be written down. Its sound is still kept, "
+                 "and it can be tried again from Mission Control.", 0, 0)
+        elif s.get("stage") == "ready" and (s.get("waiting") or now - (s.get("transcribed") or 0) < 3600):
+            n = s.get("waiting") or 0
+            find(f"secretary:ready:{s.get('id')}", "secretary", "a meeting", "information",
+                 f"The meeting recorded on {when} has been written down"
+                 + (" and summarized." if s.get("summary") == "done" else ".")
+                 + (f" {n} thing{'' if n == 1 else 's'} proposed for his memory wait{'s' if n == 1 else ''} "
+                    "for your yes or no." if n else ""), 0, 0)
+
+
 # ── the watch ────────────────────────────────────────────────────────────
 
 def _bytes(b) -> str:
@@ -1236,6 +1621,15 @@ def findings(v: dict | None, fleet: dict | None, tasks: list, now: float, memo: 
         elif mid == "workstation" and m.get("up"):
             seen.append((mid, name, r.get("gpu_temp_c"), [], []))
 
+    # The workstation's card as its own worker reads it, under either system:
+    # used where the Pi gave no reading of it.
+    c = memo.get("compute") if isinstance(memo.get("compute"), dict) else None
+    card = c.get("card") if c and isinstance(c.get("card"), dict) else {}
+    if isinstance(card.get("temp_c"), (int, float)) and not any(
+            s[0] == "workstation" and isinstance(s[2], (int, float)) for s in seen):
+        name = next((s[1] for s in seen if s[0] == "workstation"), "DOUG DUALBOOT")
+        seen = [s for s in seen if s[0] != "workstation"] + [("workstation", name, card["temp_c"], [], [])]
+
     # What was installed lately: a service that is down just after its
     # program changed is a deployment that did not take.
     for x in (v or {}).get("versions") or []:
@@ -1288,6 +1682,10 @@ def findings(v: dict | None, fleet: dict | None, tasks: list, now: float, memo: 
 
     if isinstance(memo.get("retro"), dict):
         retro_findings(memo["retro"], find)
+    if c:
+        compute_findings(c, find)
+    if isinstance(memo.get("secretary"), dict):
+        secretary_findings(memo["secretary"], find, now)
 
     for t in tasks:
         if not isinstance(t, dict) or t.get("done") or t.get("kind") != "task":
@@ -1382,6 +1780,12 @@ def look(watch: Watch, memo: dict, now: float | None = None) -> tuple[int, int]:
     if RETRO_OWNER_SOCKET:                        # what Retro Lab would have the owner told; none when it is away
         got = retro("watch", {}, RETRO_WATCH)[1]
         memo["retro"] = got if got.get("ok") else None
+    if COMPUTE_OWNER_SOCKET:                      # the card and its work; none when douglas-compute is away
+        got = compute("overview", {}, COMPUTE_LOOKS, wait=5)[1]
+        memo["compute"] = got if got.get("ok") else None
+    if SECRETARY_OWNER_SOCKET:                    # meetings; none when douglas-secretary is away
+        got = secretary("overview", {}, SECRETARY_LOOKS, wait=5)[1]
+        memo["secretary"] = got if got.get("ok") else None
     found = findings(vitals(), fleet_seen() if FLEET_URL else None, memo["tasks"][1], now, memo)
     to_raise, to_clear = watch.see(found, now)
     raised = cleared = 0
@@ -1461,7 +1865,7 @@ def status() -> dict:
     voice = voice_state()
     # Where conversations are kept, the lines of the one in front of him.
     return dict(vitals(), voice=voice, transcript=transcript((voice.get("chats") or {}).get("id") or ""),
-                capabilities=capabilities_short())
+                capabilities=capabilities_short(), compute=COMPUTE_SHORT(), secretary=SECRETARY_SHORT())
 
 
 def vitals_socket() -> socket.socket | None:
@@ -1573,6 +1977,25 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             code, out = retro(q.get("op"), q, RETRO_LOOKS)
             return self._send(code, out)
+        if path == "/compute":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            code, out = compute(q.get("op"), q, COMPUTE_LOOKS)
+            return self._send(code, out)
+        if path == "/secretary":
+            if not self._authorised():
+                return self._send(403, {"error": "forbidden"})
+            q: dict = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            for k in ("from", "limit"):               # numbers, where numbers are meant
+                if str(q.get(k) or "").isdigit():
+                    q[k] = int(q[k])
+            q["words"] = q.get("words") in ("1", "true")
+            if q.get("op") == "export":               # a meeting as a document: longer to make, and longer
+                code, out = secretary("export", q, SECRETARY_LOOKS, wait=60.0, most=SECRETARY_EXPORT_MAX)
+            else:
+                code, out = secretary(q.get("op"), q, SECRETARY_LOOKS)
+            return self._send(code, out)
         if path == "/retro/file":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
@@ -1682,14 +2105,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro", "/voice-preset"):
+        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
+                        "/compute", "/secretary", "/mute", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
         try:
             n = min(int(self.headers.get("Content-Length") or 0),
                     {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX,
-                     "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX}.get(path, 16384))
+                     "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX,
+                     "/secretary": SECRETARY_BODY_MAX}.get(path, 16384))
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
@@ -1701,8 +2126,19 @@ class Handler(BaseHTTPRequestHandler):
             body = body if isinstance(body, dict) else {}
             code, out = retro(body.get("op"), body, RETRO_CHANGES)
             return self._send(code, out)
+        if path == "/compute":
+            body = body if isinstance(body, dict) else {}
+            code, out = compute(body.get("op"), body, COMPUTE_CHANGES)
+            COMPUTE_SHORT.at = 0.0                    # the next status says what it is now, not what it was
+            return self._send(code, out)
+        if path == "/secretary":
+            code, out = secretary_change(body if isinstance(body, dict) else {})
+            if not isinstance(body, dict) or body.get("op") != "piece":
+                SECRETARY_SHORT.at = 0.0
+            return self._send(code, out)
         relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval, "/page": relay_page,
-                 "/switch": relay_switch, "/chat": relay_chat, "/voice-preset": relay_voice_preset}.get(path, relay_ptt)
+                 "/switch": relay_switch, "/chat": relay_chat, "/mute": relay_mute,
+                 "/voice-preset": relay_voice_preset}.get(path, relay_ptt)
         code, out = relay(body if isinstance(body, dict) else {})
         return self._send(code, out)
 

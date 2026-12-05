@@ -18,6 +18,13 @@ speaking — from three sources, newest wins:
   * Douglas's voice state, polled from douglas-agent's /status, and
   * the button, which says "listening" the instant it is pressed.
 
+And three more that are about this microphone itself, which Douglas alone
+says and nothing here overrules: recording, while a meeting is being
+recorded with the house's microphones (a red light, steady, and the word:
+whoever is in the room can see that it is), paused, and muted. The button
+does nothing in any of the three: a meeting is stopped, and a mute lifted,
+from the owner's screens.
+
 The button is push-to-talk. With no wake word (LISTEN_MODE stream, the
 default) the satellite streams the mic to Douglas whenever Douglas is
 connected and the button goes to douglas-agent's /ptt, exactly like the
@@ -43,6 +50,8 @@ import urllib.error
 import urllib.request
 
 STATES = ("offline", "idle", "listening", "thinking", "speaking")
+# What the microphone here is being used for, when Douglas says so.
+MIC_STATES = ("recording", "paused", "muted")
 
 LCD_W, LCD_H = 240, 280            # the Whisplay's 1.69" ST7789, portrait
 
@@ -130,6 +139,7 @@ class StateTracker:
         self.last_ok: float | None = None                 # last good poll
         self.polling = False                              # have we a token at all
         self.connected: bool | None = None                # satellite ↔ Douglas
+        self.mic: str | None = None                       # one of MIC_STATES, by Douglas
 
     def hint(self, state: str, now: float) -> None:
         if state in STATES:
@@ -156,6 +166,7 @@ class StateTracker:
             self.remote = (state, now)
         if "satellite" in voice:
             self.connected = bool(voice["satellite"]) if state != "absent" else self.connected
+        self.mic = mic_of(voice.get("audio"))
 
     def current(self, now: float) -> str:
         if self.polling:
@@ -165,12 +176,32 @@ class StateTracker:
                 return "offline"
         if self.connected is False:
             return "offline"
+        if self.mic in ("recording", "paused"):  # nothing here overrules that
+            return self.mic
         remote = self.remote if self.remote and self.remote[0] in STATES else None
         local = self.local
         if local and local[0] != "idle" and now - local[1] > HINT_TTL_S.get(local[0], 0):
             local = None                         # expired: Douglas, else idle
         pick = max((s for s in (local, remote) if s), key=lambda s: s[1], default=None)
-        return pick[0] if pick else "idle"
+        state = pick[0] if pick else "idle"
+        if self.mic == "muted" and state == "idle":
+            return "muted"                       # he may still speak; a press is not heard
+        return state
+
+
+def mic_of(audio) -> str | None:
+    """What Douglas says this microphone is being used for: "recording" or
+    "paused" while a meeting is recorded with the house's microphones (one
+    recorded by a phone uses the phone's, and is not this), "muted", or
+    None. Anything not in the shape it is known to have is None."""
+    if not isinstance(audio, dict):
+        return None
+    session = audio.get("session")
+    if isinstance(session, dict) and session.get("scope") == "house":
+        state = session.get("state")
+        if state in ("recording", "paused"):
+            return state
+    return "muted" if audio.get("muted") is True else None
 
 
 class Button:
@@ -187,7 +218,7 @@ class Button:
 
     def press(self, state: str, now: float) -> str | None:
         self._held = None
-        if state == "offline":
+        if state == "offline" or state in MIC_STATES:
             return None
         if self.mode == "wake":
             return "wake"
@@ -212,8 +243,15 @@ COLOURS = {                      # LED and the LCD disc
     "listening": (0, 170, 255),
     "thinking": (255, 150, 0),
     "speaking": (0, 210, 90),
+    "recording": (255, 0, 40),   # the light a recording has everywhere
+    "paused": (255, 150, 0),
+    "muted": (90, 90, 90),
 }
-LED_PEAK = {"offline": 0.15, "idle": 0.08, "listening": 1.0, "thinking": 1.0, "speaking": 0.8}
+# Recording is steady and as bright as anything here is: it is meant to be
+# seen from across the room. Muted is dark: nothing is being listened to.
+LED_PEAK = {"offline": 0.15, "idle": 0.08, "listening": 1.0, "thinking": 1.0, "speaking": 0.8,
+            "recording": 1.0, "paused": 0.25, "muted": 0.0}
+RINGS = ("offline", "paused", "muted")           # a ring, not a disc: not listening
 
 
 def led_rgb(state: str, t: float) -> tuple[int, int, int]:
@@ -244,9 +282,11 @@ FONT = {
     "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
     "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
     "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
     "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
     "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
     "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
     "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
     "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
     "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
@@ -277,11 +317,11 @@ def render(state: str) -> bytes:
     rows = [bytearray(bg * LCD_W) for _ in range(LCD_H)]
     _text(rows, "DOUGVOICE", 18, 2, rgb565(120, 120, 120))
     cx, cy, r = LCD_W // 2, 130, 72
-    if state == "listening":
+    if state in ("listening", "recording"):
         r = 84                                   # bigger: "I'm all ears"
     for y in range(cy - r, cy + r + 1):
         dx = math.isqrt(r * r - (y - cy) ** 2)
-        if state == "offline" and abs(y - cy) < r - 10:   # a ring, not a disc
+        if state in RINGS and abs(y - cy) < r - 10:       # a ring, not a disc
             inner = math.isqrt((r - 10) ** 2 - (y - cy) ** 2)
             rows[y][(cx - dx) * 2:(cx - inner) * 2] = disc * (dx - inner)
             rows[y][(cx + inner + 1) * 2:(cx + dx + 1) * 2] = disc * (dx - inner)

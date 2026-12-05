@@ -1,0 +1,47 @@
+[Unit]
+Description=douglas-wake - the wake word's detector, on loopback. It keeps no sound
+After=network.target
+
+[Service]
+User=douglas-wake
+Group=douglas-wake
+EnvironmentFile=-/etc/douglas/wake.env
+# A Python of its own (wake-setup.sh makes it): the detector is not in the
+# one that ships with Ubuntu, and nothing else here needs it.
+ExecStart=/opt/douglas-wake/venv/bin/python -I /opt/douglas/douglas-wake.py
+MemoryHigh=512M
+MemoryMax=1G
+# It answers on this machine only, and reaches nothing: the sound it is
+# sent comes from his voice pipeline, on Douglas, and what it is sent does
+# not leave by this service's hand. The program refuses any address but
+# loopback as well; this is the same thing said a second time, by systemd.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# It has no microphone of its own and cannot open one, and there is nowhere
+# it can write: no folder is given to it. What it hears is scored and
+# dropped. His record of what was said to him, his memory, the meetings and
+# every other service's settings are not there for it at all.
+PrivateDevices=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+InaccessiblePaths=-/etc/douglas/voice.env -/etc/douglas/agent.env -/etc/douglas/work.env -/etc/douglas/memory.env -/etc/douglas/retro.env -/etc/douglas/compute.env -/etc/douglas/secretary.env -/var/lib/douglas -/var/lib/douglas-memory -/var/lib/douglas-work -/var/lib/douglas-spool -/var/lib/douglas-compute -/var/lib/douglas-secretary -/srv/retro-lab
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

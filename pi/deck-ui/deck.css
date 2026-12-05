@@ -562,6 +562,19 @@ html, body {
 .dgl-cue[hidden] { display: none; }
 .dgl-cue[data-state="paged"] { animation: dgl-page 1.2s ease-in-out infinite; }
 @keyframes dgl-page { 50% { background: var(--am); color: #14100a; } }
+/* A meeting is being recorded. In his colour and steady: it is a fact for
+   as long as it lasts, not an alarm. Amber when it is paused or no sound
+   is arriving. Never red: red in this bar is the aircraft. */
+.rec-cue { padding: 8px 12px; border: 1px solid var(--acc); background: #22142a; color: var(--acc);
+           font-family: inherit; font-size: 13px; letter-spacing: .12em; cursor: pointer;
+           font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rec-cue[hidden] { display: none; }
+.rec-cue::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 9px;
+                   border-radius: 50%; background: currentColor; }
+.rec-cue[data-state="paused"], .rec-cue[data-state="interrupted"] { border-color: var(--am); color: var(--am);
+                                                                    background: #241d0c; }
+.rec-cue[data-state="paused"]::before { border-radius: 0; }
+.status .rec-cue { flex: none; }
 .cx-open { flex: none; margin-left: 18px; }
 .comms { position: absolute; top: 0; right: 0; bottom: 0; width: 560px;
          z-index: 4; background: var(--pan2); border-left: 1px solid var(--ln);
@@ -1137,10 +1150,13 @@ html, body {
                  border-radius: 8px; color: var(--cy); font: inherit; font-size: 14px; letter-spacing: .12em; }
 .dgl-face-mode[hidden] { display: none; }
 
-.dgl-tabs { flex: none; display: flex; gap: 26px; }
-.dgl-tabs button { padding: 0 0 6px; background: none; border: 0;
+/* Nine of them, and some with a word after: kept to one line, closer
+   together than they were, and slid sideways if they still do not fit. */
+.dgl-tabs { flex: none; display: flex; gap: 18px; overflow-x: auto; scrollbar-width: none; }
+.dgl-tabs::-webkit-scrollbar { display: none; }
+.dgl-tabs button { flex: none; white-space: nowrap; padding: 0 0 6px; background: none; border: 0;
   border-bottom: 2px solid transparent; color: var(--mut); font-family: inherit;
-  font-size: 14px; letter-spacing: .16em; cursor: pointer; }
+  font-size: 14px; letter-spacing: .14em; cursor: pointer; }
 .dgl-tabs button.on { color: var(--fg); border-bottom-color: var(--acc); }
 .dgl-tabs small { font-size: 12px; letter-spacing: .1em; color: var(--mut); margin-left: 6px; }
 
@@ -1333,6 +1349,12 @@ html, body {
 /* The services row can run long: it wraps, and goes red when one is down. */
 #dgl-sys-rows .row .v { white-space: normal; text-align: right; overflow-wrap: anywhere; }
 #dgl-sys-rows .row.bad .v { color: var(--rd); }
+/* The workstation's card, under his tools: how it stands, then its two switches. */
+.cardv { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ln); }
+.card-rows { display: flex; flex-direction: column; gap: 5px; }
+.card-state.ok { color: var(--gr); }
+.card-state.busy { color: var(--am); }
+.card-state.bad { color: var(--rd); }
 .dgl-m { background: var(--pan); border: 1px solid var(--ln); padding: 10px 12px; }
 .dgl-m .k { font-size: 13px; letter-spacing: .14em; color: var(--mut); }
 .dgl-m .v { font-size: 30px; line-height: 1.15; margin-top: 2px; }
@@ -1345,7 +1367,7 @@ html, body {
 /* DougRing: the cameras, on the Douglas page's CAMERAS tab */
 .camv .cam-list { grid-template-columns: 1fr; }
 .cam-name { cursor: pointer; text-decoration: underline dotted; }
-.sw-w small.bad, .cam-row .v.bad, .cam-j.bad { color: var(--rd); }
+.sw-w small.bad, .cam-row .v.bad, .card-row .v.bad, .cam-j.bad { color: var(--rd); }
 .cam-look { margin-right: 8px; }
 .cam-shot { display: flex; gap: 14px; align-items: flex-start; }
 .cam-img { max-height: 300px; max-width: 60%; border: 1px solid var(--ln); }
@@ -1353,8 +1375,8 @@ html, body {
 .cam-cap.stale { color: var(--am, #e0a030); }
 .cam-health { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; row-gap: 4px; padding-top: 8px;
               border-top: 1px solid var(--ln); }
-.cam-row { display: flex; gap: 12px; font-size: 14px; }
-.cam-row .k { color: var(--mut); width: 110px; flex: none; }
+.cam-row, .card-row { display: flex; gap: 12px; font-size: 14px; }
+.cam-row .k, .card-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 13px; padding: 2px 0; }
 
@@ -1391,3 +1413,56 @@ html, body {
 .rl-btn-b { grid-area: 3 / 5; border-radius: 50%; } .rl-btn-a { grid-area: 2 / 6; border-radius: 50%; }
 .rl-btn-y { grid-area: 2 / 5; border-radius: 50%; } .rl-btn-x { grid-area: 1 / 6; border-radius: 50%; }
 .rl-btn-sl { grid-area: 4 / 5 / 5 / 6; } .rl-btn-sr { grid-area: 4 / 6 / 5 / 8; }
+
+/* Meetings on the DOUGLAS surface: the recording under way, the list, and
+   one read through. js/secretary.js. */
+.mtv { gap: 12px; }
+.mtv .mem-note:empty { display: none; }
+.mt-rec { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.mt-rec:empty { display: none; }
+.mt-mic { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border: 1px solid var(--ln); }
+.mt-mic[hidden] { display: none; }
+.mt-rec[data-state="recording"] { padding: 14px 16px; border: 1px solid var(--acc); border-left-width: 6px; background: #1c1322; }
+.mt-rec[data-state="paused"], .mt-rec[data-state="interrupted"] { padding: 14px 16px; border: 1px solid var(--am);
+                                                                   border-left-width: 6px; background: #1b160c; }
+.mt-count { font-size: 30px; letter-spacing: .06em; font-variant-numeric: tabular-nums; color: var(--acc); }
+.mt-rec[data-state="paused"] .mt-count, .mt-rec[data-state="interrupted"] .mt-count { color: var(--am); }
+.mt-dim, .mt-plan { font-size: 14px; color: var(--mut); overflow-wrap: anywhere; }
+.mt-dim.bad { color: var(--rd); }
+.mt-list { flex: none; display: flex; flex-direction: column; min-width: 0; }
+.mt-row { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; min-height: 56px;
+          background: none; border: 0; border-top: 1px solid var(--ln); border-left: 3px solid var(--ln);
+          color: inherit; font-family: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.mt-row b { font-weight: 400; font-size: 18px; overflow-wrap: anywhere; }
+.mt-row small { font-size: 13px; color: var(--mut); overflow-wrap: anywhere; }
+.mt-row.busy { border-left-color: var(--am); }
+.mt-row.busy small { color: var(--am); }
+.mt-row.live { border-left-color: var(--acc); }
+.mt-row.live small { color: var(--acc); }
+.mt-row.bad { border-left-color: var(--rd); }
+.mt-row.bad small { color: var(--rd); }
+.mt-gone, .mt-foot { flex: none; font-size: 13px; color: var(--mut); overflow-wrap: anywhere; }
+.mt-detail { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mt-detail .lbl { margin-top: 12px; font-size: 12px; }
+.mt-back { align-self: flex-start; min-height: 44px; padding: 0 16px 0 0; background: none; border: 0;
+           color: var(--cy); font-family: inherit; font-size: 13px; letter-spacing: .14em; cursor: pointer; }
+.mt-name { font-weight: 400; font-size: 22px; overflow-wrap: anywhere; }
+.mt-where { font-size: 14px; color: var(--mut); }
+.mt-where.busy { color: var(--am); }
+.mt-where.live { color: var(--acc); }
+.mt-where.bad { color: var(--rd); }
+.mt-sum { font-size: 18px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mt-line, .mt-item { display: flex; gap: 14px; font-size: 16px; line-height: 1.35; padding: 3px 0; min-width: 0; }
+.mt-at { flex: none; width: 64px; color: var(--mut); font-variant-numeric: tabular-nums; font-size: 13px; padding-top: 3px; }
+.mt-said { overflow-wrap: anywhere; min-width: 0; }
+.mt-mark, .mt-miss { font-size: 13px; color: var(--am); overflow-wrap: anywhere; }
+.mt-cand { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-top: 1px solid var(--ln); }
+.mt-cand .mem-t { font-size: 18px; }
+.mt-cand.dismissed .mem-t { color: var(--mut); text-decoration: line-through; }
+.mt-cand.written .mem-p { color: var(--gr); }
+.mtv .mem-acts { flex-wrap: wrap; }
+.mtv .mem-acts .go { color: var(--acc); border-color: var(--acc); touch-action: none; }
+/* The sweep is the panel's own: along the foot of the button, in the button's colour. */
+.mtv .mem-acts .warn .hold { background: var(--am); }
+.mtv .mem-empty { margin: 0; }
+.mtv .mem-acts .hold-btn { touch-action: none; }

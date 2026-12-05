@@ -13,7 +13,11 @@ journal has sizes and timings, never words (it is never given any).
     GET  /loop?state=...    idle | listening | thinking: a few seconds of him not
                             speaking, as an MP4 made to be played round and round
     POST /render            body: a WAV. Answer: his face saying it, picture after
-                            picture as they are drawn (the frame stream below)
+                            picture as they are drawn (the frame stream below).
+                            X-Seed: a number, for the bench only (bench/frames.py):
+                            the noise the movement is sampled from is begun from
+                            there, so that one speech drawn twice can be compared
+                            picture for picture. No screen sends it
     POST /house             body: a WAV; X-Turn: the turn it belongs to. Speech
                             that is being played in the house, kept for a screen
                             there to mirror, silently
@@ -373,7 +377,18 @@ class Stage:
                 return True
         return False
 
-    def draw(self, pcm, turn: str, ctrl=None):
+    @staticmethod
+    def reseed(seed: int) -> None:
+        """The noise the movement is sampled from, begun from a known place.
+        For the bench: two drawings of one speech are otherwise never the
+        same, and there would be nothing to compare two systems by."""
+        import numpy as np
+        np.random.seed(seed)
+        torch = sys.modules.get("torch")         # the PyTorch backend draws its noise there
+        if torch is not None:
+            torch.manual_seed(seed)
+
+    def draw(self, pcm, turn: str, ctrl=None, seed=None):
         """Frames (RGB arrays) for this speech. Takes the card from whatever
         had it. Ends early, without complaint, if this turn is cancelled."""
         cancel = threading.Event()
@@ -388,6 +403,8 @@ class Stage:
         try:
             if cancel.is_set():
                 return
+            if seed is not None:                 # with the card in hand: nothing else is drawing
+                self.reseed(seed)
             for frame in self.renderer.frames(pcm, cancel, ctrl):
                 n += 1
                 yield frame
@@ -670,11 +687,14 @@ class Handler(BaseHTTPRequestHandler):
                 old.end()
             STAGE.house = House(STAGE, turn, pcm, secs)
             return self._json(200, {"ok": True, "turn": turn})
-        return self._render(pcm, secs, turn)
+        seed = (self.headers.get("X-Seed") or "").strip()
+        if seed and not (seed.isascii() and seed.isdigit() and len(seed) <= 10 and int(seed) < 2 ** 32):
+            return self._json(400, {"ok": False, "message": "X-Seed is a whole number from 0 to 4294967295"})
+        return self._render(pcm, secs, turn, int(seed) if seed else None)
 
-    def _render(self, pcm, secs: float, turn: str) -> None:
+    def _render(self, pcm, secs: float, turn: str, seed=None) -> None:
         t0, n, first = time.monotonic(), 0, None
-        gen = STAGE.draw(pcm, turn)
+        gen = STAGE.draw(pcm, turn, seed=seed)
         try:
             self._stream_head({"v": 1, "fps": FPS, "turn": turn, "seconds": round(secs, 2)})
             for frame in gen:

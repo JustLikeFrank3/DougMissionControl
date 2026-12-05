@@ -45,6 +45,10 @@
              bar is on every surface, and over his face when that is up.
              A touch opens DOUGLAS; it answers nothing. -->
         <button class="dgl-cue" id="dgl-cue" data-surface="douglas" data-state="none" hidden></button>
+        <!-- A meeting is being recorded on Douglas: here because this bar
+             is on every surface, for as long as it goes on. A touch opens
+             DOUGLAS, where it can be stopped; it stops nothing. -->
+        <button class="rec-cue" id="rec-cue" data-surface="douglas" data-state="none" hidden></button>
         <span id="st-os">—</span>
         <span id="st-gpu"></span>
         <span id="st-conn">connecting…</span>
@@ -550,6 +554,7 @@
             <button data-tab="sw">TOOLS <small id="dgl-sw-count"></small></button>
             <button data-tab="cam">CAMERAS <small id="dgl-cam-count"></small></button>
             <button data-tab="mem">MEMORY <small id="dgl-mem-count"></small></button>
+            <button data-tab="mt">MEETINGS <small id="dgl-mt-count"></small></button>
             <button data-tab="rl">RETRO LAB <small id="dgl-rl-count"></small></button>
             <button data-tab="did">WHAT HE DID</button>
           </div>
@@ -565,6 +570,10 @@
           <div class="dgl-ntc" id="dgl-ch" hidden></div>
           <div class="dgl-ntc" id="dgl-cam" hidden></div>
           <div class="dgl-mem" id="dgl-mem" hidden></div>
+          <!-- Meetings recorded and written down on Douglas: read here,
+               and what is proposed from one answered here. The panel has
+               no microphone and records nothing. js/secretary.js. -->
+          <div class="dgl-ntc" id="dgl-mt" hidden></div>
           <!-- Retro Lab: the archive of old drives on Douglas, the drives
                connected to him, and the jobs. js/retro.js. -->
           <div class="dgl-ntc" id="dgl-rl" hidden></div>

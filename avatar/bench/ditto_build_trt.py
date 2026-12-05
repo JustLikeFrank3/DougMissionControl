@@ -20,6 +20,7 @@ import os
 import pickle
 import sys
 import time
+import warnings
 
 # model -> the ONNX it is built from, and (for dynamic inputs) min/opt/max shapes
 MODELS = {
@@ -39,6 +40,12 @@ MODELS = {
 
 
 OPT_LEVEL = 3
+
+# Converting a model to half precision says, once for each of its tiny
+# weights, that 1e-9 is truncated to 1e-07: hundreds of lines of the same
+# sentence, which hide the build's own. The truncation is what half
+# precision is; the line says nothing more.
+warnings.filterwarnings("ignore", message=r"the float32 number .* will be truncated", category=UserWarning)
 
 
 def build(trt, logger, onnx_path: str, shapes, out: str) -> float:

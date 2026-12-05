@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import array
 import base64
+import collections
 import contextlib
 import hashlib
 import email.utils
@@ -106,6 +107,13 @@ try:                        # The list of what he can do: douglas_capabilities.p
     _spec.loader.exec_module(capmod)
 except Exception:           # noqa: BLE001 - not installed, or not loadable: said, not fatal
     capmod = None
+try:                        # Who has the house's microphone: douglas_audio.py, beside this file.
+    _spec = importlib.util.spec_from_file_location(     # Without it there is the button, as there
+        "douglas_audio", os.path.join(os.path.dirname(os.path.abspath(__file__)), "douglas_audio.py"))
+    audmod = importlib.util.module_from_spec(_spec)     # always was: no wake word, no mute, and a
+    _spec.loader.exec_module(audmod)                    # meeting's recording is not known of here.
+except Exception:           # noqa: BLE001 - not installed, or not loadable: said, not fatal
+    audmod = None
 try:                        # Pillow, if it is installed: it lets him cut a part out of a
     from PIL import Image as PILImage   # picture and look at it enlarged. Without it he
 except ImportError:         # sees as before, the whole picture at once and no closer.
@@ -420,7 +428,21 @@ SPEAKER_URL = E("SPEAKER_URL", "")
 # card): told about what is spoken in the house, so a screen there can show
 # him saying it, silently. Unset, which it is until somebody sets it,
 # nothing is sent anywhere. Only the sound goes, never the words.
-AVATAR_URL = E("AVATAR_URL", "").rstrip("/")
+#
+# The workstation is one machine with two names on the tailnet, one under
+# each of its systems, and only one of them is up at a time. AVATAR_URL may
+# therefore name more than one address, with spaces between: the first is
+# asked until it does not answer, then the next (see FaceAt).
+
+
+def face_addresses(said: str) -> list[str]:
+    """What AVATAR_URL names: one address, or several with spaces between
+    (a comma is taken for a space), each without the stroke at its end. In
+    the order given, which is the order they are tried in."""
+    return [u for u in (x.rstrip("/") for x in said.replace(",", " ").split()) if u]
+
+
+AVATAR_URL = " ".join(face_addresses(E("AVATAR_URL", "")))
 AVATAR_TOKEN = E("AVATAR_TOKEN", "")
 SPEAKER_PROBE_S = float(E("SPEAKER_PROBE_S", "1.5"))
 SPEAKER_RETRY_S = float(E("SPEAKER_RETRY_S", "20"))
@@ -524,6 +546,41 @@ CAPS_HOLD = int(E("DOUGLAS_CAPABILITIES_HOLD", "2"))    # readings a change has 
 # What update.sh wrote down of the checkout these programs were installed
 # from: {"commit", "clean", "at"}. No such file: the build is not known.
 BUILD_FILE = E("DOUGLAS_BUILD_FILE", "/opt/douglas/BUILD")
+
+# The house's microphone when nobody is holding a button (douglas_audio.py
+# has the rules). A meeting being recorded is known from the small file
+# douglas-secretary keeps; where the recording is the house's own, its
+# sound is handed in at that service's door for sound, which this unit can
+# open only where secretary-setup.sh has given it the group. The wake word
+# is off unless WAKE=1, and is listened for by douglas-wake on loopback.
+MIC_STATE = E("VOICE_SECRETARY_STATE", "/run/douglas-secretary-state/state.json")
+MIC_DOOR = E("VOICE_SECRETARY_SOCKET", "/run/douglas-secretary/capture.sock")
+MUTE_FILE = E("VOICE_MUTE_FILE", os.path.join(os.path.dirname(TRANSCRIPT_FILE) or ".", "muted"))
+WAKE_ON = E("WAKE", "0").lower() in ("1", "on", "yes", "true")
+WAKE_HOST = E("WAKE_HOST", "127.0.0.1")
+WAKE_PORT = int(E("WAKE_PORT", "10400"))
+WAKE_WORD = E("WAKE_WORD", "hey_jarvis")
+WAKE_LEAD_S = float(E("WAKE_LEAD_S", "2"))          # how much of what led up to the word is held, in memory
+WAKE_QUIET_S = float(E("WAKE_QUIET_S", "0.8"))      # this much quiet after speech ends the turn
+WAKE_NONE_S = float(E("WAKE_NONE_S", "5"))          # nothing said for this long after the word: no turn
+WAKE_MOST_S = float(E("WAKE_MOST_S", "20"))         # the longest a turn begun by the word may be
+WAKE_COOLDOWN_S = float(E("WAKE_COOLDOWN_S", "1.5"))    # after such a turn, and after his own voice
+# The detector says where the word ended a moment after it did (a tenth to
+# three tenths of a second, measured with openWakeWord), and whoever says
+# "hey jarvis what time is it" in one breath is by then into the next word.
+# So the turn begins this long before the moment the detector names. That
+# much may hold the last of the word itself as well as the first of what
+# followed it, and nothing can tell the two apart by loudness. It is
+# weighed with the rest: better that the last of the word is now and then
+# taken for something said, which costs the recogniser a few seconds of
+# silence to find nothing in, than that "stop" is thrown away.
+WAKE_BACK_S = float(E("WAKE_BACK_S", "0.3"))
+# For a detector that names a moment before the word is over: nothing up to
+# this long after that moment is weighed as speech. openWakeWord names it
+# after, and does not need this.
+WAKE_SETTLE_S = float(E("WAKE_SETTLE_S", "0"))
+MIC_PIECE_S = 20.0                  # a meeting's sound is handed over this much at a time
+MIC_PIECES_HELD = 30                # and this many pieces wait here, in memory, for a door that is shut
 
 STATES = ("idle", "listening", "thinking", "speaking")
 VIAS = ("voice", "chat", "deck", "phone", API_VIA, EDITOR_VIA, CHATGPT_VIA, OPS_VIA)
@@ -1113,17 +1170,101 @@ def tone_loop() -> None:
         time.sleep(TONE_REFRESH_S if ok else min(600.0, TONE_REFRESH_S))
 
 
+def face_unreached(e: BaseException) -> bool:
+    """Whether a request to his face failed to reach anything: refused, timed
+    out, no such name. A service that answered, with whatever status, was
+    reached, and is still the one to ask."""
+    return isinstance(e, OSError) and not isinstance(e, urllib.error.HTTPError)
+
+
+def face_host(url: str) -> str:
+    """The machine one of his face's addresses names, for the journal and for
+    the list of what he can do. Nothing where it names none, or is no address."""
+    try:
+        return urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+
+
+class FaceAt:
+    """Which of the workstation's addresses his face is asked at. One is in
+    use, and everything that asks his face asks there. When a request does
+    not reach it, the next asking goes to the next address, round and round:
+    the one that failed is not sent again somewhere else, so that an asking
+    costs one wait at most, as it did with one address, and the voice waits
+    for none of them. With one address there is nowhere to move to, and
+    nothing here does anything.
+
+    It is given what AVATAR_URL says, or something to call for it: the
+    pipeline's own follows the setting as it stands."""
+
+    def __init__(self, said) -> None:
+        self._said = said if callable(said) else (lambda: said)
+        self._lock = threading.Lock()
+        self._read: str | None = None
+        self._all: list[str] = []
+        self._i = 0
+        self._answered = ""             # the address that answered last
+
+    def _list(self) -> list[str]:
+        said = self._said()
+        if said != self._read:          # another setting: begun again from its first
+            self._read, self._all, self._i, self._answered = said, face_addresses(said), 0, ""
+        return self._all
+
+    def url(self) -> str:
+        """The address in use, or nothing where none was given."""
+        with self._lock:
+            known = self._list()
+            return known[self._i] if known else ""
+
+    def missed(self, url: str) -> None:
+        """A request to this address reached nothing. If it is still the one
+        in use, the next is: two things that failed at the same address move
+        it on once, not twice and back to where it was."""
+        with self._lock:
+            known = self._list()
+            if len(known) < 2 or known[self._i] != url:
+                return
+            self._i = (self._i + 1) % len(known)
+        # Not said: with the workstation off there is a move for everything
+        # he says, which is most of the time. What is said is an answer.
+
+    def answered(self, url: str) -> None:
+        """A request to this address was answered, with whatever status. Said
+        once in the journal when it is not the address that answered before,
+        and only where there is more than one: that is the workstation having
+        started as its other system. Names only: where it is asked says
+        nothing of what it is asked."""
+        with self._lock:
+            if len(self._list()) < 2 or self._answered == url:
+                return
+            self._answered = url
+        log(f"his face answers at {face_host(url) or '?'}")
+
+
+# The pipeline's own: his face in the house and a reading of himself ask at
+# the same address, and each learns from the other's miss.
+FACE_AT = FaceAt(lambda: AVATAR_URL)
+
+
 class Face:
     """Tells douglas-avatar what is being said in the house, for a screen
     there to mirror. It is never waited for: what it is told goes on a short
     queue that one thread empties, and a queue that is full, a workstation
     that is off or a request that fails loses a face and nothing else. The
-    voice does not know whether anybody is watching."""
+    voice does not know whether anybody is watching.
+
+    Where there is more than one address for it, each thing it is told goes
+    to the one in use when it is sent. A turn whose sound reached nothing is
+    a face lost for that turn, as it is with the workstation off; the next
+    turn is told at the other address."""
 
     MOST = 12_000_000                   # bytes of WAV: two minutes of his voice
 
-    def __init__(self, url: str, token: str = "", send=None) -> None:
-        self.url, self.token = url, token
+    def __init__(self, url: str, token: str = "", send=None, at: "FaceAt | None" = None) -> None:
+        self.at, self.token = at or FaceAt(url), token
+        self._to = ""                   # where the request now being sent is going
         self._send = send or self._post
         self._q: "queue.Queue[tuple[str, str, bytes]]" = queue.Queue(maxsize=6)
         self._now = ""                  # the turn the workstation was last told is being spoken
@@ -1136,15 +1277,26 @@ class Face:
             headers["Authorization"] = f"Bearer {self.token}"
         if body:
             headers["Content-Type"] = "audio/wav"
-        req = urllib.request.Request(self.url + path, data=body, headers=headers, method="POST")
+        req = urllib.request.Request(self._to + path, data=body, headers=headers, method="POST")
         urllib.request.urlopen(req, timeout=3).close()
+
+    @property
+    def url(self) -> str:
+        """The address it is told at just now."""
+        return self.at.url()
 
     def _run(self) -> None:
         while True:
             path, turn, body = self._q.get()
+            self._to = self.at.url()                 # the address in use, as this one is sent
             try:
                 self._send(path, turn, body)
+                self.at.answered(self._to)
             except Exception as e:                   # noqa: BLE001 - a face lost, never a turn
+                if face_unreached(e):
+                    self.at.missed(self._to)         # not sent again: the next thing told goes to the other
+                elif isinstance(e, urllib.error.HTTPError):
+                    self.at.answered(self._to)       # it said no, which is an answer: it is there
                 if time.time() - self._said > 60:    # once a minute at most: it is often simply off
                     self._said = time.time()
                     log(f"his face was not told ({type(e).__name__}); the voice goes on without it")
@@ -6596,12 +6748,20 @@ def face_read() -> dict | None:
     flight, or the face has not been started there. Never waited for long."""
     if not AVATAR_URL:
         return None
-    req = urllib.request.Request(AVATAR_URL + "/health", headers=(
+    url = FACE_AT.url()
+    req = urllib.request.Request(url + "/health", headers=(
         {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}))
     try:
         with urllib.request.urlopen(req, timeout=1.5) as r:
+            FACE_AT.answered(url)
             got = json.loads(r.read(20_000))
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        # Under its other system the workstation has another name: the next
+        # reading is taken there. This one is not taken twice.
+        if face_unreached(e):
+            FACE_AT.missed(url)
+        elif isinstance(e, urllib.error.HTTPError):
+            FACE_AT.answered(url)
         return None
     return got if isinstance(got, dict) else None
 
@@ -6622,10 +6782,11 @@ def caps_face() -> list[dict]:
     is drawn. Not whether it is being drawn this minute, which changes with
     the workstation's every start and stop and is a reading (tool_self): in
     this list each such change would be news, and his instructions read
-    over again by the model server."""
+    over again by the model server. Which of the workstation's two names it
+    is asked at is the node, and a node that changes is not such news."""
     there = bool(AVATAR_URL)
     return [{"id": "face", "name": FACE_NAME, "category": "presence", "description": FACE_IS,
-             "node": as_data(urllib.parse.urlsplit(AVATAR_URL).hostname or "", 40) if there else "",
+             "node": as_data(face_host(FACE_AT.url()), 40) if there else "",
              "status": {"implemented": "yes", "deployed": "yes" if there else "no",
                         "available": "yes" if there else "no", "software_tested": "unknown",
                         "hardware_verified": "na"},
@@ -7440,11 +7601,12 @@ def state_more() -> dict:
     """What the owner's screens are shown beside his state, worked out
     afresh at every write of the state file: what is waiting and the page
     about it, what his code editor has of his, his tools, the job in his
-    workshop, his conversations, what became of what waited, and how his
-    doorbell stands."""
+    workshop, his conversations, what became of what waited, how his
+    doorbell stands, and who has the house's microphone."""
     return {"pending": pending_shown(), "handed": handed_shown(), "tools": tools_shown(), "job": job_shown(),
             "chats": PIPE.chats_shown() if PIPE else None,
-            "settled": settled_shown(), "paging": paging_shown()}
+            "settled": settled_shown(), "paging": paging_shown(),
+            "audio": PIPE.ears.shown() if PIPE and PIPE.ears is not None else None}
 
 
 def pending_shown() -> dict | None:
@@ -7984,6 +8146,411 @@ class Satellite:
             time.sleep(2)
 
 
+# ── the house's microphone when nobody is holding a button ───────────────
+
+class WakeLink:
+    """The line to the wake word's detector (douglas-wake, on loopback).
+    Sound goes one way and "the word was said" comes back. Reconnected for
+    ever; while it is down nothing is sent, and nothing is kept for it."""
+
+    def __init__(self, host: str, port: int, names: list, on_detection) -> None:
+        self.host, self.port, self.names, self.on_detection = host, port, names, on_detection
+        self._sock: socket.socket | None = None
+        self._wlock = threading.Lock()
+        self.streaming = False
+        self.sent_ms = 0.0              # how much of this stream the detector has been sent
+        self._said = False
+
+    @property
+    def ready(self) -> bool:
+        return self._sock is not None
+
+    def _drop(self) -> None:
+        """Called with the write lock held."""
+        s, self._sock, self.streaming = self._sock, None, False
+        if s is not None:
+            try:
+                s.close()
+            except OSError:
+                pass
+
+    def feed(self, pcm: bytes, fmt: tuple[int, int, int]) -> None:
+        with self._wlock:
+            if self._sock is None:
+                return
+            a = {"rate": fmt[0], "width": fmt[1], "channels": fmt[2]}
+            try:
+                if not self.streaming:
+                    write_event(self._sock, "audio-start", a)
+                    self.streaming, self.sent_ms = True, 0.0
+                write_event(self._sock, "audio-chunk", a, pcm)
+                self.sent_ms += 1000.0 * len(pcm) / max(fmt[0] * fmt[1] * fmt[2], 1)
+            except OSError:             # shut, or too slow to take it: the room is not kept waiting
+                self._drop()
+
+    def rest(self) -> None:
+        """Nothing more is sent until there is standby again; the detector
+        drops what it had of this stream."""
+        with self._wlock:
+            if self._sock is None or not self.streaming:
+                return
+            self.streaming = False
+            try:
+                write_event(self._sock, "audio-stop", {"timestamp": 0})
+            except OSError:
+                self._drop()
+
+    def run_forever(self) -> None:
+        while True:
+            try:
+                s = socket.create_connection((self.host, self.port), timeout=5)
+                s.settimeout(None)
+            except OSError:
+                if not self._said:
+                    self._said = True
+                    log(f"the wake word's detector is not answering on {self.host}:{self.port}: no wake word until it does")
+                time.sleep(5)
+                continue
+            try:
+                write_event(s, "detect", {"names": self.names})
+                with self._wlock:
+                    self._sock, self.streaming = s, False
+                self._said = False
+                log(f"the wake word's detector is there: {self.host}:{self.port}")
+                f = s.makefile("rb")
+                while (ev := read_event(f)) is not None:
+                    if ev[0] == "detection":
+                        self.on_detection(str(ev[1].get("name") or ""), ev[1].get("timestamp"))
+            except (OSError, ValueError) as e:
+                log(f"the wake word's detector: {type(e).__name__}")
+            with self._wlock:
+                if self._sock is s:
+                    self._drop()
+            try:
+                s.close()
+            except OSError:
+                pass
+            time.sleep(2)
+
+
+def wake_link(on_detection) -> tuple[WakeLink | None, str]:
+    """The line to the wake word's detector, where one is switched on; or
+    none, and why not where that needs saying. The room's sound goes to a
+    detector on this machine and to no other."""
+    if not WAKE_ON:
+        return None, ""
+    if WAKE_HOST not in ("127.0.0.1", "::1", "localhost"):
+        return None, (f"WAKE_HOST is {WAKE_HOST}: the room's sound is sent to a detector on this machine and to "
+                      "no other, so there is no wake word")
+    names = [os.path.splitext(os.path.basename(w.strip()))[0] for w in WAKE_WORD.split(",") if w.strip()]
+    return WakeLink(WAKE_HOST, WAKE_PORT, names, on_detection), ""
+
+
+class Ears:
+    """What becomes of the house's microphone when no button is held, by
+    the rules in douglas_audio.py:
+
+      - a meeting is being recorded (douglas-secretary's small file says
+        so): he neither listens nor speaks in the house until it is over;
+      - the recording is the house's own: the satellite's sound is handed
+        to douglas-secretary a piece at a time, and kept nowhere here;
+      - it is muted: what arrives is dropped, and a press is refused;
+      - otherwise, where a wake word is switched on, the sound goes to the
+        detector, and the last two seconds are held in memory so that the
+        turn the word begins has its first words. Nothing of standby is
+        written anywhere, here or by the detector.
+
+    The journal has counts and seconds, never a sound or a word."""
+
+    def __init__(self, pipe, *, state_path: str = "", door: str = "", mute_file: str = "", link=None,
+                 clock=time.time, hand=None) -> None:
+        self.pipe, self.clock = pipe, clock
+        self.state_path, self.door, self.mute_file = state_path, door, mute_file
+        self.link = link                # the line to the detector: None, and there is no wake word
+        self.wake = audmod.Wake(WAKE_COOLDOWN_S, WAKE_COOLDOWN_S)
+        self.arbiter = audmod.Arbiter(known=1)      # one microphone in the house: it answers at once
+        self.ring = audmod.Ring(WAKE_LEAD_S)
+        self.level = audmod.Level()     # how loud the room is, for where a turn ends
+        self.muted = bool(mute_file) and os.path.exists(mute_file)
+        self.hand = hand or self._hand  # how a piece is given to douglas-secretary
+        self.lost = 0                   # pieces that could not be handed over, and are gone
+        self.door_shut = False
+        self._lock = threading.Lock()
+        self._ring_lock = threading.Lock()      # held across "the word was said", so no sound falls between
+        self._told: tuple[float, dict | None] = (-1e9, None)
+        self._was: dict | None = None
+        self._mode = ""
+        self._cap: dict | None = None   # the meeting being fed: its id, and the piece being filled
+        self._n: dict[str, int] = {}    # the number the next piece of a meeting has
+        self._pieces: collections.deque = collections.deque()
+        self._more = threading.Event()
+
+    # -- what is so ----------------------------------------------------------
+
+    def recording(self) -> dict | None:
+        """The meeting being recorded, as douglas-secretary last said, or
+        None. Its file is looked at four times a second at most."""
+        now = self.clock()
+        with self._lock:
+            at, rec = self._told
+            if 0 <= now - at < 0.25:
+                return rec
+        told = None
+        if self.state_path:
+            try:
+                with open(self.state_path, encoding="utf-8") as f:
+                    told = json.loads(f.read(4096))
+            except (OSError, ValueError):
+                told = None
+        rec = audmod.recording_of(told, now)
+        with self._lock:
+            self._told = (now, rec)
+        return rec
+
+    def mode(self) -> str:
+        return audmod.mode(self.pipe.state, self.muted, self.recording())
+
+    def waking(self) -> bool:
+        """Is the wake word being listened for when nothing else is?"""
+        return self.link is not None and self.link.ready
+
+    def may_voice(self) -> bool:
+        return audmod.may_voice(self.mode())
+
+    def refused(self, what: str) -> str:
+        """Why a press ("ptt") or a turn spoken into a phone ("hear") may
+        not begin, or ""."""
+        m = self.mode()
+        return audmod.ptt_refused(m) if what == "ptt" else audmod.heard_refused(m)
+
+    def shown(self) -> dict:
+        rec = self.recording()
+        m = audmod.mode(self.pipe.state, self.muted, rec)
+        out = audmod.shown(m, muted=self.muted, wake=self.waking(), scope=(rec or {}).get("scope", ""),
+                           recording=rec, counts=self.wake.counts if self.link is not None else None)
+        # The word: off, listened for, or switched on with no detector answering.
+        out["word"] = "off" if self.link is None else "on" if self.link.ready else "away"
+        if rec and rec.get("scope") == "house":
+            out["session"]["fed"] = not self.door_shut
+        return out
+
+    # -- a meeting ------------------------------------------------------------
+
+    def follow(self) -> None:
+        """Looked at four times a second: a meeting begun or over, and what
+        that changes. It is what silences him when one begins."""
+        rec = self.recording()
+        was, self._was = self._was, rec
+        if rec and not was:
+            self.pipe.hush_for_meeting()
+        self._feed(rec)
+        m = audmod.mode(self.pipe.state, self.muted, rec)
+        if m != self._mode:
+            self._mode = m
+            if m != "standby":
+                self._standby_over()
+            if bool(rec) != bool(was):
+                log("a meeting is being recorded: nothing is said or listened for in the house until it is over"
+                    if rec else "the recording is over")
+            self.pipe.st.heartbeat()    # the screens are told as it changes, not five seconds on
+
+    def follow_loop(self) -> None:
+        while True:
+            time.sleep(0.25)
+            try:
+                self.follow()
+            except Exception as e:      # noqa: BLE001 - it goes on looking, whatever that was
+                log(f"the microphone's state could not be followed: {type(e).__name__}")
+
+    def _feed(self, rec: dict | None, pcm: bytes = b"", fmt: tuple[int, int, int] | None = None) -> None:
+        """The house's own meeting: its sound into the piece being filled,
+        and a piece cut when it is full, when the meeting is paused, and
+        when it is over. What is cut waits for the door; nothing is written."""
+        live = rec if rec and rec.get("scope") == "house" else None
+        with self._lock:
+            cap = self._cap
+            if cap is not None and (live is None or live["id"] != cap["id"]):
+                self._cut(last=True)            # over: what is left is the last of it
+                self._cap = cap = None
+            if live is None:
+                return
+            if cap is None:
+                cap = self._cap = {"id": live["id"], "buf": bytearray(), "t0": None,
+                                   "started": live.get("started")}
+                self._n.setdefault(live["id"], int(live.get("next") or 0))
+            if live["state"] != "recording":
+                self._cut()                     # paused: the piece ends where the pause begins
+                return
+            if not pcm or fmt is None or fmt[1] != 2:
+                return
+            if cap["t0"] is None and isinstance(cap["started"], (int, float)):
+                cap["t0"] = max(0.0, self.clock() - cap["started"] - len(pcm) / (fmt[0] * fmt[1] * fmt[2]))
+            cap["buf"] += convert(pcm, fmt, (16000, 2, 1))
+            if len(cap["buf"]) >= int(MIC_PIECE_S * 16000) * 2:
+                self._cut()
+
+    def _cut(self, last: bool = False) -> None:
+        """Called with the lock held."""
+        cap = self._cap
+        body = bytes(cap["buf"][:len(cap["buf"]) // 2 * 2])
+        cap["buf"] = bytearray()
+        if not body and not last:
+            return
+        self._pieces.append({"id": cap["id"], "body": body, "t0": cap["t0"], "last": last})
+        cap["t0"] = None
+        while len(self._pieces) > MIC_PIECES_HELD:
+            self._pieces.popleft()              # the door has been shut too long: the oldest goes
+            self.lost += 1
+        self._more.set()
+
+    def _hand(self, ask: dict, body: bytes) -> dict:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(10)
+        try:
+            s.connect(self.door)
+            s.sendall(json.dumps(ask).encode() + b"\n" + body)
+            line = s.makefile("rb").readline(65536)
+        finally:
+            s.close()
+        got = json.loads(line or b"null")
+        if not isinstance(got, dict):
+            raise OSError("no answer")
+        return got
+
+    def hand_over(self) -> None:
+        """Every piece that is waiting, to douglas-secretary, oldest first.
+        One it does not answer for stays here, in memory, and is tried again."""
+        while True:
+            with self._lock:
+                if not self._pieces:
+                    return
+                p = self._pieces[0]
+                n = self._n.get(p["id"], 0)
+            ask = {"op": "piece", "id": p["id"], "n": n, "bytes": len(p["body"])}
+            if p["t0"] is not None:
+                ask["t0"] = round(p["t0"], 2)
+            if p["last"]:
+                ask["last"] = True
+            try:
+                got = self.hand(ask, p["body"])
+            except (OSError, ValueError) as e:
+                if not self.door_shut:
+                    self.door_shut = True
+                    log(f"a meeting's sound cannot be handed to douglas-secretary ({type(e).__name__}): "
+                        "it waits here, in memory")
+                return
+            self.door_shut = False
+            nxt = got.get("next")
+            if got.get("ok") and not got.get("again"):
+                with self._lock:
+                    self._n[p["id"]] = nxt if isinstance(nxt, int) else n + 1
+                    if self._pieces and self._pieces[0] is p:
+                        self._pieces.popleft()
+                continue
+            if isinstance(nxt, int) and nxt != n and (got.get("again") or got.get("why") == "out of order"):
+                with self._lock:
+                    self._n[p["id"]] = nxt      # its count, not this one's: the same piece, at that number
+                continue
+            with self._lock:                    # refused for good (it is over, or there is no room): not kept
+                if self._pieces and self._pieces[0] is p:
+                    self._pieces.popleft()
+                self.lost += 1
+            log(f"a piece of a meeting was not taken by douglas-secretary ({str(got.get('why') or 'refused')[:40]}): "
+                "it is not kept here")
+
+    def hand_loop(self) -> None:
+        while True:
+            self._more.wait(2.0)
+            self._more.clear()
+            try:
+                self.hand_over()
+            except Exception as e:      # noqa: BLE001 - the next piece is tried all the same
+                log(f"a meeting's sound could not be handed over: {type(e).__name__}")
+
+    # -- the microphone's sound ------------------------------------------------
+
+    def _standby_over(self) -> None:
+        """Nothing of standby outlasts it: what led up to this moment is
+        dropped here, and the detector is told the stream has ended."""
+        with self._ring_lock:
+            self.ring.clear()
+        if self.link is not None:
+            self.link.rest()
+
+    def chunk(self, data: dict, payload: bytes) -> bool:
+        """A piece of sound from the satellite. True: it was the meeting's,
+        the detector's or nobody's, and is not a turn's."""
+        fmt = fmt_of(data)
+        rec = self.recording()
+        m = audmod.mode(self.pipe.state, self.muted, rec)
+        if m == "standby":
+            if self.link is not None and self.link.ready:
+                with self._ring_lock:
+                    if self.pipe.state != "idle":       # the word was acted on this moment: this is the turn's
+                        return False
+                    self.ring.add(payload, fmt)
+                self.level.speech(loudness(payload, fmt[1]), len(payload) / max(fmt[0] * fmt[1] * fmt[2], 1))
+                self.link.feed(payload, fmt)
+            return True
+        self._standby_over()
+        if m == "recording" and rec and rec.get("scope") == "house":
+            self._feed(rec, payload, fmt)
+        return m != "listening"
+
+    def detected(self, name: str, at_ms) -> None:
+        """The detector heard the word. Counted, under what became of it,
+        and acted on only from standby."""
+        now = self.clock()
+        why = self.wake.verdict(self.mode(), now)
+        if why != "accepted":
+            return
+        self.arbiter.offer("dougvoice", now, self.level.floor if self.level.floor is not None else -96.0)
+        if self.arbiter.due(now) is None:
+            return
+        with self._ring_lock:
+            fmt, held = self.ring.fmt, self.ring.take()
+            try:                        # what was said after the word and before this: the turn's first words
+                after = self.link.sent_ms - float(at_ms) if self.link is not None else 0.0
+            except (TypeError, ValueError):
+                after = 0.0
+            frame = fmt[1] * fmt[2]
+            n = int(min(max(after, 0.0), WAKE_LEAD_S * 1000.0) * fmt[0] / 1000.0 + 0.5) * frame
+            back = int(max(WAKE_BACK_S, 0.0) * fmt[0] + 0.5) * frame    # and a moment before it: see WAKE_BACK_S
+            lead = held[max(0, len(held) - n - back):]
+            ok, _ = self.pipe.woken(lead, fmt, weighed=min(n, len(lead)) if WAKE_SETTLE_S > 0 else len(lead))
+        if ok:
+            self._standby_over()
+        else:                           # something else took him in that moment
+            self.wake.counts["accepted"] -= 1
+            self.wake.counts["busy"] += 1
+
+    # -- the owner's switch -------------------------------------------------------
+
+    def mute(self, on: bool) -> tuple[bool, str]:
+        """The house's microphone muted, or not. Kept in a file, so that a
+        restart does not un-mute it."""
+        on = bool(on)
+        rec = self.recording()
+        if on and rec and rec.get("scope") == "house":
+            return False, "A meeting is being recorded with the house's microphones: pause it or stop it."
+        try:
+            if on:
+                os.makedirs(os.path.dirname(self.mute_file) or ".", exist_ok=True)
+                with open(self.mute_file, "w", encoding="utf-8") as f:
+                    f.write("muted\n")
+            elif os.path.exists(self.mute_file):
+                os.unlink(self.mute_file)
+        except OSError as e:
+            return False, f"That could not be kept ({e.strerror or type(e).__name__})."
+        self.muted = on
+        if on:
+            self.pipe.unhear()
+            self._standby_over()
+        log("the house's microphone is muted" if on else "the house's microphone is no longer muted")
+        self.pipe.st.heartbeat()
+        return True, "muted" if on else "not muted"
+
+
 # ── the pipeline ─────────────────────────────────────────────────────────
 
 class Pipeline:
@@ -8042,6 +8609,9 @@ class Pipeline:
         self._level = 0.0               # how loud the last thing heard was, dBFS
         self._outcomes: dict[str, dict] = {}    # recorded turns: id -> what became of it
         self._outcomes_lock = threading.Lock()
+        self.ears = None                # who has the house's microphone (Ears), where that is kept track of
+        self._ending = None             # where a turn begun by the wake word ends: a Level, an Endpoint, and
+                                        # how much longer the word itself is still dying away
 
     @property
     def state(self) -> str:
@@ -8096,8 +8666,11 @@ class Pipeline:
 
     def ptt(self, action: str, via: str = "voice") -> tuple[bool, str]:
         via = via if via in VIAS else "voice"
+        no = self.ears.refused("ptt") if self.ears is not None and action == "start" else ""
         with self._lock:
             if action == "start":
+                if no:
+                    return False, no
                 if not self.linked():
                     return False, "DougVoice is not connected"
                 if self.state == "thinking" and self._guest != self._turn:
@@ -8106,6 +8679,7 @@ class Pipeline:
                 self._played.set()
                 self._hush()
                 self._audio = bytearray()
+                self._ending = None                  # a press ends when it is let go, not at a pause
                 self._via = via
                 self._listen_started = time.time()
                 self.st.update(state="listening", line=via)
@@ -8124,9 +8698,90 @@ class Pipeline:
                 self._played.set()
                 self._hush()
                 self._audio = bytearray()
+                self._rested()
                 self.st.update(state="idle")
                 return True, "cancelled"
         return False, "action must be start, stop or cancel"
+
+    def _rested(self) -> None:
+        """A listen is over, whatever came of it. One the wake word began
+        is noted, so that the room is not listened to again at once. Called
+        with the lock held."""
+        if self._ending is not None:
+            self._ending = None
+            if self.ears is not None:
+                self.ears.wake.over(self.ears.clock())
+
+    def woken(self, lead: bytes = b"", fmt: tuple[int, int, int] | None = None, weighed: int = 0) -> tuple[bool, str]:
+        """The wake word was said, and nothing else has him: he listens,
+        as on a press, beginning with what was said straight after the word
+        (`lead`, of which the last `weighed` bytes are to be weighed for
+        whether anything was said). Nobody lets go of anything, so the turn
+        ends where the speaking does: see audio()."""
+        with self._lock:
+            if self.state != "idle" or not self.linked():
+                return False, f"not now ({self.state})"
+            self._turn += 1
+            self._played.set()
+            self._hush()
+            self._audio = bytearray(lead)
+            if fmt is not None:
+                self._fmt = fmt
+            self._via = "voice"
+            self._listen_started = time.time()
+            self._ending = [self.ears.level if self.ears is not None else audmod.Level(),
+                            audmod.Endpoint(WAKE_QUIET_S, WAKE_NONE_S, WAKE_MOST_S), WAKE_SETTLE_S]
+            # What was said between the word and now is part of what is being
+            # said. What comes of weighing it is for the next sound to say.
+            tail = lead[len(lead) - weighed:] if weighed > 0 else b""
+            tenth = max(self._fmt[0] // 10, 1) * self._fmt[1] * self._fmt[2]
+            for i in range(0, len(tail), tenth):
+                self._weigh(tail[i:i + tenth])
+            self.st.update(state="listening", line="voice")
+            self.send("voice-started", {"timestamp": 0})
+        return True, "listening"
+
+    def _weigh(self, payload: bytes) -> str:
+        """Called with the lock held, in a turn the wake word began: this
+        much more of it, weighed for where the turn ends. "", or "end",
+        "long" or "nothing" (see douglas_audio.Endpoint)."""
+        rate, width, channels = self._fmt
+        secs = len(payload) / max(rate * width * channels, 1)
+        level, end, settling = self._ending
+        speech = level.speech(loudness(payload, width), secs)
+        if settling > 0:                         # the last of the word itself: kept, and not weighed as speech
+            self._ending[2] = settling - secs
+            speech = False
+        return end.feed(secs, speech)
+
+    def unhear(self) -> None:
+        """Whatever is being listened to is let go of, and no turn comes
+        of it: the microphone has been muted."""
+        with self._lock:
+            if self.state == "listening":
+                self._turn += 1
+                self._audio = bytearray()
+                self._rested()
+                self.send("voice-stopped", {"timestamp": 0})
+                self.st.update(state="idle")
+
+    def hush_for_meeting(self) -> None:
+        """A meeting has begun to be recorded. He stops listening and
+        stops speaking, at once: neither is to be in the recording. A turn
+        he is still thinking about goes on, and is answered on the screens,
+        in words."""
+        with self._lock:
+            if self.state == "listening":
+                self._turn += 1
+                self._audio = bytearray()
+                self._rested()
+                self.send("voice-stopped", {"timestamp": 0})
+                self.st.update(state="idle")
+            elif self.state == "speaking":
+                self._turn += 1
+                self._played.set()
+                self._hush()
+                self.st.update(state="idle")
 
     def say(self, text: str, via: str = "deck", speak: bool = False,
             image: bytes = b"") -> tuple[bool, str]:
@@ -8559,6 +9214,9 @@ class Pipeline:
         if secs > HEAR_MAX_S:
             return False, "too long"
         via = via if via in VIAS else "phone"
+        no = self.ears.refused("hear") if self.ears is not None else ""
+        if no:
+            return False, no
         with self._lock:
             if self._taken():
                 return False, f"Douglas is busy ({self.state})"
@@ -8597,14 +9255,30 @@ class Pipeline:
         return got["state"], got["wav"]
 
     def audio(self, data: dict, payload: bytes | None) -> None:
-        """A microphone chunk from the satellite. Kept only while listening."""
+        """A microphone chunk from the satellite. Kept only while listening.
+        (A meeting recorded with the house's microphones, and the wake word,
+        have it first where there are any: see Ears.)"""
         if not payload:
+            return
+        if self.ears is not None and self.ears.chunk(data, payload):
             return
         with self._lock:
             if self.state != "listening":
                 return
             self._fmt = fmt_of(data)
             self._audio += payload
+            if self._ending is not None:             # begun by the wake word: it ends where the speaking does
+                what = self._weigh(payload)
+                if what == "nothing":                # the word, and then nothing: no turn
+                    self._turn += 1
+                    self._audio = bytearray()
+                    self._rested()
+                    self.send("voice-stopped", {"timestamp": 0})
+                    self.st.update(state="idle")
+                    return
+                if what:
+                    self._finish_listening()
+                    return
             if time.time() - self._listen_started >= MAX_LISTEN_S:
                 self._finish_listening()
 
@@ -8620,6 +9294,7 @@ class Pipeline:
             with self._lock:
                 if self.state == "listening":
                     self._turn += 1
+                    self._rested()
                     self.st.update(state="idle")
 
     # -- the turn ----------------------------------------------------------
@@ -8628,6 +9303,7 @@ class Pipeline:
         """Called with the lock held."""
         audio, fmt, via, turn = bytes(self._audio), self._fmt, self._via, self._turn
         self._audio = bytearray()
+        self._rested()
         self.send("voice-stopped", {"timestamp": 0})
         rate, width, channels = fmt
         if len(audio) < MIN_LISTEN_S * rate * width * channels:
@@ -9631,6 +10307,8 @@ class Pipeline:
         notice the owner wants said. It is a turn like any other, so anyone
         speaking or typing cuts it short; it goes on the screens as a line
         of his. Whether it was begun."""
+        if self.ears is not None and not self.ears.may_voice():
+            return False                # a meeting is being recorded: it is said when that is over
         with self._lock:
             if self.state != "idle":
                 return False
@@ -9648,10 +10326,15 @@ class Pipeline:
         return True
 
     def _speak(self, reply: str, turn: int) -> None:
+        if self.ears is not None and not self.ears.may_voice():
+            log("not said aloud: a meeting is being recorded")     # it is on the screens, in words
+            return
         pcm, src = self.tts(reply)
         with self._lock:
             if not self._current(turn):
                 return
+            if self.ears is not None and not self.ears.may_voice():
+                return                  # one began while the voice was being made
             self.st.update(state="speaking")
             self._played.clear()
         # His face, where there is one: handed the same sound now, so that it
@@ -9689,6 +10372,8 @@ class Pipeline:
         finally:
             if face is not None:
                 face.ended()
+            if self.ears is not None:   # his own voice is still in the room for a moment: not a wake word
+                self.ears.wake.spoken(self.ears.clock())
 
 
 # ── http ─────────────────────────────────────────────────────────────────
@@ -10150,7 +10835,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat", "/page"):
+        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -10187,6 +10872,15 @@ class Handler(BaseHTTPRequestHandler):
                         or to > of:
                     return self._send(400, {"ok": False, "message": "sent to how many phones, of how many"})
                 ok, msg = PIPE.page_sent(pid, to, of)
+            return self._send(200 if ok else 409, {"ok": ok, "message": msg, "state": PIPE.state})
+        if u.path == "/mute":
+            # The owner's screens: the house's microphone muted, or not.
+            if not isinstance(body.get("on"), bool):
+                return self._send(400, {"ok": False, "message": "on must be true or false"})
+            if PIPE.ears is None:
+                return self._send(409, {"ok": False, "message": "This pipeline does not keep track of the microphone "
+                                                                "(douglas_audio.py is not beside it).", "state": PIPE.state})
+            ok, msg = PIPE.ears.mute(body["on"])
             return self._send(200 if ok else 409, {"ok": ok, "message": msg, "state": PIPE.state})
         if u.path == "/chat":
             # The owner's screens: a new conversation, another one put in
@@ -10241,8 +10935,19 @@ def main() -> None:
                     snd_format=lambda: sat.snd_format if sat else (22050, 2, 1),
                     linked=lambda: bool(sat and sat.connected),
                     speaker=Speaker(SPEAKER_URL) if SPEAKER_URL else None,
-                    face=Face(AVATAR_URL, AVATAR_TOKEN) if AVATAR_URL else None)
+                    face=Face(AVATAR_URL, AVATAR_TOKEN, at=FACE_AT) if AVATAR_URL else None)
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
+    if audmod is not None:
+        link, why = wake_link(lambda name, at: PIPE.ears.detected(name, at))
+        if why:
+            log(why)
+        PIPE.ears = Ears(PIPE, state_path=MIC_STATE, door=MIC_DOOR, mute_file=MUTE_FILE, link=link)
+        threading.Thread(target=PIPE.ears.follow_loop, daemon=True).start()
+        threading.Thread(target=PIPE.ears.hand_loop, daemon=True).start()
+        if link is not None:
+            threading.Thread(target=link.run_forever, daemon=True).start()
+    elif WAKE_ON:
+        log("WAKE=1, but douglas_audio.py is not beside this file: there is no wake word")
     PIPE.resume()
     state.more = state_more
     state.eyes = bool(EYES_URL)
@@ -10300,6 +11005,8 @@ def main() -> None:
         + (f" ({', '.join(JOBCONTEXT_AREAS)} only)" if jc_on() and JOBCONTEXT_AREAS else "")
         + f", workshop {'on' if WORK_SOCKET and TOOLS_ON else 'off'}"
         + f", memory {'on' if MEMORY_SOCKET else 'off'}"
+        + (f", wake word {'on (' + WAKE_WORD + ')' if WAKE_ON and audmod is not None else 'off'}"
+           f"{', muted' if PIPE.ears is not None and PIPE.ears.muted else ''}")
         + f", retro lab {'on' if RETRO_SOCKET and TOOLS_ON else 'off'}"
         + (f", what he can do kept in {CAPS_FILE} ({len(REGISTRY.state['settled'])} from before)"
            if REGISTRY is not None else ", no list of what he can do")

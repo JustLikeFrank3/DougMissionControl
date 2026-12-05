@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# The installers of the GPU worker and of douglas-compute, run for real into
+# a folder of their own with stand-ins for what changes a machine (systemctl,
+# useradd, chown and the like): what they put where, what they keep across a
+# second run, what they refuse, and that what they installed starts and
+# answers. Then what can be said of the Windows installer without Windows:
+# it is not run here, and nothing below pretends that it was.
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+tmp="$(mktemp -d)"
+pids=()
+trap 'for p in "${pids[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+gl="$repo_dir/gpu/setup-linux.sh"
+gw="$repo_dir/gpu/setup-windows.ps1"
+cs="$repo_dir/douglas/compute-setup.sh"
+
+for f in "$gl" "$cs"; do bash -n "$f" || fail "$f does not parse"; done
+
+# ── stand-ins ────────────────────────────────────────────────────────────
+bin="$tmp/bin"; calls="$tmp/calls"; known="$tmp/known"
+mkdir -p "$bin"; : > "$calls"; : > "$known"
+for c in systemctl useradd groupadd usermod chown runuser apt-get; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$c" "$calls" > "$bin/$c"
+done
+# Who and what exists on this machine is what the file says.
+printf '#!/bin/sh\ngrep -qx "$1 $2" "%s"\n' "$known" > "$bin/getent"
+cat > "$bin/nvidia-smi" <<'SH'
+#!/bin/sh
+case "$*" in
+    *uuid*) echo "GPU-5060-abcdef" ;;
+    *name*) echo "NVIDIA GeForce RTX 5060 Ti, 576.02, 16311 MiB" ;;
+    *) exit 1 ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' > "$bin/tailscale"
+# A Python that has faster-whisper, as far as the installer can tell.
+printf '#!/bin/sh\nexit 0\n' > "$bin/whisper-python"
+chmod +x "$bin"/*
+export PATH="$bin:$PATH"
+called() { grep -c -- "$1" "$calls" || true; }
+
+# ═══ the worker, under Linux ═════════════════════════════════════════════
+R="$tmp/ws"
+run_gl() { DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 "$gl" "$@"; }
+out="$(run_gl)"
+opt="$R/opt/douglas-gpu"
+
+for f in douglas-gpu.py douglas_engine.py engines/transcribe.py; do
+    cmp -s "$repo_dir/gpu/$f" "$opt/$f" || fail "gpu/$f was not installed as it is in the checkout"
+done
+cmp -s "$repo_dir/gpu/douglas-gpu.service" "$R/etc/systemd/system/douglas-gpu.service" || fail "the unit was not installed"
+token="$(cat "$R/etc/dualboot/gpu.token")"
+grep -Eqx '[0-9a-f]{48}' <<<"$token" || fail "the token is not 48 hex digits: $token"
+[ "$(stat -c %a "$R/etc/dualboot/gpu.token")" = 600 ] || fail "the token file can be read by others"
+[ "$(stat -c %a "$opt/gpu.env")" = 640 ] || fail "gpu.env can be read by everyone"
+grep -qx "GPU_TOKEN=$token" "$opt/gpu.env" || fail "gpu.env does not have the token"
+grep -qx 'GPU_MACHINE=GPU-5060-abcdef' "$opt/gpu.env" || fail "the machine is not named after its card"
+grep -qx 'GPU_BIND=0.0.0.0' "$opt/gpu.env" || fail "it would not listen on the tailnet"
+grep -qx 'GPU_TRANSCRIBE_DEVICE=cuda' "$opt/gpu.env" || fail "the engine is not told to use the card"
+# No threshold is set by an installer: nobody has measured them.
+grep -Eq '^GPU_(RESERVE|BASELINE|FOREIGN|FACE|BUSY|QUIET|LISTEN|ENGINE_TRANSCRIBE_NEEDS)' "$opt/gpu.env" \
+    && fail "the installer set a threshold nobody has measured"
+[ "$(grep -c "$token" <<<"$out")" -eq 1 ] || fail "the token is to be printed once, for Douglas: $out"
+[ "$(called 'useradd .*douglas-gpu')" -eq 1 ] || fail "the service's user was not made"
+[ "$(called 'systemctl enable douglas-gpu.service')" -eq 1 ] || fail "it was not set to start at boot"
+[ "$(called 'systemctl restart douglas-gpu.service')" -eq 1 ] || fail "it was not started"
+grep -q 'chown root:douglas-gpu .*gpu.env' "$calls" || fail "gpu.env was not given to the service's group"
+
+# A second run: the same token, and what the owner wrote in gpu.env is kept.
+echo "passwd douglas-gpu" >> "$known"
+echo "GPU_YIELD_TO=mygame.exe" >> "$opt/gpu.env"
+run_gl >/dev/null
+[ "$(cat "$R/etc/dualboot/gpu.token")" = "$token" ] || fail "a second run made a new token"
+grep -qx 'GPU_YIELD_TO=mygame.exe' "$opt/gpu.env" || fail "a second run wrote over the owner's settings"
+[ "$(called 'useradd .*douglas-gpu')" -eq 1 ] || fail "a second run made the user again"
+
+# The other system's token, given: it replaces this one everywhere, once.
+given="token-from-windows-0123456789"
+out="$(DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 GPU_TOKEN="$given" "$gl")"
+[ "$(cat "$R/etc/dualboot/gpu.token")" = "$given" ] || fail "the token given was not kept"
+[ "$(grep -c '^GPU_TOKEN=' "$opt/gpu.env")" -eq 1 ] || fail "gpu.env has more than one token line"
+grep -qx "GPU_TOKEN=$given" "$opt/gpu.env" || fail "gpu.env still has the old token"
+grep -qx 'GPU_YIELD_TO=mygame.exe' "$opt/gpu.env" || fail "giving a token wrote over the owner's settings"
+DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 GPU_TOKEN='short' "$gl" >/dev/null 2>&1 && fail "a token of five letters was taken"
+DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 GPU_TOKEN='has a space and & in it' "$gl" >/dev/null 2>&1 \
+    && fail "a token with a space and an ampersand was taken"
+run_gl sideways >/dev/null 2>&1 && fail "an argument it does not know was taken"
+
+# What was installed is whole: started from where it was put, it reads the
+# gpu.env beside it, says who it is, and does a job.
+python3 - "$opt" "$given" <<'PY' || fail "the installed worker did not start and do a job"
+import array, io, json, os, socket, subprocess, sys, time, urllib.request, wave
+opt, token = sys.argv[1], sys.argv[2]
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+env = {k: v for k, v in os.environ.items() if not k.startswith("GPU_")}
+# The process's own settings win over the file's: the card and the model are not here.
+env.update(GPU_BIND="127.0.0.1", GPU_PORT=str(port), GPU_CARD="none", GPU_TRANSCRIBE_BACKEND="fake",
+           GPU_TRANSCRIBE_DEVICE="cpu", GPU_TRANSCRIBE_PYTHON=sys.executable,
+           GPU_STATE=os.path.join(os.path.dirname(opt), "state.json"))
+p = subprocess.Popen([sys.executable, "-I", os.path.join(opt, "douglas-gpu.py")], env=env,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    who = None
+    for _ in range(100):
+        try:
+            who = json.loads(opener.open(f"http://127.0.0.1:{port}/hello", timeout=2).read())
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert who and who["worker"] == "douglas-gpu", who
+    # With no card answering, it is still the machine the installer wrote down.
+    assert who["machine"] == "GPU-5060-abcdef", who
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(array.array("h", [0] * 64000).tobytes())
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/jobs", data=buf.getvalue(), method="POST", headers={
+        "Authorization": "Bearer " + token, "X-Job": "setup-1", "X-Kind": "transcribe"})
+    lines = [json.loads(ln) for ln in opener.open(req, timeout=30).read().splitlines()]
+    assert lines[0]["t"] == "accepted" and lines[-1]["t"] == "done", lines
+    assert [ln["t"] for ln in lines].count("segment") == 2, lines
+finally:
+    p.kill(); p.wait()
+PY
+
+# off: stopped and disabled; its settings and its token stay.
+run_gl off >/dev/null
+[ ! -e "$R/etc/systemd/system/douglas-gpu.service" ] || fail "off left the unit"
+[ "$(called 'systemctl disable --now douglas-gpu.service')" -eq 1 ] || fail "off did not stop it"
+[ -f "$opt/gpu.env" ] && [ -f "$R/etc/dualboot/gpu.token" ] || fail "off took its settings or its token away"
+
+# A machine with no card, or no driver: installed all the same, and said.
+printf '#!/bin/sh\nexit 9\n' > "$bin/nvidia-smi"
+out="$(DOUGLAS_SETUP_ROOT="$tmp/nocard" GPU_SKIP_ENGINE=1 "$gl")"
+grep -q 'nvidia-smi does not answer' <<<"$out" || fail "a machine with no card was not said to be one"
+grep -q '^GPU_MACHINE=' "$tmp/nocard/opt/douglas-gpu/gpu.env" && fail "a machine with no card was named after one"
+grep -Eq 'apt-get|ubuntu-drivers install [^)]' "$calls" && fail "the installer reached for a driver by itself"
+
+if [ "$(id -u)" -ne 0 ]; then
+    "$gl" >/dev/null 2>&1 && fail "it ran without being root"
+    "$cs" >/dev/null 2>&1 && fail "compute-setup ran without being root"
+fi
+
+# The unit: it runs what was installed where it was installed, as its own
+# user, and can see the card's devices.
+unit="$repo_dir/gpu/douglas-gpu.service"
+grep -qx 'ExecStart=/usr/bin/python3 -I /opt/douglas-gpu/douglas-gpu.py' "$unit" || fail "the unit does not run the worker"
+grep -qx 'User=douglas-gpu' "$unit" || fail "the unit does not run as the worker's own user"
+grep -qx 'ReadWritePaths=/var/lib/douglas-gpu' "$unit" || fail "the unit may write somewhere else"
+grep -q '^PrivateDevices=yes' "$unit" && fail "the unit hides the card's devices from the worker"
+grep -qx 'WantedBy=multi-user.target' "$unit" || fail "the unit waits for someone to sign in"
+
+# ═══ douglas-compute, on Douglas ═════════════════════════════════════════
+: > "$calls"; : > "$known"
+D="$tmp/douglas"
+run_cs() { DOUGLAS_SETUP_ROOT="$D" COMPUTE_WHISPER_PYTHON="$bin/whisper-python" COMPUTE_NO_MODEL=1 "$cs" "$@"; }
+out="$(run_cs 2>&1)" && fail "it ran on a machine Douglas is not set up on"
+grep -q 'provision.sh' <<<"$out" || fail "it did not say what sets a machine up: $out"
+echo "passwd douglas" >> "$known"
+mkdir -p "$D/etc/douglas"
+printf 'AGENT_TOKEN=not-a-real-token\n' > "$D/etc/douglas/agent.env"
+out="$(run_cs)"
+o="$D/opt/douglas"
+cmp -s "$repo_dir/douglas/douglas-compute.py" "$o/douglas-compute.py" || fail "douglas-compute.py was not installed"
+cmp -s "$repo_dir/douglas/douglas_compute.py" "$o/douglas_compute.py" || fail "douglas_compute.py was not installed"
+# The engine here is the worker's own: one program for the card and for Douglas.
+cmp -s "$repo_dir/gpu/douglas_engine.py" "$o/douglas_engine.py" || fail "the engine host is not the worker's"
+cmp -s "$repo_dir/gpu/engines/transcribe.py" "$o/engines/transcribe.py" || fail "the engine is not the worker's"
+for u in douglas-compute.service douglas-compute-consumer.socket douglas-compute-owner.socket; do
+    cmp -s "$repo_dir/douglas/$u" "$D/etc/systemd/system/$u" || fail "$u was not installed"
+done
+e="$D/etc/douglas/compute.env"
+[ "$(stat -c %a "$e")" = 640 ] || fail "compute.env can be read by everyone"
+grep -qx 'COMPUTE_GPU_TOKEN=' "$e" || fail "compute.env was given a token nobody gave it"
+grep -qx 'COMPUTE_CPU=1' "$e" || fail "the engine here is not switched on: $(grep COMPUTE_CPU= "$e")"
+grep -qx "COMPUTE_CPU_PYTHON=$bin/whisper-python" "$e" || fail "the engine here is not given its Python"
+grep -q 'No worker token is set' <<<"$out" || fail "it did not say that the card is not used yet"
+grep -q 'not-a-real-token' <<<"$out" && fail "a token was printed"
+[ "$(stat -c %a "$D/var/lib/douglas-compute")" = 700 ] || fail "the ledger's folder can be read by others"
+[ "$(called 'groupadd --system douglas-compute-')" -eq 2 ] || fail "the two groups were not made"
+[ "$(called 'useradd .*douglas-compute')" -eq 1 ] || fail "the service's user was not made"
+# douglas-agent is given the owner's door and no other; nobody is given the door for work.
+drop="$D/etc/systemd/system/douglas-agent.service.d/compute.conf"
+grep -qx 'SupplementaryGroups=douglas-compute-owner' "$drop" || fail "douglas-agent was not given the owner's group"
+grep -rq 'douglas-compute-consumer' "$D/etc/systemd/system"/*.d 2>/dev/null && fail "somebody was given the door for work"
+[ "$(grep -c '^COMPUTE_OWNER_SOCKET=/run/douglas-compute/owner.sock$' "$D/etc/douglas/agent.env")" -eq 1 ] \
+    || fail "douglas-agent was not told where the owner's door is"
+
+# A second run: nothing twice, and the owner's settings kept.
+echo "passwd douglas-compute" >> "$known"
+printf 'group douglas-compute-consumer\ngroup douglas-compute-owner\n' >> "$known"
+sed -i 's/^COMPUTE_GPU_TOKEN=$/COMPUTE_GPU_TOKEN=the-owner-put-this-here/' "$e"
+out="$(run_cs)"
+grep -qx 'COMPUTE_GPU_TOKEN=the-owner-put-this-here' "$e" || fail "a second run wrote over the token the owner set"
+grep -q 'the-owner-put-this-here' <<<"$out" && fail "the token was printed"
+grep -q 'No worker token is set' <<<"$out" && fail "it said no token is set when one is"
+[ "$(grep -c '^COMPUTE_OWNER_SOCKET=' "$D/etc/douglas/agent.env")" -eq 1 ] || fail "a second run told douglas-agent twice"
+[ "$(called 'useradd .*douglas-compute')" -eq 1 ] || fail "a second run made the user again"
+[ "$(called 'groupadd')" -eq 2 ] || fail "a second run made the groups again"
+
+# What was installed is whole: asked what it would run with, from where it
+# was put, its engine starts.
+python3 - "$o" "$tmp" <<'PY' || fail "the installed douglas-compute could not start its engine"
+import json, os, subprocess, sys
+o, tmp = sys.argv[1], sys.argv[2]
+env = {k: v for k, v in os.environ.items() if not k.startswith("COMPUTE_")}
+env.update(COMPUTE_DIR=os.path.join(tmp, "ledger"), COMPUTE_TAILSCALE="none", COMPUTE_CPU_BACKEND="fake",
+           COMPUTE_CPU_PYTHON=sys.executable)
+out = subprocess.run([sys.executable, "-I", os.path.join(o, "douglas-compute.py"), "check"], env=env,
+                     capture_output=True, text=True, timeout=60)
+got = json.loads(out.stdout)
+assert got["engine_here"]["starts"] is True, got
+assert got["engine_here"]["argv"][1] == os.path.join(o, "engines", "transcribe.py"), got
+PY
+
+# No Python with faster-whisper: no engine here, and that is said.
+out="$(DOUGLAS_SETUP_ROOT="$tmp/plain" COMPUTE_WHISPER_PYTHON="$tmp/nothing" "$cs")"
+grep -q 'there is no engine here' <<<"$out" || fail "a machine with no engine was not said to have none"
+grep -qx 'COMPUTE_CPU=0' "$tmp/plain/etc/douglas/compute.env" || fail "the engine here was switched on with nothing to run"
+grep -q 'runuser' "$calls" && fail "a model was fetched when told not to, or with nothing to fetch it"
+
+# off: stopped, and douglas-agent no longer sent to a door that is shut.
+run_cs off >/dev/null
+[ ! -e "$drop" ] || fail "off left douglas-agent its group"
+grep -q '^COMPUTE_OWNER_SOCKET=' "$D/etc/douglas/agent.env" && fail "off left douglas-agent the door's address"
+grep -q 'AGENT_TOKEN=not-a-real-token' "$D/etc/douglas/agent.env" || fail "off took something else out of agent.env"
+[ -d "$D/var/lib/douglas-compute" ] || fail "off took the ledger away"
+grep -q 'systemctl disable --now douglas-compute-consumer.socket douglas-compute-owner.socket douglas-compute.service' "$calls" \
+    || fail "off did not stop it"
+
+# The units: the doors are the two the service answers at, each with its own group.
+u="$repo_dir/douglas"
+grep -qx 'ExecStart=/usr/bin/python3 -I /opt/douglas/douglas-compute.py serve' "$u/douglas-compute.service" \
+    || fail "the unit does not run the service"
+grep -qx 'EnvironmentFile=-/etc/douglas/compute.env' "$u/douglas-compute.service" || fail "the unit does not read compute.env"
+grep -qx 'ReadWritePaths=/var/lib/douglas-compute' "$u/douglas-compute.service" || fail "the unit may write somewhere else"
+for door in consumer owner; do
+    s="$u/douglas-compute-$door.socket"
+    grep -qx "ListenStream=/run/douglas-compute/$door.sock" "$s" || fail "the $door door is somewhere else"
+    grep -qx "FileDescriptorName=$door" "$s" || fail "the service would not know the $door door"
+    grep -qx "SocketGroup=douglas-compute-$door" "$s" || fail "the $door door has the wrong group"
+    grep -qx 'SocketMode=0660' "$s" || fail "the $door door is open to everyone"
+done
+if command -v systemd-analyze >/dev/null 2>&1; then
+    for f in "$repo_dir/gpu/douglas-gpu.service" "$u/douglas-compute.service" "$u/douglas-compute-consumer.socket" \
+             "$u/douglas-compute-owner.socket"; do
+        said="$(systemd-analyze verify --man=no "$f" 2>&1 || true)"
+        grep -Eq 'Unknown (key|section|lvalue)|Failed to parse|Invalid (section|argument)|Missing' <<<"$said" \
+            && fail "systemd does not read $(basename "$f"): $said"
+    done
+fi
+
+# ═══ every setting an installer writes is one the program reads ══════════
+python3 - "$repo_dir" <<'PY' || fail "an installer writes a setting its program does not read"
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+worker = (root / "gpu/douglas-gpu.py").read_text()
+compute = (root / "douglas/douglas-compute.py").read_text()
+bad = []
+
+
+def keys(text, prefix, start, end):
+    """The settings in the part of an installer that writes the settings file."""
+    block = text[text.index(start):]
+    return set(re.findall(rf"\b({prefix}_[A-Z_]+)=", block[:block.index(end)]))
+
+
+def reads(src, key):
+    if f'"{key}"' in src:
+        return True
+    # GPU_ENGINE_<NAME>_NEEDS_MIB and its like are made from the engine's name.
+    m = re.fullmatch(r"GPU_ENGINE_[A-Z]+_(CMD|KINDS|NEEDS_MIB|IDLE_S)", key)
+    return bool(m) and f"GPU_ENGINE_{{key}}_{m.group(1)}" in src
+
+
+linux = keys((root / "gpu/setup-linux.sh").read_text(), "GPU", '<<CONF', "\nCONF\n")
+windows = keys((root / "gpu/setup-windows.ps1").read_text(), "GPU", "$lines = @(", "Set-Content $envFile $lines")
+assert len(linux) > 15 and len(windows) > 15, (linux, windows)
+for k in sorted(linux | windows):
+    if not reads(worker, k):
+        bad.append(f"the worker does not read {k}")
+# Both systems are given the same settings: it is one worker.
+if linux != windows:
+    bad.append(f"the two installers differ: {sorted(linux ^ windows)}")
+for k in sorted(keys((root / "douglas/compute-setup.sh").read_text(), "COMPUTE", '<<CONF', "\nCONF\n")):
+    if f'"{k}"' not in compute:
+        bad.append(f"douglas-compute does not read {k}")
+for b in bad:
+    print("  - " + b, file=sys.stderr)
+sys.exit(1 if bad else 0)
+PY
+
+# ═══ the Windows installer, as far as it can be read from here ═══════════
+# It has not been run, or even parsed: there is no PowerShell on this side.
+grep -Eqi 'AutoAdminLogon|DefaultPassword|netplwiz' "$gw" && fail "the Windows installer sets up automatic sign-in"
+grep -q 'New-ScheduledTaskTrigger -AtStartup' "$gw" || fail "the worker's task does not start with Windows"
+grep -q 'AtLogOn' "$gw" && fail "the worker's task waits for someone to sign in"
+grep -Eq "Register-ScheduledTask .*|-User \\\$account -Password" "$gw" || fail "the task is not registered"
+grep -q -- '-User $account -Password $plain' "$gw" || fail "the task does not run as the worker's own account"
+grep -Eq "UserId 'SYSTEM'|-User 'SYSTEM'|NT AUTHORITY" "$gw" && fail "the worker would run as SYSTEM"
+grep -q -- "-RemoteAddress '100.64.0.0/10', 'fd7a:115c:a1e0::/48'" "$gw" || fail "the firewall rule lets in more than the tailnet"
+grep -q 'ExecutionTimeLimit (\[TimeSpan\]::Zero)' "$gw" || fail "the task would be stopped after three days"
+for f in 'douglas-gpu.py' 'douglas_engine.py' 'engines\\transcribe.py'; do
+    grep -q "Copy-Item \"\$here\\\\$f\"" "$gw" || fail "the Windows installer does not install $f"
+done
+grep -Eqi 'douglas-avatar\.py|start-at-login|Start-Process' "$gw" && fail "the Windows installer starts his face"
+grep -E 'tailscale (up|set|login)' "$gw" | grep -vq 'Write-Host' && fail "it changes Tailscale's settings"
+bash "$repo_dir/tests/test_ps1_encoding.sh" >/dev/null || fail "a PowerShell file is not ASCII"
+
+echo "the GPU worker's and douglas-compute's installers: ok (the Windows one read, not run)"
