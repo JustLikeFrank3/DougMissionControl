@@ -102,6 +102,21 @@ def main():
     assert not R.resolved_terms(unknown) and unknown[2]=="Send it to mld for the museum."
     conflict={0:"Museum Loan Desk (MLD)",1:"Market Lending Division (MLD)",2:"The museum referred it to mld."}
     assert not R.resolved_terms(conflict)
+    # An editorial rewrite never turns a rejected multi-clause next step into an unrelated fact.
+    facts, selected=fixture([f"Inspect exhibit {i} for water damage." for i in range(18)],["point"]*18)
+    facts[17]["text"]="Investigate runoff around the sculpture."
+    inventory=[dict(text=r["text"],section="finding" if i<17 else "recommendation",lines=[i],times=[r["t0"]])
+               for i,r in enumerate(facts)]
+    def editor(stage, instruction, data):
+        if stage=="publish":
+            if data["questions"][0][0]==4:
+                return {"answers":[dict(lens=5,text="Someone approved a million-dollar replacement.",refs=[0,17],detail=[])]}
+            return {"answers":[]}
+        return {"verdicts":[dict(id=r["id"],supported=False,lines=[]) for r in data]}
+    tally=dict(proposed=0,rejected=0,duplicates=0)
+    compact=R.publish(inventory,selected,facts,editor,6000,[],tally)
+    assert compact[0]["text"]==facts[17]["text"] and compact[0]["times"]==[17*70.]
+    assert not any("million" in c["text"] for c in compact) and tally["rejected"]==1
     empty,_=fixture(["...", " "],["point","point"])
     assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
     many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],
@@ -114,8 +129,10 @@ def main():
         if stage in ("edit","consolidate"):
             return {"claims":[proposal("executive","The trials identified equipment constraints.",0)]}
         if stage=="focus":return {"claims":[]}
+        if stage=="publish":
+            return {"answers":[dict(lens=data["questions"][0][0],text="The trials identified equipment constraints.",
+                                    refs=[data["findings"][0][0]],detail=[])]}
         if stage=="select":return {"selected":[]}
-        if stage=="brief":return {"claims":[]}
         if stage=="coverage":return {"additional":[]}
         return {"verdicts":[dict(id=e["id"],supported=True,lines=[e["source"][0][0]]) for e in data]}
     result=R.build(selected,many,bounded,limit=2000)

@@ -90,14 +90,15 @@ def main():
                     data = json.loads(prompt)
                     if system == module.R.MAP:
                         return json.dumps({"claims":[{"text":row[2],"lines":[row[0]]} for row in data]})
+                    if system == module.R.PUBLICATION:
+                        # Distinct, explicitly supported material for each editorial question.
+                        available = {i:text for i,_,text in data["findings"]}
+                        return json.dumps({"answers":[{"lens":i,"text":available[i],"refs":[i],"detail":[]}
+                                                     for i,_ in data["questions"] if i in available]})
                     if system == module.R.FOCUS:
                         return json.dumps({"claims":[]})
-                    if system == module.R.CURATE:
-                        return json.dumps({"keep":[r[0] for r in data]})
                     if system == module.R.SELECT:
                         return json.dumps({"selected":[]})
-                    if system == module.R.BRIEF:
-                        return json.dumps({"claims":[]})
                     if system == module.R.COVER:
                         return json.dumps({"additional":[]})
                     if system == module.R.EDIT:
@@ -209,6 +210,13 @@ def main():
             assert before==sql.q("SELECT * FROM lines WHERE session=? ORDER BY span,i",ident)
             assert rerun["summary"]["counts"]["synthesis"]["inference_calls"]>0
             assert "calls" not in json.loads(sql.one("SELECT report FROM summaries WHERE session=?",ident)["report"])
+            assert ledger.op_summarize({"id":ident,"report_only":True,"edit_verified":True})["ok"]
+            calls_before=len(invoked)
+            ledger.summarize(ledger.session(ident))
+            edited=ledger.op_summary({"id":ident})
+            assert edited["summary"]["state"]=="done" and module.NOTES not in invoked[calls_before:]
+            assert module.R.MAP not in invoked[calls_before:]
+            assert edited["candidates"]==rerun["candidates"]
             # Restart on persisted part boundaries. Repeated summaries never borrow a previous generation's evidence.
             ledger.to_summarize(ledger.session(ident))
             ledger.summarize(ledger.session(ident))

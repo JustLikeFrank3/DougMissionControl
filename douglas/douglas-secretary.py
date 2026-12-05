@@ -1109,9 +1109,15 @@ class Secretary:
                 plan = json.loads(prior["counts"])
                 if not plan.get("chunks"):
                     return {"ok":False,"why":"state","text":"No verified extraction ranges are available."}
+                checkpoint = {}
+                if a.get("edit_verified") is True:
+                    published = json.loads(prior["report"])
+                    if prior["by"] != "synthesis" or not published.get("sections"):
+                        return {"ok":False,"why":"state","text":"A verified report is required for this edit."}
+                    checkpoint["verified"] = [c for group in published["sections"] for c in group["claims"]]
                 plan.update(report_only=True, started_at=self.now())
-                self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report='{}',tries=0,retry=0 "
-                              "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), s["id"])
+                self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report=?,tries=0,retry=0 "
+                              "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), json.dumps(checkpoint), s["id"])
                 self.ledger.set(s["id"], stage="summarizing")
         else:
             self.to_summarize(s)
@@ -1392,7 +1398,22 @@ class Secretary:
                               json.dumps(work), job["session"], job["generation"])
             return cache[key][0]
 
-        report = R.build(items, lines, ask, limit=max(500,min(6300,self.context-LLM_TOKENS-1500)))
+        limit = max(500,min(6300,self.context-LLM_TOKENS-1500))
+        if "verified" in work:
+            # Only a previously completed owner report can seed this checkpoint.
+            inventory = work["verified"]
+            available = {n for it in items for n in it["lines"]}
+            if any(not c["lines"] or not set(c["lines"]).issubset(available)
+                   or c["times"] != [lines[n]["t0"] for n in c["lines"]] for c in inventory):
+                report = {"claims":[], "warnings":["prior report references changed"],
+                          "proposed":0, "rejected":0, "duplicates":0}
+            else:
+                warnings = []
+                totals = {"proposed":0, "rejected":0, "duplicates":0}
+                claims = R.publish(inventory, items, lines, ask, limit, warnings, totals)
+                report = dict(claims=claims, warnings=sorted(set(warnings)), **totals)
+        else:
+            report = R.build(items, lines, ask, limit=limit)
         calls = [v[1] for v in cache.values()]
         metrics = dict(calls=calls, inference_calls=len(calls), input_tokens=sum(c["input_tokens"] for c in calls),
                        output_tokens=sum(c["output_tokens"] for c in calls),
