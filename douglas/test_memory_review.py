@@ -33,6 +33,15 @@ for utterance,subject,speaker in fixtures:
 assert attr.extract(fixtures[3][0],names)[1][0]["object_entity"]=="lou"
 assert attr.extract(fixtures[1][0],names)[1][0]["durable"]
 
+for statement, previous, expected in (
+    ("She toured by ferry.", "Lou worked in the theatre.", "lou"),
+    ("She toured by ferry.", "Casey worked with Lou.", None),
+    ("Casey told Douglas: \"You played trumpet.\"", "", "douglas"),
+    ("You played trumpet if the show opened.", "", None),
+):
+    handled, claims = attr.extract(statement,names,previous)
+    assert handled and ([x["subject_entity"] for x in claims] == ([expected] if expected else []))
+
 with tempfile.TemporaryDirectory() as root:
     store=mem.Store(str(Path(root)/"memory.db"))
     desk=mem.Desk(store)
@@ -84,5 +93,26 @@ with tempfile.TemporaryDirectory() as root:
     owner("correct",id=mid,text="Casey played saxophone.")
     assert not call("reader","recall",text="saxophone")["memories"]
     assert store.db.execute("pragma integrity_check").fetchone()[0]=="ok"
+    # A self-report never grants access. Only separate conversations corroborate a style.
+    pref = attr.extract("I'm Alex. I prefer brief replies.",names)[1][0]
+    one = call("assistant","remember",conversation="first",**pref)["id"]
+    call("assistant","remember",conversation="first",**pref)
+    assert not owner("get",id=one)["durable"]
+    call("assistant","remember",conversation="second",**pref)
+    assert owner("get",id=one)["durable"]
+    assert not call("assistant","record",id=one)["ok"]
+    other = attr.extract("I'm Alex. I prefer detailed replies.",names)[1][0]
+    replacement = call("assistant","remember",conversation="third",**other)
+    assert replacement["what"]=="replaced" and owner("get",id=one)["superseded_by"]==replacement["id"]
+    # Legacy statements remain private and cannot be overwritten by a new anonymous capture.
+    legacy = owner("add",kind="fact",subject="fixture colour",text="The fixture was blue.")
+    store.db.execute("UPDATE memories SET source='said', verified='legacy-review' WHERE id=?",(legacy["id"],))
+    newer = call("assistant","remember",kind="fact",subject="fixture colour",text="The fixture is green.",source="said")
+    assert newer["id"] != legacy["id"] and owner("get",id=legacy["id"])["status"]=="active"
+    assert not call("assistant","forget",ids=[legacy["id"]])["forgotten"]
+    # A previously generated task notice contains stale text even after the wording changes.
+    owner("notice_raise",key="task:"+str(mid),rule="task",subject="reviewed",severity="warning",text="Old private wording")
+    assert "Old private wording" not in str(call("assistant","notices"))
+    assert "Old private wording" not in str(owner("operational_notices"))
     store.rd.close(); store.db.close()
 print("Attribution, owner approval, narrative consent, atomic rollback, retry, cross-door recall and revocation passed.")

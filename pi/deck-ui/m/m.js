@@ -53,7 +53,9 @@ function request(path, opts, ms) {
   var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
   if (ctl) opts.signal = ctl.signal;
   function done(v) { clearTimeout(timer); return v; }
-  return fetch(api(path), opts).then(function (r) {
+  const memoryRequest = path.split('?')[0] === '/api/douglas/memory';
+  if (memoryRequest && token) opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + token });
+  return fetch(memoryRequest ? path : api(path), opts).then(function (r) {
     if (r.status === 403) { showGate(); return null; }
     return r.json();
   }).then(done, function () { return done(null); });
@@ -72,7 +74,7 @@ function post(path, body, ms) {
   return request(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {}),
-  }, ms || 30000);
+  }, ms || (body?.op === "import_commit" ? 125000 : 30000));
 }
 
 // Added to the Home Screen, the page runs as an app of its own. On an iPhone

@@ -2282,7 +2282,7 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/memory?token={DOUGLAS_AGENT_TOKEN}"
     relay_key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
     headers = {"X-Memory-Owner":relay_key}
-    got = (_ws_json(url, ask, timeout=45, headers=headers) if change
+    got = (_ws_json(url, ask, timeout=120 if op == "import_commit" else 45, headers=headers) if change
            else _ws_json(url+"&"+urlencode(ask),timeout=8,headers=headers))
     if not isinstance(got, dict):
         return 502, {"ok": False, "text": "douglas-agent did not answer"}

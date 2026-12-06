@@ -38,6 +38,14 @@ store = mem.Store(mem.DB)
 desk = mem.Desk(store)
 
 
+
+def share_fixture(desk, memory, audience="household"):
+    row = desk.call("owner", {"op":"get", "id":memory})
+    result = desk.call("owner", {"op":"publish_memory", "id":memory, "revision":row["updated"],
+                                "audience":audience, "ordinary":True})
+    assert result["ok"], result
+
+
 def a(**req):
     return desk.call("assistant", req)
 
@@ -66,6 +74,8 @@ first = note("decision", "boiler", "They decided to replace the boiler in March.
 backdate(first, 60)
 second = note("decision", "boiler", "They decided to keep the boiler and have it serviced in May.", via="phone",
               conversation="c-feb", model="model-two")
+share_fixture(desk, first, "external")
+share_fixture(desk, second, "external")
 got = a(op="record", id=second)
 check("the memory itself comes with who vouches, how sure, where from and by which model",
       (got["ok"], [got["memory"][k] for k in ("text", "source", "confidence", "via", "conversation", "model", "status")]),
@@ -75,12 +85,13 @@ check("and with what it took the place of, in the words that had",
       [(m["id"], m["text"], m["status"]) for m in got["replaced"]],
       [(first, "They decided to replace the boiler in March.", "superseded")])
 check("its history says what was done and when, and none of the words",
-      (sorted(got["history"][0]), [h["action"] for h in got["history"]]), (["action", "at", "who"], ["kept"]))
+      (sorted(got["history"][0]), [h["action"] for h in got["history"]]), (["action", "at", "who"], ["changed audience", "kept"]))
 old = a(op="record", id=first)
 check("asked for the one that was replaced, he is told what stands in its place now",
       (old["memory"]["status"], old["current"]["id"], old["gone"]), ("superseded", second, False))
 check("a reader is answered the same", rd(op="record", id=second)["replaced"][0]["id"], first)
 gone = note("fact", "garage", "The spare key is kept under the blue pot by the garage.")
+share_fixture(desk, gone)
 check("a memory he forgot is forgotten", a(op="forget", ids=[gone])["forgotten"], [gone])
 check("and is not handed out again by its number, at either door",
       (a(op="record", id=gone)["ok"], rd(op="record", id=gone)["ok"], "deleted" in a(op="record", id=gone)["text"]),
@@ -89,15 +100,19 @@ check("nor is a number that is no memory, or no number", (a(op="record", id=9999
       (False, False))
 fixed = note("fact", "sister", "His sister Ann lives in Leeds.", source="inferred")
 o(op="correct", id=fixed, text="His sister Ann lives in York.")
+assert not a(op="record", id=fixed)["ok"]
+share_fixture(desk, fixed)
 got = a(op="record", id=fixed)
 check("what the owner corrected away is not handed back: the correction is on record, its old words are not",
-      (got["memory"]["text"], got["memory"]["source"], [h["action"] for h in got["history"]][0],
+      (got["memory"]["text"], got["memory"]["source"], [h["action"] for h in got["history"] if h["action"] != "changed audience"][0],
        "Leeds" in str(got)), ("His sister Ann lives in York.", "owner", "corrected", False))
 
 print("== what goes with it")
 ann = note("fact", "Ann birthday", "Ann's birthday is the 14th of June.", conversation="c-feb")
 plan = note("project", "Ann birthday", "He is planning a surprise dinner for Ann's birthday.")
 other = note("preference", "tea", "He drinks green tea in the afternoon.")
+for mid in (ann,plan,other):
+    share_fixture(desk, mid)
 rel = a(op="related", id=ann)["memories"]
 check("the same subject under another kind is found, and said to be that",
       [(m["id"], m["why"]) for m in rel if m["id"] == plan], [(plan, "the same subject")])
@@ -129,6 +144,8 @@ check("recall can be held to a time too", [m["id"] for m in a(op="recall", text=
 print("== what may be at odds")
 d1 = note("fact", "dentist appointment", "The dentist appointment is on the 14th at 9:30.")
 d2 = note("fact", "dentist date", "The dentist appointment is on the 21st at 9:30.", source="inferred")
+for mid in (d1,d2):
+    share_fixture(desk, mid)
 got = a(op="conflicts", text="when is the dentist appointment")
 pair = next((p for p in got["pairs"] if {p["a"]["id"], p["b"]["id"]} == {d1, d2}), None)
 check("two that give different dates for one thing are picked out, with why",
@@ -136,6 +153,8 @@ check("two that give different dates for one thing are picked out, with why",
 check("and which stands: what was said, over what was worked out", pair and pair["stands"], d1)
 m1 = note("fact", "diet", "He eats meat.", source="inferred")
 m2 = note("preference", "his diet", "He does not eat meat.")
+for mid in (m1,m2):
+    share_fixture(desk, mid)
 got = a(op="conflicts", id=m1)
 pair = next((p for p in got["pairs"] if {p["a"]["id"], p["b"]["id"]} == {m1, m2}), None)
 check("one that says it is so and one that says it is not", (pair and pair["why"], pair and pair["stands"]),
@@ -156,11 +175,14 @@ check("noting something down says in the same breath what it may be at odds with
 
 hinge = note("task", "the shed", "Oil the hinge on the shed door.")
 roof = note("fact", "shed gutter", "The shed gutter is blocked with leaves by the door.")
+for mid in (hinge,roof):
+    share_fixture(desk, mid)
 check("two notes that only share a word of their subject, and say different things about different things, are "
       "not picked out as at odds", [p for p in a(op="conflicts", id=roof)["pairs"]
                                     if {p["a"]["id"], p["b"]["id"]} == {hinge, roof}], [])
 
 r = a(op="remember", kind="fact", subject="his dentist", text="His dentist is Dr Okafor.", source="said")
+share_fixture(desk, r["id"])
 check("a new note that goes with two notes that disagree with each other, and with neither of them itself, is "
       "not said to be at odds with anything: their quarrel is not its own",
       (r["what"], r["odds"], len(a(op="conflicts", id=r["id"])["pairs"]) >= 1), ("kept", [], True))
@@ -174,18 +196,8 @@ check("and may not remember, forget or correct, as before",
 mem.READER_NOTES = True
 events_before = len(o(op="events", kind="change")["events"])
 r = rd(op="note", kind="fact", subject="shed roof", text="The shed roof leaks by the door.", via="mcp")
-got = o(op="get", id=r["id"])
-check("switched on, a note is kept as worked out and not as said, half sure, and says where it came from",
-      (r["ok"], r["what"], got["source"], got["confidence"], got["via"], got["history"][0]["who"]),
-      (True, "kept", "inferred", 0.5, "mcp", "reader"))
-check("and is in the log of changes", (len(o(op="events", kind="change")["events"]) - events_before,
-                                       o(op="events", kind="change")["events"][0]["action"]), (1, "note"))
-r = rd(op="note", kind="preference", subject="his diet", text="He eats meat every day.")
-check("a reader's note does not replace what the person said: that stands",
-      (r["what"], o(op="get", id=m2)["status"], o(op="get", id=m2)["text"]), ("refused", "active", "He does not eat meat."))
-check("a secret is not kept from a reader either",
-      rd(op="note", kind="fact", subject="wifi", text="The wifi password is swordfish99")["ok"], False)
-check("the stats say whether notes are on", rd(op="stats")["notes"], True)
+check("a legacy note flag cannot grant an external writer", (r["ok"], rd(op="stats")["notes"]), (False, False))
+check("no write was recorded", len(o(op="events", kind="change")["events"]), events_before)
 mem.READER_NOTES = False
 check("Douglas's own door has no such op: what he notes goes through remember, which the pipeline guards",
       a(op="note", kind="fact", subject="x", text="Something.")["ok"], False)

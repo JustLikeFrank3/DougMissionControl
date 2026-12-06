@@ -23,7 +23,22 @@ def registry(setting, owner):
     return names
 
 
-def extract(turn, names):
+def antecedent(turn, names):
+    """One named referent from the preceding utterance. Two names are ambiguous."""
+    mentioned = {entity for alias, entity in names.items()
+                 if re.search(r"(?<![\w'-])" + re.escape(alias) + r"(?![\w'-])", turn, re.I)}
+    return next(iter(mentioned)) if len(mentioned) == 1 else None
+
+
+def style_slot(text):
+    axes = (("length", r"brief|short|concise|verbose|verbosity|detail|longer|length"),
+            ("humor", r"jokes?|humou?r|sarcas"),
+            ("format", r"bullets?|paragraphs?|lists?"),
+            ("tone", r"tone|direct|formal|gentle"))
+    return next((key for key, pattern in axes if re.search(pattern, text, re.I)), None)
+
+
+def extract(turn, names, previous=""):
     """Return (handled, records). An empty handled result requires clarification.
     Preserve a multi-sentence story and its evidence intact. A claim of identity
     applies only to the present utterance."""
@@ -37,11 +52,28 @@ def extract(turn, names):
         raw = raw[intro.end():]
     raw = re.sub(r"^(?:please\s+)?remember(?:\s+that)?\s+", "", raw, flags=re.I)
     raw = re.sub(r"^(?:douglas|doug),\s*", "", raw, flags=re.I)
-    direct = re.match(rf"^({alias}|I|my|you|your)\b",raw,re.I)
+    if re.search(r"\b(?:if|unless|perhaps|hypothetically)\b",raw,re.I) or raw.endswith("?"):
+        return True,[]
+    # A reported direct quotation has a different speaker and addressee.
+    quoted = re.fullmatch(rf"""({alias}) (?:told|said to) ({alias})[:,]?\s*["“](.+?)["”][.!]?""",raw,re.I)
+    if quoted:
+        speaker = names[quoted[1].casefold()]
+        target = names[quoted[2].casefold()]
+        raw = quoted[3]
+    else:
+        target = "douglas"
+    direct = re.match(rf"^({alias}|I|my|you|your|she|he|they|her|his|their)\b",raw,re.I)
     if not direct:
         return (bool(REFERENCE.search(raw) or intro or re.search(rf"\b(?:{alias})\b",raw,re.I)), [])
     word = direct[1].casefold()
-    subject = speaker if word in ("i","my") else "douglas" if word in ("you","your") else names[word]
+    if word in ("he","she","they","his","her","their"):
+        subject = antecedent(previous, names)
+    elif word in ("i","my"):
+        subject = speaker
+    elif word in ("you","your"):
+        subject = target
+    else:
+        subject = names[word]
     if not subject or raw.endswith("?") or re.match(r"^(if|maybe|perhaps)\b",raw,re.I):
         return True,[]
     # Third-person pronouns stay within the original account. Do not generate
@@ -50,7 +82,7 @@ def extract(turn, names):
     obj = None
     if rel and names.get(rel[2].casefold()):
         predicate, obj = rel[3].casefold()+"_of", names[rel[2].casefold()]
-    elif PREF.search(raw):
+    elif PREF.search(raw) or (speaker and re.search(r"\b(?:please|stop|keep|avoid)\b",raw,re.I) and STYLE.search(raw)):
         predicate = "conversation_style" if STYLE.search(raw) else "prefers"
     elif DURABLE.search(raw):
         predicate = "recounted"
@@ -61,6 +93,11 @@ def extract(turn, names):
     if len(prefix+raw) > 1200:
         return True, []
     phrase = hashlib.sha256(raw.casefold().encode()).hexdigest()[:12]
+    if predicate == "conversation_style":
+        slot = style_slot(raw)
+        if not slot or re.search(r"\b(?:this|that) way\b", raw, re.I):
+            return True,[]
+        phrase = slot
     return True,[dict(kind=kind,subject=f"{subject} {predicate} {phrase}",text=prefix+raw,
                  subject_entity=subject,source_entity=speaker,object_entity=obj,predicate=predicate,
-                 evidence=original,source="said",durable=kind in ("lesson","summary"))]
+                 evidence=original,source="said",durable=kind == "summary")]

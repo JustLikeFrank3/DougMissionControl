@@ -4295,14 +4295,17 @@ def recalled(asked: str, via: str = "") -> str:
         return ""
     # UTF-8 bytes are a conservative upper bound for byte-fallback BPE.
     # Budget includes provenance, framing and any historical notes.
-    lines = []
+    lines, delivered = [], []
     for m in new:
         line = noted([m])
         if len((MEMORY_NOTE + "\n" + "\n".join(lines + [line]) + "]").encode()) <= MEMORY_TOKENS:
             lines.append(line)
+            delivered.append(m.get("id"))
             CONVO["recalled"].add(m.get("id"))
     if not lines:
         return ""
+    CONVO["last_memory"] = (CONVO["epoch"],via,delivered[0]) if len(delivered)==1 else None
+    log(f"remembered {len(lines)} thing{'s' if len(lines) != 1 else ''} that may bear on this")
     base = MEMORY_NOTE + "\n" + "\n".join(lines)
     past = replaced_before(asked, via) if PAST_WORDS.search(asked) else ""
     return base + (past if len((base + past + "]").encode()) <= MEMORY_TOKENS else "") + "]"
@@ -4463,8 +4466,8 @@ attribution = importlib.util.module_from_spec(_attr_spec)
 _attr_spec.loader.exec_module(attribution)
 
 
-def attributed(turn):
-    return attribution.extract(turn, attribution.registry(E("MEMORY_ENTITIES", ""), OWNER))
+def attributed(turn, previous=""):
+    return attribution.extract(turn, attribution.registry(E("MEMORY_ENTITIES", ""), OWNER), previous)
 
 
 def direct_douglas_fact(message: str) -> dict | None:
@@ -4503,7 +4506,7 @@ def records_of(items, evidence: str, least: float = 0.6) -> list[dict]:
     return out
 
 
-def to_record(said: str, ask=None) -> list[dict]:
+def to_record(said: str, ask=None, previous="") -> list[dict]:
     """What a message says to remember, as memories. The model words them;
     if what it wrote does not hold up, the person's own sentence is kept as
     it stands, which is always true to what they said."""
@@ -4511,7 +4514,7 @@ def to_record(said: str, ask=None) -> list[dict]:
     direct = direct_douglas_fact(said)
     if direct is not None:
         return [direct]
-    handled, named = attributed(said)
+    handled, named = attributed(said, previous)
     if handled:
         return named
     try:
@@ -4671,6 +4674,7 @@ def memory_looked(do: str, ctx: dict, words: str, said: str, mid, kind: str, aft
         return str(got.get("text") or "The memory gave no answer.")
     CONVO["recalled"].update(i for i in seen if i is not None)
     ctx["memory_hits"] = len(seen)
+    CONVO["last_memory"] = (CONVO["epoch"],ctx.get("via"),seen[0]) if len(seen)==1 else None
     log(f"memory {do}")
     return out
 
@@ -4725,6 +4729,7 @@ def tool_memory(do: str = "", words: str = "", text: str = "", id="", kind: str 
         found = [m for m in got.get("memories") or [] if isinstance(m, dict)]
         CONVO["recalled"].update(m.get("id") for m in found)
         ctx["memory_hits"] = len(found) if got.get("ok") else -1
+        CONVO["last_memory"] = (CONVO["epoch"],ctx.get("via"),found[0].get("id")) if len(found)==1 else None
         log("memory recall" + ("" if got.get("ok") else ": not done"))
         return ("What is noted (each with its number, for record, related and conflicts):\n" + noted(found, True)
                 if found else str(got.get("text")) if not got.get("ok") else
@@ -4743,7 +4748,9 @@ def tool_memory(do: str = "", words: str = "", text: str = "", id="", kind: str 
             if len(ctx.get("said", [])) < 2:
                 return "Which statement should I remember?"
             evidence = ctx["said"][-2]
-        proposals = to_record(evidence)
+        past = ctx.get("said") or []
+        preceding = past[-2] if len(past) > 1 and past[-1] == evidence else ""
+        proposals = to_record(evidence, previous=preceding)
         if not proposals:
             return "Which person does that refer to? Please include their name and the statement."
         for rec in proposals:
@@ -4912,8 +4919,16 @@ def consolidated(conv: dict, ask=None) -> list[dict]:
     made of the person's own words, and a summary of it."""
     theirs = own_words(conv)
     personal, remaining = [], []
-    for line in theirs:
-        handled, claims = attributed(line)
+    previous, previous_via = "", None
+    for entry in conv["lines"]:
+        if entry["who"] != "user":
+            continue
+        if entry["via"] in NOT_THE_OWNER:
+            previous, previous_via = "", None
+            continue
+        line = re.sub(r"^\[picture\]\s*", "", entry["text"])
+        handled, claims = attributed(line, previous if entry["via"] == previous_via else "")
+        previous, previous_via = line, entry["via"]
         if handled:
             if not claims and attribution.DURABLE.search(line):
                 personal.append({"kind":"summary","subject":"Unresolved episode "+hashlib.sha256(line.encode()).hexdigest()[:12],

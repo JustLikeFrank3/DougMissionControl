@@ -94,7 +94,13 @@ export function reviewPanel(post, status) {
         const conflicts = field('div',row);
         const narrativeLabel = field('label',context,'Include the full source paragraph in this memory ');
         const narrative = field('input',narrativeLabel); narrative.type = 'checkbox';
-        const s = {selected,item,text,who,narrative,reviewed:[]}; controls.push(s);
+        let sensitiveApproval;
+        if (item.restricted) {
+          const label = field('label',row,'Approve import of this restricted information ');
+          sensitiveApproval = field('input',label);
+          sensitiveApproval.type = 'checkbox';
+        }
+        const s = {selected,item,text,who,narrative,sensitiveApproval,reviewed:[]}; controls.push(s);
         action(row,'Compare with memory',async () => {
           const r = await call({op:'import_matches',session,key:item.key,text:text.value,subject_entity:who.value});
           conflicts.replaceChildren();
@@ -113,11 +119,14 @@ export function reviewPanel(post, status) {
       const selected = controls.filter(x=>x.selected.checked);
       if (!selected.length) throw new Error('Select at least one memory.');
       if (selected.some(x=>!x.who.value.trim())) throw new Error('Confirm a subject entity for every selected record.');
+      if (selected.some(x=>x.item.restricted && !x.sensitiveApproval.checked)) {
+        throw new Error('Each selected restricted memory needs explicit approval.');
+      }
       const restricted = selected.filter(x=>x.item.restricted).length;
       if (!confirm('Approve ' + selected.length + ' selected memories for private owner access, including ' + restricted + ' flagged as restricted?')) return;
       const r = await call({op:'import_commit',session,choices:selected.map(x=>({
         key:x.item.key,text:x.text.value,subject_entity:x.who.value.trim(),
-        restricted:true,approve_restricted:x.item.restricted,include_narrative:x.narrative.checked,reviewed:x.reviewed
+        restricted:true,approve_restricted:x.sensitiveApproval?.checked === true,include_narrative:x.narrative.checked,reviewed:x.reviewed
       }))});
       batch.value = r.batch; review.replaceChildren(); file.value = '';
       status('Added ' + r.added + ', skipped ' + r.skipped + '. Batch ' + r.batch);

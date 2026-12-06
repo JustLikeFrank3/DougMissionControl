@@ -8,7 +8,7 @@ import secrets
 import time
 from threading import RLock
 
-SENSITIVE = re.compile(r"\b(health|sensitive|financial|confidential|family|relationship|employment|career|private|compensation|treatment|medication)\b", re.I)
+SENSITIVE = re.compile(r"\b(health|sensitive|financ(?:e|es|ial)|confidential|family|relationships?|employment|career|private|compensation|treatments?|medications?|diagnos(?:is|ed)|diagnostic|medical|prescription|therapy|surgery|oncologist|disability|salar(?:y|ies)|bank(?:ing)?|debt|mortgage|insurance|divorc(?:e|ed)|spouse|dating|employer|client|nda)\b", re.I)
 SKIP = re.compile(r"^(?:\d+\.\s*)?(?:how to read|guidance\b|sources, scope|what .everything known)", re.I)
 LABEL = re.compile(r"^\*\*([^*]{1,100}?)\s*:?\*\*\s*:?\s*")
 SENTENCE = re.compile(r'(?<=[.!?])\s+(?=[A-Z“"])')

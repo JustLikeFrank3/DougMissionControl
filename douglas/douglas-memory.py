@@ -548,6 +548,10 @@ class Store:
                 entity TEXT NOT NULL REFERENCES entities(id));
             INSERT INTO entities VALUES ('douglas','Douglas');
             INSERT INTO aliases VALUES('douglas','douglas'),('doug','douglas');
+            UPDATE memories SET verified='legacy-review', durable=1;
+            CREATE TABLE preference_evidence (
+                memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                conversation TEXT NOT NULL, PRIMARY KEY(memory,conversation));
             CREATE TABLE corrections (
                 id INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
                 revision REAL NOT NULL, reason TEXT NOT NULL, entity TEXT NOT NULL DEFAULT '',
@@ -675,14 +679,15 @@ class Store:
             # What there is on this subject already. A task that is done is not
             # in the way of a new one, and is not replaced by it.
             same = self.db.execute("SELECT * FROM memories WHERE kind = ? AND subject_key = ? AND "
-                                   "status = 'active' AND audience = 'owner' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
+                                   "status = 'active' AND audience = 'owner' AND verified='unverified' AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
                                    "ORDER BY updated DESC", (kind, key, source_entity, subject_entity, predicate)).fetchall() if key else []
             near = same or [row for row in self.like(text, kind, self.db)
-                            if row["audience"] == "owner" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
+                            if row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
             for old in near:
                 if said_again(text, old["text"]):             # the same memory, said twice
                     self.db.execute("UPDATE memories SET updated = ?, confidence = ? WHERE id = ?",
                                     (now, min(1.0, max(old["confidence"], sure) + 0.05), old["id"]))
+                    self.preference_observed(old["id"], conversation, subject_entity, source_entity, predicate)
                     self.note(old["id"], who, "said again")
                     return old["id"], "known"
             firmer = [o for o in same if SOURCES[o["source"]] > SOURCES[source]]
@@ -698,6 +703,11 @@ class Store:
             new = cur.lastrowid
             self.db.execute("UPDATE memories SET source_entity=?, object_entity=?, evidence=?, durable=? WHERE id=?",
                             (source_entity, object_entity, clean(evidence, 1200), int(bool(durable)), new))
+            self.preference_observed(new, conversation, subject_entity, source_entity, predicate)
+            if predicate in ("recounted","unresolved_episode"):
+                self.db.execute("UPDATE memories SET temporal='historical',narrative=? WHERE id=?", (clean(evidence,1200),new))
+            elif predicate == "conversation_style":
+                self.db.execute("UPDATE memories SET temporal='preference' WHERE id=?", (new,))
             self.index(new, subject, text)
             self.note(new, who, "kept", after=text)
             for old in same:                                  # the newer word on a subject is the word on it
@@ -707,6 +717,15 @@ class Store:
                 self.note(old["id"], who, "replaced", before=old["text"], after=f"by {new}")
             self.wake.set()
             return new, "replaced" if same else "kept"
+
+    def preference_observed(self, mid, conversation, subject, speaker, predicate):
+        # Only corroborate a person's own statements in distinct finished conversations.
+        if predicate != "conversation_style" or not subject or subject != speaker or not conversation:
+            return
+        self.db.execute("INSERT OR IGNORE INTO preference_evidence VALUES(?,?)", (mid, clean(conversation,40)))
+        observations = self.db.execute("SELECT COUNT(*) FROM preference_evidence WHERE memory=?", (mid,)).fetchone()[0]
+        if observations >= 2:
+            self.db.execute("UPDATE memories SET durable=1 WHERE id=?", (mid,))
 
     def like(self, text: str, kind: str = "", db=None) -> list:
         """Active memories that share words with a text, the nearest first.
@@ -1462,8 +1481,7 @@ class Store:
         owner has set for each severity. What the owner has acknowledged is
         neither. Read through the reader: it is asked on every turn."""
         with self.rlock:
-            rows = self.rd.execute("SELECT * FROM notices WHERE cleared IS NULL AND (rule != 'task' OR EXISTS "
-                                   "(SELECT 1 FROM memories m WHERE notices.key='task:'||m.id AND m.status='active')) "
+            rows = self.rd.execute("SELECT * FROM notices WHERE cleared IS NULL AND rule != 'task' "
                                    "ORDER BY CASE severity WHEN "
                                    "'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, raised DESC LIMIT 20").fetchall()
             p = self.prefs_of(self.rd.execute("SELECT value FROM state WHERE name = 'notice_prefs'").fetchone())
@@ -1544,7 +1562,7 @@ class Store:
             r = self.db.execute("SELECT * FROM memories WHERE id = ?", (int(memory),)).fetchone()
             if not r:
                 raise Problem("There is no such memory.")
-            new_text = clean(text, TEXT_MAX) if text is not None else r["text"]
+            new_text = clean(text, 1200 if r["durable"] else TEXT_MAX) if text is not None else r["text"]
             new_subject = clean(subject, SUBJECT_MAX) if subject is not None else r["subject"]
             new_kind = kind if kind in KINDS else r["kind"]
             if new_kind == "observation" and r["kind"] != "observation":
@@ -1568,7 +1586,7 @@ class Store:
                  1.0 if confidence is None else min(1.0, max(0.05, float(confidence))), time.time(),
                  (time.time() if done else None) if done is not None else r["done"], r["id"]))
             if text is not None or subject is not None or kind is not None:
-                self.db.execute("UPDATE memories SET audience='owner', sensitivity='unreviewed', verified='owner-corrected', subject_entity=NULL, source_entity=NULL, predicate=NULL WHERE id=?",
+                self.db.execute("UPDATE memories SET audience='owner', sensitivity='unreviewed', verified='owner-corrected', subject_entity=NULL, source_entity=NULL, predicate=NULL, object_entity=NULL WHERE id=?",
                                 (r["id"],))
             if new_kind != "observation":
                 self.db.execute("UPDATE memories SET expires = NULL WHERE id = ?", (r["id"],))
@@ -1726,8 +1744,20 @@ class Desk:
                             evidence=r.get("evidence", ""), durable=r.get("durable") is True)
             # What it may be at odds with, said with it: he can tell the person
             # in the same breath, and they can say which is right.
+            odds = []
+            if what in ("kept", "replaced"):
+                # Compare the speaker's own input against visible memories only.
+                with s.rlock:
+                    fresh = {"id":i, "kind":r.get("kind"), "subject_key":key_of(r.get("subject") or ""),
+                             "text":clean(r.get("text"), TEXT_MAX)}
+                    for peer in s.like(fresh["text"]):
+                        why = s.told_apart(fresh, peer, {})
+                        if why:
+                            odds.append({"a":fresh, "b":s.shown(peer), "why":why})
+                        if len(odds) == 3:
+                            break
             return {"id": i, "what": what, "memory": clean(r.get("text"), TEXT_MAX) if what != "refused" else "",
-                    "odds": []}
+                    "odds": odds}
         if op == "propose_correction":
             reason, entity = r.get("reason"), r.get("subject_entity") or ""
             if reason not in ("outdated","attribution") or (reason=="attribution" and
@@ -1829,6 +1859,10 @@ class Desk:
 
     def owner(self, op: str, r: dict):
         s = self.store
+        if op == "operational_notices":
+            # Task notices contain a snapshot of old wording, even after a memory is edited.
+            notices = s.notices(r.get("limit"))
+            return {group:[n for n in rows if n["rule"] != "task"] for group, rows in notices.items()}
         if op == "pending_corrections":
             with s.lock:
                 return {"items":[dict(row) for row in s.db.execute(
@@ -1875,7 +1909,7 @@ class Desk:
             finally:
                 READ_AUDIENCE.reset(token)
         if op == "owner_recall":
-            return {"memories":s.recall(str(r.get("text") or "")[:1500],mark=False)}
+            return self.assistant("recall", dict(r,mark=False))
         if op == "entities":
             with s.lock:
                 return {"entities":[dict(row) for row in s.db.execute("SELECT * FROM entities ORDER BY display")]}
@@ -1893,7 +1927,7 @@ class Desk:
                 now = time.time()
                 s.db.execute("INSERT OR IGNORE INTO entities VALUES(?,?)",(entity,entity.title()))
                 s.db.execute("UPDATE memories SET text=?,subject_entity=?,subject=?,subject_key=?,verified='owner-confirmed',"
-                             "audience='owner',source='owner',confidence=1,updated=? WHERE id=?",
+                             "audience='owner',object_entity=NULL,predicate=NULL,source='owner',confidence=1,updated=? WHERE id=?",
                              (text,entity,entity,key_of(entity),now,row["id"]))
                 if row["status"]=="active":
                     s.index(row["id"],entity,text)
@@ -1927,7 +1961,7 @@ class Desk:
                     raise Problem("Restricted material requires a separately reviewed non-sensitive wording.")
                 if row["updated"] != r.get("revision"):
                     raise Problem("The memory changed. Review its current wording.")
-                s.db.execute("UPDATE memories SET audience=?,sensitivity=?,updated=? WHERE id=?",
+                s.db.execute("UPDATE memories SET audience=?,sensitivity=?,verified='owner-reviewed',updated=? WHERE id=?",
                              (audience,"ordinary" if audience!="owner" else "restricted",time.time(),row["id"]))
                 s.note(row["id"],"owner","changed audience")
             return {"audience":audience}

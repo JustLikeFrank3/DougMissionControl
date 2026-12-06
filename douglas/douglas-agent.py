@@ -1201,7 +1201,7 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
             ask["limit"] = MEMORY_MOST[op]
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(5)
+            s.settimeout(110 if op == "import_commit" else 5)
             s.connect(MEMORY_OWNER_SOCKET)
             s.sendall(json.dumps(ask).encode() + b"\n")
             with s.makefile("rb") as f:
@@ -1986,7 +1986,10 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             if q.get("op") not in ("notices","stats") and not self._memory_owner():
                 return self._send(403, {"error":"Owner credential required."})
-            code, out = memory(q.get("op"), q, MEMORY_LOOKS)
+            if q.get("op") == "notices" and not self._memory_owner():
+                code, out = memory("operational_notices", q, {"operational_notices": ("limit",)})
+            else:
+                code, out = memory(q.get("op"), q, MEMORY_LOOKS)
             return self._send(code, out)
         if path == "/retro":
             if not self._authorised():
