@@ -100,6 +100,16 @@ try:
     assert len(issued) == 2
     assert ask(op="career_close", session=change["session"])["ok"]
     assert not ask(op="career_chat", text="read status", session=change["session"])["ok"]
+    runtime.JC["areas"]["insights"] = {"actions":{"session_context":{
+        "about":"Session overview","needs":[],"takes":[],"text":"Session overview"}},"props":{}}
+    assert runtime.jc_kind("insights","session_context",{}) == "read"
+    runtime.TURN.ctx = {"via":"phone","said":["Read my career session context"],"spoken":False}
+    full = "Synthetic overview\n\n" + ("x" * 10000) + "\n\nCobalt marker."
+    runtime.jc_call = lambda area, args:(full,False)
+    excerpt = runtime.tool_jobcontext("insights","session_context")
+    assert "Synthetic overview" in excerpt and "Cobalt marker" not in excerpt and len(excerpt)<5000
+    assert "Cobalt marker" in runtime.tool_jobcontext("insights","session_context",find="Cobalt")
+    assert broker_instance.app.volatile
 finally:
     for server in (web, a):
         server.shutdown()

@@ -8425,15 +8425,18 @@ def investigate_turn(messages,ctx,ask):
             knowledge_metric("decision_unavailable",error=type(exc).__name__)
             break
         found=run_tool(name,args,quiet=True)
+        if count_only:
+            count = (as_json(found) or {}).get("count")
+            if type(count) is int:
+                # A count-only request does not need names of unrelated subjects in this scope.
+                found = json.dumps({"count":count,"scope":"all accessible active records across all subjects"})
+                if not steps:
+                    ctx["inventory_answer"] = count
         call={"id":"knowledge_"+str(index),"type":"function","function":{"name":name,"arguments":json.dumps(args)}}
         steps.extend([{"role":"assistant","content":"","tool_calls":[call]},
                       {"role":"tool","tool_call_id":call["id"],"name":name,"content":found}])
         remember(call,found)
-        if count_only:
-            count = (as_json(found) or {}).get("count")
-            if type(count) is int:
-                ctx["inventory_answer"] = count
-                break
+        if "inventory_answer" in ctx:break
         if ctx.get("held") or name=="memory_change":break
         if name=="memory_search" and action=="provenance" and '"evidence"' in found:break
         evidence.append({"operation":operation,"result":found[:1900]})

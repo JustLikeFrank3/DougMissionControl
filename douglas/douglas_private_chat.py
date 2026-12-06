@@ -88,6 +88,10 @@ class OwnerConversation:
         self.touched = time.monotonic()
         # This interpreter has its own CONVO, approvals, picture state and tool registry.
         v.OWNER_RUNTIME=True
+        # Session context uses the same bounded excerpt and focused search as other large reads.
+        # The shared voice runtime keeps its separate policy.
+        v.JC_REFUSED = v.JC_REFUSED.copy()
+        v.JC_REFUSED.pop(("insights","session_context"),None)
         v.JOBCONTEXT_VIA = tuple(v.VIAS)
         v.NO_YES = tuple(v.VIAS)
         v.PAGE_ON = False
