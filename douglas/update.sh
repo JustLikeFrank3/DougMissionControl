@@ -139,6 +139,7 @@ step "updating to ${at:-this checkout}"
 
 step "douglas-voice"
 install -m 644 "$here/douglas_attribution.py" /opt/douglas/douglas_attribution.py
+install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
 install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py

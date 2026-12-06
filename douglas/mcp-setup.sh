@@ -76,6 +76,7 @@ getent group douglas-memory-reader >/dev/null || groupadd --system douglas-memor
 getent passwd douglas-mcp >/dev/null \
     || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin douglas-mcp
 install -d -m 755 /opt/douglas /etc/douglas
+install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
 install -m 755 "$here/douglas-mcp.py" /opt/douglas/douglas-mcp.py
 # How the list of what he can do is put into words: the pipeline's own module, which this loads from beside itself.
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py

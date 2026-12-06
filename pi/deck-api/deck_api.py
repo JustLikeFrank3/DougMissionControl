@@ -3592,6 +3592,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error":{"message":"An individual owner credential is required."}})
             return self._json(200, {"object":"list","data":[{"id":"douglas","object":"model","owned_by":"douglas"}]})
         if path == "/api/douglas/panel-device":
+            if not self._panel_origin() and not self._owner_bearer():
+                return self._json(403,{"ok":False})
             return self._json(200, {"ok":True, "eligible":self._panel_origin(), "trusted":self._paired_panel()})
 
         if path == "/api/state":
@@ -3894,6 +3896,20 @@ class Handler(BaseHTTPRequestHandler):
         # `retry` tells a caller the failure is the kind that passes: sending
         # the same thing again is worth doing.
         cut_short = {"ok": False, "retry": True, "message": "the request did not arrive whole"}
+        if url.path == "/api/douglas/mcp":
+            if not self._owner_bearer() or self.headers.get("Origin"):
+                self._drop_body()
+                return self._json(403,{"error":"Individual owner credential required."})
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+            except ValueError:length=0
+            if not 0<length<=32768:
+                self.close_connection=True
+                return self._json(413,{"error":"Invalid request size."})
+            code,result=relay_owner_chat({"op":"knowledge_rpc","request":self._body()})
+            if code==200 and "reply" in result:
+                return self._json(200,result["reply"]) if result["reply"] is not None else self._send(202,b"","text/plain")
+            return self._json(code if code!=200 else 503,{"error":"Knowledge service unavailable."})
         if url.path == "/api/douglas/v1/chat/completions":
             return self._owner_completion()
         if url.path == "/api/douglas/panel-device":

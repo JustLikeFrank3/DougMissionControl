@@ -168,7 +168,13 @@ check("what needs no answer gets none",
       ((202, None), (202, None)))
 check("a ping is answered", http({"jsonrpc": "2.0", "id": "p", "method": "ping"}), (200, {"jsonrpc": "2.0", "id": "p", "result": {}}))
 code, got = http({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-tools = got["result"]["tools"]
+all_tools = got["result"]["tools"]
+new_names = {"memory_inspect","memory_entities","memory_search"}
+new_tools = [t for t in all_tools if t["name"] in new_names]
+check("typed external discovery only lists bounded read-only operations",
+      ({t["name"] for t in new_tools}, all(t["annotations"]["readOnlyHint"] and
+        t["inputSchema"]["additionalProperties"] is False for t in new_tools)), (new_names, True))
+tools = [t for t in all_tools if t["name"] not in new_names]
 check("eleven tools, each a reading and marked as one, each with what it takes, and nothing of the program in them",
       ([t["name"] for t in tools], {t["annotations"]["readOnlyHint"] for t in tools},
        {t["annotations"]["destructiveHint"] for t in tools}, [sorted(t["inputSchema"]["properties"]) for t in tools],

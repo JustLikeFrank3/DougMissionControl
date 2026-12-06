@@ -90,11 +90,14 @@ try {
   check(panel.querySelector('.import-feedback').textContent.includes('Removed 335'),'rollback');
   result.textContent='touchscreen passed';
 } catch (error) { result.textContent='FAILED '+error.message; }
+await fetch('/finished', {method:'POST',body:result.textContent});
 </script>"""
 
 with tempfile.TemporaryDirectory() as tmp:
     store = memory.Store(str(Path(tmp)/"memory.db"))
     desk = memory.Desk(store)
+    done=threading.Event()
+    outcome=[]
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -115,6 +118,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 self.send_error(404)
 
         def do_POST(self):
+            if self.path == "/finished":
+                outcome.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                self.reply(b"ok","text/plain")
+                done.set()
+                return
             assert self.path == "/memory"
             req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.reply(json.dumps(desk.call("owner", req)).encode(), "application/json")
@@ -122,12 +130,14 @@ with tempfile.TemporaryDirectory() as tmp:
     with ThreadingHTTPServer(("127.0.0.1",0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            proc = subprocess.run([chrome, "--headless", "--disable-gpu", "--disable-background-networking",
-                "--disable-extensions", "--window-size=2560,720", "--user-data-dir="+tmp+"/chrome",
-                "--virtual-time-budget=60000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/"],
-                capture_output=True, timeout=90, check=True)
-            found = re.search(r'<output id="result">([^<]*)</output>', proc.stdout.decode())
-            assert found and found[1] == "touchscreen passed", found[1] if found else "browser did not finish"
+            with subprocess.Popen([chrome, "--headless", "--disable-gpu", "--disable-background-networking",
+                    "--disable-extensions", "--window-size=2560,720", "--user-data-dir="+tmp+"/chrome",
+                    f"http://127.0.0.1:{server.server_port}/"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as proc:
+                try:
+                    assert done.wait(60), "Browser did not finish the import workflow."
+                    assert outcome==["touchscreen passed"], outcome
+                finally:
+                    proc.terminate()
             assert store.stats()["active"] == 0
         finally:
             server.shutdown()

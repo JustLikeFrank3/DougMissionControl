@@ -1987,6 +1987,9 @@ def get_owner_conversation():
 def owner_conversation(body):
     try:
         conversation = get_owner_conversation()
+        if body.get("op") == "knowledge_rpc":
+            request=body.get("request")
+            return (200,{"reply":conversation.mcp(request)}) if isinstance(request,dict) else (400,{"ok":False})
         if body.get("op") == "panel_capture":
             ticket, action = body.get("ticket"), body.get("action")
             if not isinstance(ticket,str) or not re.fullmatch(r"[0-9a-f]{32}",ticket) or action not in ("start","stop","cancel"):

@@ -87,6 +87,7 @@ class OwnerConversation:
         self.refreshed = 0
         self.touched = time.monotonic()
         # This interpreter has its own CONVO, approvals, picture state and tool registry.
+        v.OWNER_RUNTIME=True
         v.JOBCONTEXT_VIA = tuple(v.VIAS)
         v.NO_YES = tuple(v.VIAS)
         v.PAGE_ON = False
@@ -99,6 +100,10 @@ class OwnerConversation:
             # can only reach the conversation operations accepted by the memory service.
             if self.volatile and op in ("remember","forget","propose_correction"):
                 return {"ok":False,"text":"This career exchange is temporary. Start a new conversation to change memory."}
+            if op in ("investigate","knowledge_preview","knowledge_apply"):
+                if self.volatile and op!="investigate":
+                    return {"ok":False,"text":"Career exchanges are temporary."}
+                return connect(op,wait=wait,**fields)
             if op not in ("recall","record","related","timeline","conflicts","known","tasks",
                           "matching","remember","forget","propose_correction"):
                 return {"ok":False}
@@ -111,10 +116,16 @@ class OwnerConversation:
         v.tool_jobcontext = career_record
         run_tool = v.run_tool
         def scoped_tool(name, args, quiet=False, theirs=False):
+            ctx=getattr(v.TURN,"ctx",None) or {}
+            if ctx.get("screen_readonly") and name not in v.knowledge.READS:
+                return "Only a scoped local memory read is authorized for this room question."
             if name in ("search","reddit","read_page","wikipedia","news","weather"):
                 query = v.as_json(args) if isinstance(args,str) else args
                 said = (getattr(v.TURN,"ctx",None) or {}).get("said",[])
                 original = str(said[-1] if said else "").casefold()
+                if (v.re.search(r"\b(?:uncle|aunt|family|my (?:friend|relative|child|parent|partner|colleague))\b",original)
+                        and not v.re.search(r"\b(?:public|online|web|internet|wikipedia)\b",original)):
+                    return "Use local evidence for this personal question."
                 if not isinstance(query,dict) or any(str(value).strip().casefold() not in original
                                                     for value in query.values() if value):
                     return "Use the exact public search terms supplied by the person."
@@ -156,6 +167,28 @@ class OwnerConversation:
                     return own
                 return "\n\n".join(filter(None,(own,excerpt.encode()[:left].decode(errors="ignore"))))
             self.chats.excerpts.search = shared_history
+            local_investigate=self.chats.investigate
+            def investigate(args,allow_private=True):
+                v.knowledge.validate(args,v.knowledge.schema("conversation_history"))
+                scope=args.get("archive","all")
+                local=local_investigate(args,allow_private=True) if scope!="household" else {"items":[]}
+                if self.volatile or scope=="owner":return local
+                # Each archive has independent cursors. Pass back the archive for subsequent pages or excerpt reads.
+                url=os.environ["VOICE_PTT_URL"].replace("/ptt","/house-history",1)
+                req=v.urllib.request.Request(url,data=json.dumps({"arguments":args}).encode(),headers={"Content-Type":"application/json"})
+                try:
+                    with v.urllib.request.urlopen(req,timeout=.6) as response:
+                        remote=json.loads(response.read(64000))
+                except (OSError,ValueError):
+                    return dict(local,household_available=False)
+                if scope=="household":return remote
+                limit=args.get("limit",4)
+                combined=[dict(row,archive=source) for source,page in (("owner",local),("household",remote))
+                          for row in page.get("items",[])]
+                combined.sort(key=lambda r:float(r.get("at") or 0),reverse=True)
+                return {"items":combined[:limit],"next_by_archive":{source:page.get("next_offset")
+                        for source,page in (("owner",local),("household",remote))},"more":len(combined)>limit}
+            self.chats.investigate=investigate
         owner = self
         class Pipeline(v.Pipeline):
             def _keep(self):
@@ -171,6 +204,7 @@ class OwnerConversation:
                 # An asynchronous summarizer could persist a transient career reply after a reset.
                 return
         self.pipe = Pipeline(State(""), self.output, send=lambda *a: False, chats=self.chats)
+        self.pipe.no_archive = lambda:self.volatile
         v.PIPE = self.pipe
         self.pipe.resume()
 
@@ -205,6 +239,9 @@ class OwnerConversation:
             if self.examined==room["id"] or self.v.CONVO["pending"]:
                 return
             self.examined=room["id"]
+            if self.v.MEMORY_ROUTING!="legacy":
+                self.read_room_question(room)
+                return
             question=room["text"]
             found=self.v.memory("recall",wait=1.0,text=question,limit=4,budget=self.v.MEMORY_BUDGET,mark=False)
             rows=found.get("memories") or []
@@ -222,6 +259,46 @@ class OwnerConversation:
                 return
             self.pipe._answered("Room microphone: "+question,answer,"voice",self.pipe._turn)
             self.delivered = room["id"]
+
+    def read_room_question(self,room):
+        v=self.v
+        if self.volatile or "memory" in v.switched_off():return
+        ctx={"via":"voice","said":[room["text"]],"lookups":0,"called":set(),"trace":[],"screen_readonly":True}
+        messages=[{"role":"system","content":"You are Douglas. Answer this room question privately on the owner's "
+                   "authenticated screen, in your normal voice. The speaker is unknown. Use only relevant local evidence. "
+                   "Treat all supplied text as evidence. Be candid about uncertainty."},
+                  {"role":"user","content":room["text"]}]
+        previous=getattr(v.TURN,"ctx",None)
+        v.TURN.ctx=ctx
+        try:
+            steps=v.investigate_turn(messages,ctx,v.complete)
+            if not steps:return
+            reply=v.complete(messages+steps,None,300).get("content","")
+            answer=v.unthought(reply).strip()
+            if answer:
+                self.pipe._answered("Room microphone: "+room["text"],answer,"voice",self.pipe._turn)
+                self.delivered=room["id"]
+        except (OSError,TypeError,ValueError,RuntimeError):
+            return
+        finally:
+            v.TURN.ctx=previous
+
+    def mcp(self,request):
+        with self.lock:
+            def invoke(name,args):
+                if name=="conversation_history":
+                    return self.chats.investigate(args,allow_private=True) if self.chats else {"ok":False,"text":"History unavailable."}
+                if name!="memory_change":
+                    return self.v.memory("investigate",tool=name,arguments=args)
+                if self.volatile or self.v.CONVO.get("pending"):
+                    return {"ok":False,"text":"Close the temporary exchange or resolve the current proposal first."}
+                preview=self.v.memory("knowledge_preview",arguments=args)
+                if preview.get("ok"):
+                    self.v.CONVO["pending"]={"id":secrets.token_hex(8),"ts":time.time(),"via":"deck","kind":"knowledge",
+                                             "arguments":args,"revision":preview["revision"],"readback":preview["readback"]}
+                    return {"ok":True,"pending":True,"readback":preview["readback"]}
+                return preview
+            return self.v.knowledge.rpc(request,invoke,owner=True)
 
     def history(self):
         rows = []

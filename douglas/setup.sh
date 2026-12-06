@@ -35,6 +35,7 @@ if ! getent passwd douglas-agent 2>/dev/null | grep -q ':/nonexistent:'; then
         || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin douglas-agent
 fi
 install -m 755 "$here/douglas-agent.py" /opt/douglas/douglas-agent.py
+install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
 install -m 644 "$here/douglas_private_chat.py" /opt/douglas/douglas_private_chat.py
 install -m 644 "$here/douglas-agent.service" /etc/systemd/system/douglas-agent.service
 install -m 644 "$here/douglas-agent-vitals.socket" /etc/systemd/system/douglas-agent-vitals.socket

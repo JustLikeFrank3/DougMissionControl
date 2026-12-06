@@ -30,6 +30,8 @@ with tempfile.TemporaryDirectory() as d:
     os.environ["MEMORY_OWNER_SOCKET"] = str(root/"owner.sock")
     def session():
         v = broker.load_runtime()
+        v.MEMORY_ROUTING = "legacy"
+        v.MEMORY_HINTS = True  # exercise optional bounded injection
         v.JOBCONTEXT_URL = v.JOBCONTEXT_TOKEN = ""
         v.TONE_FILE = "/dev/null"
         v.INSTR_DIR = str(root/"empty")

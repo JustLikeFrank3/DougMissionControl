@@ -63,6 +63,9 @@ def load(name, file):
 
 
 voice = load("voice", "douglas-voice.py")
+# The historical routing suite also verifies the operator rollback switch.
+voice.MEMORY_ROUTING = "legacy"
+voice.offer_tools()
 agent = load("agent", "douglas-agent.py")      # the reader of what we write
 # The two questions the program puts to the model on its own are stood in for
 # here, so that no turn in these tests reaches for a model server by itself;

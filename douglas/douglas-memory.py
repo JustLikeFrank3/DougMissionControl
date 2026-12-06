@@ -157,6 +157,9 @@ def E(name: str, default: str = "") -> str:
 _spec = importlib.util.spec_from_file_location("douglas_import", os.path.join(os.path.dirname(__file__), "douglas_import.py"))
 imports = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(imports)
+_kspec = importlib.util.spec_from_file_location("douglas_knowledge", os.path.join(os.path.dirname(__file__), "douglas_knowledge.py"))
+knowledge = importlib.util.module_from_spec(_kspec)
+_kspec.loader.exec_module(knowledge)
 
 READ_AUDIENCE = contextvars.ContextVar("memory_audience", default="owner")
 DB = E("MEMORY_DB", "/var/lib/douglas-memory/memory.db")
@@ -447,6 +450,11 @@ class Store:
         self.lock = threading.RLock()
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.path = path
+        self.semantic_min = EMBED_MIN
+        owner=E("DOUGLAS_OWNER","").strip().casefold()
+        self.owner_entity=next((entity for part in E("MEMORY_ENTITIES").split(";")
+                                for entity,_,aliases in [part.partition("=")]
+                                if owner and owner in [entity,*[a.strip().casefold() for a in aliases.split(",")]]),owner or None)
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         for pragma in ("journal_mode=WAL", "synchronous=FULL", "foreign_keys=ON", "secure_delete=ON"):
@@ -578,6 +586,13 @@ class Store:
                 item_key TEXT PRIMARY KEY, document TEXT NOT NULL, line INTEGER NOT NULL,
                 payload TEXT NOT NULL);
             CREATE INDEX drafts_by_document ON import_drafts(document,line);
+        """, """
+            CREATE TABLE memory_links (
+                source INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                target INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                predicate TEXT NOT NULL, PRIMARY KEY(source,target,predicate));
+            CREATE TABLE entity_redirects (source TEXT PRIMARY KEY REFERENCES entities(id), target TEXT NOT NULL REFERENCES entities(id));
+            CREATE TABLE knowledge_receipts (ticket TEXT PRIMARY KEY, action TEXT NOT NULL, revision TEXT NOT NULL, at REAL NOT NULL, audit TEXT NOT NULL);
         """]
         with self.lock:
             have = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -769,7 +784,7 @@ class Store:
     # -- reading, for the assistant ---------------------------------------------
 
     def recall(self, text: str, limit: int = 6, budget: int = 900, kinds=None, mark: bool = True,
-               categories=None, after=None, before=None) -> list[dict]:
+               categories=None, after=None, before=None, strategy="hybrid") -> list[dict]:
         """What is remembered that bears on a message, as many as fit in
         `budget` characters (one that does not fit is passed over for a
         shorter one, not the end of the list). Found two ways: by the
@@ -798,7 +813,9 @@ class Store:
         allowed = sorted(allowed)
         # The question's vector is asked for before anything is held: the
         # embedding service may take its time, and nobody waits behind that.
-        qv = self.embedder.question(text[:2000]) if self.embedder and len(words(text)) else None
+        qv = self.embedder.question(text[:2000]) if strategy!="lexical" and self.embedder and len(words(text)) else None
+        if strategy=="semantic":q=""
+        if strategy=="semantic" and qv is None:raise Problem("The semantic index is unavailable. Try lexical search.")
         tag = self.embedder.known if qv is not None else None     # what made qv: only its like is used
         if not q and qv is None:
             return []
@@ -2111,9 +2128,17 @@ class Desk:
                 "external" if role == "reader" or req.get("external") is True else "household")
             token = READ_AUDIENCE.set(audience)
             try:
-                if audience == "external" and op not in (*LOOKS, "recall", "known", "tasks", "stats"):
+                if audience == "external" and op not in (*LOOKS, "recall", "known", "tasks", "stats","investigate"):
                     raise Problem("Only approved shared memories are available here.")
-                if audience == "external" and op == "stats":
+                if op == "investigate":
+                    out=knowledge.query(self.store,req.get("tool"),req.get("arguments"),audience)
+                elif op in ("knowledge_preview","knowledge_apply") and role=="owner":
+                    args=req.get("arguments")
+                    if not isinstance(args,dict) or SECRET.search(str(args)):raise Problem("Invalid change.")
+                    if op=="knowledge_apply" and not isinstance(req.get("ticket"),str):raise Problem("Confirmation required.")
+                    out=knowledge.maintenance(self.store,args,ticket=req.get("ticket") if op=="knowledge_apply" else None,
+                                              revision=req.get("revision"))
+                elif audience == "external" and op == "stats":
                     with self.store.rlock:
                         count = self.store.rd.execute("SELECT COUNT(*) FROM memories WHERE status='active'").fetchone()[0]
                     out = {"active": count, "notes": False}
@@ -2123,7 +2148,9 @@ class Desk:
                 READ_AUDIENCE.reset(token)
         except (Problem, imports.ReviewError) as e:
             return {"ok": False, "text": str(e)}
-        except (TypeError, ValueError, sqlite3.Error) as e:
+        except ValueError as e:
+            return {"ok":False,"text":str(e)[:180]}
+        except (TypeError, sqlite3.Error) as e:
             log(f"memory: {role} {op} failed: {type(e).__name__}")
             return {"ok": False, "text": f"The memory could not do that ({type(e).__name__})."}
         if op not in ("recall", "log", "cursor", "stats", "tasks", "known", "notices"):   # which, and how long: never the words

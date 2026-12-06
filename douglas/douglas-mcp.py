@@ -433,6 +433,24 @@ TOOLS = [
 CALLS = {tool["name"]: tool.pop("call") for tool in TOOLS}
 
 
+import importlib.util
+_kspec=importlib.util.spec_from_file_location("douglas_knowledge",os.path.join(os.path.dirname(__file__),"douglas_knowledge.py"))
+knowledge=importlib.util.module_from_spec(_kspec)
+_kspec.loader.exec_module(knowledge)
+
+def knowledge_call(name,args):
+    try:
+        knowledge.validate(args,knowledge.schema(name))
+    except ValueError as e:
+        return str(e),True
+    result=memory("investigate",tool=name,arguments=args)
+    return json.dumps(result,ensure_ascii=False),not result.get("ok")
+
+for descriptor in knowledge.descriptors():
+    name=descriptor["name"]
+    TOOLS.append(descriptor)
+    CALLS[name]=lambda args,n=name:knowledge_call(n,args)
+
 def offered() -> list[dict]:
     return TOOLS
 

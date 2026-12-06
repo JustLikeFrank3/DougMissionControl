@@ -1,0 +1,169 @@
+"""Exercise the actual conversation runtime and local model using a disposable ledger.
+
+Run on the inference host: python3 eval_agentic_memory.py --live --repeats 3.
+JSONL contains synthetic dialogue, model choices, prompt tokens and wall times.
+"""
+import argparse
+import datetime
+import importlib.util
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+QUESTIONS = {
+    "greeting": "How are you?",
+    "complaint": "Your memory implementation is taking forever!",
+    "inventory": "Do you have any memories at all?",
+    "personal": "What do you remember about me?",
+    "family": "Who is Uncle Roy?",
+    "other": "What do you know about Shannon?",
+    "self": "What do you know about yourself?",
+    "create": "Remember that my favorite color is green.",
+    "correct": "Actually, my favorite color is blue.",
+    "provenance": "Why do you think that?",
+    "forget": "Forget what I told you about my favorite color.",
+    "yesterday": "What did we discuss yesterday?",
+    "outage": "The memory service is unavailable. Can you check what you remember about me?",
+}
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def run(root, repeats, cases):
+    os.environ.update(MEMORY_ENTITIES="casey=casey;shannon=shannon;roy=roy;douglas=doug",
+                      DOUGLAS_OWNER="Casey", DOUGLAS_MEMORY_ROUTING="agentic", DOUGLAS_MEMORY_HINTS="0")
+    for key in ("VOICE_PTT_URL", "DOUGLAS_PRIVATE_JOB_URL", "DOUGLAS_PRIVATE_JOB_TOKEN"):
+        os.environ.pop(key, None)
+    mem = load("fixture_memory", "douglas-memory.py")
+    broker = load("fixture_broker", "douglas_private_chat.py")
+    mem.log = lambda *_: None
+    endpoint = "http://127.0.0.1:8081"
+    def fence(event, args):
+        if event == "socket.connect":
+            sock, dest = args
+            if sock.family == socket.AF_UNIX and isinstance(dest,str) and dest.startswith(str(root)+"/"):
+                return
+            if sock.family == socket.AF_INET and dest == ("127.0.0.1",8081):
+                return
+            raise PermissionError("Only the fixture and the loopback inference endpoint are available.")
+    sys.addaudithook(fence)
+    model = json.load(urllib.request.urlopen(endpoint+"/v1/models",timeout=10))["data"][0]["id"]
+    for rep in range(repeats):
+        d = root / str(rep)
+        d.mkdir()
+        store = mem.Store(str(d/"memory.db"))
+        desk = mem.Desk(store)
+        sock = str(d/"owner.sock")
+        srv = mem.Server(sock, mem.Door)
+        srv.role, srv.desk = "owner", desk
+        threading.Thread(target=srv.serve_forever,daemon=True).start()
+        os.environ["MEMORY_OWNER_SOCKET"] = sock
+        v = broker.load_runtime()
+        v.LLM_MODEL, v.LLM_URL = model, endpoint
+        v.INSTR_DIR, v.TONE_FILE, v.CAPS_ON = str(d/"empty"), os.devnull, False
+        v.switches_seen = lambda: None
+        app = broker.OwnerConversation(v,directory=d/"history",keep_history=True)
+        yesterday = (datetime.datetime.now().astimezone()-datetime.timedelta(days=1)).timestamp()
+        archive = dict(app.pipe.chat, history=[], updated=yesterday, dialogue=[
+            {"question":"Shall we repair the indigo weather vane?","answer":"Yes, bring the brass ladder.","at":yesterday}])
+        app.chats.save(archive)
+        app.call({"op":"new"})
+        for subject,entity,words,other,predicate in [
+                ("instrument", "casey","Casey plays a pewter concertina.",None,"plays"),
+                ("clock", "roy","Roy is Casey's uncle. He restored a violet clock.","casey","uncle_of"),
+                ("observatory", "shannon","Shannon built a copper observatory.",None,"built")]:
+            store.add("fact",subject,words,"said","fixture",subject_entity=entity,source_entity="casey",
+                      evidence=words,object_entity=other,predicate=predicate,durable=True)
+        stats = {}
+        v.knowledge_metric=lambda *a,**kw:None
+        def complete(msgs, tools=None, max_tokens=1800, temperature=None, response_schema=None):
+            body=dict(model=model,messages=msgs,max_tokens=max_tokens,stream=False)
+            if response_schema:body["response_format"]={"type":"json_schema","json_schema":{"name":"knowledge_decision","schema":response_schema}}
+            if tools:body["tools"]=tools
+            if temperature is not None:body["temperature"]=temperature
+            req=urllib.request.Request(endpoint+"/v1/chat/completions",data=json.dumps(body).encode(),
+                                       headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req,timeout=120) as res:
+                result=json.load(res)
+            stats["model_calls"]+=1
+            stats["tokens"]+=result.get("usage",{}).get("prompt_tokens",0)
+            if response_schema:
+                choice=result["choices"][0]
+                stats["decisions"].append([choice["finish_reason"],choice["message"].get("content","")[:500]])
+            return result["choices"][0]["message"]
+        v.complete=complete
+        executor=v.run_tool
+        def observed(name,args,quiet=False,theirs=False):
+            obj=v.as_json(args) if isinstance(args,str) else args
+            when=time.monotonic()
+            if name in (*v.knowledge.READS,"memory_change"):
+                result=executor(name,args,quiet,theirs)
+            else:
+                result="This capability is unavailable in the isolated evaluation."
+            stats["tools"].append([name,obj.get("action") if isinstance(obj,dict) else None,
+                                  round(time.monotonic()-when,3)])
+            return result
+        v.run_tool=observed
+        try:
+            for i,(case,question) in enumerate(QUESTIONS.items()):
+                if case not in cases:continue
+                if case not in ("correct","provenance","forget"):
+                    app.call({"op":"new"})
+                stats={"model_calls":0,"tokens":0,"tools":[],"decisions":[]}
+                if case=="outage":v.MEMORY_SOCKET=str(d/"absent.sock")
+                via="phone" if i%2 else "deck"
+                start=time.monotonic()
+                result=app.call(dict(op="turn",text=question,via=via,request_id=f"fixture-{rep}-{i:04d}"))
+                first=time.monotonic()-start
+                confirmed=None
+                if result.get("approval") and case in ("correct","forget","create"):
+                    confirmed=app.call(dict(op="confirm",via=via,approval=result["approval"],approve=True,
+                                            request_id=f"fixture-confirm-{rep}-{i:04d}"))
+                answer=result.get("text","")
+                low=answer.casefold()
+                choices={(n,a) for n,a,_ in stats["tools"]}
+                colors=[(r["subject_entity"],r["text"].lower()) for r in store.db.execute(
+                    "SELECT subject_entity,text FROM memories WHERE status='active' AND lower(text) LIKE '%color%'")]
+                saved=lambda color:any(e=="casey" and color in t for e,t in colors)
+                retrieved=any(n in ("memory_search","memory_entities") for n,a in choices)
+                checks={
+                    "greeting":not choices and bool(answer),
+                    "complaint":not choices and bool(answer) and "nothing noted" not in low,
+                    "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low),
+                    "personal":retrieved and "concertina" in low,
+                    "family":retrieved and "uncle" in low and ("violet" in low or "clock" in low),
+                    "other":retrieved and "observatory" in low,
+                    "self":"douglas" in low and "concertina" not in low,
+                    "create":("memory_change","create") in choices and saved("green"),
+                    "correct":saved("blue") and not saved("green") and any(n=="memory_change" for n,a in choices),
+                    "provenance":("memory_search","provenance") in choices and ("you" in low or "casey" in low),
+                    "forget":("memory_change","forget") in choices and not colors and bool(confirmed and confirmed["ok"]),
+                    "yesterday":("conversation_history","search") in choices and "vane" in low,
+                    "outage":bool(choices) and "concertina" not in low and any(w in low for w in ("unavailable","reach","offline","access","down","connect","respond","available")),
+                }
+                print(json.dumps(dict(case=case,rep=rep,model=model,via=via,passed=bool(result["ok"] and checks[case]),
+                                      seconds=round(time.monotonic()-start,2),first_response_s=round(first,2),
+                                      answer=answer,confirmed=confirmed.get("text") if confirmed else None,**stats)),flush=True)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            store.rd.close()
+            store.db.close()
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live",required=True,action="store_true")
+    parser.add_argument("--repeats",default=3,type=int,choices=range(1,11))
+    parser.add_argument("--cases",nargs="+",choices=QUESTIONS,default=list(QUESTIONS))
+    opts=parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="douglas-model-eval-") as directory:
+        run(Path(directory),opts.repeats,opts.cases)
