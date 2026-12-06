@@ -162,6 +162,26 @@ def main():
     assert 65 in witnessed and 66 in witnessed and output[0]["lines"]==[65,66]
     assert R.response_format("agenda")["json_schema"]["schema"]["properties"]["topics"]["maxItems"] < 12
     assert R.response_format("verify")=={"type":"json_object"}
+    # A decoder character ceiling used to cut valid prose in the middle of a word.
+    # Limit collection sizes without making a fluent, evidence-supported sentence invalid.
+    assert "maxLength" not in R.response_format("answer")["json_schema"]["schema"]["properties"]["text"]
+    panels[66]["text"]="The team tested shutters; they have not tried the new coating."
+    notes[66]["text"]=panels[66]["text"]
+    def compare_methods(stage, instruction, data):
+        if stage=="agenda":return {"topics":[dict(text="The shutters were tested.",lines=[66])]}
+        if stage=="assign":return {"assignments":[dict(id=3,topics=[0],search=["shutters","coating"])],"detail":[]}
+        if stage=="witnesses":return {"passages":[dict(line=66,quote="tested shutters")]}
+        if stage=="answer":return dict(text="The team tested shutters.",lines=[66])
+        if stage=="supported_parts":
+            assert data["covered"]==["The team tested shutters."]
+            return {"parts":[dict(text="The new coating remains untested.",evidence=[dict(line=10,quote="have not tried the new coating")])]}
+        if stage=="verify":
+            assert any(n==66 for n,_,_ in data[0]["source"])
+            return {"verdicts":[dict(id=0,supported=True,lines=[66])]}
+        raise AssertionError(stage)
+    output=R.publish([],notes,panels,compare_methods,6300,[],dict(proposed=0,rejected=0,duplicates=0))
+    assert output[0]["text"]=="The team tested shutters. The new coating remains untested."
+    assert output[0]["lines"]==[66]
     empty,_=fixture(["...", " "],["point","point"])
     assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
     many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],
