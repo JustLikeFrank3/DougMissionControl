@@ -221,6 +221,12 @@ def main():
             assert edited["candidates"]==rerun["candidates"]
             assert "inventory" not in edited["report"]
             assert json.loads(sql.one("SELECT report FROM summaries WHERE session=?",ident)["report"])["inventory"]
+            assert ledger.op_summarize({"id":ident,"report_only":True,"edit_verified":True,"review_publication":True})["ok"]
+            calls_before=len(invoked)
+            ledger.summarize(ledger.session(ident))
+            reviewed=ledger.op_summary({"id":ident})
+            assert reviewed["report"]==edited["report"] and reviewed["candidates"]==edited["candidates"]
+            assert module.NOTES not in invoked[calls_before:] and module.R.MAP not in invoked[calls_before:]
             # Restart on persisted part boundaries. Repeated summaries never borrow a previous generation's evidence.
             ledger.to_summarize(ledger.session(ident))
             ledger.summarize(ledger.session(ident))

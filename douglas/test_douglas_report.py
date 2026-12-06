@@ -182,6 +182,51 @@ def main():
     output=R.publish([],notes,panels,compare_methods,6300,[],dict(proposed=0,rejected=0,duplicates=0))
     assert output[0]["text"]=="The team tested shutters. The new coating remains untested."
     assert output[0]["lines"]==[66]
+    # ASR may omit the question mark even when the actual words express uncertainty.
+    panels[70]["text"]="We don't know why the museum lenders aren't using the docket"
+    assert R.checked_claim(dict(text="Why are the lenders not using the docket?",section="question"),
+                           [70],notes,panels)
+
+    # The forwardable edition preserves a separate verified operational mechanism,
+    # and prints an actual unresolved question only after checking its original speech.
+    existing = [dict(section="executive",text="The paintings can move.",lines=[2],times=[140.])]
+    panels[2]["text"] = existing[0]["text"]
+    panels[3]["text"] = "The docket generates the transport permit."
+    panels[70]["text"] = "Why are the lenders not using the docket?"
+    for row,line in zip(notes,panels): row["text"]=line["text"]
+    inventory = existing + [dict(section="discovery",text=panels[3]["text"],lines=[3],times=[210.])]
+    def final_reader(stage,instruction,data):
+        if stage=="reconcile":return {"main":[0],"detail":[],"investigate":[1]}
+        if stage=="mechanisms":return {"keep":[1]}
+        if stage=="bottom_line":return {}
+        if stage=="open_inquiry":
+            assert 70 in dict(data["source"])
+            return {"questions":[dict(text="Why are lenders not using the docket?",lines=[70],quotes=["not using the docket"])]}
+        assert stage=="verify" and data[0]["section"]=="question"
+        return {"verdicts":[dict(id=0,supported=True,lines=[70])]}
+    report=R.complete_brief(existing,inventory,notes,panels,final_reader,6300,[],dict(proposed=0,rejected=0,duplicates=0))
+    assert [c["section"] for c in report]==["executive","discovery","question"]
+    assert report[-1]["lines"]==[70]
+    # Distinguish a source-supported suggested inquiry from attributing a question to a participant.
+    def suggested(stage,instruction,data):
+        if stage=="open_inquiry":
+            return {"questions":[dict(text="Why are all lenders refusing permits?",lines=[70],quotes=[])]}
+        if stage=="inquiry_basis":
+            return dict(basis="Lender uptake of the docket is unclear.",question="What keeps lenders from using the docket?",
+                        lines=[70],quotes=["not using the docket"])
+        if stage=="inquiry_check":
+            return {"supported":True,"lines":[70]}
+        if stage=="verify":
+            row=data[0]
+            return {"verdicts":[dict(id=0,supported=row["section"]=="finding",lines=[70] if row["section"]=="finding" else [])]}
+        return final_reader(stage,instruction,data)
+    reviewed=R.complete_brief(existing,inventory,notes,panels,suggested,6300,[],dict(proposed=0,rejected=0,duplicates=0))
+    assert reviewed[-1]["text"]=="What keeps lenders from using the docket?" and reviewed[-1]["origin"]=="editorial_question"
+    def veto(stage,instruction,data):
+        if stage=="inquiry_check":return {"supported":False,"lines":[]}
+        return suggested(stage,instruction,data)
+    rejected=R.complete_brief(existing,inventory,notes,panels,veto,6300,[],dict(proposed=0,rejected=0,duplicates=0))
+    assert not any(c.get("origin")=="editorial_question" for c in rejected)
     empty,_=fixture(["...", " "],["point","point"])
     assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
     many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],

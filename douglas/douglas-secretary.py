@@ -1115,6 +1115,9 @@ class Secretary:
                     if prior["by"] != "synthesis" or not published.get("sections"):
                         return {"ok":False,"why":"state","text":"A verified report is required for this edit."}
                     checkpoint["verified"] = published.get("inventory") or [c for group in published["sections"] for c in group["claims"]]
+                    if a.get("review_publication") is True:
+                        # Replay only the final reader review from this meeting's persisted, approved prose.
+                        checkpoint["published"] = [c for group in published["sections"] for c in group["claims"]]
                 plan.update(report_only=True, started_at=self.now())
                 self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report=?,tries=0,retry=0 "
                               "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), json.dumps(checkpoint), s["id"])
@@ -1415,16 +1418,19 @@ class Secretary:
             inventory = work["verified"]
             available = {n for it in items for n in it["lines"]}
             if any(not c["lines"] or not set(c["lines"]).issubset(available)
-                   or c["times"] != [lines[n]["t0"] for n in c["lines"]] for c in inventory):
+                   or c["times"] != [lines[n]["t0"] for n in c["lines"]] for c in inventory + work.get("published", [])):
                 report = {"claims":[], "warnings":["prior report references changed"],
                           "proposed":0, "rejected":0, "duplicates":0}
             else:
                 warnings = []
                 totals = {"proposed":0, "rejected":0, "duplicates":0}
-                claims = R.publish(inventory, items, lines, ask, limit, warnings, totals, source_budget=source_budget)
+                claims = work.get("published") or R.publish(inventory, items, lines, ask, limit, warnings, totals, source_budget=source_budget)
                 report = dict(inventory=inventory, claims=claims, warnings=sorted(set(warnings)), **totals)
         else:
             report = R.build(items, lines, ask, limit=limit, source_budget=source_budget)
+        if report.get("claims") and len(items) >= 70:
+            report["claims"] = R.complete_brief(report["claims"],report.get("inventory",[]),items,lines,
+                                                ask,limit,report["warnings"],report)
         calls = [v[1] for v in cache.values()]
         metrics = dict(calls=calls, inference_calls=len(calls), input_tokens=sum(c["input_tokens"] for c in calls),
                        output_tokens=sum(c["output_tokens"] for c in calls),
