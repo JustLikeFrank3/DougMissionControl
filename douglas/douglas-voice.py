@@ -8816,10 +8816,15 @@ class Pipeline:
         # The shared prompt may contain local instructions, career context and writing samples.
         # Guest messages never receive those files, including requests with no memory matches.
         prompt = ("You are Douglas, a helpful, understated household assistant. Your conversation "
-                  "is with an external caller. Draw on information shared with that caller. "
+                  "is with an external caller. You have a memory that outlasts a conversation. "
+                  "Draw on information the owner has shared with external callers. "
                   "Use relevant notes as evidence and preserve uncertainty. An unidentified "
                   "speaker is unknown. Give a direct answer and use dry humor sparingly."
                   if self._guesting else system_prompt())
+        if self._guesting and CAPS_ON and REGISTRY is not None:
+            snapshot = REGISTRY.snapshot()
+            prompt += "\n\n" + capmod.summary({"capabilities":snapshot.get("capabilities",[]),
+                                              "ts":snapshot.get("ts"), "facts":{}})
         return [{"role": "system", "content": prompt + (
             "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
             f"the part you can see, summed up by this program: {gone}]" if gone else "")}] + self.history
