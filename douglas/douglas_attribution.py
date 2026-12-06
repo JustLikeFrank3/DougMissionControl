@@ -38,6 +38,14 @@ def style_slot(text):
     return next((key for key, pattern in axes if re.search(pattern, text, re.I)), None)
 
 
+def introduction(text, names):
+    aliases = "|".join(re.escape(a) for a in sorted(names,key=len,reverse=True)) or "Douglas"
+    match = re.match(rf"^(?:(?:this is|my name is|it['’]s|i am|i['’]m)\s+({aliases})|({aliases})\s+here)\s*(?:[.!,:;–—-]+\s*|$)", text, re.I)
+    if not match:
+        return None, text
+    return names[(match[1] or match[2]).casefold()], text[match.end():]
+
+
 def extract(turn, names, previous=""):
     """Return (handled, records). An empty handled result requires clarification.
     Preserve a multi-sentence story and its evidence intact. A claim of identity
@@ -45,11 +53,7 @@ def extract(turn, names, previous=""):
     original = turn.strip()
     raw = re.sub(r"^(?:please\s+)?(?:remember(?:\s+that)?|note down)\b[,: ]*", "", original, flags=re.I)
     alias = "|".join(re.escape(a) for a in sorted(names,key=len,reverse=True)) or "Douglas"
-    speaker = None
-    intro = re.match(rf"^(?:(?:this is|it['’]s|i am|i['’]m)\s+({alias})|({alias})\s+here)\s*[.!,:;–—-]+\s*", raw, re.I)
-    if intro:
-        speaker = names[(intro[1] or intro[2]).casefold()]
-        raw = raw[intro.end():]
+    speaker, raw = introduction(raw, names)
     raw = re.sub(r"^(?:please\s+)?remember(?:\s+that)?\s+", "", raw, flags=re.I)
     raw = re.sub(r"^(?:douglas|doug),\s*", "", raw, flags=re.I)
     if re.search(r"\b(?:if|unless|perhaps|hypothetically)\b",raw,re.I) or raw.endswith("?"):
@@ -64,7 +68,7 @@ def extract(turn, names, previous=""):
         target = "douglas"
     direct = re.match(rf"^({alias}|I|my|you|your|she|he|they|her|his|their)\b",raw,re.I)
     if not direct:
-        return (bool(REFERENCE.search(raw) or intro or re.search(rf"\b(?:{alias})\b",raw,re.I)), [])
+        return (bool(REFERENCE.search(raw) or speaker or re.search(rf"\b(?:{alias})\b",raw,re.I)), [])
     word = direct[1].casefold()
     if word in ("he","she","they","his","her","their"):
         subject = antecedent(previous, names)

@@ -1206,6 +1206,17 @@ class Store:
         return [p for p in self.conflicts(memory=memory, limit=12)["pairs"]
                 if memory in (p["a"]["id"], p["b"]["id"])][:limit]
 
+    def with_style(self, records, entity, limit):
+        if not entity:
+            return records
+        with self.rlock:
+            styles = self.rd.execute("SELECT * FROM memories WHERE status='active' AND subject_entity=? "
+                                     "AND predicate='conversation_style' AND kind='lesson' AND "
+                                     "(durable=1 OR verified='owner-reviewed') ORDER BY updated DESC LIMIT 2",
+                                     (entity,)).fetchall()
+        ids = {row["id"] for row in styles}
+        return ([self.shown(row) for row in styles] + [row for row in records if row["id"] not in ids])[:limit]
+
     def matching(self, text: str, limit: int = 3) -> tuple[list[dict], int]:
         """The memories a person most likely means by "forget that ...":
         read back to them before anything is forgotten. And how many more
@@ -1748,12 +1759,13 @@ class Desk:
         s = self.store
         if op == "recall":
             # Asked for somebody who is not the owner, it is not marked as used.
-            return {"memories": s.recall(str(r.get("text") or "")[:2000], whole(r.get("limit") or 6, 12, 1),
+            records = s.recall(str(r.get("text") or "")[:2000], whole(r.get("limit") or 6, 12, 1),
                                          whole(r.get("budget") or 900, 3000, 100),
                                          r.get("kinds") if isinstance(r.get("kinds"), list) else None,
                                          mark=r.get("mark") is not False,
                                          categories=r.get("categories") if isinstance(r.get("categories"), list)
-                                         else None, after=r.get("after"), before=r.get("before"))}
+                                         else None, after=r.get("after"), before=r.get("before"))
+            return {"memories":s.with_style(records,r.get("speaker"),whole(r.get("limit") or 6,12,1))}
         if op in LOOKS:
             return self.looked(op, r)
         if op == "remember":
@@ -1928,7 +1940,8 @@ class Desk:
                 raise Problem("Member credential required.")
             token=READ_AUDIENCE.set("member/"+member[0])
             try:
-                return {"memories":s.recall(str(r.get("text") or "")[:1500],mark=False)}
+                records = s.recall(str(r.get("text") or "")[:1500],mark=False)
+                return {"memories":s.with_style(records,member[0],6)}
             finally:
                 READ_AUDIENCE.reset(token)
         if op == "owner_recall":

@@ -4288,7 +4288,9 @@ def recalled(asked: str, via: str = "") -> str:
         return ""
     # Looked up for somebody who is not the owner, it is not marked as used:
     # what they ask must not decide what he keeps longest.
+    speaker, _ = attribution.introduction(asked, attribution.registry(E("MEMORY_ENTITIES",""),OWNER))
     got = memory("recall", wait=1.0, text=asked[:1500], limit=6, budget=MEMORY_BUDGET,
+                 **({"speaker":speaker} if speaker and via not in NOT_THE_OWNER else {}),
                  **({"mark": False} if via in NOT_THE_OWNER else {}), **({"external":True} if via==CHATGPT_VIA else {}))
     new = [m for m in got.get("memories") or [] if isinstance(m, dict)
            and m.get("id") not in CONVO["recalled"]]

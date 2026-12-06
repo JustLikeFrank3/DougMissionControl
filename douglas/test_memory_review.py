@@ -104,6 +104,13 @@ with tempfile.TemporaryDirectory() as root:
     other = attr.extract("I'm Alex. I prefer detailed replies.",names)[1][0]
     replacement = call("assistant","remember",conversation="third",**other)
     assert replacement["what"]=="replaced" and owner("get",id=one)["superseded_by"]==replacement["id"]
+    latest = owner("get",id=replacement["id"])
+    owner("publish_memory",id=latest["id"],revision=latest["updated"],audience="member",ordinary=True)
+    assert not call("assistant","recall",text="What time is lunch?",speaker="alex")["memories"]
+    member = owner("enroll_member",subject_entity="alex")["member_key"]
+    assert owner("member_recall",text="What time is lunch?",member_key=member)["memories"][0]["id"]==latest["id"]
+    other_member = owner("enroll_member",subject_entity="lou")["member_key"]
+    assert not owner("member_recall",text="What time is lunch?",member_key=other_member)["memories"]
     # Legacy statements remain private and cannot be overwritten by a new anonymous capture.
     legacy = owner("add",kind="fact",subject="fixture colour",text="The fixture was blue.")
     store.db.execute("UPDATE memories SET source='said', verified='legacy-review' WHERE id=?",(legacy["id"],))
