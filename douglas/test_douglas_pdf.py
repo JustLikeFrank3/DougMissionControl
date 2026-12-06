@@ -138,6 +138,20 @@ last, first = [d[4] for d in drawn(t["pages"][0])], [d[4] for d in drawn(t["page
 check("a heading is not left alone at the foot of a page: it goes over with what it heads",
       ("A heading near the foot" in last, first[:2]), (False, ["A heading near the foot", "what it heads"]))
 doc = pdf.Doc("t")
+doc.y = doc.bottom + 15
+citations = "00:02, 05:15, 11:28, 18:36"
+doc.row(citations, "A finding.")
+doc.row("20:00", "Next finding.")
+pages = [drawn(page)[:-2] for page in taken_apart(doc.pdf())["pages"]]
+labels = [(x, size, text) for page in pages for x, _, size, _, text in page if x == doc.left]
+check("every source time fits the margin and survives a page break",
+      (len(pages), " ".join(text for _, _, text in labels),
+       all(x + pdf.width(text, size) <= doc.left + 42 for x, size, text in labels)),
+      (2, citations + " 20:00", True))
+check("a following note starts below the last source time",
+      (pages[0][0][1] == pages[0][1][1], pages[-1][-2][1] < pages[-1][-3][1], pages[-1][-1][4]),
+      (True, True, "Next finding."))
+doc = pdf.Doc("t")
 doc.row("00:00", "word " * 400)
 ys = [y for _x, y, *_r in drawn(taken_apart(doc.pdf())["pages"][0])][:-2]
 check("lines go down the page, evenly", (ys == sorted(ys, reverse=True), len({round(a - b, 2) for a, b in zip(ys[1:-1], ys[2:])})),

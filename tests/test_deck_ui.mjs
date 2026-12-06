@@ -1487,6 +1487,8 @@ test('where a kept meeting stands, in a few words', () => {
   assert.equal(line({ state: 'stopped', stage: '' }), 'waiting for the last of its sound');
   assert.equal(line({ state: 'stopped', stage: 'transcribing', progress: 0.404 }), 'being written down · 40%');
   assert.equal(line({ state: 'stopped', stage: 'preparing', progress: null }), 'being written down');
+  assert.deepEqual(sec.sessionLine({ state: 'stopped', stage: 'ready', summary: 'partial' }),
+    { text: 'written down · incomplete synopsis', cls: 'warn' });
   assert.equal(line({ state: 'stopped', stage: 'summarizing' }), 'written down · being summarized');
   assert.equal(line({ state: 'stopped', stage: 'ready', summary: 'done', waiting: 3 }),
     'written down · summarized · 3 waiting for your yes');

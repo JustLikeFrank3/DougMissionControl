@@ -230,7 +230,11 @@ def due(s: dict, now: float, cfg: dict) -> str:
 # by when only if a line says when. The check is this program's, not the
 # model's, and what it drops is counted and shown.
 
-KINDS = ("point", "decision", "action", "question")
+SECTIONS = {"point": "Key discussion topics", "discovery": "Technical discoveries",
+            "decision": "Decisions in chronological order", "action": "Assigned action items",
+            "followup": "Suggested follow-up", "risk": "Risks and blockers", "hypothesis": "Unresolved hypotheses",
+            "question": "Open questions", "recommendation": "Recommendations", "implication": "Implications"}
+KINDS = tuple(SECTIONS)
 GROUNDED = 0.6                     # the share of a note's telling words that its lines must have
 THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 FILLER = frozenset("""the and for that this with from have has had are was were will would should could about
@@ -241,6 +245,8 @@ NEGATION = re.compile(r"\b(not|no|never|none|nothing|nobody|nowhere|neither|nor|
 HEDGE = re.compile(r"\b(should probably|probably should|maybe|perhaps|might|not sure|could|possibly|what if|"
                    r"how about|i think we should|think about|consider)\b")
 SETTLED = re.compile(r"\b(agreed|decided|settled|confirmed|will|going to|go with|going with)\b|['’]ll\b")
+SUBSTANTIVE = re.compile(r"\b(we (?:have )?(?:decided|agreed|approved|reversed)|assigned to|"
+                         r"hypothesis|root cause|rollout blocker|demonstration confirmed)\b", re.I)
 WHEN_FILLER = frozenset("the next this by on at end of in a an before after until".split())
 
 
@@ -293,8 +299,9 @@ def parts(lines: list, most_chars: int) -> list:
     in one go: (from, to)."""
     out, a, size = [], 0, 0
     for n, ln in enumerate(lines):
-        cost = len(ln["text"]) + 16
-        if n > a and size + cost > most_chars:
+        cost = len(ln["text"].encode()) + len((ln.get("speaker") or "").encode()) + 16
+        if n > a and (size + cost > min(most_chars, 3200) or n-a >= 32
+                      or ln.get("t0", 0) - lines[a].get("t0", 0) >= 180):
             out.append((a, n))
             a, size = n, 0
         size += cost
@@ -312,7 +319,9 @@ def _cited(it: dict, lines: list, a: int, b: int):
         return None, "names no line"
     if not all(a <= n < b for n in ns):
         return None, "names a line that is not there"
-    return sorted(set(ns))[:12], ""
+    if len(set(ns)) > 12:
+        return None, "names too many lines"
+    return sorted(set(ns)), ""
 
 
 def _who(owner: str, evidence: str, speakers: set) -> str:
@@ -339,7 +348,32 @@ def _by_when(due: str, evidence: str) -> str:
     return due if words or re.search(r"\d", low) else ""
 
 
-def checked(reply: dict, lines: list, a: int, b: int, private: bool = False) -> dict:
+# Explicit speech acts take precedence over a model's broad label. Keep the
+# original sentence, including qualifiers, in every section.
+SPEECH_ACTS = (
+    ("hypothesis", r"\b(?:(?:untested|unconfirmed|unresolved|unverified|working) hypothesis|we (?:suspect|hypothesize) that)\b"),
+    ("decision", r"\bwe (?:have )?(?:decided|agreed|approved|reversed|rescinded)\b"),
+    ("recommendation", r"\b(?:we recommend|my recommendation is|the recommendation is)\b"),
+    ("followup", r"\b(?:we could|we might|one suggestion is|a possible next step is)\b"),
+    ("risk", r"\b(?:blocks (?:the|our) (?:rollout|release|deployment)|the blocker is|the risk is)\b"),
+    ("discovery", r"\b(?:the |our )?(?:trace|measurements?|tests?|demonstration|experiment|benchmark|logs?) "
+                  r"(?:showed|demonstrated|confirmed|revealed|established) (?:that |how )?"),
+    ("implication", r"\b(?:the implication is|this implies that)\b"),
+    ("point", r"\b(?:the discussion (?:focused on|covered)|the topic was)\b"),
+)
+ASSIGNED = re.compile(r"^(?P<owner>[A-Z][a-z]+(?: [A-Z][a-z]+){0,2}) (?:will|agreed to|committed to)\b")
+DEADLINE = re.compile(r"\b(?:by|on) ((?:next |this )?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|tomorrow|today)"
+                      r"|\d{4}-\d{2}-\d{2})\b", re.I)
+
+
+def explicit_kind(kind, evidence):
+    for category, cue in SPEECH_ACTS:
+        if re.search(cue, evidence, re.I):
+            return category
+    return kind
+
+
+def checked(reply: dict, lines: list, a: int, b: int, private: bool = False, extractive: bool = False) -> dict:
     """What the model proposed for lines a to b, held against those lines.
     Returns the notes that stand, the things proposed for his memory, and a
     count of everything that was done to them."""
@@ -356,36 +390,73 @@ def checked(reply: dict, lines: list, a: int, b: int, private: bool = False) -> 
         kind, text = str(it.get("kind") or kinds[0]).strip().lower(), one_line(it.get("text"), 240)
         if kind not in kinds:
             return drop("of no kind there is")
-        if not text:
+        if not text and not (extractive and kinds == KINDS):
             return drop("says nothing")
         ns, why = _cited(it, lines, a, b)
         if ns is None:
             return drop(why)
         evidence = " ".join(lines[n]["text"] for n in ns)
-        if grounded(text, evidence) < GROUNDED:
+        if extractive and kinds == KINDS:
+            # The model selects source lines. It cannot compose or splice a new claim.
+            if text and grounded(text, evidence) < GROUNDED:
+                return drop("is not in the lines it names")
+            text = evidence.strip()
+        elif grounded(text, evidence) < GROUNDED:
             return drop("is not in the lines it names")
         return kind, text, ns, evidence
 
     items, candidates = [], []
-    for it in (reply.get("items") if isinstance(reply.get("items"), list) else [])[:60]:
+    for it in (reply.get("items") if isinstance(reply.get("items"), list) else []):
         got = base(it, KINDS)
         if got is None:
             continue
         kind, text, ns, evidence = got
+        if extractive:
+            kind = explicit_kind(kind, evidence)
         if kind in ("decision", "action") and HEDGE.search(evidence.lower()) and not SETTLED.search(evidence.lower()):
             kind = "point"                         # floated, not settled
             counts["demoted"] += 1
+        if extractive and kind in ("decision", "action"):
+            decisive = SETTLED.search(evidence.lower()) or re.search(
+                r"\b(approved|adopted|assigned|committed|reversed|rescinded|superseded|must|owns)\b", evidence, re.I)
+            if (not decisive or re.search(r"\b(maybe|might|could|hypothetical|if|proposed)\b|"
+                                          r"\bnot (?:yet )?(?:decided|agreed|assigned)\b", evidence, re.I)):
+                kind = "followup" if kind == "action" else "point"
+                counts["demoted"] += 1
         out = {"kind": kind, "text": text, "lines": ns, "at": lines[ns[0]]["t0"],
                "times": [lines[n]["t0"] for n in ns], "owner": "", "due": ""}
         if kind == "action":
-            out["owner"] = _who(it.get("owner"), evidence, {lines[n].get("speaker") or "" for n in ns} - {""})
-            out["due"] = _by_when(it.get("due"), evidence)
+            claimed_owner = it.get("owner")
+            claimed_due = it.get("due")
+            if extractive:
+                subject = ASSIGNED.match(evidence)
+                if subject and subject["owner"].casefold() not in {"we", "they", "it", "he", "she", "someone", "somebody", "the"}:
+                    claimed_owner = claimed_owner or subject["owner"]
+                dates = DEADLINE.findall(evidence)
+                if len(dates) == 1:
+                    claimed_due = claimed_due or dates[0]
+            out["owner"] = _who(claimed_owner, evidence, {lines[n].get("speaker") or "" for n in ns} - {""})
+            if extractive and out["owner"]:
+                named = re.escape(out["owner"])
+                assigned = re.search(rf"\b{named}\b\s+(?:will|shall|must|agreed|committed|owns|to)\b"
+                                     rf"|\b(?:assigned to|owned by)\s+{named}\b", evidence, re.I)
+                attributed = any(lines[n].get("speaker") == out["owner"] and
+                                 re.search(r"\bI(?: will|'ll|’ll| agreed| commit)", lines[n]["text"], re.I) for n in ns)
+                if not assigned and not attributed:
+                    out["owner"] = ""
+            out["due"] = _by_when(claimed_due, evidence)
+            if extractive and out["due"]:
+                phrase = re.escape(out["due"])
+                if not re.search(rf"\b(?:by|on|before|at|no later than)\s+{phrase}\b|"
+                                 rf"\b{phrase}\s+(?:is the deadline|at the latest)\b", evidence, re.I):
+                    if out["due"].casefold() not in {"today", "tomorrow", "tonight"}:
+                        out["due"] = ""
             counts["owners_removed"] += bool(one_line(it.get("owner"), 40)) and not out["owner"]
             counts["dues_removed"] += bool(one_line(it.get("due"), 40)) and not out["due"]
         items.append(out)
         counts["kept"] += 1
     for kind, key in (("memory", "memories"), ("reminder", "reminders")):
-        for it in (reply.get(key) if isinstance(reply.get(key), list) else [])[:20]:
+        for it in (reply.get(key) if isinstance(reply.get(key), list) else []):
             if private:
                 continue                           # nothing is proposed from a private session
             got = base(dict(it, kind=kind) if isinstance(it, dict) else it, (kind,))
@@ -404,7 +475,8 @@ def merged(found: list) -> dict:
     the same note from two parts once, the counts added up."""
     counts = {"proposed": 0, "kept": 0, "dropped": {}, "demoted": 0, "owners_removed": 0, "dues_removed": 0}
     out = {"items": [], "candidates": [], "counts": counts}
-    seen = set()
+    seen = {}
+    counts["duplicates"] = 0
     for f in found:
         for k in ("proposed", "demoted", "owners_removed", "dues_removed"):
             counts[k] += int(f["counts"].get(k, 0))
@@ -412,14 +484,70 @@ def merged(found: list) -> dict:
             counts["dropped"][why] = counts["dropped"].get(why, 0) + n
         for group in ("items", "candidates"):
             for it in f[group]:
-                key = (group, it["kind"], " ".join(re.findall(r"[a-z0-9]+", it["text"].lower())))
-                if key not in seen:
-                    seen.add(key)
-                    out[group].append(it)
+                wording = it["text"].casefold()
+                if it["kind"] in ("point", "discovery"):
+                    # Strip reporting clauses only; retain subject, verb, polarity, units and word order.
+                    wording = re.sub(r"^(?:the )?(?:tests?|demonstration|trace) (?:showed|confirmed) that ", "", wording)
+                    wording = re.sub(r", as (?:the )?(?:tests?|demonstration|trace) (?:showed|confirmed)[.!]?$", "", wording)
+                # A general discussion label and a technical observation can describe the very same fact.
+                category = "observation" if it["kind"] in ("point", "discovery") else it["kind"]
+                key = (group, category, re.sub(r"\s+", " ", wording).strip().rstrip(".!?"))
+                # Identical source text can be proposed twice, once with a missing assignment.
+                if group == "candidates":
+                    key += (it.get("due", ""),)
+                if key in seen:
+                    counts["duplicates"] += 1
+                    previous = seen[key]
+                    if group == "items":
+                        if it["kind"] == "discovery":
+                            previous["kind"] = "discovery"
+                        for field in ("owner", "due"):
+                            if not previous.get(field):
+                                previous[field] = it.get(field, "")
+                        sources = dict(zip(previous["lines"], previous["times"]))
+                        sources.update(zip(it["lines"], it["times"]))
+                        previous["lines"] = sorted(sources)
+                        previous["times"] = [sources[i] for i in previous["lines"]]
+                else:
+                    seen[key] = dict(it)
+                    out[group].append(seen[key])
     for group in ("items", "candidates"):
         out[group].sort(key=lambda it: it["at"])
     counts["kept"] = len(out["items"]) + len(out["candidates"])
     return out
+
+
+def decision_history(items: list) -> None:
+    """Link an explicit reversal to an unambiguous earlier decision about the named subject."""
+    previous = []
+    generic = set("we the our a an of to for use using decision decided agreed confirmed pilot instead".split())
+    for item in items:
+        if item["kind"] != "decision":
+            continue
+        change = re.search(r"\b(?:reversed|rescinded|superseded|replaced|cancelled|canceled)\s+(?:our |the )?"
+                           r"(.+?)(?:\s+decision\b|\s+with\b|\s+and\b|[.;]|$)", item["text"], re.I)
+        if change:
+            subject = set(re.findall(r"[\w-]+", change[1].casefold())) - generic
+            matches = [old for old in previous if subject and "superseded_at" not in old and
+                       subject.issubset(set(re.findall(r"[\w-]+", old["text"].casefold())))]
+            if len(matches) == 1:
+                matches[0]["superseded_at"] = item["at"]
+        previous.append(item)
+
+
+def executive(items: list) -> str:
+    """Use complete verified source sentences from across the meeting as the executive summary."""
+    current = [item for item in items if "superseded_at" not in item]
+    if not current:
+        return "No substantive findings were retained."
+    priority = ["decision", "discovery", "risk", "action", "hypothesis", "question",
+                "recommendation", "implication", "followup", "point"]
+    count = min(4, len(current))
+    chosen = []
+    for i in range(count):
+        period = current[i*len(current)//count:(i+1)*len(current)//count]
+        chosen.append(min(period, key=lambda it: priority.index(it["kind"])))
+    return " ".join(f"[{stamp(it['at'])}] {it['text']}" for it in chosen)
 
 
 def notes_shown(items: list) -> str:
@@ -503,31 +631,66 @@ def compose(doc, m: dict, what: str = "all") -> None:
 
     if what != "transcript":
         sm = m.get("summary")
-        if sm and sm.get("state") == "done":
-            doc.heading("Summary")
+        report = m.get("report")
+        if report and sm and sm.get("state") in ("done","partial"):
+            if sm.get("why"):
+                doc.para(sm["why"], size=9)
+            if not any(g["kind"]=="executive" for g in report["sections"]):
+                doc.heading("Executive summary")
+                doc.para(sm["text"])
+            for group in report["sections"]:
+                doc.heading(group["title"])
+                for claim in group["claims"]:
+                    extra = "".join(" - " + value for value in (
+                        claim.get("owner"), "by " + claim["due"] if claim.get("due") else "") if value)
+                    if claim["text"] and claim["times"]:
+                        citations = ", ".join(dict.fromkeys(stamp(t) for t in claim["times"]))
+                        doc.para(claim["text"] + extra, after=1)
+                        doc.para("Source  " + citations, size=8, grey=0.38, after=6)
+        elif sm and sm.get("state") in ("done", "partial"):
+            doc.heading("Executive summary" if sm.get("by") == "extractive" else "Summary")
+            if sm.get("why"):
+                doc.para(sm["why"])
             doc.para(sm.get("text") or "")
             counts = sm.get("counts") or {}
             dropped = sum(v for v in (counts.get("dropped") or {}).values() if isinstance(v, int))
             kept = counts.get("kept") or 0
-            doc.para(f"Written by the model on Douglas from {kept} note{'' if kept == 1 else 's'}, each checked "
-                     "against the lines it names" + (f"; {dropped} it proposed did not hold up and were left out"
-                                                     if dropped else "") + ".", size=8, grey=0.4)
+            if sm.get("by") == "extractive":
+                n = counts.get("findings_retained", len(m.get("items") or []))
+                doc.para(f"{n} verified findings from {sm['parts_done']} of {sm['parts']} transcript sections. "
+                         f"{dropped} proposals failed evidence checks.", size=8, grey=0.4)
+            else:
+                doc.para(f"Written by the model on Douglas from {kept} note{'' if kept == 1 else 's'}, each checked "
+                         "against the lines it names" + (f"; {dropped} it proposed did not hold up and were left out"
+                                                         if dropped else "") + ".", size=8, grey=0.4)
         elif sm:
             doc.heading("Summary")
             doc.para("Not summarized" + (f": {sm['why']}" if sm.get("why") else "") + "."
                      if sm.get("state") == "none" else "Still being summarized when this was made.", grey=0.4)
-        if m.get("items"):
+        if not report and m.get("items"):
             doc.heading("Notes")
-            for it in m["items"]:
-                tail = "".join(f" - {x}" for x in (it.get("owner"), f"by {it['due']}" if it.get("due") else "") if x)
-                doc.row(it.get("stamp") or "", f"{KIND_SAID.get(it.get('kind'), 'Note')}: {it.get('text') or ''}{tail}")
+            structured = sm and sm.get("by") == "extractive"
+            groups = ([([it for it in m["items"] if it["kind"] == kind], title)
+                       for kind, title in SECTIONS.items()] if structured else [(m["items"], "")])
+            for group, title in groups:
+                if group and title:
+                    doc.heading(title)
+                for it in group:
+                    tail = "".join(f" - {x}" for x in (it.get("owner"), f"by {it['due']}" if it.get("due") else "") if x)
+                    if "superseded_at" in it:
+                        tail += " (superseded at " + stamp(it["superseded_at"]) + ")"
+                    label = "" if structured else KIND_SAID.get(it.get("kind"), "Note") + ": "
+                    times = ", ".join(stamp(t) for t in it.get("times", [])) or it.get("stamp", "")
+                    doc.row(times, label + (it.get("text") or "") + tail)
         if m.get("marks"):
             doc.heading("Places marked")
             for k in m["marks"]:
                 doc.row(stamp(k.get("at") or 0), k.get("note") or "marked")
 
     if what != "notes":
-        doc.heading("What was said")
+        if what == "all" and m.get("report"):
+            doc.page_break()
+        doc.heading("Appendix - Full timestamped transcript" if m.get("report") else "What was said")
         for g in m.get("missing") or []:
             doc.para(f"From {stamp(g['t0'])} for {length_said(g['len'])}: could not be written down"
                      + (f" ({g['why']})" if g.get("why") else "") + ".", size=9, grey=0.4)

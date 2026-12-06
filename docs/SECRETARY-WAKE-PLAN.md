@@ -437,25 +437,18 @@ measured before this is offered (see the sequence).
    account anywhere; on the CPU first, and a job for the card once the
    worker is there. Speakers are "Speaker 1", "Speaker 2". A name is only
    ever one the owner typed.
-3. *Summarize*, in parts, with whatever model is loaded. The window is
-   sized from the server's own `/props`. Each part of the transcript yields
-   items as JSON at temperature 0: discussion points, decisions, action
-   items, open questions, each with the times it rests on and the words it
-   rests on. The parts are merged, and the executive summary is written
-   from the items, not from the transcript. Requests name a slot of their
-   own (as `WORK_SLOT` does for jobs), and stop the moment someone speaks.
-4. *Check*, by program, not by the model. An item with no time, or a time
-   not in the transcript, is dropped. An item whose telling words are not in
-   the lines it cites is dropped (`grounded`). An owner is kept only if the
-   name or speaker is in those lines; a deadline only if a date or time is.
-   "We should probably" is a discussion point, not a decision. What was
-   dropped is counted and shown, so that a summary that lost half its items
-   says so.
-
-The result: the transcript with times (and speakers, if asked for), the
-executive summary, discussion points, decisions, action items, open
-questions, suggested reminders and follow-ups, and candidate memories. Every
-line of the summary opens the transcript at its time.
+3. *Extract findings.* The local model reads globally numbered transcript lines in chronological windows
+   of at most 32 lines or three minutes, with a 3,200-byte target and room reserved for its response.
+   Each request contains only the meeting instructions and its own window. The service checks the slot
+   context, the formatted prompt budget, the streaming terminator and the model's finish reason.
+   A malformed, truncated or suspiciously empty result is retried on smaller ranges. An indivisible line
+   beyond the context budget is reported as incomplete with its range.
+4. *Verify and assemble.* Each finding selects lines in its own window. Douglas copies the cited words,
+   checks assignment and deadline evidence, merges repeated findings with their timestamps and links
+   explicit reversals to an unambiguous earlier decision. A short executive summary selects evidence from
+   across the meeting. The page and PDF group the full findings by category. Unverified ranges and
+   transcription gaps produce an incomplete-synopsis warning. The private ledger keeps numeric coverage,
+   inference usage and stage timings alongside the job. [Coverage investigation and evaluation](SECRETARY-SYNOPSIS.md)
 
 **What needs a yes.** Nothing leaves the session by itself. Candidate
 memories and suggested reminders are a list in the session, kept there as

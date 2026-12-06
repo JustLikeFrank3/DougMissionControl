@@ -46,7 +46,7 @@ echo "passwd douglas" >> "$known"
 mkdir -p "$D/etc/douglas"
 printf 'AGENT_TOKEN=not-a-real-token\n' > "$D/etc/douglas/agent.env"
 out="$(run_ss)"
-for f in douglas-secretary.py douglas_secretary.py douglas_pdf.py; do
+for f in douglas-secretary.py douglas_secretary.py douglas_pdf.py douglas_report.py; do
     cmp -s "$repo_dir/douglas/$f" "$o/$f" || fail "$f was not installed as it is in the checkout"
 done
 for u in douglas-secretary.service douglas-secretary-owner.socket douglas-secretary-capture.socket; do
