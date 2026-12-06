@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import secrets
 import time
@@ -12,6 +13,10 @@ SENSITIVE = re.compile(r"\b(health|sensitive|financ(?:e|es|ial)|confidential|fam
 SKIP = re.compile(r"^(?:\d+\.\s*)?(?:how to read|guidance\b|sources, scope|what .everything known)", re.I)
 LABEL = re.compile(r"^\*\*([^*]{1,100}?)\s*:?\*\*\s*:?\s*")
 SENTENCE = re.compile(r'(?<=[.!?])\s+(?=[A-Z“"])')
+class ReviewError(ValueError):
+    """A safe, owner-facing review error without source contents."""
+
+
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -28,7 +33,7 @@ def temporal(label):
 
 def parse_markdown(document):
     if not isinstance(document, str) or not 1 <= len(document.encode()) <= 100_000:
-        raise ValueError("Choose a Markdown document of at most 100 KB.")
+        raise ReviewError("Choose a Markdown document of at most 100 KB.")
     section = subsection = ""
     headings = {}
     skip = False
@@ -97,7 +102,7 @@ def parse_markdown(document):
         block.append((number,line))
     flush()
     if len(items) > 1500:
-        raise ValueError("Review this document in smaller sections.")
+        raise ReviewError("Review this document in smaller sections.")
     return items
 
 
@@ -128,7 +133,7 @@ class Review:
             found = self.sessions.get(key)
             if not found or found[0] <= time.monotonic():
                 self.sessions.pop(key, None)
-                raise ValueError("Preview expired. Open the source again.")
+                raise ReviewError("Preview expired. Open the source again.")
             return found[1]
 
     def page(self, req):
@@ -140,7 +145,7 @@ class Review:
         items = {i["key"]:i for i in self.items(req.get("session"))}
         choices = req.get("choices")
         if not isinstance(choices, list) or not 0 < len(choices) <= 1500:
-            raise ValueError("Select records to approve.")
+            raise ReviewError("Select records to approve.")
         batch = secrets.token_hex(12)
         added = skipped = 0
         vectors = {}
@@ -148,22 +153,23 @@ class Review:
             if isinstance(choice, dict) and choice.get("key") in items and store.embedder:
                 text = str(choice.get("text", items[choice["key"]]["text"]))
                 vectors[choice["key"]] = store.embedder.question(text[:2000])
+        accepted = {}
         with store.tx():
             for choice in choices:
                 if not isinstance(choice, dict) or choice.get("key") not in items:
-                    raise ValueError("Invalid review selection.")
+                    raise ReviewError("Invalid review selection.")
                 item = items[choice["key"]]
                 if store.db.execute("SELECT 1 FROM import_items WHERE item_key=?", (item["key"],)).fetchone():
                     skipped += 1
                     continue
                 if (item["restricted"] or choice.get("classify_restricted") is True or SENSITIVE.search(str(choice.get("text","")))) and choice.get("approve_restricted") is not True:
-                    raise ValueError("Explicit approval required for restricted material.")
+                    raise ReviewError("Explicit approval required for restricted material.")
                 text = choice.get("text", item["text"])
                 entity = str(choice.get("subject_entity") or "").strip().lower()
                 if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",entity):
-                    raise ValueError("Confirm the subject for each selected memory.")
+                    raise ReviewError("Confirm the subject for each selected memory.")
                 if not isinstance(text,str) or not 3 <= len(text) <= 1200:
-                    raise ValueError("Edit this memory to between 3 and 1200 characters.")
+                    raise ReviewError("Edit this memory to between 3 and 1200 characters.")
                 matches = store.review_matches(text, entity, vectors.get(item["key"]), batch=batch)
                 if any(m["exact"] for m in matches):
                     skipped += 1
@@ -171,7 +177,20 @@ class Review:
                 # Review the exact versions of potential conflicts. A changed
                 # or newly added record invalidates the previous decision.
                 if matches and choice.get("reviewed") != [m["revision"] for m in matches]:
-                    raise ValueError("Review the current similar memories before keeping a distinct account.")
+                    raise ReviewError("Review the current similar memories before keeping a distinct account.")
+                # Compare selected source lines too. No part of this batch is visible to
+                # the background indexer until commit. Use the vectors already computed.
+                terms = set(re.findall(r"\w+",text.casefold())) - {"a","an","the","is","was","of","to","in","and"}
+                vector = vectors.get(item["key"])
+                for previous_terms, previous_vector, line in accepted.get(entity,[]):
+                    union = terms | previous_terms
+                    overlap = len(terms & previous_terms) / len(union) if union else 0.0
+                    semantic = (math.sumprod(vector,previous_vector)
+                                if vector is not None and previous_vector is not None else 0.0)
+                    if overlap >= 0.55 or semantic >= 0.90:
+                        raise ReviewError(f"Selected source lines {line} and {item['line']} may overlap. "
+                                          "Keep one, or approve one first and compare the other before keeping both.")
                 store.import_reviewed(item, choice, text, entity, batch)
+                accepted.setdefault(entity,[]).append((terms,vector,item["line"]))
                 added += 1
         return {"batch":batch, "added":added, "skipped":skipped}

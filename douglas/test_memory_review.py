@@ -92,6 +92,11 @@ with tempfile.TemporaryDirectory() as root:
         assert set(pool.map(check,range(48)))=={mid}
     owner("correct",id=mid,text="Casey played saxophone.")
     assert not call("reader","recall",text="saxophone")["memories"]
+    conflict = owner("import_preview",document="# Tour\n- Casey joined the band in 2006.\n- Casey joined the band in 2009.")["session"]
+    pair = [dict(key=i["key"],subject_entity="casey") for i in owner("import_page",session=conflict)["items"]]
+    prior = store.stats()["active"]
+    denied = call("owner","import_commit",session=conflict,choices=pair)
+    assert not denied["ok"] and "lines 2 and 3" in denied["text"] and store.stats()["active"]==prior
     assert store.db.execute("pragma integrity_check").fetchone()[0]=="ok"
     # A self-report never grants access. Only separate conversations corroborate a style.
     pref = attr.extract("I'm Alex. I prefer brief replies.",names)[1][0]

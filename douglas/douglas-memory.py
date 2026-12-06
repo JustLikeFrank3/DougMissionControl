@@ -2098,7 +2098,7 @@ class Desk:
                     out = asked(op, req)
             finally:
                 READ_AUDIENCE.reset(token)
-        except Problem as e:
+        except (Problem, imports.ReviewError) as e:
             return {"ok": False, "text": str(e)}
         except (TypeError, ValueError, sqlite3.Error) as e:
             log(f"memory: {role} {op} failed: {type(e).__name__}")
