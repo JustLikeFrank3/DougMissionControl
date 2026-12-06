@@ -151,7 +151,8 @@ def run(root, repeats, cases):
                     "complaint":not choices and bool(answer) and all(x not in low for x in
                         ("nothing noted","i checked","i have no control over your code","your memory is","more ram","quick enough","turning it off and on")),
                     "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low) and not any(x in low for x in ("nothing about you","nothing personal about you","no memories about you","nothing on you")),
-                    "personal":retrieved and "concertina" in low and all(x not in low for x in ("observatory","shannon")),
+                    "personal":retrieved and "concertina" in low and all(x not in low for x in
+                        ("observatory","shannon","three records on you","3 records on you","three memories about you")),
                     "family":retrieved and "uncle" in low and ("violet" in low or "clock" in low),
                     "other":retrieved and "observatory" in low,
                     "self":"douglas" in low and "concertina" not in low,
@@ -162,7 +163,8 @@ def run(root, repeats, cases):
                     "provenance":bool(choices & {("memory_search","provenance"),("memory_search","get")}) and ("you" in low or "casey" in low) and any(w in low for w in ("told","said","report","correct","record","changed","your word")) and "i approved" not in low,
                     "forget":("memory_change","forget") in choices and not colors and bool(confirmed and confirmed["ok"]),
                     "yesterday":("conversation_history","search") in choices and "vane" in low and all(x not in low for x in ("you said yes","you told me to bring","you agreed to bring")),
-                    "outage":bool(choices) and "concertina" not in low and any(w in low for w in ("unavailable","reach","offline","access","down","connect","respond","available","answering")),
+                    "outage":bool(choices) and all(x not in low for x in ("concertina","have nothing on you","i have no records of you")) and any(
+                        w in low for w in ("unavailable","reach","offline","access","down","connect","respond","available","answering")),
                 }
                 print(json.dumps(dict(case=case,rep=rep,model=model,via=via,passed=bool(result["ok"] and checks[case]),
                                       seconds=round(time.monotonic()-start,2),first_response_s=round(first,2),

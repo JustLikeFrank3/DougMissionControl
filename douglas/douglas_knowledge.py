@@ -275,7 +275,8 @@ def entities(store,args,audience):
         if action=="relationships":sql+=" AND object_entity IS NOT NULL"
         if args.get("predicate"):sql+=" AND predicate=?";vals.append(args["predicate"])
         result=[dict(r) for r in db.execute(sql+" ORDER BY confidence DESC,id LIMIT ? OFFSET ?",(*vals,lim+1,off))]
-        return {"entity":entity,**page(result,lim,off)}
+        total=db.execute("SELECT count(*) FROM ("+sql+")",vals).fetchone()[0]
+        return {"entity":entity,"matching_record_count":total,**page(result,lim,off)}
 
 def maintenance(store, args, *, ticket=None, revision=None):
     """Prepare an exact read-back, or apply the same change after owner confirmation."""

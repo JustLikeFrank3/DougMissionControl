@@ -46,6 +46,12 @@ with tempfile.TemporaryDirectory() as d:
     assert v.answer_from_inventory("What do you know about yourself?","casey",3,
                                    [{"role":"system","content":"You are Douglas."}],[],lambda _:"")=="I am Douglas."
     assert len(reads)==1
+    v.TURN.speaker="casey"
+    assert v.ground_knowledge_reply("I have three records on you. You play the lute.",{"profile_counts":{"casey":2}},[],[])=="I have 2 records on you. You play the lute."
+    assert v.ground_knowledge_reply("I have three records on you from yesterday.",{"profile_counts":{"casey":2}},[],[]).endswith("three records on you from yesterday.")
+    v.complete=lambda *args,**kwargs:{"content":"I have nothing on you."}
+    assert "can’t reach" in v.ground_knowledge_reply("It is down so I have nothing on you.",{"ledger_unavailable":True},
+                                                     [{"role":"system","content":"You are Douglas."}],[])
     app.volatile=True
     assert app.call({"op":"history"})["ephemeral"]
 print("Missing receipts, conversational recall and temporary-turn indication passed.")

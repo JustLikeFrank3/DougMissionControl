@@ -4331,7 +4331,7 @@ def memory(op: str, wait: float = 2.0, **args) -> dict:
     """One question to douglas-memory, and its answer. A memory that does
     not answer is no memory: the turn goes on without it."""
     if not MEMORY_SOCKET:
-        return {"ok": False, "text": "No memory is set up on this machine."}
+        return {"ok": False, "unavailable": True, "text": "No memory is set up on this machine."}
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(wait)
     try:
@@ -4345,10 +4345,10 @@ def memory(op: str, wait: float = 2.0, **args) -> dict:
         if time.time() - MEMORY_DOWN[0] > 300:       # said once in a while, not on every turn
             MEMORY_DOWN[0] = time.time()
             log(f"the memory is not answering ({type(e).__name__}): going on without it")
-        return {"ok": False, "text": "The memory on this machine is not answering."}
+        return {"ok": False, "unavailable": True, "text": "The memory on this machine is not answering."}
     finally:
         s.close()
-    return got if isinstance(got, dict) else {"ok": False, "text": "The memory gave no answer."}
+    return got if isinstance(got, dict) else {"ok": False, "unavailable": True, "text": "The memory gave no answer."}
 
 
 def model_name() -> str:
@@ -4870,6 +4870,12 @@ def knowledge_tool(name, **args):
         if name in ("memory_search","memory_entities") and (cited or result.get("memory") or result.get("record")):
             CONVO["recalled"].update(cited or [args.get("id")])
         ok=result.get("ok",True)
+        if name in ("memory_search","memory_entities","memory_inspect"):
+            if result.get("unavailable"):ctx["ledger_unavailable"] = True
+            elif ok:ctx["ledger_reached"] = True
+        if name=="memory_entities" and args["action"]=="profile" and type(result.get("matching_record_count")) is int:
+            if not args.get("predicate") and args.get("direction","either")=="either":
+                ctx.setdefault("profile_counts",{})[result["entity"]] = result["matching_record_count"]
         if name=="memory_change" and ok and result.get("saved_ids"):ctx["knowledge_receipt"]=True
         result_count=len(items) if "items" in result else result.get("count",int(ok))
         strategy = result.get("strategy") or args.get("strategy") or (
@@ -8511,6 +8517,40 @@ def answer_from_inventory(question, speaker, count, messages, evidence, respond)
     return respond(messages+evidence)
 
 
+def ground_knowledge_reply(answer,ctx,messages,evidence):
+    # Reconcile explicit, unqualified profile-count claims with the database before delivery.
+    numbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    speaker = getattr(TURN,"speaker",None)
+    for entity,total in ctx.get("profile_counts",{}).items():
+        subject = re.escape(entity) + ("|you" if entity == speaker else "")
+        count = r"(?:\d[\d,]*|"+"|".join(numbers)+")"
+        claim = re.compile(r"\b(?P<lead>I have |I can see |there are )(?P<n>"+count+
+                           r")(?P<rest> (?:active |saved |accessible )?(?:records?|memor(?:y|ies)) (?:on|about|for) (?:"+subject+r"))(?=[.!?;]|$)",re.I)
+        def correct(match):
+            old = match["n"].lower().replace(",","")
+            value = int(old) if old.isdigit() else numbers.index(old)
+            if value == total:return match[0]
+            knowledge_metric("profile_count_corrected",count=total)
+            rest = re.sub(r"\brecords?\b","record" if total==1 else "records",match["rest"],count=1,flags=re.I)
+            rest = re.sub(r"\bmemor(?:y|ies)\b","memory" if total==1 else "memories",rest,count=1,flags=re.I)
+            return match["lead"]+str(total)+rest
+        answer = claim.sub(correct,answer)
+    if ctx.get("ledger_unavailable") and not ctx.get("ledger_reached"):
+        absence = re.compile(r"\b(?:I (?:have|know|remember) (?:nothing|no (?:records?|memories))|"
+                             r"there (?:are|is) no (?:records?|memories)|nothing (?:stored|on file|recorded))\b",re.I)
+        if absence.search(answer):
+            instruction = ("The service was unreachable. Its contents are unknown. Answer the user's question in your "
+                           "own voice, describing the access failure without making any assertion about the contents.")
+            prompt = [dict(messages[0],content=messages[0]["content"]+"\n\n"+instruction),*messages[1:],*evidence]
+            try:
+                revised = unthought(str(complete(prompt,None,500,0.0).get("content") or "")).strip()
+            except (ValueError,OSError,RuntimeError):
+                revised = ""
+            answer = revised if revised and not absence.search(revised) else "I can’t reach my memory right now to check that."
+            knowledge_metric("unavailable_claim_corrected")
+    return answer
+
+
 def knowledge_metric(event,**fields):
     # Callers supply operation names, counts and durations only. No user text.
     print("knowledge "+event+" "+" ".join(f"{k}={v}" for k,v in fields.items()),flush=True)
@@ -10741,6 +10781,8 @@ class Pipeline:
                 looked = looked + [{"role": "assistant", "content": "", "tool_calls": [call]},
                                    {"role": "tool", "tool_call_id": "memory", "name": "memory", "content": found}]
                 answer = self.llm(msgs + looked) or answer
+            if MEMORY_ROUTING=="agentic" and not ctx.get("held") and (ctx.get("profile_counts") or ctx.get("ledger_unavailable")):
+                answer=ground_knowledge_reply(answer,ctx,msgs,looked)
             if MEMORY_ROUTING=="agentic" and not ctx.get("held") and not ctx.get("knowledge_receipt"):
                 claims_write=re.search(r"\b(?:I(?:.ve| have)?|it.s|that.s) (?:saved|stored|remembered|forgotten|updated|deleted|noted|corrected)\b|^\s*(?:saved|forgotten|deleted|noted|updated)[.!]",answer,re.I)
                 requests_write=re.search(r"\b(?:remember that|forget what|my favou?rite|save this|delete the memory)\b",asked,re.I)
