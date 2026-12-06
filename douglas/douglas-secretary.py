@@ -1118,6 +1118,8 @@ class Secretary:
                     if a.get("review_publication") is True:
                         # Replay only the final reader review from this meeting's persisted, approved prose.
                         checkpoint["published"] = [c for group in published["sections"] for c in group["claims"]]
+                        previously_reviewed = any(c.get("stage")=="reconcile" for c in plan.get("synthesis",{}).get("calls",[]))
+                        checkpoint["reconciled"] = published.get("reconciled",previously_reviewed)
                 plan.update(report_only=True, started_at=self.now())
                 self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report=?,tries=0,retry=0 "
                               "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), json.dumps(checkpoint), s["id"])
@@ -1429,8 +1431,11 @@ class Secretary:
         else:
             report = R.build(items, lines, ask, limit=limit, source_budget=source_budget)
         if report.get("claims") and len(items) >= 70:
-            report["claims"] = R.complete_brief(report["claims"],report.get("inventory",[]),items,lines,
-                                                ask,limit,report["warnings"],report)
+            if not work.get("reconciled"):
+                report["claims"] = R.complete_brief(report["claims"],report.get("inventory",[]),items,lines,
+                                                    ask,limit,report["warnings"],report)
+            report["claims"] = R.usage_inquiry(report["claims"],items,lines,ask,limit,report["warnings"],report)
+            report["reconciled"] = True
         calls = [v[1] for v in cache.values()]
         metrics = dict(calls=calls, inference_calls=len(calls), input_tokens=sum(c["input_tokens"] for c in calls),
                        output_tokens=sum(c["output_tokens"] for c in calls),
@@ -1469,7 +1474,7 @@ class Secretary:
         warnings.extend(report["warnings"])
         by = "synthesis"
         groups = [{"kind":key,"title":title,"claims":claims} for key,title,claims in R.grouped(report)]
-        report = {"version":1,"sections":groups,"inventory":report.get("inventory",[])}
+        report = {"version":1,"sections":groups,"inventory":report.get("inventory",[]),"reconciled":report.get("reconciled",False)}
         text = " ".join(f"{c['text']} [{', '.join(P.stamp(t) for t in c['times'])}]" for group in groups
                         if group["kind"]=="executive" for c in group["claims"])
         if not text:

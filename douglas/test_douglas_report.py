@@ -227,6 +227,32 @@ def main():
         return suggested(stage,instruction,data)
     rejected=R.complete_brief(existing,inventory,notes,panels,veto,6300,[],dict(proposed=0,rejected=0,duplicates=0))
     assert not any(c.get("origin")=="editorial_question" for c in rejected)
+    # An observed use gap in a named mechanism can support a suggested inquiry.
+    # A repeated final review keeps the earlier report and cannot add it twice.
+    panels[3]["text"]="Museum Loan Desk generates the required transport permit."
+    panels[70]["text"]="Some lenders are not using Museum Loan Desk. We do not know why."
+    for row,line in zip(notes,panels):row["text"]=line["text"]
+    base=[dict(section="discovery",text=panels[3]["text"],lines=[3],times=[210.])]
+    def audit_usage(stage,instruction,data):
+        if stage=="adoption_evidence":
+            return dict(basis="Some lenders are not using Museum Office of Loans.",lines=[70,999])
+        if stage=="verify":return {"verdicts":[dict(id=0,supported=True,lines=[70])]}
+        if stage=="inquiry_check":return {"supported":True,"lines":[3,70]}
+        raise AssertionError(stage)
+    # Cross-domain subjects may be first encountered as an explicitly defined name.
+    panels[3]["text"]="Museum Office of Loans (MOOL) generates a required transport permit."
+    panels[70]["text"]="Some lenders are not using Museum Office of Loans. We do not know why."
+    base[0]["text"]=panels[3]["text"]
+    appendix=R.usage_inquiry(base,notes,panels,audit_usage,6300,[],dict(proposed=0,rejected=0,duplicates=0))
+    assert len(appendix)==2 and appendix[1]["origin"]=="editorial_question"
+    assert appendix[1]["text"]=="What factors affect adoption of Museum Office of Loans?" and 999 not in appendix[1]["lines"]
+    assert R.usage_inquiry(appendix,notes,panels,lambda *a: (_ for _ in ()).throw(AssertionError()),6300,[],{})==appendix
+    def rejected_inquiry(stage,instruction,data):
+        if stage=="inquiry_check":return {"supported":False,"lines":[]}
+        if stage=="inquiry_scope":return {}
+        return audit_usage(stage,instruction,data)
+    facts_only=R.usage_inquiry(base,notes,panels,rejected_inquiry,6300,[],dict(proposed=0,rejected=0,duplicates=0))
+    assert facts_only[-1]["section"]=="finding" and not facts_only[-1]["text"].endswith("?")
     empty,_=fixture(["...", " "],["point","point"])
     assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
     many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],
