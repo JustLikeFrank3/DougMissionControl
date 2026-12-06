@@ -30,6 +30,15 @@ with tempfile.TemporaryDirectory() as d:
     assert "confirmed a change" not in ask("Remember when we talked about the scarf?","recall-check-001")["text"]
     assert not v.explicit_save("He told me to remember that it was green.")
     assert not v.explicit_save("Do you remember that my scarf is plum?")
+    # A count gathered on the way to a personal question can lead to another authorized lookup.
+    v.complete=lambda *args,**kwargs:{"content":json.dumps({"scope":"speaker"})}
+    reads=[]
+    def profile(name,args,quiet=False):
+        reads.append((name,args));return '{"items":[{"text":"Casey plays a reed organ."}]}'
+    v.run_tool=profile
+    assert "reed organ" in v.answer_from_inventory("What do you remember about me?","casey",3,[],[],
+                                                    lambda messages:messages[-1]["content"])
+    assert reads==[("memory_entities",{"action":"profile","entity":"casey"})]
     app.volatile=True
     assert app.call({"op":"history"})["ephemeral"]
 print("Missing receipts, conversational recall and temporary-turn indication passed.")

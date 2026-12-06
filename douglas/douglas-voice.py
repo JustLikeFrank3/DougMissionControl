@@ -8460,6 +8460,40 @@ def investigate_turn(messages,ctx,ask):
     return steps
 
 
+def answer_from_inventory(question, speaker, count, messages, evidence, respond):
+    """Let Douglas distinguish an answerable count from a request for the contents of records."""
+    choice = {"oneOf":[
+        {"type":"object","properties":{"scope":{"const":"overall"},"answer":{"type":"string","maxLength":300}},
+         "required":["scope","answer"],"additionalProperties":False},
+        {"type":"object","properties":{"scope":{"const":"speaker"}},"required":["scope"],"additionalProperties":False},
+        {"type":"object","properties":{"scope":{"const":"named_person"},"name":{"type":"string","maxLength":240}},
+         "required":["scope","name"],"additionalProperties":False},
+        {"type":"object","properties":{"scope":{"const":"other"}},"required":["scope"],"additionalProperties":False}]}
+    instruction = ("Identify the requested scope from the user's question. 'overall' means all memories together. "
+                   "For that scope, answer as Douglas with the measured count in one brief sentence. "
+                   "'speaker' means information ABOUT the person asking. 'named_person' means information about "
+                   "a person named in the question. Choose 'other' for anything else. The count alone gives no personal details.")
+    payload = json.dumps({"question":question,"available_record_count":count},ensure_ascii=False)
+    try:
+        decision = complete([{"role":"system","content":instruction},{"role":"user","content":payload}],
+                            None,400,0.0,response_schema=choice)
+        result = json.loads(decision.get("content") or "{}")
+        if not isinstance(result,dict):return respond(messages+evidence)
+        if result.get("scope")=="overall" and isinstance(result.get("answer"),str) and result["answer"].strip():
+            return result["answer"].strip()
+        person = speaker if result.get("scope")=="speaker" else result.get("name") if result.get("scope")=="named_person" else None
+        if isinstance(person,str) and person.strip():
+            args = {"action":"profile","entity":person}
+            call = {"id":"inventory_profile","type":"function","function":{"name":"memory_entities","arguments":json.dumps(args)}}
+            found = run_tool("memory_entities",args,quiet=True)
+            remember(call,found)
+            evidence = [*evidence,{"role":"assistant","content":"","tool_calls":[call]},
+                        {"role":"tool","name":"memory_entities","tool_call_id":call["id"],"content":found}]
+    except (OSError,RuntimeError,TypeError,ValueError):
+        pass
+    return respond(messages+evidence)
+
+
 def knowledge_metric(event,**fields):
     # Callers supply operation names, counts and durations only. No user text.
     print("knowledge "+event+" "+" ".join(f"{k}={v}" for k,v in fields.items()),flush=True)
@@ -10599,11 +10633,7 @@ class Pipeline:
                 msgs=[dict(msgs[0],content=msgs[0]["content"]+"\n\n"+guidance),*msgs[1:]]
             if "inventory_answer" in ctx and not ctx["held"]:
                 count = ctx["inventory_answer"]
-                instruction = f"The inventory returned exactly {count} accessible memories. State this number in your own voice."
-                grounded = [dict(msgs[0],content=msgs[0]["content"]+"\n\n"+instruction),*msgs[1:],*looked]
-                answer = str(complete(grounded,None,700,0.0).get("content") or "")
-                if not unthought(answer).strip():
-                    answer = self.llm(grounded)
+                answer = answer_from_inventory(asked,getattr(TURN,"speaker",None),count,msgs,looked,self.llm)
             else:
                 answer = "" if ctx["held"] else (ctx.get("conversational_reply") or self.llm(msgs + looked))
             if (TOOLS_ON and JC["areas"] and not ctx["lookups"]
