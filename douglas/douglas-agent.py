@@ -1949,6 +1949,14 @@ _owner_conversation = None
 def latest_room_question():
     # This is a household utterance already available to this device. Only an
     # authenticated recipient may take it into an owner conversation.
+    if VOICE_PTT_URL:
+        try:
+            with urllib.request.urlopen(VOICE_PTT_URL.replace("/ptt","/room-question",1),timeout=1) as response:
+                private = json.loads(response.read(20000)).get("room")
+                if private:
+                    return private
+        except (OSError,ValueError):
+            pass
     now = time.time()
     for row in reversed(transcript()):
         if row.get("who") != "user" or row.get("via") != "voice":
@@ -1997,8 +2005,10 @@ def owner_conversation(body):
                 return 409, {"ok":False,"text":"That room question expired or changed."}
             body = {"op":"turn", "text":room["text"], "room_source":True, "via":body.get("via"),
                     "thread":body.get("thread"), "request_id":"room-"+room["id"]}
+        if room and room.get("private_delivery") and body.get("op")=="history":
+            conversation.deliver_room_memory(room)
         result = conversation.call(body)
-        if room and body.get("op") == "history":
+        if room and body.get("op") == "history" and room["id"] != conversation.delivered:
             result = dict(result,room=room)
         return 200, result
     except Exception as error:

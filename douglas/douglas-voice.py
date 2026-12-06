@@ -8827,6 +8827,7 @@ class Pipeline:
         self.last_exchange = 0.0
         self._lock = threading.RLock()
         self._panel_capture = None
+        self.room_question = None
         # Whose turn has the conversation in front of him. The house's turns
         # may overlap one another, as they always have: one that was cut
         # short is still unwinding while the next begins. A guest's turn
@@ -9618,6 +9619,16 @@ class Pipeline:
 
     def _run_turn(self, audio: bytes, fmt, via: str, turn: int) -> None:
         heard = self._listen(audio, fmt, via)
+        private_delivery = bool(heard and re.search(
+            r"\b(?:privately|on my (?:phone|panel)|on the flight deck|my (?:career|application|resume|résumé|uncle|aunt|family|records)|"
+            r"(?:who (?:is|was)|who.s) (?:uncle|aunt)|what (?:did|were) we (?:decide|discuss|working))\b",heard,re.I))
+        if private_delivery and self._current(turn):
+            # A room speaker cannot authorize a lookup. The authenticated recipient
+            # collects this expiring question; the room only gets a delivery cue.
+            with self._lock:
+                self.room_question = (time.monotonic()+300,os.urandom(12).hex(),heard[:2000])
+            self._speak("Your question is available on the phone or Flight Deck.",turn)
+            return
         self.send("transcript", {"text": heard})
         if not heard or not self._current(turn):
             return
@@ -11093,6 +11104,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         u = urlparse(self.path)
+        if u.path == "/room-question":
+            if not PTT_TOKEN or not self._allowed(u):
+                return self._send(403,{"ok":False})
+            with PIPE._lock:
+                q=PIPE.room_question
+                if q and q[0] <= time.monotonic():
+                    PIPE.room_question=q=None
+                return self._send(200,{"room":{"id":q[1],"text":q[2],"private_delivery":True} if q else None})
         if u.path == "/health":
             return self._send(200, b"ok")
         if u.path == "/v1/models":
@@ -11128,7 +11147,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/panel-capture", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
+        if u.path not in ("/house-history", "/panel-capture", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -11141,6 +11160,14 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._send(400, {"ok": False, "message": "JSON object expected"})
         assert PIPE is not None
+        if u.path == "/house-history":
+            if not PTT_TOKEN or not PIPE.chats:
+                return self._send(200,{"excerpt":""})
+            words=body.get("text","")
+            budget=body.get("budget",0)
+            if not isinstance(words,str) or not isinstance(budget,int):
+                return self._send(400,{"ok":False})
+            return self._send(200,{"excerpt":PIPE.chats.excerpts.search(words[:1200],"",min(MEMORY_TOKENS,budget))})
         if u.path == "/panel-capture":
             r = PIPE.panel_capture(body.get("action"),body.get("ticket"))
             return self._send(200,r)

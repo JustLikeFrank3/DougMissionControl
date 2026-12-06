@@ -78,6 +78,9 @@ class OwnerConversation:
         v = self.v
         self.keep_history = keep_history
         self.volatile = False
+        self.delivered = ""
+        self.examined = ""
+        self.expiry = None
         self.directory = Path(directory) if directory else None
         self.lock = threading.RLock()
         self.results = collections.OrderedDict()
@@ -132,6 +135,27 @@ class OwnerConversation:
         if self.directory and keep_history:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             self.chats = v.Chats(str(self.directory / "chats"), include_private=True)
+        if self.chats and os.environ.get("VOICE_PTT_URL"):
+            search = self.chats.excerpts.search
+            def shared_history(question,current,budget):
+                own = search(question,current,budget)
+                left = budget-len(own.encode())-2
+                if left<160 or self.volatile:
+                    return own
+                tokens = [t for t in v.re.findall(r"[^\W_]+",question.lower())
+                          if len(t)>2 and t not in v.ConversationIndex.stop][:12]
+                if not tokens:
+                    return own
+                url=os.environ["VOICE_PTT_URL"].replace("/ptt","/house-history",1)
+                request=v.urllib.request.Request(url,data=json.dumps({"text":" ".join(tokens),"budget":left}).encode(),
+                                                 headers={"Content-Type":"application/json"})
+                try:
+                    with v.urllib.request.urlopen(request,timeout=.35) as response:
+                        excerpt=json.loads(response.read(24000)).get("excerpt","")
+                except (ValueError,OSError):
+                    return own
+                return "\n\n".join(filter(None,(own,excerpt.encode()[:left].decode(errors="ignore"))))
+            self.chats.excerpts.search = shared_history
         owner = self
         class Pipeline(v.Pipeline):
             def _keep(self):
@@ -150,6 +174,20 @@ class OwnerConversation:
         v.PIPE = self.pipe
         self.pipe.resume()
 
+    def schedule_expiry(self):
+        if self.expiry:
+            self.expiry.cancel()
+        deadline = self.touched
+        def expire():
+            with self.lock:
+                if self.touched == deadline:
+                    self.end_ephemeral()
+                    self.results.clear()
+                    self.v.CONVO["pending"] = None
+        self.expiry = threading.Timer(900,expire)
+        self.expiry.daemon = True
+        self.expiry.start()
+
     def end_ephemeral(self):
         if self.volatile:
             cid = self.pipe.chat["id"]
@@ -160,6 +198,30 @@ class OwnerConversation:
                 self.pipe._open(chat)
             self.output.last = ""
             self.results.clear()
+
+    def deliver_room_memory(self, room):
+        """Deliver a personal recall to an authenticated screen. The microphone cannot invoke tools."""
+        with self.lock:
+            if self.examined==room["id"] or self.v.CONVO["pending"]:
+                return
+            self.examined=room["id"]
+            question=room["text"]
+            found=self.v.memory("recall",wait=1.0,text=question,limit=4,budget=self.v.MEMORY_BUDGET,mark=False)
+            rows=found.get("memories") or []
+            if not rows or self.v.about_records(question) or self.v.career_change(question):
+                return  # the screen can explicitly take the question into the full conversation
+            evidence=self.v.noted(rows)[:self.v.MEMORY_TOKENS]
+            try:
+                result=self.v.complete([{"role":"system","content":"You are Douglas, replying privately to a room question on the owner's authenticated screen. "
+                    "Answer only from relevant evidence. The speaker is unknown. If the evidence cannot answer, return NO_MATCH."},
+                    {"role":"user","content":json.dumps({"room_question":question,"evidence":evidence})}],None,280,0.0)
+                answer=(result.get("content") or "").strip()
+            except (ValueError,OSError,RuntimeError):
+                return
+            if not answer or "NO_MATCH" in answer:
+                return
+            self.pipe._answered("Room microphone: "+question,answer,"voice",self.pipe._turn)
+            self.delivered = room["id"]
 
     def history(self):
         rows = []
@@ -200,10 +262,10 @@ class OwnerConversation:
                     return {"ok":False, "text":"Confirm deletion of a saved owner conversation."}
                 if cid == self.pipe.chat["id"]:
                     self.pipe.forget()
+                    self.volatile = False
                 if not self.chats.delete(cid):
                     return {"ok":False, "text":"This conversation could not be deleted."}
                 self.results.clear()
-                self.volatile = False
                 return self.view()
             if op == "resume":
                 cid = body.get("thread")
@@ -283,6 +345,7 @@ class OwnerConversation:
                         result["sound"] = base64.b64encode(wav).decode("ascii")
                 except (ValueError, OSError, RuntimeError):
                     pass  # the authenticated text reply is still available
+            self.schedule_expiry()
             self.results[rid] = (digest,result)
             while len(self.results)>32:
                 self.results.popitem(last=False)

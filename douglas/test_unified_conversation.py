@@ -62,6 +62,37 @@ with tempfile.TemporaryDirectory() as d:
         ask("What did we decide about the Beechwood rehearsal project?","phone","fixture-00004")
         assert "Earlier conversation excerpts." in str(requests[-1])
         assert not app.call(dict(op="resume",thread="../../elsewhere"))["ok"]
+        app.v.complete=lambda *args,**kw:{"content":"Ari tuned the amber trumpet."}
+        room={"id":"synthetic-room-one","text":"Who tuned the amber trumpet?"}
+        app.deliver_room_memory(room)
+        assert app.delivered==room["id"] and app.history()[-1]["text"]=="Ari tuned the amber trumpet."
+        count=len(app.history())
+        app.deliver_room_memory(room)
+        assert len(app.history())==count
+        # The same microphone can serve a trusted press without ever handing its audio to the shared pipeline.
+        shared=app.pipe
+        shared.linked=lambda:True
+        shared.stt=lambda audio,fmt:"Synthetic panel question"
+        ticket="a"*32
+        assert shared.panel_capture("start",ticket)["ok"]
+        shared._audio=bytearray(64000);shared._fmt=(16000,2,1)
+        assert not shared.panel_capture("stop","b"*32)["ok"]
+        assert shared.panel_capture("stop",ticket)["text"]=="Synthetic panel question"
+        assert not shared.panel_capture("stop",ticket)["ok"] and len(app.history())==count
+        assert shared.panel_capture("start",ticket)["ok"]
+        shared._audio=bytearray(64000)
+        assert shared.ptt("stop")[1]=="private press ended"
+        assert len(app.history())==count
+        # Deleting another saved chat during a career exchange must not persist the active tail.
+        earlier=app.chats.listed()[-1]["id"]
+        assert earlier!=app.pipe.chat["id"]
+        app.volatile=True
+        ask("Temporary synthetic career detail","phone","fixture-00005")
+        assert app.call({"op":"delete","thread":earlier,"confirm":True})["ok"] and app.volatile
+        ask("Follow up on temporary material","phone","fixture-00006")
+        assert all(b"temporary" not in f.read_bytes().lower() for f in (root/"owner"/"chats").glob("*.json"))
+        app.end_ephemeral()
+        assert "Temporary synthetic" not in str(app.view()) and not app.results
         for role in ("assistant","reader"):
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.connect(str(root/(role+".sock")))
