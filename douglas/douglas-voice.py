@@ -8639,8 +8639,8 @@ class Ears:
         dropped here, and the detector is told the stream has ended."""
         with self._ring_lock:
             self.ring.clear()
-        if self.link is not None:
-            self.link.rest()
+            if self.link is not None:
+                self.link.rest()
 
     def chunk(self, data: dict, payload: bytes) -> bool:
         """A piece of sound from the satellite. True: it was the meeting's,
@@ -8653,9 +8653,10 @@ class Ears:
                 with self._ring_lock:
                     if self.pipe.state != "idle":       # the word was acted on this moment: this is the turn's
                         return False
+                    # Detection uses sent_ms to slice the ring. Both must include the same final chunk.
                     self.ring.add(payload, fmt)
-                self.level.speech(loudness(payload, fmt[1]), len(payload) / max(fmt[0] * fmt[1] * fmt[2], 1))
-                self.link.feed(payload, fmt)
+                    self.level.speech(loudness(payload, fmt[1]), len(payload) / max(fmt[0] * fmt[1] * fmt[2], 1))
+                    self.link.feed(payload, fmt)
             return True
         self._standby_over()
         if m == "recording" and rec and rec.get("scope") == "house":
