@@ -8468,12 +8468,14 @@ def answer_from_inventory(question, speaker, count, messages, evidence, respond)
         {"type":"object","properties":{"scope":{"const":"overall"},"answer":{"type":"string","maxLength":300}},
          "required":["scope","answer"],"additionalProperties":False},
         {"type":"object","properties":{"scope":{"const":"speaker"}},"required":["scope"],"additionalProperties":False},
+        {"type":"object","properties":{"scope":{"const":"assistant"}},"required":["scope"],"additionalProperties":False},
         {"type":"object","properties":{"scope":{"const":"named_person"},"name":{"type":"string","maxLength":240}},
          "required":["scope","name"],"additionalProperties":False},
         {"type":"object","properties":{"scope":{"const":"other"}},"required":["scope"],"additionalProperties":False}]}
     instruction = ("Identify the requested scope from the user's question. 'overall' means all memories together. "
                    "For that scope, answer as Douglas with the measured count in one brief sentence. "
-                   "'speaker' means information ABOUT the person asking. 'named_person' means information about "
+                   "'speaker' means information ABOUT the human asking ('me' or 'myself'). 'assistant' means information "
+                   "about Douglas himself ('you' or 'yourself' in the human's question). 'named_person' means information about "
                    "a person named in the question. Choose 'other' for anything else. The count alone gives no personal details.")
     payload = json.dumps({"question":question,"available_record_count":count},ensure_ascii=False)
     try:
@@ -8483,6 +8485,11 @@ def answer_from_inventory(question, speaker, count, messages, evidence, respond)
         if not isinstance(result,dict):return respond(messages+evidence)
         if result.get("scope")=="overall" and isinstance(result.get("answer"),str) and result["answer"].strip():
             return result["answer"].strip()
+        if result.get("scope")=="assistant":
+            identity = dict(messages[0],content=messages[0]["content"]+"\nDescribe your own identity and capabilities. "
+                            "Mention another person's details only if asked about that person.")
+            reply = complete([identity,*messages[1:]],None,700,0.0).get("content")
+            return unthought(str(reply or "")).strip() or respond(messages)
         person = speaker if result.get("scope")=="speaker" else result.get("name") if result.get("scope")=="named_person" else None
         if isinstance(person,str) and person.strip():
             args = {"action":"profile","entity":person}

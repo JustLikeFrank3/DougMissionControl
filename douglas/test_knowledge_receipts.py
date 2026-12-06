@@ -39,6 +39,13 @@ with tempfile.TemporaryDirectory() as d:
     assert "reed organ" in v.answer_from_inventory("What do you remember about me?","casey",3,[],[],
                                                     lambda messages:messages[-1]["content"])
     assert reads==[("memory_entities",{"action":"profile","entity":"casey"})]
+    def identity_only(*args,**kwargs):
+        if kwargs.get("response_schema"):return {"content":json.dumps({"scope":"assistant"})}
+        return {"content":"I am Douglas."}
+    v.complete=identity_only
+    assert v.answer_from_inventory("What do you know about yourself?","casey",3,
+                                   [{"role":"system","content":"You are Douglas."}],[],lambda _:"")=="I am Douglas."
+    assert len(reads)==1
     app.volatile=True
     assert app.call({"op":"history"})["ephemeral"]
 print("Missing receipts, conversational recall and temporary-turn indication passed.")
