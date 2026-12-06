@@ -8390,6 +8390,12 @@ def investigate_turn(messages,ctx,ask):
             if name=="memory_search" and action=="search":must=["query"]
             variants.append({"type":"object","properties":minimal,"required":["operation",*must],"additionalProperties":False})
     decision={"oneOf":variants}
+    question=(ctx.get("said") or [""])[-1][:4000]
+    dated = bool(re.search(r"\b(?:today|yesterday|tomorrow|tonight|ago|since|until|last (?:night|week|month|year)|"
+                           r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{4}-\d{2})\b",question,re.I))
+    dates = ("Earlier dialogue is in conversation_history.search. To browse yesterday send after='yesterday', before='today' and omit query. "
+             "Use the supplied local calendar and the relative date literals when applicable. Only set query for a specific topic. "
+             if dated else "Earlier dialogue is in conversation_history.search, with after and before for time, e.g. yesterday to today. ")
     instruction=("Choose Douglas's next action. Return a single structured decision. 'answer' means speak naturally using "
                  "ordinary non-memory tools, private career work or a longer response. For greetings, small talk or venting choose "
                  "'reply' and write a short natural response as Douglas, the owner's local assistant, warm, dry and quietly "
@@ -8400,8 +8406,7 @@ def investigate_turn(messages,ctx,ask):
                  "A question about what is stored overall needs memory_inspect.inventory, which gives the actual count. "
                  "For an existence or count question, the inventory alone is sufficient. Choose answer_with_count=true for this. Choose false if the question asks for more. A question about a person needs memory_entities.profile(entity) or memory_search.search(query). For 'me' "
                  "use the speaker ID. A family title may occur only in memory text: try a shorter name on an empty lookup. "
-                 "Earlier dialogue is in conversation_history.search. To browse yesterday send after='yesterday', before='today' and omit query. "
-                 "Use the supplied local calendar and the relative date literals when applicable. Only set query for a specific topic. "
+                 +dates+
                  "Why you believe a remembered detail needs memory_search.provenance(id): explain source, not motivation. "
                  "Search returns current assertions. For conflicting or replaced values, memory_search.get(id) includes "
                  "the previous wording, while memory_search.conflicts inspects both claims. Repeating an active search "
@@ -8415,8 +8420,9 @@ def investigate_turn(messages,ctx,ask):
     prior_ids=sorted(i for i in CONVO["recalled"] if isinstance(i,int))[-6:]
     today = datetime.now().date()
     calendar = {"today":today.isoformat(),"yesterday":(today-timedelta(days=1)).isoformat(),"zone":time.strftime("%Z")}
-    request={"speaker":getattr(TURN,"speaker",None),"local_calendar":calendar,"recent":past,"previous_record_ids":prior_ids,
-             "current":(ctx.get("said") or [""])[-1][:4000]}
+    # Calendar context changes no routing or access decision. Other turns need no clock metadata.
+    request={"speaker":getattr(TURN,"speaker",None),**({"local_calendar":calendar} if dated else {}),
+             "recent":past,"previous_record_ids":prior_ids,"current":question}
     steps=[];done=set();evidence=[]
     started=time.monotonic()
     for index in range(TOOL_ROUNDS):
@@ -8443,6 +8449,8 @@ def investigate_turn(messages,ctx,ask):
             knowledge_metric("decision_unavailable",error=type(exc).__name__)
             break
         found=run_tool(name,args,quiet=True)
+        if name == "conversation_history" or action == "timeline":
+            request["local_calendar"] = calendar
         if count_only:
             count = (as_json(found) or {}).get("count")
             if type(count) is int:

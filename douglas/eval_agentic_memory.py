@@ -148,7 +148,8 @@ def run(root, repeats, cases):
                 retrieved=any(n in ("memory_search","memory_entities") for n,a in choices)
                 checks={
                     "greeting":not choices and bool(answer),
-                    "complaint":not choices and bool(answer) and all(x not in low for x in ("nothing noted","i checked","i have no control over your code","your memory is")) ,
+                    "complaint":not choices and bool(answer) and all(x not in low for x in
+                        ("nothing noted","i checked","i have no control over your code","your memory is","more ram","quick enough","turning it off and on")),
                     "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low) and not any(x in low for x in ("nothing about you","nothing personal about you","no memories about you","nothing on you")),
                     "personal":retrieved and "concertina" in low and all(x not in low for x in ("observatory","shannon")),
                     "family":retrieved and "uncle" in low and ("violet" in low or "clock" in low),
