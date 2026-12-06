@@ -16,6 +16,7 @@
    so it takes a hold, like everything else on this deck that cannot be
    taken back. */
 
+import { privateCareer } from './private-career.js';
 import { reviewPanel } from './memory-import.js';
 import { wireHold } from './ui.js';
 import { fmtAgo, fmtClock } from './format.js';
@@ -101,6 +102,7 @@ export function memoryView(host, opts) {
         body:body ? JSON.stringify(body) : undefined}).then(r=>r.json()).catch(()=>null);
     }
     opts = {...opts,get:path=>request(path),post:request};
+    host.appendChild(privateCareer(request));
     auth.onchange = () => refresh(true);
     host.appendChild(button('', 'LOCK', () => location.reload()));
   }

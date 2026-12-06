@@ -8,6 +8,7 @@ Wants=douglas-agent-vitals.socket
 
 [Service]
 EnvironmentFile=/etc/douglas/agent.env
+EnvironmentFile=-/etc/douglas/private-jobcontext.env
 ExecStart=/usr/bin/python3 /opt/douglas/douglas-agent.py
 # A user of its own with nothing to its name, made by setup.sh. Not one
 # systemd makes up at each start (DynamicUser): the system bus turns those

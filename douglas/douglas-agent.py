@@ -163,6 +163,7 @@ import socket
 import struct
 import subprocess
 import threading
+import importlib.util
 import time
 import urllib.error
 import urllib.request
@@ -1922,6 +1923,25 @@ def serve_vitals(sock: socket.socket) -> None:
 
 # ── http ─────────────────────────────────────────────────────────────────
 
+_career_chat = None
+_career_init = threading.Lock()
+
+
+def private_jobcontext(body):
+    global _career_chat
+    try:
+        with _career_init:
+            if _career_chat is None:
+                path = os.path.join(os.path.dirname(__file__), "douglas_private_chat.py")
+                spec = importlib.util.spec_from_file_location("douglas_private_chat", path)
+                private = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(private)
+                _career_chat = private.PrivateChat()
+        return 200, _career_chat.call(body)
+    except Exception:
+        return 503, {"ok": False, "text": "Private jobContext did not answer. Check the record before retrying a change."}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "douglas-agent/1"
 
@@ -2125,7 +2145,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
+        if path not in ("/ptt", "/say", "/hear", "/jobcontext", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
                         "/compute", "/secretary", "/mute", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
@@ -2138,6 +2158,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
+        if path == "/jobcontext":
+            if not self._memory_owner():
+                return self._send(403, {"ok": False, "text": "Owner credential required."})
+            return self._send(*private_jobcontext(body if isinstance(body, dict) else {}))
         if path == "/memory":
             body = body if isinstance(body, dict) else {}
             if not self._memory_owner():

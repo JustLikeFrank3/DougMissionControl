@@ -3733,6 +3733,29 @@ class Handler(BaseHTTPRequestHandler):
         # `retry` tells a caller the failure is the kind that passes: sending
         # the same thing again is worth doing.
         cut_short = {"ok": False, "retry": True, "message": "the request did not arrive whole"}
+        if url.path == "/api/douglas/jobcontext":
+            auth = self.headers.get("Authorization") or ""
+            if not DECK_TOKEN or not hmac.compare_digest(auth.encode(), ("Bearer " + DECK_TOKEN).encode()):
+                self._drop_body()
+                return self._json(403, {"ok": False, "text": "Owner credential required."})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if not 0 < length <= 16384:
+                self.close_connection = True
+                return self._json(413, {"ok": False, "text": "Private request too large."})
+            body = self._body() or {}
+            if body.get("op") not in ("career_chat", "career_confirm", "career_close", "career_status"):
+                return self._json(400, {"ok": False, "text": "Unknown private chat operation."})
+            if not DOUGLAS_AGENT_TOKEN:
+                return self._json(503, {"ok": False, "text": "Douglas is unavailable."})
+            key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
+            endpoint = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/jobcontext?token={DOUGLAS_AGENT_TOKEN}"
+            result = _ws_json(endpoint, body, timeout=150, headers={"X-Memory-Owner": key})
+            return self._json(200 if isinstance(result, dict) else 502, result or
+                              {"ok": False, "text": "Private request timed out. Check before retrying a change."})
+
         if url.path == "/api/douglas/member-recall":
             scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
             if scheme.lower() != "bearer" or not re.fullmatch(r"[a-zA-Z0-9_-]{43}",key):

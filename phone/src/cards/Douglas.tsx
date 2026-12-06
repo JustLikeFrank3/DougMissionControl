@@ -15,6 +15,7 @@ import { fmtClock } from '../lib/format';
 import { jobLine, jobRows, jobShort } from '../lib/owner';
 import { pick } from '../photo';
 import { Btn, C, Card, Head, s as ui, T, Tone, toneColor } from '../ui';
+import { PrivateCareer } from './PrivateCareer';
 import { Approval } from './Approval';
 
 /* ── a picture he drew ──────────────────────────────────────────────────── */
@@ -249,6 +250,7 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
           ))}
         </View>
       ) : null}
+      {!talk && <PrivateCareer />}
       <Approval pending={voice ? voice.pending : null} settled={voice ? voice.settled : null}
                 handed={voice ? voice.handed : null} refresh={dgl.refresh} />
       {talk ? (last ? (

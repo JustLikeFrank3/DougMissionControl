@@ -13,6 +13,7 @@
 
 import { wireHold } from '../js/ui.js';
 import { fmtAgo, fmtClock, fmtDur, fmtTime } from '../js/format.js';
+import { privateCareer } from '../js/private-career.js';
 import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
@@ -53,7 +54,7 @@ function request(path, opts, ms) {
   var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
   if (ctl) opts.signal = ctl.signal;
   function done(v) { clearTimeout(timer); return v; }
-  const memoryRequest = path.split('?')[0] === '/api/douglas/memory';
+  const memoryRequest = ['/api/douglas/memory','/api/douglas/jobcontext'].includes(path.split('?')[0]);
   if (memoryRequest && token) opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + token });
   return fetch(memoryRequest ? path : api(path), opts).then(function (r) {
     if (r.status === 403) { showGate(); return null; }
@@ -1198,6 +1199,7 @@ var OPEN_KEY = 'dmc-mem-open';
 var memOpen = (function () {
   try { return localStorage.getItem(OPEN_KEY) === '1'; } catch (e) { return false; }
 })();
+$('dgl-ask').insertAdjacentElement('beforebegin', privateCareer(post));
 var memory = memoryView($('mem'), { get: getJSON, post: post, count: $('mem-count') });
 var did = didView($('did'), { get: getJSON, rows: 12 });
 function tickMem() {
