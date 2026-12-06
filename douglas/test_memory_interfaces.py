@@ -97,6 +97,18 @@ with tempfile.TemporaryDirectory() as d:
     current = read("owner","get",id=row["id"])
     owner("delete_selected",choices=[{"id":row["id"],"revision":current["updated"]}])
     assert not read("assistant","recall",text="trumpet")["memories"]
+    os.environ["MEMORY_ENTITIES"] = "casey;alex"
+    style = voice.attributed("I'm Casey. I prefer replies in bullet lists.")[1][0]
+    pref_id = read("assistant", "remember", conversation="style", **style)["id"]
+    latest = read("owner", "get", id=pref_id)
+    owner("publish_memory", id=pref_id, revision=latest["updated"], audience="household", ordinary=True)
+    for line, via, expected in (("I'm Casey. Name three fruits.", "webui", True),
+                                ("I'm Alex. Name three fruits.", "webui", False),
+                                ("Name three fruits.", "phone", False),
+                                ("I'm Casey. Name three fruits.", "chatgpt", False)):
+        voice.CONVO["recalled"] = set()
+        rendered = voice.recalled(line, via)
+        assert ("present speaker's reviewed style preference" in rendered) == expected
     for srv in [web,a,*sockets]:
         srv.shutdown();srv.server_close()
     store.db.close();store.rd.close()

@@ -4309,6 +4309,11 @@ def recalled(asked: str, via: str = "") -> str:
     lines, delivered = [], []
     for m in new:
         line = noted([m])
+        if (speaker and m.get("subject_entity") == speaker and m.get("predicate") == "conversation_style"
+                and m.get("verified") == "owner-reviewed" and via not in NOT_THE_OWNER):
+            line += " This is the present speaker's reviewed style preference. Adapt the reply when it fits their request."
+            if attribution.style_slot(m.get("text", "")) == "format":
+                line += " On a screen a plain-text list can use one bullet per line."
         if len((MEMORY_NOTE + "\n" + "\n".join(lines + [line]) + "]").encode()) <= MEMORY_TOKENS:
             lines.append(line)
             delivered.append(m.get("id"))
