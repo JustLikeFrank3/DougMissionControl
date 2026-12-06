@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { ImportReview } from './ImportReview';
 import { useDeck } from '../deck';
 import { fmtClock } from '../lib/format';
 import {
@@ -172,6 +173,7 @@ export function MemoryCard({ alone }: { alone?: boolean }) {
       <Head title="MEMORY" pill={memoryCount(stats)} onPress={alone ? undefined : toggle} open={open} />
       {open ? (
         <View style={{ gap: 10 }}>
+          <ImportReview />
           <TextInput value={find} onChangeText={(v) => { setFind(v); if (!v && st.q) pickSt({ ...st, q: '' }); }}
                      placeholder="Search what he remembers…" placeholderTextColor={C.mut} maxLength={80}
                      returnKeyType="search" clearButtonMode="while-editing" autoCorrect={false}

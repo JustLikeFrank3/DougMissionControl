@@ -370,7 +370,7 @@ check("past the most it holds, the least sure and longest unused are let go firs
       (len(left), all(i in [m["id"] for m in left] for i in owners),
        desk2.call("owner", {"op": "list", "status": "deleted"})["total"] >= count - 6), (6, True, True))
 check("an older database is brought up to date and loses nothing by it",
-      (again.db.execute("PRAGMA user_version").fetchone()[0], any("version 1" in line for line in LOG)), (5, True))
+      (again.db.execute("PRAGMA user_version").fetchone()[0], any("version 1" in line for line in LOG)), (6, True))
 
 print("== what the journal holds")
 journal = "\n".join(LOG)

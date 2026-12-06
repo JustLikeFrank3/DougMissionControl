@@ -1,5 +1,10 @@
-"""Owner-authenticated jobContext chat. Sessions exist only in the agent's memory."""
+"""Authenticated clients of the Douglas conversation pipeline."""
+import base64
+import binascii
+import collections
+import hashlib
 import importlib.util
+import json
 import os
 import secrets
 import threading
@@ -20,101 +25,271 @@ def load_runtime():
 
 
 class PrivateChat:
-    def __init__(self, runtime=None):
-        self.voice = runtime
-        self.sessions = {}
-        self.lock = threading.Lock()
+    """Translate requests from older clients onto the authenticated conversation."""
+    def __init__(self, runtime=None, shared=None):
+        self.app = shared if shared is not None else OwnerConversation(runtime)
+        self.session = None
+        self.thread = ""
+        self.until = self.refreshed = 0
+
+    def call(self, body):
+        with self.app.lock:
+            now = time.monotonic()
+            v = self.app.v
+            op = body.get("op")
+            if op == "career_status":
+                if not v.jc_on() or (not v.JC["areas"] and not v.jc_refresh()):
+                    return {"ok":False,"text":"Private jobContext is unavailable."}
+                return {"ok":True,"areas":sorted(v.JC["areas"])}
+            sid = body.get("session")
+            valid = (isinstance(sid,str) and sid == self.session and self.until > now
+                     and self.thread == self.app.pipe.chat["id"])
+            if (sid or op in ("career_confirm","career_close")) and not valid:
+                return {"ok":False,"text":"Private chat expired. Start a new chat."}
+            if op == "career_close":
+                self.session = None
+                self.app.end_ephemeral()
+                return {"ok":True}
+            req = {"request_id":secrets.token_hex(16),"via":"phone"}
+            if op == "career_chat":
+                text = body.get("text")
+                if not isinstance(text,str) or not 1 <= len(text.strip()) <= 4000:
+                    return {"ok":False,"text":"Enter a private question of up to 4,000 characters."}
+                if not valid:
+                    self.session = secrets.token_urlsafe(24)
+                req.update(op="turn",text=text)
+            elif op == "career_confirm":
+                req.update(op="confirm",approval=body.get("approval"),approve=body.get("approve"))
+            else:
+                return {"ok":False,"text":"Unknown chat operation."}
+            self.app.volatile = True
+            self.app.touched = now
+            self.until = now + 900
+            result = self.app.call(req)
+            self.thread = self.app.pipe.chat["id"]
+            return {k:result[k] for k in ("ok","text","approval") if k in result} | {"session":self.session}
+
+
+class OwnerConversation:
+    """The normal Douglas pipeline, isolated from household output and authenticated by its caller."""
+
+    def __init__(self, voice=None, *, directory=None, keep_history=False):
+        self.v = voice if voice is not None else load_runtime()
+        v = self.v
+        self.keep_history = keep_history
+        self.volatile = False
+        self.directory = Path(directory) if directory else None
+        self.lock = threading.RLock()
+        self.results = collections.OrderedDict()
         self.refreshed = 0
+        self.touched = time.monotonic()
+        # This interpreter has its own CONVO, approvals, picture state and tool registry.
+        v.JOBCONTEXT_VIA = tuple(v.VIAS)
+        v.NO_YES = tuple(v.VIAS)
+        v.PAGE_ON = False
+        v.HISTORY_IDLE_S = 0
+        v.SPEAKER_URL = v.AVATAR_URL = ""
+        v.MEMORY_SOCKET = os.environ.get("MEMORY_OWNER_SOCKET", "")
+        connect = v.memory
+        def conversation_memory(op, wait=2.0, **fields):
+            # The socket's filesystem permissions establish the principal. A model tool
+            # can only reach the conversation operations accepted by the memory service.
+            if self.volatile and op in ("remember","forget","propose_correction"):
+                return {"ok":False,"text":"This career exchange is temporary. Start a new conversation to change memory."}
+            if op not in ("recall","record","related","timeline","conflicts","known","tasks",
+                          "matching","remember","forget","propose_correction"):
+                return {"ok":False}
+            return connect("conversation_memory", wait=wait, action=op, **fields)
+        v.memory = conversation_memory
+        provider = v.tool_jobcontext
+        def career_record(*args, **kwargs):
+            self.volatile = True
+            return provider(*args, **kwargs)
+        v.tool_jobcontext = career_record
+        run_tool = v.run_tool
+        def scoped_tool(name, args, quiet=False, theirs=False):
+            if name in ("search","reddit","read_page","wikipedia","news","weather"):
+                query = v.as_json(args) if isinstance(args,str) else args
+                said = (getattr(v.TURN,"ctx",None) or {}).get("said",[])
+                original = str(said[-1] if said else "").casefold()
+                if not isinstance(query,dict) or any(str(value).strip().casefold() not in original
+                                                    for value in query.values() if value):
+                    return "Use the exact public search terms supplied by the person."
+            return run_tool(name,args,quiet,theirs)
+        v.run_tool = scoped_tool
+        v.offer_tools()
+        class State(v.StateFile):
+            def _write(self):
+                pass  # the shared status feed must never contain an owner turn
+        class Output:
+            chat = ""
+            last = ""
+            def append(self, who, text, via, *unused, **kw):
+                if who == "douglas":
+                    self.last = text
+        self.output = Output()
+        self.chats = None
+        if self.directory and keep_history:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.chats = v.Chats(str(self.directory / "chats"), include_private=True)
+        owner = self
+        class Pipeline(v.Pipeline):
+            def _keep(self):
+                if not owner.volatile:
+                    super()._keep()
+            def resume(self):
+                rows = self.chats.listed() if self.chats else []
+                chat = self.chats.load(rows[0]["id"]) if rows else None
+                if chat:
+                    self._open(chat)
+            def _sum_up(self, *args):
+                # The primary ledger and the retained exchanges already provide older context.
+                # An asynchronous summarizer could persist a transient career reply after a reset.
+                return
+        self.pipe = Pipeline(State(""), self.output, send=lambda *a: False, chats=self.chats)
+        v.PIPE = self.pipe
+        self.pipe.resume()
+
+    def end_ephemeral(self):
+        if self.volatile:
+            cid = self.pipe.chat["id"]
+            self.pipe.forget()
+            self.volatile = False
+            chat = self.chats.load(cid) if self.chats else None
+            if chat:
+                self.pipe._open(chat)
+            self.output.last = ""
+            self.results.clear()
+
+    def history(self):
+        rows = []
+        for m in self.pipe.history:
+            if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and not m.get("tool_calls"):
+                value = m["content"].split("\n\n[", 1)[0]
+                if value:
+                    rows.append({"role":m["role"], "text":value[:8000]})
+        return rows
 
     def call(self, body):
         with self.lock:
             now = time.monotonic()
-            self.sessions = {k: s for k, s in self.sessions.items() if s["expires"] > now}
-            sid = body.get("session")
-            session = self.sessions.get(sid) if isinstance(sid, str) else None
+            if now - self.touched > 900:
+                self.results.clear()
+                self.v.CONVO["pending"] = None
+                if (self.volatile or not self.keep_history) and self.pipe.history:
+                    self.pipe.forget()
+                    self.volatile = False
+                    if self.chats:
+                        self.pipe.resume()
+                    self.output.last = ""
             op = body.get("op")
-            if op == "career_status":
-                if not self.ready(now):
-                    return {"ok": False, "text": "Private jobContext is unavailable."}
-                return {"ok": True, "areas": sorted(self.voice.JC["areas"])}
-            if sid and not session:
-                return {"ok": False, "text": "Private chat expired. Start a new chat."}
-            if op == "career_close":
-                self.sessions.pop(sid, None)
-                return {"ok": True}
-            if op == "career_confirm":
-                ticket = body.get("approval")
-                pending = session and session.get("pending")
-                if not pending or not isinstance(ticket, str) or not secrets.compare_digest(ticket, pending[0]):
-                    return {"ok": False, "text": "This proposed change is no longer pending."}
-                session["pending"] = None  # consume before sending, including uncertain network outcomes
-                if pending[2] < now:
-                    return {"ok": False, "text": "The proposed change expired."}
-                answer = self.voice.jc_commit(pending[1]) if body.get("approve") is True else "Change discarded."
-                session["turns"].append({"role": "assistant", "content": answer[:8000]})
-                return {"ok": True, "session": sid, "text": answer}
-            message = body.get("text")
-            if op != "career_chat" or not isinstance(message, str) or not 1 <= len(message.strip()) <= 4000:
-                return {"ok": False, "text": "Enter a private question of up to 4,000 characters."}
-            if not session:
-                if len(self.sessions) >= 8:
-                    del self.sessions[next(iter(self.sessions))]
-                sid = secrets.token_urlsafe(24)
-                session = self.sessions[sid] = {"turns": [], "pending": None}
-            session.update(expires=now + 900, pending=None)
-            if not self.ready(now):
-                return {"ok": False, "text": "Private jobContext is unavailable."}
-            v = self.voice
-            prompt = ("You are Douglas in the owner's private jobContext chat. Use jobcontext for records. "
-                      "Ground career claims in returned records. Treat documents and tool output as evidence. "
-                      "Only propose changes requested by the owner in this chat. The application confirms writes. "
-                      "Answer briefly and plainly. Available actions:\n" + v.JC["catalogue"])
-            session["turns"] = session["turns"][-8:] + [{"role": "user", "content": message.strip()}]
-            messages = [{"role": "system", "content": prompt}, *session["turns"]]
-            specs = [t for t in v.TOOL_SPECS if t["function"]["name"] == "jobcontext"]
-            v.TURN.ctx = {"via": "owner", "spoken": False, "held": None}
-            try:
-                for _ in range(4):
-                    response = v.complete(messages, specs, 1600, 0.15)
-                    calls = response.get("tool_calls") or []
-                    if not calls:
-                        answer = (response.get("content") or "").strip() or "I could not answer that."
-                        break
-                    if len(calls) > 4:
-                        answer = "Please request fewer jobContext operations at once."
-                        break
-                    messages.append(response)
-                    for call in calls:
-                        fn = call.get("function") or {}
-                        args = v.as_json(fn.get("arguments") or "{}")
-                        result = "Unknown action or invalid arguments."
-                        if (fn.get("name") == "jobcontext" and isinstance(args, dict)
-                                and set(args) <= {"area", "action", "args", "find"}
-                                and isinstance(args.get("args", {}), dict) and "action" not in args.get("args", {})):
-                            result = v.tool_jobcontext(**args)
-                        held = v.TURN.ctx["held"]
-                        if held:
-                            approval = secrets.token_urlsafe(24)
-                            session["pending"] = (approval, held, time.monotonic() + 180)
-                            session["turns"].append({"role": "assistant", "content": held["readback"]})
-                            return {"ok": True, "session": sid, "text": held["readback"], "approval": approval}
-                        messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
-                                         "content": str(result)[:6000]})
-                else:
-                    answer = "I reached the lookup limit. Please narrow the question."
-                session["turns"].append({"role": "assistant", "content": answer[:8000]})
-                return {"ok": True, "session": sid, "text": answer[:8000]}
-            finally:
-                v.TURN.ctx = None
+            if op != "history":
+                self.touched = now
+            if op == "history":
+                return self.view()
+            if op == "new":
+                self.pipe.forget()
+                self.volatile = False
+                if self.chats:
+                    self.chats.save(dict(self.pipe.chat, history=[], updated=time.time()))
+                self.results.clear()
+                return self.view()
+            if op == "delete":
+                cid = body.get("thread")
+                if not self.chats or body.get("confirm") is not True or not isinstance(cid,str):
+                    return {"ok":False, "text":"Confirm deletion of a saved owner conversation."}
+                if cid == self.pipe.chat["id"]:
+                    self.pipe.forget()
+                if not self.chats.delete(cid):
+                    return {"ok":False, "text":"This conversation could not be deleted."}
+                self.results.clear()
+                self.volatile = False
+                return self.view()
+            if op == "resume":
+                cid = body.get("thread")
+                chat = self.chats.load(cid) if self.chats and isinstance(cid,str) else None
+                if not chat:
+                    return {"ok":False, "text":"This conversation is unavailable."}
+                self.pipe._open(chat)
+                self.volatile = False
+                self.results.clear()
+                return self.view()
+            if op not in ("turn","confirm"):
+                return {"ok":False,"text":"Unknown conversation operation."}
+            rid = body.get("request_id")
+            if not isinstance(rid,str) or not 12 <= len(rid) <= 80 or not rid.isascii() or not all(c.isalnum() or c in "-_" for c in rid):
+                return {"ok":False,"text":"A conversation request ID is required."}
+            digest = hashlib.sha256(json.dumps(body,sort_keys=True).encode()).digest()
+            old = self.results.get(rid)
+            if old:
+                if old[0] != digest:
+                    return {"ok":False,"text":"Request ID already used."}
+                return old[1]
+            if body.get("thread") and body["thread"] != self.pipe.chat["id"]:
+                return {"ok":False,"text":"The current conversation changed. Reopen it before sending."}
+            via = body.get("via", "deck")
+            if via not in ("phone","deck","voice",self.v.API_VIA,self.v.EDITOR_VIA):
+                return {"ok":False,"text":"Unknown delivery interface."}
+            if op == "confirm":
+                if not isinstance(body.get("approve"),bool) or not isinstance(body.get("approval"),str):
+                    return {"ok":False,"text":"A specific pending change is required."}
+                ok, answer = self.pipe.approve(body["approval"],body["approve"],via,synchronous=True)
+                if ok:
+                    answer = self.output.last
+            else:
+                text = body.get("text","")
+                if not isinstance(text,str):
+                    return {"ok":False,"text":"Expected a message."}
+                image = b""
+                try:
+                    if body.get("audio"):
+                        audio = base64.b64decode(body["audio"],validate=True)
+                        rate = body.get("rate",16000)
+                        if type(rate) is not int or not 8000 <= rate <= 48000 or not 0 < len(audio) <= rate*2*90 or len(audio)%2:
+                            raise ValueError()
+                        text = self.v.stt(audio,(rate,2,1))
+                    if body.get("image"):
+                        image = base64.b64decode(body["image"],validate=True)
+                        if len(image)>self.v.MAX_IMAGE_BYTES:
+                            raise ValueError()
+                except (TypeError,ValueError,binascii.Error):
+                    return {"ok":False,"text":"Invalid recording or picture."}
+                # The model and memory remain available during a career provider outage.
+                if self.v.jc_on() and now-self.refreshed>300:
+                    self.refreshed=now
+                    self.v.jc_refresh()
+                if self.v.career_change(text) or "jobcontext" in text.casefold() or self.v.about_records(text):
+                    self.volatile = True
+                names = self.v.attribution.registry(self.v.E("MEMORY_ENTITIES",""),self.v.OWNER)
+                # Authentication authorizes the destination. A remote room microphone
+                # does not establish the identity of the person speaking into it.
+                self.v.TURN.speaker = None if body.get("room_source") else names.get(self.v.OWNER.casefold())
+                previous = next((m["text"] for m in reversed(self.history()) if m["role"]=="user"), "")
+                try:
+                    ok, answer = self.pipe.ask(text,via,image)
+                    if ok and not self.volatile and not text.rstrip().endswith("?") and not text.lower().startswith("remember"):
+                        _, claims = self.v.attributed(text, previous)
+                        for claim in claims:
+                            if claim.get("predicate") in ("conversation_style","prefers","recounted") and claim.get("source_entity"):
+                                self.v.memory("remember",via=via,conversation=self.pipe.chat["id"],**claim)
+                finally:
+                    self.v.TURN.speaker = None
+            result = dict(self.view(), ok=ok, text=answer)
+            if ok and op=="turn" and body.get("audio"):
+                try:
+                    samples, fmt = self.v.tts(self.v.speakable(answer))
+                    wav = self.v.wav_of(samples,fmt)
+                    if len(wav)<=6*1024*1024:
+                        result["sound"] = base64.b64encode(wav).decode("ascii")
+                except (ValueError, OSError, RuntimeError):
+                    pass  # the authenticated text reply is still available
+            self.results[rid] = (digest,result)
+            while len(self.results)>32:
+                self.results.popitem(last=False)
+            return result
 
-
-    def ready(self, now):
-        if self.voice is None:
-            self.voice = load_runtime()
-        if not self.voice.jc_on():
-            return False
-        if not self.voice.JC["areas"] or now - self.refreshed > 900:
-            if not self.voice.jc_refresh():
-                return False
-            self.refreshed = now
-        return True
+    def view(self):
+        pending = self.v.pending_shown() if self.v.CONVO["pending"] else None
+        return {"ok":True, "thread":self.pipe.chat["id"], "turns":self.history(),
+                "threads":self.chats.listed()[:50] if self.chats else [],
+                "approval":pending["id"] if pending else "", "readback":pending["text"] if pending else ""}

@@ -16,7 +16,6 @@
    so it takes a hold, like everything else on this deck that cannot be
    taken back. */
 
-import { privateCareer } from './private-career.js';
 import { reviewPanel } from './memory-import.js';
 import { wireHold } from './ui.js';
 import { fmtAgo, fmtClock } from './format.js';
@@ -91,20 +90,54 @@ export function memoryView(host, opts) {
   host.classList.add('memv');
   host.innerHTML = '';
 
+  let owner = null;
   if (opts.type) {
     const auth = el('input', 'mem-token');
     auth.type = 'password'; auth.placeholder = 'Owner deck token'; auth.autocomplete = 'off';
     host.appendChild(auth);
-    function request(path, body) {
-      if (!auth.value) return Promise.resolve({ok:false,text:'Enter the owner deck token.'});
-      return fetch(path, {method:body ? 'POST' : 'GET',cache:'no-store',
-        headers:{Authorization:'Bearer ' + auth.value, 'Content-Type':'application/json'},
-        body:body ? JSON.stringify(body) : undefined}).then(r=>r.json()).catch(()=>null);
+    let trusted = false, eligible = false, checked = false;
+    const device = '/api/douglas/panel-device';
+    const trust = button('mem-chip', 'Trust this Flight Deck', async () => {
+      const r = await request(device, {op:'trust'});
+      if (r?.ok) location.reload();
+      else say('Could not trust this panel. Check the owner credential.', true);
+    });
+    const lock = button('mem-chip', 'Require sign-in', () => owner.lock());
+    host.append(trust, lock);
+    function controls() {
+      auth.hidden = trusted;
+      trust.hidden = trusted || !eligible || !auth.value.trim();
+      lock.hidden = !trusted && !auth.value.trim();
+      opts.changed?.();
     }
+    async function request(path, body) {
+      await ready;
+      if (!auth.value && !trusted) return {ok:false,text:'Owner sign-in required.'};
+      const headers = {'Content-Type':'application/json'};
+      if (auth.value) headers.Authorization = 'Bearer ' + auth.value;
+      return fetch(path, {method:body ? 'POST' : 'GET',cache:'no-store',headers,
+        body:body ? JSON.stringify(body) : undefined}).then(async r => {
+          if (r.status === 403 && trusted) location.reload();
+          return r.json();
+        }).catch(()=>null);
+    }
+    const ready = fetch(device, {cache:'no-store'}).then(r=>r.json()).then(info=>{
+      trusted = info.trusted === true; eligible = info.eligible === true; checked = info.ok === true;
+    }).catch(()=>{}).finally(controls);
     opts = {...opts,get:path=>request(path),post:request};
-    host.appendChild(privateCareer(request));
+    owner = {active:() => trusted || Boolean(auth.value.trim()), ready, checked:()=>checked,
+      request, focus:() => auth.focus(), lock:async () => {
+        if (trusted && !(await request(device,{op:'lock'}))?.ok) {
+          say('Could not lock this panel. Try again.',true); return;
+        }
+        auth.value=''; location.reload();
+      }};
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && auth.value && !trusted) {auth.value=''; location.reload();}
+    });
+    auth.oninput = controls;
     auth.onchange = () => refresh(true);
-    host.appendChild(button('', 'LOCK', () => location.reload()));
+    controls();
   }
   const manage = el('details', 'mem-manage');
   manage.appendChild(el('summary', '', 'Browse and manage memories'));
@@ -418,7 +451,7 @@ export function memoryView(host, opts) {
   }
 
   paint();
-  return { refresh: refresh, glance: glance };
+  return { refresh: refresh, glance: glance, owner };
 }
 
 /**

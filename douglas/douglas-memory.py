@@ -573,6 +573,11 @@ class Store:
                 memory INTEGER NOT NULL UNIQUE REFERENCES memories(id) ON DELETE CASCADE,
                 revision REAL NOT NULL);
             CREATE INDEX import_batch ON import_items(batch);
+        """, """
+            CREATE TABLE import_drafts (
+                item_key TEXT PRIMARY KEY, document TEXT NOT NULL, line INTEGER NOT NULL,
+                payload TEXT NOT NULL);
+            CREATE INDEX drafts_by_document ON import_drafts(document,line);
         """]
         with self.lock:
             have = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -1875,6 +1880,14 @@ class Desk:
 
     def owner(self, op: str, r: dict):
         s = self.store
+        # The credentialed conversation runtime uses the same retrieval, learning and
+        # correction operations as the shared runtime, within the owner's projection.
+        if op == "conversation_memory":
+            action = r.get("action")
+            if action not in (*LOOKS, "recall", "known", "matching", "tasks", "remember",
+                              "forget", "propose_correction"):
+                raise Problem("Unsupported conversation memory operation.")
+            return self.assistant(action, dict(r, mark=False))
         if op == "export_archive":
             directory = os.path.join(os.path.dirname(s.path), "backups")
             os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -2004,11 +2017,21 @@ class Desk:
         if op == "import_preview":
             with s.rlock:
                 aliases = dict(s.rd.execute("SELECT lower(name),entity FROM aliases UNION SELECT id,id FROM entities"))
-            return s.review.start(r.get("document"),aliases)
+            return s.review.start(r.get("document"),aliases,store=s if r.get("save_review") is True else None)
+        if op == "import_reviews":
+            with s.lock:
+                return {"reviews":[{"session":"saved/"+row[0], "total":row[1], "title":row[2]}
+                    for row in s.db.execute("SELECT document,count(*),json_extract(payload,'$.source_title') "
+                                            "FROM import_drafts GROUP BY document ORDER BY max(rowid) DESC")]}
+        if op == "import_dismiss":
+            with s.tx():
+                removed = s.db.execute("DELETE FROM import_drafts WHERE item_key=? AND 'saved/'||document=?",
+                                       (r.get("key"),r.get("session"))).rowcount
+                return {"removed":removed}
         if op == "import_page":
-            return s.review.page(r)
+            return s.review.page(r,s)
         if op == "import_matches":
-            item = next((x for x in s.review.items(r.get("session")) if x["key"]==r.get("key")), None)
+            item = next((x for x in s.review.items(r.get("session"),s) if x["key"]==r.get("key")), None)
             if not item:
                 raise Problem("Unknown preview item.")
             text = r.get("text",item["text"])

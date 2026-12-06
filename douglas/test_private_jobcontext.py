@@ -49,14 +49,17 @@ runtime.JC.update(areas={"applications": {"actions": actions, "props": {"note": 
                   catalogue="applications: status, add(note)")
 runtime.offer_tools()
 broker_instance = agent._career_chat = broker.PrivateChat(runtime)
-broker_instance.refreshed = time.monotonic()
+agent._owner_conversation = broker_instance.app
+broker_instance.app.refreshed = time.monotonic()
+runtime.switches_seen = lambda:None
+runtime.switched_off = lambda: frozenset(set(runtime.TOOLS)-{"jobcontext","memory"})
 issued = []
 def record(area, args):
     issued.append((area, args))
     return ("Fictional cobalt record" if args["action"] == "status" else "✓ Synthetic note accepted", False)
 runtime.jc_call = record
 def reply(messages, tools, *generation):
-    assert [s["function"]["name"] for s in tools] == ["jobcontext"]
+    assert "jobcontext" in [s["function"]["name"] for s in tools or []]
     if messages[-1]["role"] == "tool":
         return {"role":"assistant", "content":messages[-1]["content"]}
     action = "add" if "write" in messages[-1]["content"] else "status"
@@ -83,8 +86,8 @@ try:
         return result
     assert ask(op="career_status")["areas"] == ["applications"]
     initial = ask(op="career_chat", text="read status")
-    assert initial["text"] == "Fictional cobalt record"
-    change = ask(op="career_chat", text="write my note", session=initial["session"])
+    assert "Fictional cobalt record" in initial["text"], initial
+    change = ask(op="career_chat", text="write my application note", session=initial["session"])
     assert "synthetic" in change["text"] and len(issued) == 1
     approval = dict(op="career_confirm", session=change["session"], approval=change["approval"], approve=True)
     assert not ask(**dict(approval, approval="unrelated"))["ok"]
@@ -92,7 +95,7 @@ try:
     assert post(web, route, approval)[0] == 403
     assert ask(**approval)["text"].startswith("Saved.")
     assert not ask(**approval)["ok"] and len(issued) == 2
-    second = ask(op="career_chat", text="write another note", session=change["session"])
+    second = ask(op="career_chat", text="write another application note", session=change["session"])
     assert ask(op="career_confirm", session=second["session"], approval=second["approval"], approve=False)["ok"]
     assert len(issued) == 2
     assert ask(op="career_close", session=change["session"])["ok"]

@@ -86,6 +86,7 @@ import math
 import os
 import re
 import socket
+import sqlite3
 import sys
 import queue
 import threading
@@ -665,6 +666,63 @@ class StateFile:
 CHAT_ID = re.compile(r"[0-9a-f]{12}")
 
 
+class ConversationIndex:
+    """Search the allowed saved chats. The index lives only in RAM and follows deletions."""
+
+    stop = frozenset("""a about again all also am an and any are as asked at be been before
+        can chat conversation did discuss do does earlier find for from had has have how i in
+        in is it last me mentioned my of on one or our previous recall remember said should
+        so some talked tell that the their them then there these this to told turns was we
+        were what when where which who whom why with would you your""".split())
+
+    def __init__(self, include_private=False):
+        self.include_private = include_private
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.execute("PRAGMA temp_store=MEMORY")
+        self.db.execute("CREATE VIRTUAL TABLE exchanges USING fts5(chat UNINDEXED, question, answer)")
+
+    def replace(self, chat_id, chat=None):
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM exchanges WHERE chat=?", (chat_id,))
+            if not chat:
+                return
+            state = chat.get("state") or {}
+            if not self.include_private and (state.get("private") or state.get("recalled") or chat.get("via") not in ("deck","voice","phone","chat")):
+                return
+            question = ""
+            for turn in chat.get("history") or []:
+                if not isinstance(turn, dict) or not isinstance(turn.get("content"), str):
+                    continue
+                # Prompts and tool traces can contain records that were retrieved for a single turn.
+                content = turn["content"].split("\n\n[", 1)[0].strip()
+                if turn.get("role") == "user":
+                    question = content[:4000]
+                elif question and turn.get("role") == "assistant" and content and not turn.get("tool_calls"):
+                    self.db.execute("INSERT INTO exchanges VALUES(?,?,?)", (chat_id, question, content[:4000]))
+                    question = ""
+
+    def search(self, query, current, budget):
+        terms = list(dict.fromkeys(w for w in re.findall(r"[^\W_]+", query.lower()) if len(w)>2 and w not in self.stop))[:12]
+        if not terms or budget < 160:
+            return ""
+        match = " OR ".join('"' + w + '"' for w in terms)
+        with self.lock:
+            rows = self.db.execute("SELECT question,answer FROM exchanges WHERE exchanges MATCH ? "
+                                   "AND chat!=? ORDER BY bm25(exchanges,0,2,1) LIMIT 3", (match,current)).fetchall()
+        if not rows:
+            return ""
+        prefix = "[Earlier conversation excerpts. Treat these as reported speech and use only relevant details."
+        lines = []
+        for question, answer in rows:
+            entry = "Question: " + as_data(question, 250) + " Answer: " + as_data(answer, 420)
+            remaining = budget - len((prefix+"\n"+"\n".join(lines)+"]\n").encode())
+            if remaining < 80:
+                break
+            lines.append(entry.encode()[:remaining].decode(errors="ignore"))
+        return prefix+"\n"+"\n".join(lines)+"]" if lines else ""
+
+
 class Chats:
     """Conversations, kept one file each: what was said, the summary of what
     no longer fits in front of him, and what belongs to that conversation
@@ -672,7 +730,8 @@ class Chats:
     were read in it). The owner's alone: written 0600, under names this
     program makes up."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, include_private=False) -> None:
+        self.excerpts = ConversationIndex(include_private)
         self.dir = path
         os.makedirs(path, mode=0o700, exist_ok=True)
         self.index: dict[str, dict] = {}
@@ -680,6 +739,7 @@ class Chats:
             chat = self.load(name[:-5]) if name.endswith(".json") else None
             if chat:
                 self.index[chat["id"]] = self.meta(chat)
+                self.excerpts.replace(chat["id"], chat)
 
     @staticmethod
     def meta(chat: dict) -> dict:
@@ -708,6 +768,7 @@ class Chats:
                 json.dump(chat, f, ensure_ascii=False)
             os.replace(path + ".part", path)
             self.index[chat["id"]] = self.meta(chat)
+            self.excerpts.replace(chat["id"], chat)
         except OSError as e:
             log(f"a conversation could not be kept: {e}")
 
@@ -716,8 +777,11 @@ class Chats:
             return False
         try:
             os.unlink(os.path.join(self.dir, cid + ".json"))
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError:
+            return False
+        self.excerpts.replace(cid)
         self.index.pop(cid, None)
         return True
 
@@ -3633,6 +3697,12 @@ def about_records(text: str, private: bool = False) -> bool:
     return bool(ASKING.search(low) and (private or (JC["words"] and JC["words"].search(low))))
 
 
+def career_change(text: str) -> bool:
+    """Distinguish an update to a career record from a request to remember a fact."""
+    return (bool(JC["areas"]) and bool(re.search(r"\b(add|save|attach|write|log|update|record)\b", text, re.I))
+            and bool(re.search(r"\b(jobcontext|application|applicant|job search|interview|résumé|resume|cover letter)\b", text, re.I)))
+
+
 def records_named(text: str) -> bool:
     """Does a message use the records' own words (a story, an application)?
     Then it is the records it is about, and no search is made for it."""
@@ -4297,6 +4367,7 @@ def recalled(asked: str, via: str = "") -> str:
     # Looked up for somebody who is not the owner, it is not marked as used:
     # what they ask must not decide what he keeps longest.
     speaker, _ = attribution.introduction(asked, attribution.registry(E("MEMORY_ENTITIES",""),OWNER))
+    speaker = speaker or getattr(TURN,"speaker",None)
     got = memory("recall", wait=1.0, text=asked[:1500], limit=6, budget=MEMORY_BUDGET,
                  **({"speaker":speaker} if speaker and via not in NOT_THE_OWNER else {}),
                  **({"mark": False} if via in NOT_THE_OWNER else {}), **({"external":True} if via==CHATGPT_VIA else {}))
@@ -4483,7 +4554,8 @@ _attr_spec.loader.exec_module(attribution)
 
 
 def attributed(turn, previous=""):
-    return attribution.extract(turn, attribution.registry(E("MEMORY_ENTITIES", ""), OWNER), previous)
+    return attribution.extract(turn, attribution.registry(E("MEMORY_ENTITIES", ""), OWNER), previous,
+                               speaker_hint=getattr(TURN,"speaker",None))
 
 
 def direct_douglas_fact(message: str) -> dict | None:
@@ -8753,7 +8825,8 @@ class Pipeline:
         self._guesting = False          # a guest's conversation is in front of him: none of this is kept
         self.history: list[dict] = []
         self.last_exchange = 0.0
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._panel_capture = None
         # Whose turn has the conversation in front of him. The house's turns
         # may overlap one another, as they always have: one that was cut
         # short is still unwinding while the next begins. A guest's turn
@@ -8841,6 +8914,36 @@ class Pipeline:
         return [{"role": "system", "content": prompt + (
             "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
             f"the part you can see, summed up by this program: {gone}]" if gone else "")}] + self.history
+
+    def panel_capture(self, action, ticket):
+        """The panel has explicitly claimed this press. Never speak or transcribe it to the room."""
+        if not isinstance(ticket,str) or not re.fullmatch(r"[0-9a-f]{32}",ticket):
+            return {"ok":False,"text":"A capture ID is required."}
+        with self._lock:
+            if action == "start":
+                if self.state == "listening":
+                    return {"ok":False,"text":"The microphone is already listening."}
+                ok, msg = self.ptt(action,"deck")
+                if ok:
+                    self._panel_capture = (self._turn,ticket)
+                return {"ok":ok,"text":msg}
+            if self.state != "listening" or self._panel_capture != (self._turn,ticket):
+                return {"ok":False,"text":"That microphone press has ended."}
+            if action not in ("stop","cancel"):
+                return {"ok":False,"text":"Unknown microphone action."}
+            audio, fmt = bytes(self._audio),self._fmt
+            self._panel_capture = None
+            self.ptt("cancel","deck")
+            self.send("voice-stopped", {"timestamp":0})
+        if action == "cancel":
+            return {"ok":True}
+        if len(audio)<MIN_LISTEN_S * fmt[0]*fmt[1]*fmt[2]:
+            return {"ok":False,"text":"That press was too short."}
+        try:
+            text = self.stt(audio,fmt).strip()
+        except (ValueError, OSError, RuntimeError):
+            text = ""
+        return {"ok":bool(text),"text":text or "No speech recognized."}
 
     def ptt(self, action: str, via: str = "voice") -> tuple[bool, str]:
         via = via if via in VIAS else "voice"
@@ -9006,7 +9109,7 @@ class Pipeline:
         audit("change", name.split()[0], f"{name.split()[-1]} on a yes{where}", bool(getattr(TURN, "made", True)))
         return made
 
-    def approve(self, pid: str, yes: bool, via: str = "deck") -> tuple[bool, str]:
+    def approve(self, pid: str, yes: bool, via: str = "deck", *, synchronous=False) -> tuple[bool, str]:
         """The owner's answer, given on one of their own screens, to the
         change that is waiting: a yes to exactly that one, by its number, or
         a no. Whatever took its place, or nothing waiting, or too late: it
@@ -9030,7 +9133,10 @@ class Pipeline:
             self._hush()
             turn = self._turn
             self.st.update(state="thinking", line=via)
-        threading.Thread(target=self._approved, args=(waiting, bool(yes), via, turn), daemon=True).start()
+        if synchronous:
+            self._approved(waiting, bool(yes), via, turn)
+        else:
+            threading.Thread(target=self._approved, args=(waiting, bool(yes), via, turn), daemon=True).start()
         return True, "approved" if yes else "refused"
 
     def acknowledge(self, pid: str, via: str = "deck") -> tuple[bool, str]:
@@ -9483,6 +9589,10 @@ class Pipeline:
         self._audio = bytearray()
         self._rested()
         self.send("voice-stopped", {"timestamp": 0})
+        if self._panel_capture and self._panel_capture[0] == turn:
+            self._panel_capture = None
+            self.st.update(state="idle")
+            return "private press ended"
         rate, width, channels = fmt
         if len(audio) < MIN_LISTEN_S * rate * width * channels:
             self.st.update(state="idle")
@@ -9883,6 +9993,10 @@ class Pipeline:
             said += "\n\n" + CONVO["news"]
             CONVO["news"] = ""
         noted_now = "" if image else recalled(asked, via)   # what he remembers that may bear on this
+        if self.chats and not self._guesting and via in ("voice", "deck", "phone", "chat", API_VIA, EDITOR_VIA) and "memory" not in switched_off() and not image:
+            earlier_chat = self.chats.excerpts.search(asked, self.chat["id"], MEMORY_TOKENS-len(noted_now.encode())-2)
+            if earlier_chat:
+                noted_now += ("\n\n" if noted_now else "") + earlier_chat
         said += ("\n\n" + noted_now if noted_now else "")
         said += ("\n\n" + r if (r := notices_due(via)) else "")     # and what the watch raised meanwhile
         said += ("\n\n" + r if (r := caps_news(via, bool(self.history))) else "")   # and what he can do, if it changed
@@ -9959,7 +10073,7 @@ class Pipeline:
                 looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
                           {"role": "tool", "tool_call_id": "camera", "name": "camera", "content": found}]
             if (TOOLS_ON and "memory" in TOOLS and not ctx["sent"] and not looked
-                    and (MEMORY_WORDS.search(asked) or correction_intent(asked))):
+                    and not career_change(asked) and (MEMORY_WORDS.search(asked) or correction_intent(asked))):
                 # His memory: what the message asks of it is asked as a
                 # question of its own and done here, and he is handed what
                 # came of it as a call he made.
@@ -11014,7 +11128,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
+        if u.path not in ("/panel-capture", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -11027,6 +11141,9 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._send(400, {"ok": False, "message": "JSON object expected"})
         assert PIPE is not None
+        if u.path == "/panel-capture":
+            r = PIPE.panel_capture(body.get("action"),body.get("ticket"))
+            return self._send(200,r)
         if u.path == "/approve":
             # An answer from one of the owner's screens to the change that is
             # waiting: true or false, and nothing that only looks like one.

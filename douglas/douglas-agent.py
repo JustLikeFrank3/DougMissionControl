@@ -1168,7 +1168,7 @@ MEMORY_CHANGES = {"correct": ("id", "text", "subject", "kind", "confidence", "do
 WATCH_ASKS = {"notice_raise": ("key", "rule", "subject", "severity", "text"), "notice_clear": ("key",),
               "notices": ("limit",), "list": ("kind", "status", "limit")}
 MEMORY_CHANGES.update({"entities":(), "export_archive":(), "backup_memory":(), "delete_selected":("choices",), "pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
-                       "owner_recall":("text",),"member_recall":("text","member_key"),"import_preview":("document",),"import_page":("session","offset"),
+                       "owner_recall":("text",),"member_recall":("text","member_key"),"import_reviews":(),"import_dismiss":("session","key"),"import_preview":("document","save_review"),"import_page":("session","offset"),
                        "import_matches":("session","key","text","subject_entity"),
                        "import_commit":("session","choices"),"import_rollback":("batch",),
                        "review_attribution":("id","subject_entity","text","revision"),
@@ -1930,16 +1930,80 @@ _career_init = threading.Lock()
 def private_jobcontext(body):
     global _career_chat
     try:
+        shared = get_owner_conversation()
         with _career_init:
             if _career_chat is None:
                 path = os.path.join(os.path.dirname(__file__), "douglas_private_chat.py")
                 spec = importlib.util.spec_from_file_location("douglas_private_chat", path)
                 private = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(private)
-                _career_chat = private.PrivateChat()
+                _career_chat = private.PrivateChat(shared=shared)
         return 200, _career_chat.call(body)
     except Exception:
         return 503, {"ok": False, "text": "Private jobContext did not answer. Check the record before retrying a change."}
+
+
+_owner_conversation = None
+
+
+def latest_room_question():
+    # This is a household utterance already available to this device. Only an
+    # authenticated recipient may take it into an owner conversation.
+    now = time.time()
+    for row in reversed(transcript()):
+        if row.get("who") != "user" or row.get("via") != "voice":
+            continue
+        ts = row.get("ts")
+        if not isinstance(ts, (int,float)) or not 0 <= now-ts < 300:
+            return None
+        text = str(row.get("text") or "")[:2000]
+        if text:
+            key = hashlib.sha256(json.dumps([ts,text]).encode()).hexdigest()[:24]
+            return {"id":key, "text":text}
+    return None
+
+
+def get_owner_conversation():
+    global _owner_conversation
+    with _career_init:
+        if _owner_conversation is None:
+            path = os.path.join(os.path.dirname(__file__), "douglas_private_chat.py")
+            spec = importlib.util.spec_from_file_location("owner_runtime",path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            directory = os.environ.get("DOUGLAS_OWNER_CHAT_DIR")
+            _owner_conversation = module.OwnerConversation(directory=directory,keep_history=bool(directory))
+        return _owner_conversation
+
+
+def owner_conversation(body):
+    try:
+        conversation = get_owner_conversation()
+        if body.get("op") == "panel_capture":
+            ticket, action = body.get("ticket"), body.get("action")
+            if not isinstance(ticket,str) or not re.fullmatch(r"[0-9a-f]{32}",ticket) or action not in ("start","stop","cancel"):
+                return 400, {"ok":False,"text":"Invalid panel capture."}
+            url = VOICE_PTT_URL.replace("/ptt","/panel-capture",1)
+            req = urllib.request.Request(url,data=json.dumps({"action":action,"ticket":ticket}).encode(),
+                                         headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req,timeout=50) as response:
+                captured = json.loads(response.read(32768))
+            if not captured.get("ok") or action != "stop":
+                return 200, captured
+            body = {"op":"turn","via":"deck","text":captured["text"],"room_source":True,"request_id":"press-"+ticket}
+        room = latest_room_question() if body.get("op") in ("history","room_turn") else None
+        if body.get("op") == "room_turn":
+            if not room or room["id"] != body.get("room_id"):
+                return 409, {"ok":False,"text":"That room question expired or changed."}
+            body = {"op":"turn", "text":room["text"], "room_source":True, "via":body.get("via"),
+                    "thread":body.get("thread"), "request_id":"room-"+room["id"]}
+        result = conversation.call(body)
+        if room and body.get("op") == "history":
+            result = dict(result,room=room)
+        return 200, result
+    except Exception as error:
+        print("owner conversation failed: " + type(error).__name__, file=sys.stderr, flush=True)
+        return 503, {"ok":False, "text":"Douglas could not finish this turn. Check before retrying a change."}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2145,19 +2209,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/jobcontext", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
+        if path not in ("/ptt", "/say", "/hear", "/conversation", "/jobcontext", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
                         "/compute", "/secretary", "/mute", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
         try:
             n = min(int(self.headers.get("Content-Length") or 0),
-                    {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX,
+                    {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX, "/conversation": SAY_BODY_MAX,
                      "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX,
                      "/secretary": SECRETARY_BODY_MAX}.get(path, 16384))
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
+        if path == "/conversation":
+            if not self._memory_owner():
+                return self._send(403, {"ok": False, "text": "Owner credential required."})
+            return self._send(*owner_conversation(body if isinstance(body, dict) else {}))
         if path == "/jobcontext":
             if not self._memory_owner():
                 return self._send(403, {"ok": False, "text": "Owner credential required."})

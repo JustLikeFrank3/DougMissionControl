@@ -46,7 +46,7 @@ def introduction(text, names):
     return names[(match[1] or match[2]).casefold()], text[match.end():]
 
 
-def extract(turn, names, previous=""):
+def extract(turn, names, previous="", speaker_hint=None):
     """Return (handled, records). An empty handled result requires clarification.
     Preserve a multi-sentence story and its evidence intact. A claim of identity
     applies only to the present utterance."""
@@ -54,6 +54,7 @@ def extract(turn, names, previous=""):
     raw = re.sub(r"^(?:please\s+)?(?:remember(?:\s+that)?|note down)\b[,: ]*", "", original, flags=re.I)
     alias = "|".join(re.escape(a) for a in sorted(names,key=len,reverse=True)) or "Douglas"
     speaker, raw = introduction(raw, names)
+    speaker = speaker or speaker_hint
     raw = re.sub(r"^(?:please\s+)?remember(?:\s+that)?\s+", "", raw, flags=re.I)
     raw = re.sub(r"^(?:douglas|doug),\s*", "", raw, flags=re.I)
     if re.search(r"\b(?:if|unless|perhaps|hypothetically)\b",raw,re.I) or raw.endswith("?"):

@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as d:
     assert len(store.recall('beloved patchwork robot')) == 2
     store.correct(r['id'], 'owner', text='Casey is a robot.', subject='Casey description')
     assert store.get(r['id'])['subject_entity'] is None
-    assert store.db.execute('PRAGMA user_version').fetchone()[0] == 5
+    assert store.db.execute('PRAGMA user_version').fetchone()[0] == 6
     store.rd.close(); store.db.close()
 print('Structured store and correction assertions passed')
 
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as d:
     store = mem.Store(path)
     assert store.get(old_id)['text'] == 'A sample record is still valid.'
     assert store.get(old_id)['subject_entity'] is None
-    assert store.db.execute('PRAGMA user_version').fetchone()[0] == 5
+    assert store.db.execute('PRAGMA user_version').fetchone()[0] == 6
     store.rd.close(); store.db.close()
     with sqlite3.connect(backup_path) as backup:
         assert backup.execute('PRAGMA user_version').fetchone()[0] == 3

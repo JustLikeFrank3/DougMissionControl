@@ -1,4 +1,4 @@
-"""Local Markdown review. The source stays in a short-lived owner preview."""
+"""Owner-only Markdown drafts and transactional reviewed imports."""
 from __future__ import annotations
 
 import hashlib
@@ -111,7 +111,7 @@ class Review:
         self.lock = RLock()
         self.sessions = {}
 
-    def start(self, text, aliases=None):
+    def start(self, text, aliases=None, *, store=None):
         items = parse_markdown(text)
         if aliases:
             pattern = re.compile(r"^(" + "|".join(re.escape(a) for a in sorted(aliases,key=len,reverse=True)) + r")\b",re.I)
@@ -119,6 +119,15 @@ class Review:
                 first = pattern.match(item["text"])
                 if first:
                     item["suggested_entity"] = aliases.get(first[1].casefold())
+        if store is not None and items:
+            document = items[0]["document"]
+            with store.tx():
+                for item in items:
+                    store.db.execute("INSERT OR IGNORE INTO import_drafts SELECT ?,?,?,? "
+                                     "WHERE NOT EXISTS (SELECT 1 FROM import_items WHERE item_key=?)",
+                                     (item["key"], document, item["line"], json.dumps(item), item["key"]))
+                total = store.db.execute("SELECT count(*) FROM import_drafts WHERE document=?", (document,)).fetchone()[0]
+            return {"session":"saved/"+document,"total":total}
         with self.lock:
             now = time.monotonic()
             self.sessions = {k:v for k,v in self.sessions.items() if v[0] > now}
@@ -128,7 +137,11 @@ class Review:
             self.sessions[key] = (now + 1800, items)
         return {"session":key, "total":len(items)}
 
-    def items(self, key):
+    def items(self, key, store=None):
+        if store is not None and isinstance(key,str) and key.startswith("saved/"):
+            with store.lock:
+                return [json.loads(row[0]) for row in store.db.execute(
+                    "SELECT payload FROM import_drafts WHERE document=? ORDER BY line,rowid", (key[6:],))]
         with self.lock:
             found = self.sessions.get(key)
             if not found or found[0] <= time.monotonic():
@@ -136,13 +149,13 @@ class Review:
                 raise ReviewError("Preview expired. Open the source again.")
             return found[1]
 
-    def page(self, req):
-        items = self.items(req.get("session"))
+    def page(self, req, store=None):
+        items = self.items(req.get("session"),store)
         offset = max(0, int(req.get("offset",0)))
         return {"items":items[offset:offset+8], "total":len(items)}
 
     def commit(self, store, req):
-        items = {i["key"]:i for i in self.items(req.get("session"))}
+        items = {i["key"]:i for i in self.items(req.get("session"),store)}
         choices = req.get("choices")
         if not isinstance(choices, list) or not 0 < len(choices) <= 1500:
             raise ReviewError("Select records to approve.")
@@ -165,6 +178,9 @@ class Review:
                 if not isinstance(choice, dict) or choice.get("key") not in items:
                     raise ReviewError("Invalid review selection.")
                 item = items[choice["key"]]
+                if req["session"].startswith("saved/") and not store.db.execute(
+                        "SELECT 1 FROM import_drafts WHERE item_key=?", (item["key"],)).fetchone():
+                    raise ReviewError("This review changed on another device. Open the remaining entries.")
                 if choice["key"] in seen_keys or store.db.execute("SELECT 1 FROM import_items WHERE item_key=?", (item["key"],)).fetchone():
                     skipped += 1
                     continue
@@ -219,6 +235,18 @@ class Review:
                 store.import_reviewed(item, choice, text, entity, batch)
                 inserted.add((entity, normalized))
                 added += 1
+            for key in seen_keys:
+                if key not in held:
+                    store.db.execute("DELETE FROM import_drafts WHERE item_key=?", (key,))
+            for item, choice, text, entity, _ in pending:
+                if item["key"] in held:
+                    draft = dict(item, draft_text=text, suggested_entity=entity, reason=held[item["key"]],
+                                 restricted=item["restricted"] or choice.get("classify_restricted") is True
+                                            or bool(SENSITIVE.search(text)),
+                                 include_narrative=choice.get("include_narrative") is True)
+                    store.db.execute("INSERT INTO import_drafts VALUES(?,?,?,?) ON CONFLICT(item_key) "
+                                     "DO UPDATE SET payload=excluded.payload",
+                                     (item["key"],item["document"],item["line"],json.dumps(draft)))
         result = {"batch":batch, "added":added, "skipped":skipped}
         if hold_conflicts:
             result["held"] = [{"key":key, "reason":reason} for key,reason in held.items()]

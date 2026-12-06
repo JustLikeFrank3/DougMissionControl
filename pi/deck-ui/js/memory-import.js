@@ -60,7 +60,16 @@ export function reviewPanel(post, status) {
   const file = field('input', root);
   file.type = 'file'; file.accept = '.md,.markdown,text/markdown,text/plain';
   file.setAttribute('aria-label', 'Markdown file');
-  const previewButton = action(root, 'Preview selected file', preview);
+  const previewButton = action(root, 'Preview selected file', () => preview());
+  const drafts = field('div',root);
+  async function listDrafts() {
+    const {reviews} = await call({op:'import_reviews'});
+    drafts.replaceChildren();
+    for (const entry of reviews || []) action(drafts, 'Resume '+entry.total+' · '+entry.title, () => preview(entry));
+  }
+  root.addEventListener('toggle', () => {
+    if (root.open) listDrafts().catch(e=>message(e.message,true));
+  });
   const review = field('div', root);
   const feedback = field('p', root);
   feedback.className = 'import-feedback';
@@ -80,10 +89,10 @@ export function reviewPanel(post, status) {
     message('Removed ' + r.removed + ' records.');
   });
 
-  async function preview() {
-    if (!file.files[0]) throw new Error('Select a Markdown file.');
-    if (review.childElementCount && !confirm('Replace this preview and its selections?')) return;
-    const opened = await call({op:'import_preview', document:await file.files[0].text()});
+  async function preview(saved, reloading=false) {
+    if (!saved && !file.files[0]) throw new Error('Select a Markdown file.');
+    if (!reloading && review.childElementCount && !confirm('Replace this preview and its selections?')) return;
+    const opened = saved || await call({op:'import_preview', save_review:true, document:await file.files[0].text()});
     const entities = await call({op:'entities'});
     const session = opened.session;
     const controls = [];
@@ -168,9 +177,11 @@ export function reviewPanel(post, status) {
           const {group,rows,subjects} = groups.get(item.section);
           const row = field('fieldset', group);
           field('legend',row,'Line ' + item.line + ' · ' + item.temporal + (item.restricted ? ' · restricted' : ''));
+          if (item.reason) field('p',row,item.reason);
+          if (saved && opened.total < 9) group.open=true;
           const selectLabel = field('label',row,'Include ');
           const selected = field('input',selectLabel); selected.type = 'checkbox';
-          const text = field('textarea',row); text.value = item.text; text.setAttribute('aria-label','Reviewed wording');
+          const text = field('textarea',row); text.value = item.draft_text || item.text; text.setAttribute('aria-label','Reviewed wording');
           const who = field('input',row); who.placeholder = 'Subject entity ID'; who.setAttribute('aria-label','Subject entity ID');
           who.value = item.suggested_entity || '';
           subjects.push({selected,who});
@@ -178,6 +189,7 @@ export function reviewPanel(post, status) {
           const conflicts = field('div',row);
           const narrativeLabel = field('label',context,'Include the full source paragraph in this memory ');
           const narrative = field('input',narrativeLabel); narrative.type = 'checkbox';
+          narrative.checked = item.include_narrative === true;
           let sensitiveApproval;
           {
             const label = field('label',row,item.restricted ? 'Approve import of this restricted information ' : 'Classify and approve as restricted ');
@@ -189,6 +201,14 @@ export function reviewPanel(post, status) {
           });
           const s = {selected,item,text,who,narrative,sensitiveApproval,row,reviewed:[]};
           controls.push(s); rows.push(s);
+          if (session.startsWith('saved/')) action(row,'Skip this entry',async () => {
+            if (!confirm('Remove this entry from review?')) return;
+            await call({op:'import_dismiss',session,key:item.key});
+            await listDrafts();
+            const remaining=await call({op:'import_page',session,offset:0});
+            if (remaining.total) await preview({session,total:remaining.total}, true);
+            else { review.replaceChildren(); message('Review complete.'); }
+          });
           action(row,'Compare with memory',async () => {
             const r = await call({op:'import_matches',session,key:item.key,text:text.value,subject_entity:who.value});
             conflicts.replaceChildren();
@@ -296,6 +316,7 @@ export function reviewPanel(post, status) {
       }
       for (let i=controls.length-1; i>=0; i--) if (controls[i].row.disabled) controls.splice(i,1);
       if (r.added) batch.value = r.batch;
+      await listDrafts();
       update();
       if (!controls.length) {
         root.insertBefore(feedback, rollback);
