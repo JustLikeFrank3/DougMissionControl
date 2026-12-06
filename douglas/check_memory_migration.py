@@ -53,6 +53,17 @@ def rehearse(source):
         with sqlite3.connect(path) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
+            # Verify a rollback with a pending draft, then resume on the identical v7 data.
+            db.execute("INSERT INTO import_drafts VALUES(?,?,?,?)",("fixture-check","fixture-document",1,"{}"))
+            db.commit()
+            m.knowledge.switch_extensions(db,restore=False)
+            assert db.execute("SELECT count(*) FROM v7_parked_import_drafts").fetchone()[0]==1
+            m.knowledge.switch_extensions(db,restore=True)
+            # ALTER TABLE may quote table names in sqlite_master without changing the schema.
+            assert db.execute("SELECT item_key FROM import_drafts").fetchone()==("fixture-check",)
+            assert db.execute("PRAGMA foreign_key_check").fetchall()==[]
+            db.execute("DELETE FROM import_drafts WHERE item_key='fixture-check'")
+            db.commit()
             revert_empty(db)
             assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)
             assert fingerprint(db)==before

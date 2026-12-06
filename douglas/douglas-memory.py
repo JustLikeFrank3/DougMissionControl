@@ -596,6 +596,13 @@ class Store:
         """]
         with self.lock:
             have = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if have>len(steps):raise Problem("This database needs a newer Douglas memory service.")
+            parked=self.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'v7_parked_*'").fetchall()
+            if parked:
+                if have!=5 or {r[0] for r in parked}!={"v7_parked_"+t for t in knowledge.EXTENSIONS}:
+                    raise Problem("Incomplete memory rollback state. Inspect the protected backup.")
+                knowledge.switch_extensions(self.db,restore=True)
+                have=7
             for n, step in enumerate(steps[have:], have + 1):
                 self.db.executescript("BEGIN;" + step + f"PRAGMA user_version={n};COMMIT;")
                 log(f"memory: the database is now at version {n}")

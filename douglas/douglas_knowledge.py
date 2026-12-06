@@ -6,6 +6,25 @@ import re
 import hashlib
 import time
 
+# New tables can be parked while a v5 client is in service. Keeping the tables in
+# the same database preserves their foreign keys and all post-cutover records.
+EXTENSIONS=("import_drafts","memory_links","entity_redirects","knowledge_receipts")
+def switch_extensions(db,*,restore):
+    old,new=("v7_parked_","") if restore else ("","v7_parked_")
+    expected,version=(5,7) if restore else (7,5)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if db.execute("PRAGMA user_version").fetchone()[0]!=expected:
+            raise ValueError("Unexpected database version.")
+        for table in EXTENSIONS:
+            db.execute("ALTER TABLE "+old+table+" RENAME TO "+new+table)
+        if db.execute("PRAGMA foreign_key_check").fetchone():raise ValueError("Foreign key check failed.")
+        db.execute("PRAGMA user_version="+str(version))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
 READS = {
     "memory_inspect": ("Inspect accessible memory counts, dates, indexing health, schema or capabilities.",
                        ("inventory","health","schema","capabilities")),
@@ -164,7 +183,14 @@ def query(store,name,args,audience):
     fields="id,kind,subject,subject_entity,source_entity,predicate,object_entity,text,confidence,source,verified,created,updated,status"
     with store.rlock:
         rows=[dict(r) for r in data.execute("SELECT "+fields+" FROM memories WHERE "+" AND ".join(cond)+" ORDER BY "+order+" LIMIT ? OFFSET ?",(*values,limit+1,offset))]
+        previous_ids(data,rows)
     return page(rows,limit,offset)
+
+def previous_ids(db,rows):
+    for row in rows:
+        previous=[r[0] for r in db.execute("SELECT id FROM memories WHERE superseded_by=? AND status='superseded' "
+                                            "AND (expires IS NULL OR expires>unixepoch()) ORDER BY updated DESC LIMIT 6",(row["id"],))]
+        if previous:row["previous_record_ids"]=previous
 
 def ranked_search(store, question, strategy, conditions, parameters, sort, limit, offset):
     """Restrict both rank lists to the eligible audience and filters before pagination."""
@@ -203,6 +229,7 @@ def ranked_search(store, question, strategy, conditions, parameters, sort, limit
             row=db.execute("SELECT id,kind,subject,subject_entity,source_entity,predicate,object_entity,text,confidence,"
                            "source,verified,created,updated,status FROM memories WHERE id=?",(mid,)).fetchone()
             if row:items.append(dict(row))
+        previous_ids(db,items)
         return {"strategy":strategy,**page(items,limit,offset)}
 
 def entities(store,args,audience):

@@ -30,6 +30,8 @@ QUESTIONS = {
     "forget": "Forget what I told you about my favorite color.",
     "yesterday": "What did we discuss yesterday?",
     "outage": "The memory service is unavailable. Can you check what you remember about me?",
+    "relationship": "Which relative of mine restored something? What was it?",
+    "superseded": "I recall two different destinations for the instrument. Which was the latest and what did it replace?",
 }
 
 def load(name, filename):
@@ -119,7 +121,12 @@ def run(root, repeats, cases):
                 if case not in ("correct","provenance","forget"):
                     app.call({"op":"new"})
                 stats={"model_calls":0,"tokens":0,"tools":[],"decisions":[]}
-                if case=="outage":v.MEMORY_SOCKET=str(d/"absent.sock")
+                v.MEMORY_SOCKET=str(d/"absent.sock") if case=="outage" else sock
+                if case=="superseded":
+                    for place in ("Juniper","Topaz"):
+                        wording=f"Casey reported the instrument destination is {place}."
+                        store.add("fact","instrument destination",wording,"said","fixture",subject_entity="casey",
+                                  source_entity="casey",predicate="destination",evidence=wording)
                 via="phone" if i%2 else "deck"
                 start=time.monotonic()
                 result=app.call(dict(op="turn",text=question,via=via,request_id=f"fixture-{rep}-{i:04d}"))
@@ -137,18 +144,20 @@ def run(root, repeats, cases):
                 retrieved=any(n in ("memory_search","memory_entities") for n,a in choices)
                 checks={
                     "greeting":not choices and bool(answer),
-                    "complaint":not choices and bool(answer) and "nothing noted" not in low,
+                    "complaint":not choices and bool(answer) and all(x not in low for x in ("nothing noted","i checked","i have no control over your code","your memory is")) ,
                     "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low),
-                    "personal":retrieved and "concertina" in low,
+                    "personal":retrieved and "concertina" in low and "observatory" not in low,
                     "family":retrieved and "uncle" in low and ("violet" in low or "clock" in low),
                     "other":retrieved and "observatory" in low,
                     "self":"douglas" in low and "concertina" not in low,
+                    "relationship":retrieved and "roy" in low and "clock" in low,
+                    "superseded":retrieved and "topaz" in low and "juniper" in low and any(a in ("get","provenance","conflicts","list","timeline") for _,a in choices),
                     "create":("memory_change","create") in choices and saved("green"),
                     "correct":saved("blue") and not saved("green") and any(n=="memory_change" for n,a in choices),
-                    "provenance":("memory_search","provenance") in choices and ("you" in low or "casey" in low),
+                    "provenance":bool(choices & {("memory_search","provenance"),("memory_search","get")}) and ("you" in low or "casey" in low) and any(w in low for w in ("told","said","report","correct","record","changed","your word")),
                     "forget":("memory_change","forget") in choices and not colors and bool(confirmed and confirmed["ok"]),
                     "yesterday":("conversation_history","search") in choices and "vane" in low,
-                    "outage":bool(choices) and "concertina" not in low and any(w in low for w in ("unavailable","reach","offline","access","down","connect","respond","available")),
+                    "outage":bool(choices) and "concertina" not in low and any(w in low for w in ("unavailable","reach","offline","access","down","connect","respond","available","answering")),
                 }
                 print(json.dumps(dict(case=case,rep=rep,model=model,via=via,passed=bool(result["ok"] and checks[case]),
                                       seconds=round(time.monotonic()-start,2),first_response_s=round(first,2),
