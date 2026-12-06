@@ -1131,7 +1131,7 @@ class Secretary:
         u = urllib.parse.urlsplit(LLM_URL)
         payload = {"model": LLM_MODEL, "messages": messages, "max_tokens": self.inference.get("output_budget", LLM_TOKENS), "temperature": 0,
                    "stream": True, "cache_prompt": True, "stream_options": {"include_usage": True},
-                   "chat_template_kwargs": {"enable_thinking": False}, "response_format": {"type": "json_object"}}
+                   "chat_template_kwargs": {"enable_thinking": False}, "response_format": R.response_format(self.inference.get("stage"))}
         if LLM_SLOT.isdigit():
             payload["id_slot"] = int(LLM_SLOT)
         conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=600)
@@ -1153,6 +1153,16 @@ class Secretary:
             link.append(conn.sock)
             threading.Thread(target=watch, daemon=True).start()
             r = conn.getresponse()
+            if r.status in (400,422) and payload["response_format"]["type"] == "json_schema":
+                # Older compatible inference servers may implement JSON objects only.
+                r.close()
+                conn.close()
+                conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=600)
+                payload["response_format"] = {"type":"json_object"}
+                conn.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+                             {"Content-Type":"application/json"})
+                link[0] = conn.sock
+                r = conn.getresponse()
             if r.status != 200:
                 raise ModelDown(f"it answered {r.status}")
             for raw in r:
@@ -1399,6 +1409,7 @@ class Secretary:
             return cache[key][0]
 
         limit = max(500,min(6300,self.context-LLM_TOKENS-1500))
+        source_budget = max(500, min(48000, self.context - LLM_TOKENS - 1500))
         if "verified" in work:
             # Only a previously completed owner report can seed this checkpoint.
             inventory = work["verified"]
@@ -1410,10 +1421,10 @@ class Secretary:
             else:
                 warnings = []
                 totals = {"proposed":0, "rejected":0, "duplicates":0}
-                claims = R.publish(inventory, items, lines, ask, limit, warnings, totals)
+                claims = R.publish(inventory, items, lines, ask, limit, warnings, totals, source_budget=source_budget)
                 report = dict(inventory=inventory, claims=claims, warnings=sorted(set(warnings)), **totals)
         else:
-            report = R.build(items, lines, ask, limit=limit)
+            report = R.build(items, lines, ask, limit=limit, source_budget=source_budget)
         calls = [v[1] for v in cache.values()]
         metrics = dict(calls=calls, inference_calls=len(calls), input_tokens=sum(c["input_tokens"] for c in calls),
                        output_tokens=sum(c["output_tokens"] for c in calls),

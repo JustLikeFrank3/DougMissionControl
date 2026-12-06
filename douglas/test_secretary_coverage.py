@@ -90,11 +90,13 @@ def main():
                     data = json.loads(prompt)
                     if system == module.R.MAP:
                         return json.dumps({"claims":[{"text":row[2],"lines":[row[0]]} for row in data]})
-                    if system == module.R.PUBLICATION:
-                        # Distinct, explicitly supported material for each editorial question.
-                        available = {i:text for i,_,text in data["findings"]}
-                        return json.dumps({"answers":[{"lens":i,"text":available[i],"refs":[i],"detail":[]}
-                                                     for i,_ in data["questions"] if i in available]})
+                    if system == module.R.AGENDA:
+                        return json.dumps({"topics":[{"text":text,"lines":[n]} for n,text in data]})
+                    if system == module.R.REDUCE_TOPICS:
+                        return json.dumps({"topics":data[:7]})
+                    if system == module.R.BRIEF:
+                        return json.dumps({"brief":[{"section":"executive","text":text,"topics":[i]}
+                                                    for i,text in data[:6]]})
                     if system == module.R.FOCUS:
                         return json.dumps({"claims":[]})
                     if system == module.R.SELECT:

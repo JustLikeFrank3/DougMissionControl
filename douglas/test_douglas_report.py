@@ -109,17 +109,59 @@ def main():
     facts[17]["text"]="Investigate runoff around the sculpture."
     inventory=[dict(text=r["text"],section="finding" if i<17 else "recommendation",lines=[i],times=[r["t0"]])
                for i,r in enumerate(facts)]
+    # The editor must recover material information from transcript evidence even
+    # when none of the old report's conclusions mentioned it.
+    facts[12]["text"] = "The water sensor failed the pressure test."
+    inventory[12]["text"] = "The exhibits were discussed."
+    for item, line in zip(selected, facts):
+        item["text"] = line["text"]
+    observed = []
     def editor(stage, instruction, data):
-        if stage=="narrow":return {}
-        if stage=="publish":
-            if data["questions"][0][0]==4:
-                return {"answers":[dict(lens=5,text="Someone approved a million-dollar replacement.",refs=[0,17],detail=[])]}
-            return {"answers":[]}
-        return {"verdicts":[dict(id=r["id"],supported=False,lines=[]) for r in data]}
+        observed.append(stage)
+        if stage=="agenda":
+            assert any(n==12 and "sensor" in text for n,text in data)
+            return {"topics":[dict(text=facts[i]["text"],lines=[i]) for i in (12,17)]}
+        if stage=="brief":
+            return {"brief":[dict(section="executive", text=facts[12]["text"], topics=[0]),
+                             dict(section="recommendation", text="Someone approved a million-dollar replacement.", topics=[1])]}
+        if stage=="repair":
+            return dict(text=facts[17]["text"], lines=[17])
+        assert stage=="verify"
+        row=data[0]
+        assert all(t==facts[n]["text"] for n,_,t in row["source"])
+        cited=[n for n,_,t in row["source"] if t==row["claim"]]
+        return {"verdicts":[dict(id=row["id"],supported=bool(cited),lines=cited)]}
     tally=dict(proposed=0,rejected=0,duplicates=0)
-    compact=R.publish(inventory,selected,facts,editor,6000,[],tally)
-    assert compact[0]["text"]==facts[17]["text"] and compact[0]["times"]==[17*70.]
-    assert not any("million" in c["text"] for c in compact) and tally["rejected"]==1
+    warnings=[]
+    compact=R.publish(inventory,selected,facts,editor,6000,warnings,tally)
+    assert [c["text"] for c in compact]==[facts[i]["text"] for i in (12,17)]
+    assert not warnings and "repair" in observed and tally["rejected"]==1
+    warnings=[]
+    assert R.publish(inventory,selected,facts,lambda *args:{},6000,warnings,tally)==inventory
+    assert warnings
+    # A late question in a long meeting gets original evidence, including the
+    # adjacent qualification. A theme query can nominate but never certify prose.
+    panels, notes = fixture([f"The panel catalog includes painting {i}." for i in range(80)], ["point"]*80)
+    panels[65]["text"]="Could a shade protect the mural?"
+    panels[66]["text"]="No one has tried the shade on this wall."
+    for row, line in zip(notes, panels):
+        row["text"]=line["text"]
+    witnessed=[]
+    def focused(stage, instruction, data):
+        if stage=="agenda":return {"topics":[dict(text="A shade could protect the mural.",lines=[65])]}
+        if stage=="assign":return {"assignments":[dict(id=4,topics=[0],search=["shade","mural"])],"detail":[]}
+        if stage=="answer":
+            witnessed.extend(n for n,_ in data["source"])
+            return dict(text="A shade was proposed for the mural and remains untested.",lines=[65,66])
+        if stage=="verify":
+            row=data[0]
+            assert row["source"] and any(n==66 and "No one has tried" in raw for n,_,raw in row["source"])
+            return {"verdicts":[dict(id=0,supported=True,lines=[65,66])]}
+        raise AssertionError(stage)
+    output=R.publish([], notes, panels, focused, 6300, [], dict(proposed=0,rejected=0,duplicates=0))
+    assert 65 in witnessed and 66 in witnessed and output[0]["lines"]==[65,66]
+    assert R.response_format("agenda")["json_schema"]["schema"]["properties"]["topics"]["maxItems"] < 12
+    assert R.response_format("verify")=={"type":"json_object"}
     empty,_=fixture(["...", " "],["point","point"])
     assert not R.build([dict(lines=[0,1])],empty,lambda *args: (_ for _ in ()).throw(AssertionError()))["claims"]
     many,selected=fixture([f"Trial number {i} found a distinct equipment constraint." for i in range(1400)],
@@ -127,6 +169,13 @@ def main():
     sizes=[]
     def bounded(stage,instruction,data):
         sizes.append((stage,len(R.encode(data).encode())))
+        if stage=="agenda":
+            return {"topics":[dict(text="The trials identified equipment constraints.",lines=[data[0][0]])]}
+        if stage=="assign":return {"assignments":[]}
+        if stage=="agenda_reduce":
+            return {"topics":[data[0]]}
+        if stage=="brief":
+            return {"brief":[dict(section="executive",text="The trials identified equipment constraints.",topics=[data[0][0]])]}
         if stage=="digest":
             return {"claims":[dict(text="The trial found equipment constraints.",lines=[data[0][0]])]}
         if stage in ("edit","consolidate"):
