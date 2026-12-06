@@ -430,6 +430,6 @@ class OwnerConversation:
 
     def view(self):
         pending = self.v.pending_shown() if self.v.CONVO["pending"] else None
-        return {"ok":True, "thread":self.pipe.chat["id"], "turns":self.history(),
+        return {"ok":True, "thread":self.pipe.chat["id"], "ephemeral":self.volatile, "turns":self.history(),
                 "threads":self.chats.listed()[:50] if self.chats else [],
                 "approval":pending["id"] if pending else "", "readback":pending["text"] if pending else ""}

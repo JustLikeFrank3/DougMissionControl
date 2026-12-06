@@ -16,10 +16,10 @@ with tempfile.TemporaryDirectory() as tmp:
     web = ThreadingHTTPServer(("127.0.0.1",0),deck.Handler)
     threading.Thread(target=web.serve_forever,daemon=True).start()
     addr = f"127.0.0.1:{web.server_port}"
-    def req(body=None, **headers):
+    def req(body=None, path="/api/douglas/panel-device", **headers):
         conn = HTTPConnection(addr)
         try:
-            conn.request("POST" if body else "GET","/api/douglas/panel-device",body,headers)
+            conn.request("POST" if body else "GET",path,body,headers)
             res=conn.getresponse()
             return res.status,res.getheader("Set-Cookie"),json.loads(res.read())
         finally: conn.close()
@@ -44,6 +44,13 @@ with tempfile.TemporaryDirectory() as tmp:
         code,cookie,_=req("grant="+grant,**form)
         assert code==303 and req(Cookie=cookie.split(";")[0])[2]["trusted"]
         assert req("grant="+grant,**form)[0]==403
+        route="/api/douglas/v1/chat/completions"
+        wire=json.dumps({"messages":[{"role":"user","content":"fixture"}]})
+        for ephemeral in (False,True):
+            deck.relay_owner_chat=lambda body:(200,{"ok":True,"ephemeral":ephemeral,"text":"Synthetic career detail"})
+            code,_,response=req(wire,path=route,**auth)
+            assert code==200
+            assert ("Synthetic career detail" in response["choices"][0]["message"]["content"]) is not ephemeral
         deck.DECK_TOKEN = "rotated-fixture"
         assert not req(Cookie=cookie.split(";")[0])[2]["trusted"]
     finally: web.shutdown(); web.server_close()

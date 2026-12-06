@@ -4844,7 +4844,10 @@ def knowledge_tool(name, **args):
             else:
                 result=PIPE.chats.investigate(args,allow_private=OWNER_RUNTIME)
         elif name == "memory_change":
+            ctx["knowledge_action"]=args["action"]
             result=knowledge_change(args,ctx)
+            if not result.get("ok"):
+                ctx["knowledge_failure"]=result.get("clarify") or result.get("error") or result.get("text")
         else:
             result=memory("investigate",tool=name,arguments=args,external=external)
         items=result.get("items",[]) if isinstance(result,dict) else []
@@ -4861,16 +4864,22 @@ def knowledge_tool(name, **args):
     except (ValueError,TypeError) as exc:
         return json.dumps({"ok":False,"error":str(exc)[:180]})
 
+def explicit_save(said):
+    if re.search(r"\bremember\s+(?:when|what|where|who|how|whether|if|why)\b",said,re.I):
+        return False
+    if said.rstrip().endswith("?") and not re.search(r"\b(?:remember that|note down|make a note)\s+\S",said,re.I):
+        return False
+    return re.match(r"^\s*(?:(?:hey |okay |ok )?(?:doug(?:las)?[, ]+))?"
+                          r"(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)*"
+                          r"(?:remember|note down|keep in mind|save (?:that|this)|make a note)\b",said,re.I)
+
 def knowledge_change(args,ctx):
     said=(ctx.get("said") or [""])[-1].strip()
     if ctx.get("via") in NOT_THE_OWNER:
         return {"ok":False,"error":"This conversation is read-only."}
     action=args["action"]
     if action=="create":
-        explicit=re.match(r"^\s*(?:(?:hey |okay |ok )?(?:doug(?:las)?[, ]+))?"
-                          r"(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)*"
-                          r"(?:remember|note down|keep in mind|save (?:that|this)|make a note)\b",said,re.I)
-        if not explicit:
+        if not explicit_save(said):
             return {"ok":False,"error":"Confirm what you want remembered in your own words."}
         past=ctx.get("said") or []
         proposals=to_record(said,previous=past[-2] if len(past)>1 else "")
@@ -8368,7 +8377,7 @@ def investigate_turn(messages,ctx,ask):
                  "implementation. Speak only about what you know; never imply you ran checks or made changes without evidence. "
                  "Your identity and personality are in your conversational instructions. A question about yourself concerns Douglas. "
                  "A question about what is stored overall needs memory_inspect.inventory, which gives the actual count. "
-                 "A question about a person needs memory_entities.profile(entity) or memory_search.search(query). For 'me' "
+                 "For an existence or count question, the inventory alone is sufficient. A question about a person needs memory_entities.profile(entity) or memory_search.search(query). For 'me' "
                  "use the speaker ID. A family title may occur only in memory text: try a shorter name on an empty lookup. "
                  "Earlier dialogue is in conversation_history.search, with after and before for time, e.g. yesterday to today. "
                  "Why you believe a remembered detail needs memory_search.provenance(id): explain source, not motivation. "
@@ -10549,7 +10558,8 @@ class Pipeline:
             if looked and all(m.get("role")!="tool" or m.get("name") in knowledge.READS or m.get("name")=="memory_change" for m in looked):
                 # These are runtime facts about the evidence format, outside retrieved text.
                 guidance=("Speak as Douglas. Answer the question from the returned evidence. Scope every claim to what the "
-                          "results actually establish. An inventory counts accessible records; answer with the count, and "
+                          "results actually establish. For an existence or count question, give the count briefly. "
+                          "Offer examples when requested. An inventory counts accessible records; "
                           "do not infer missing personal facts from a count or an incomplete list. With provenance, the "
                           "authenticated owner alone can approve a change. You can propose or apply it. Read the authors "
                           "on historical exchanges: the question belongs to its identified speaker and the answer to Douglas. "
@@ -10647,8 +10657,10 @@ class Pipeline:
             if MEMORY_ROUTING=="agentic" and not ctx.get("held") and not ctx.get("knowledge_receipt"):
                 claims_write=re.search(r"\b(?:I(?:.ve| have)?|it.s|that.s) (?:saved|stored|remembered|forgotten|updated|deleted|noted|corrected)\b|^\s*(?:saved|forgotten|deleted|noted|updated)[.!]",answer,re.I)
                 requests_write=re.search(r"\b(?:remember that|forget what|my favou?rite|save this|delete the memory)\b",asked,re.I)
-                if claims_write and requests_write:
-                    answer="I haven’t confirmed a change to that memory."
+                requested=(explicit_save(asked) or re.match(r"^\s*(?:please\s+)?forget (?:what |that |my |the memory)",asked,re.I))
+                if requested or (claims_write and (requests_write or ctx.get("knowledge_action"))):
+                    reason=ctx.get("knowledge_failure")
+                    answer="I haven’t confirmed a change to that memory."+((" "+reason) if isinstance(reason,str) else "")
                     knowledge_metric("unconfirmed_claim",prevented=True)
             reply = clean(answer)
         finally:

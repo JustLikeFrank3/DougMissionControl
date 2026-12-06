@@ -3392,7 +3392,10 @@ class Handler(BaseHTTPRequestHandler):
         code,r = relay_owner_chat({"op":"turn","via":"webui","request_id":rid,"text":last["content"]})
         if not r.get("ok"):
             return self._json(code if code!=200 else 409,{"error":{"message":r.get("text","Could not answer.")}})
-        answer=r.get("text","")
+        # An OpenAI-compatible client can persist its own transcript independently.
+        # Protected career content stays on the in-memory surface for this same thread.
+        answer=("I’ve put the private reply in this conversation on your authenticated Flight Deck or phone."
+                if r.get("ephemeral") else r.get("text",""))
         if r.get("approval"):
             answer+="\nConfirm the proposed change on your phone or Flight Deck."
         meta={"id":"chatcmpl-"+rid,"model":"douglas","created":int(time.time())}
