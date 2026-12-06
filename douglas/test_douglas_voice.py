@@ -51,6 +51,8 @@ os.environ.update({
     "VOICE_STATE_FILE": voice_file, "TRANSCRIPT_FILE": transcript_file,
     "VOICE_MIN_LISTEN_S": "0.1", "VOICE_MAX_LISTEN_S": "60",
     "DOUGLAS_AGENT_TOKEN": "t", "VOICE_PTT_URL": "",
+    # Exercise the operator rollback configuration, including its startup tool allowlist.
+    "DOUGLAS_MEMORY_ROUTING": "legacy",
 })
 here = os.path.dirname(os.path.abspath(__file__))
 
@@ -63,8 +65,6 @@ def load(name, file):
 
 
 voice = load("voice", "douglas-voice.py")
-# The historical routing suite also verifies the operator rollback switch.
-voice.MEMORY_ROUTING = "legacy"
 voice.offer_tools()
 agent = load("agent", "douglas-agent.py")      # the reader of what we write
 # The two questions the program puts to the model on its own are stood in for
