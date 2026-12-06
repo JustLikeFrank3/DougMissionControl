@@ -154,6 +154,7 @@ from __future__ import annotations
 import base64
 import glob
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -195,7 +196,7 @@ VOICE_PTT_URL = os.environ.get("VOICE_PTT_URL", "")
 MEMORY_OWNER_SOCKET = os.environ.get("MEMORY_OWNER_SOCKET", "")
 # The door of douglas-switch: where the owner's screens switch his tools on and off.
 SWITCH_SOCKET = os.environ.get("SWITCH_SOCKET", "")
-MEMORY_BODY_MAX = 64 * 1024              # a correction is a sentence or two
+MEMORY_BODY_MAX = 240 * 1024              # a correction is a sentence or two
 # The owner's door of douglas-retro: Retro Lab, for Mission Control.
 RETRO_OWNER_SOCKET = os.environ.get("RETRO_OWNER_SOCKET", "")
 RETRO_BODY_MAX = 2 * 1024 * 1024         # a megabyte of an upload, as base64, and its envelope
@@ -1165,6 +1166,12 @@ MEMORY_CHANGES = {"correct": ("id", "text", "subject", "kind", "confidence", "do
 # above: nothing that comes in over the network can raise or clear a notice.
 WATCH_ASKS = {"notice_raise": ("key", "rule", "subject", "severity", "text"), "notice_clear": ("key",),
               "notices": ("limit",), "list": ("kind", "status", "limit")}
+MEMORY_CHANGES.update({"pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
+                       "owner_recall":("text",),"member_recall":("text","member_key"),"import_preview":("document",),"import_page":("session","offset"),
+                       "import_matches":("session","key","text","subject_entity"),
+                       "import_commit":("session","choices"),"import_rollback":("batch",),
+                       "review_attribution":("id","subject_entity","text","revision"),
+                       "publish_memory":("id","audience","ordinary","revision")})
 MEMORY_MOST = {"list": 50, "events": 200}        # rows at a time
 
 
@@ -1179,7 +1186,11 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
     ask: dict = {"op": op}
     for name in allowed[op]:
         v = fields.get(name)
-        if isinstance(v, bool) or isinstance(v, (int, float)):
+        if name == "choices" and isinstance(v,list):
+            ask[name] = v
+        elif name == "document" and isinstance(v,str):
+            ask[name] = v
+        elif isinstance(v, bool) or isinstance(v, (int, float)):
             ask[name] = v
         elif isinstance(v, str):
             ask[name] = v[:4000]
@@ -1931,6 +1942,10 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(urlparse(self.path).query)
         return bool(TOKEN) and (q.get("token") or [""])[0] == TOKEN
 
+    def _memory_owner(self):
+        secret = os.environ.get("DOUGLAS_OWNER_MEMORY_RELAY","")
+        return bool(secret) and hmac.compare_digest(secret.encode(), (self.headers.get("X-Memory-Owner") or "").encode())
+
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
         if path == "/health":
@@ -1969,6 +1984,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            if q.get("op") not in ("notices","stats") and not self._memory_owner():
+                return self._send(403, {"error":"Owner credential required."})
             code, out = memory(q.get("op"), q, MEMORY_LOOKS)
             return self._send(code, out)
         if path == "/retro":
@@ -2120,6 +2137,8 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         if path == "/memory":
             body = body if isinstance(body, dict) else {}
+            if not self._memory_owner():
+                return self._send(403, {"error":"Owner credential required."})
             code, out = memory(body.get("op"), body, MEMORY_CHANGES)
             return self._send(code, out)
         if path == "/retro":

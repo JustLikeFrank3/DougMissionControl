@@ -1168,12 +1168,12 @@ def sim_state() -> dict:
         return {"link": False, "session": False, "reason": "no link to the workstation"}
 
 
-def _ws_json(url: str, payload: dict | None = None, timeout: float = 3, most: int = 256_000) -> dict | None:
+def _ws_json(url: str, payload: dict | None = None, timeout: float = 3, most: int = 256_000, headers=None) -> dict | None:
     """One JSON round-trip to the workstation; None on any failure."""
     try:
         req = urllib.request.Request(
             url, data=json.dumps(payload).encode() if payload is not None else None,
-            headers={"Content-Type": "application/json"} if payload is not None else {},
+            headers={**({"Content-Type": "application/json"} if payload is not None else {}), **(headers or {})},
             method="POST" if payload is not None else "GET")
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read(most).decode("utf-8", "replace"))
@@ -2258,9 +2258,14 @@ CONTENT_TYPES = {
 # and changing are separate lists, so that a GET changes nothing whatever it
 # asks; and only these names travel, each as one plain value.
 MEMORY_LOOKS = ("list", "get", "events", "stats", "notices")
-MEMORY_CHANGES = ("correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs")
+MEMORY_CHANGES = ("correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs", "import_preview","import_page","import_matches","import_commit","import_rollback","publish_memory","review_attribution","enroll_member","revoke_member","member_recall","owner_recall","pending_corrections","resolve_correction")
 MEMORY_FIELDS = ("id", "kind", "status", "q", "limit", "offset", "text", "subject", "confidence", "done",
                  "severity", "tell", "aloud", "quiet_from", "quiet_to")
+REVIEW_FIELDS = {"pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
+                 "owner_recall":("text",),"member_recall":("text","member_key"),"import_preview":("document",),"import_page":("session","offset"),
+                 "import_matches":("session","key","text","subject_entity"),"import_commit":("session",),
+                 "import_rollback":("batch",),"publish_memory":("id","revision","audience","ordinary"),
+                 "review_attribution":("id","revision","subject_entity","text")}
 
 
 def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
@@ -2270,10 +2275,15 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
         return 400, {"ok": False, "text": "That is not something to ask of his memory this way."}
     if not DOUGLAS_AGENT_TOKEN:
         return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
-    ask = {k: fields[k] for k in MEMORY_FIELDS if isinstance(fields.get(k), (str, int, float))}
+    ask = {k: fields[k] for k in REVIEW_FIELDS.get(op,MEMORY_FIELDS) if isinstance(fields.get(k), (str, int, float))}
+    if op == "import_commit" and isinstance(fields.get("choices"),list):
+        ask["choices"] = fields["choices"]
     ask["op"] = op
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/memory?token={DOUGLAS_AGENT_TOKEN}"
-    got = _ws_json(url, ask, timeout=8) if change else _ws_json(url + "&" + urlencode(ask), timeout=8)
+    relay_key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
+    headers = {"X-Memory-Owner":relay_key}
+    got = (_ws_json(url, ask, timeout=45, headers=headers) if change
+           else _ws_json(url+"&"+urlencode(ask),timeout=8,headers=headers))
     if not isinstance(got, dict):
         return 502, {"ok": False, "text": "douglas-agent did not answer"}
     if change and op.startswith("notice"):
@@ -3554,7 +3564,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # What he remembers and what he did, for the owner to read.
         if path == "/api/douglas/memory":
-            if not self._authorised(query):
+            if not DECK_TOKEN or not hmac.compare_digest(self._token(query).encode(), DECK_TOKEN.encode()):
                 return self._json(403, {"error": "forbidden"})
             fields = {k: v[0] for k, v in query.items()}
             code, out = douglas_memory(fields.get("op"), fields, change=False)
@@ -3723,6 +3733,26 @@ class Handler(BaseHTTPRequestHandler):
         # `retry` tells a caller the failure is the kind that passes: sending
         # the same thing again is worth doing.
         cut_short = {"ok": False, "retry": True, "message": "the request did not arrive whole"}
+        if url.path == "/api/douglas/member-recall":
+            scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
+            if scheme.lower() != "bearer" or not re.fullmatch(r"[a-zA-Z0-9_-]{43}",key):
+                self._drop_body()
+                return self._json(403, {"ok":False,"text":"Member credential required."})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= 8192:
+                self.close_connection = True
+                return self._json(413, {"ok":False,"text":"Question too large."})
+            body = self._body() or {}
+            code,out = douglas_memory("member_recall",{"member_key":key,"text":str(body.get("text") or "")[:1500]},True)
+            return self._json(code if out.get("ok") else 403,out)
+        if url.path == "/api/douglas/memory" and (not DECK_TOKEN or
+                not hmac.compare_digest(self._token(query).encode(),DECK_TOKEN.encode())):
+            self._drop_body()
+            return self._json(403, {"error":"Owner credential required."})
+
         if url.path == "/api/phase":
             body = self._body()
             if body is None:

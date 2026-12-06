@@ -208,7 +208,7 @@ real_ws, ASKED = d._ws_json, []
 OPEN = {"got": {"ok": True, "open": [
     {"id": 1, "severity": "critical", "acked": None}, {"id": 2, "severity": "warning", "acked": 1_800_000_000.0},
     {"id": 3, "severity": "warning", "acked": None}, {"id": 4, "severity": "information", "acked": None}]}}
-d._ws_json = lambda url, body=None, timeout=3: (ASKED.append(url.split("?")[0].rsplit("/", 1)[1]), OPEN["got"])[1]
+d._ws_json = lambda url, body=None, headers=None, timeout=3: (ASKED.append(url.split("?")[0].rsplit("/", 1)[1]), OPEN["got"])[1]
 was_token, d.DOUGLAS_AGENT_TOKEN = d.DOUGLAS_AGENT_TOKEN, "t"
 d._notices_kept.update(at=-1e9, value=None)
 first, again = d.douglas_notices(), d.douglas_notices()

@@ -63,6 +63,7 @@ done
 id douglas-memory >/dev/null 2>&1 \
     || useradd --system --user-group --home-dir /var/lib/douglas-memory --shell /usr/sbin/nologin douglas-memory
 install -d -m 755 /opt/douglas /etc/douglas
+install -m 644 "$here/douglas_import.py" /opt/douglas/douglas_import.py
 install -m 755 "$here/douglas-memory.py" /opt/douglas/douglas-memory.py
 
 env=/etc/douglas/memory.env

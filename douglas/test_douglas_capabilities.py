@@ -390,6 +390,9 @@ desk.call("assistant", {"op": "remember", "kind": "fact", "subject": "dentist ap
                         "text": "The dentist appointment is on the 14th at 9:30."})
 desk.call("assistant", {"op": "remember", "kind": "fact", "subject": "dentist date", "source": "inferred",
                         "text": "The dentist appointment is on the 21st at 9:30."})
+# These synthetic records are explicitly approved for all the test interfaces.
+for row in desk.store.db.execute("SELECT id,updated FROM memories").fetchall():
+    assert desk.call("owner",dict(op="publish_memory",id=row["id"],revision=row["updated"],audience="external",ordinary=True))["ok"]
 got = {}
 for via in LINES:
     voice.CONVO["recalled"] = set()             # each a conversation of its own: a note is put with a message once in one
@@ -461,6 +464,8 @@ check("looking closer is refused nowhere it may be read, and writing is still re
        "needs a note's number" in on("deck", "memory", {"do": "related"})), (True, True, True))
 desk.call("assistant", {"op": "remember", "kind": "decision", "subject": "boat name", "source": "said",
                         "text": "They decided to name the boat Kittiwake."})
+boat = desk.store.list(q="Kittiwake")["memories"][0]
+assert desk.call("owner",dict(op="publish_memory",id=boat["id"],revision=boat["updated"],audience="household",ordinary=True))["ok"]
 LOOK = {"calls": 0, "tools": []}
 
 

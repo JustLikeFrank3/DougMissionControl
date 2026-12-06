@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Synthetic owner review through the actual role dispatcher and SQLite indexes."""
+import importlib.util
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+def load(name,file):
+    spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name(file))
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+mem=load("memory","douglas-memory.py")
+attr=load("attribution","douglas_attribution.py")
+mem.log=lambda message: None
+names=attr.registry("casey;alex;lou","Casey")
+fixtures=[
+    ("Alex here. You are a beloved patchwork robot.","douglas","alex"),
+    ("This is Lou. I played drums on a ferry in winter.","lou","lou"),
+    ("I'm Alex. I prefer shorter replies.","alex","alex"),
+    ("Alex is Lou's mentor.","alex",None),
+    ("I prefer shorter replies.",None,None),
+    ("She likes that tone.",None,None),
+    ("Casey likes brief replies.","casey",None)]
+for utterance,subject,speaker in fixtures:
+    handled,rows=attr.extract(utterance,names)
+    assert handled
+    if subject is None:
+        assert not rows
+    else:
+        assert (rows[0]["subject_entity"],rows[0]["source_entity"])==(subject,speaker)
+assert attr.extract(fixtures[3][0],names)[1][0]["object_entity"]=="lou"
+assert attr.extract(fixtures[1][0],names)[1][0]["durable"]
+
+with tempfile.TemporaryDirectory() as root:
+    store=mem.Store(str(Path(root)/"memory.db"))
+    desk=mem.Desk(store)
+    def call(role,op,**fields):
+        return desk.call(role,dict(op=op,**fields))
+    def owner(op,**fields):
+        out=call("owner",op,**fields)
+        assert out["ok"],out
+        return out
+    source="# Sample\n## Music\n- **Historical:** Casey played trumpet on a ferry. The audience sang the chorus.\n## Health\n- **Historical:** A private clinic appointment took place."
+    session=owner("import_preview",document=source)["session"]
+    items=owner("import_page",session=session)["items"]
+    assert len(items)==3 and items[2]["restricted"]
+    assert store.stats()["active"]==0
+    picks=[dict(key=x["key"],subject_entity="casey") for x in items]
+    assert not call("owner","import_commit",session=session,choices=picks)["ok"]
+    assert store.stats()["active"]==0
+    picks[2]["approve_restricted"]=True
+    first=owner("import_commit",session=session,choices=picks)
+    assert first["added"]==3
+    assert owner("import_commit",session=session,choices=picks)["added"]==0
+    for role in ("assistant","reader"):
+        assert not call(role,"import_page",session=session)["ok"]
+        assert call(role,"recall",text="clinic appointment",audience="owner")["memories"]==[]
+        assert not call(role,"record",id=3)["ok"]
+        assert call(role,"timeline",text="clinic")["memories"]==[]
+        assert call(role,"tasks")["memories"]==[]
+    assert not owner("get",id=1)["narrative"]
+    assert "audience sang" not in owner("get",id=1)["evidence"]
+    assert owner("import_rollback",batch=first["batch"])["removed"]==3
+    assert not store.db.execute("SELECT 1 FROM memories_fts").fetchone()
+    result=owner("import_commit",session=session,choices=picks)
+    row=owner("list",q="trumpet")["memories"][0]
+    mid=row["id"]
+    owner("publish_memory",id=mid,revision=row["updated"],audience="household",ordinary=True)
+    assert call("assistant","recall",text="trumpet ferry")["memories"][0]["id"]==mid
+    assert not call("assistant","recall",text="trumpet ferry",external=True)["memories"]
+    assert not call("reader","recall",text="trumpet ferry",external=False)["memories"]
+    assert not call("owner","import_rollback",batch=result["batch"])["ok"]
+    row=owner("get",id=mid)
+    owner("publish_memory",id=mid,revision=row["updated"],audience="external",ordinary=True)
+    assert call("reader","record",id=mid)["memory"]["text"]=="Casey played trumpet on a ferry."
+    def check(index):
+        role=("assistant","reader")[index%2]
+        assert not call(role,"recall",text="clinic appointment")["memories"]
+        return call(role,"recall",text="trumpet ferry")["memories"][0]["id"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert set(pool.map(check,range(48)))=={mid}
+    owner("correct",id=mid,text="Casey played saxophone.")
+    assert not call("reader","recall",text="saxophone")["memories"]
+    assert store.db.execute("pragma integrity_check").fetchone()[0]=="ok"
+    store.rd.close(); store.db.close()
+print("Attribution, owner approval, narrative consent, atomic rollback, retry, cross-door recall and revocation passed.")

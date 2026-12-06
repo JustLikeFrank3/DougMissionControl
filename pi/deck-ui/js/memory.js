@@ -16,6 +16,7 @@
    so it takes a hold, like everything else on this deck that cannot be
    taken back. */
 
+import { reviewPanel } from './memory-import.js';
 import { wireHold } from './ui.js';
 import { fmtAgo, fmtClock } from './format.js';
 
@@ -86,6 +87,21 @@ export function memoryView(host, opts) {
   host.classList.add('memv');
   host.innerHTML = '';
 
+  if (opts.type) {
+    const auth = el('input', 'mem-token');
+    auth.type = 'password'; auth.placeholder = 'Owner deck token'; auth.autocomplete = 'off';
+    host.appendChild(auth);
+    function request(path, body) {
+      if (!auth.value) return Promise.resolve({ok:false,text:'Enter the owner deck token.'});
+      return fetch(path, {method:body ? 'POST' : 'GET',cache:'no-store',
+        headers:{Authorization:'Bearer ' + auth.value, 'Content-Type':'application/json'},
+        body:body ? JSON.stringify(body) : undefined}).then(r=>r.json()).catch(()=>null);
+    }
+    opts = {...opts,get:path=>request(path),post:request};
+    auth.onchange = () => refresh(true);
+    host.appendChild(button('', 'LOCK', () => location.reload()));
+  }
+  host.appendChild(reviewPanel((path,body)=>opts.post(path,body),say));
   if (!opts.type) {                       // a screen with a keyboard: a box to search in
     find = el('form', 'mem-find');
     var box = el('input');
@@ -262,6 +278,29 @@ export function memoryView(host, opts) {
         if (h.action === 'kept') return;
         row.appendChild(el('div', 'mem-h', pastLine(h, m, now)));
       });
+      if (st.detail) {
+        const d = st.detail;
+        row.appendChild(el('div','mem-p',[d.subject_entity,d.predicate,d.object_entity,d.verified,d.temporal,d.audience].filter(Boolean).join(' · ')));
+        if (d.narrative) row.appendChild(el('div','mem-h',d.narrative));
+        if (d.provenance) row.appendChild(el('div','mem-p',d.provenance));
+        row.appendChild(button('', 'CORRECT ATTRIBUTION', e => {
+          e.stopPropagation();
+          const entity = prompt('Subject entity ID',d.subject_entity || '');
+          if (!entity) return;
+          const text = prompt('Reviewed wording',d.text);
+          if (text) ask({op:'review_attribution',id:d.id,revision:d.updated,subject_entity:entity,text})
+            .then(r=>{ if (r) {st.open=0; st.detail=null; refresh(true);} });
+        }));
+        for (const scope of ['owner','member','household','external']) {
+          if (d.audience === scope) continue;
+          row.appendChild(button('', 'SET ' + scope.toUpperCase(), e => {
+            e.stopPropagation();
+            if (scope !== 'owner' && !confirm('Confirm this wording is non-sensitive and approved for ' + scope + ' retrieval.')) return;
+            ask({op:'publish_memory',id:d.id,revision:d.updated,audience:scope,ordinary:scope!=='owner'})
+              .then(r=>{ if (r) { st.open=0; st.detail=null; refresh(true); } });
+          }));
+        }
+      }
       row.appendChild(acts(m));
     }
     row.addEventListener('click', function () {

@@ -1,0 +1,168 @@
+"""Local Markdown review. The source stays in a short-lived owner preview."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import time
+from threading import RLock
+
+SENSITIVE = re.compile(r"\b(health|sensitive|financial|confidential|family|relationship|employment|career|private|compensation|treatment|medication)\b", re.I)
+SKIP = re.compile(r"^(?:\d+\.\s*)?(?:how to read|guidance\b|sources, scope|what .everything known)", re.I)
+LABEL = re.compile(r"^\*\*([^*]{1,100}?)\s*:?\*\*\s*:?\s*")
+SENTENCE = re.compile(r'(?<=[.!?])\s+(?=[A-Z“"])')
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def temporal(label):
+    label = label.lower()
+    for name, pattern in (("uncertain", "uncertain|unverified"), ("intention", "plan|intention"),
+                          ("historical", "historical|history|timeline"), ("inference", "inference|observation"),
+                          ("preference", "preference"), ("reported", "reported|stated")):
+        if re.search(pattern, label):
+            return name
+    return "unspecified"
+
+
+def parse_markdown(document):
+    if not isinstance(document, str) or not 1 <= len(document.encode()) <= 100_000:
+        raise ValueError("Choose a Markdown document of at most 100 KB.")
+    section = subsection = ""
+    skip = False
+    title = ""
+    date = re.search(r"(?im)^\*?\*?snapshot:\*?\*?\s*([^\n]{1,100})", document)
+    snapshot = date[1].strip() if date else ""
+    doc_id = digest(document)
+    items = []
+    header = None
+    block = []
+    def emit(raw, line, is_table=False):
+        label = LABEL.match(raw)
+        content = raw[label.end():].strip() if label else raw
+        status = temporal((label[1] if label else "") + " " + section)
+        restricted = bool(SENSITIVE.search(" ".join((section, subsection, raw))))
+        if not content:
+            return
+        for pos, fact in enumerate([content] if is_table else SENTENCE.split(content)):
+            if not fact.strip():
+                continue
+            items.append(dict(key=digest(f"{doc_id}/{line}/{pos}"), section=section or title or "Document",
+                              heading=subsection, line=line, text=fact.strip(), evidence=raw,
+                              temporal=status, narrative=content, restricted=restricted,
+                              snapshot=snapshot, document=doc_id, source_title=title))
+    def flush():
+        if block:
+            emit(" ".join(x[1] for x in block), block[0][0])
+            block.clear()
+    for number, raw in enumerate(document.splitlines(), 1):
+        line = raw.strip()
+        if line.startswith("#") and re.match(r"^#{1,6}\s", line):
+            flush()
+            depth = len(line) - len(line.lstrip("#"))
+            heading = line[depth:].strip()
+            if depth == 1:
+                title = heading
+            if depth <= 2:
+                section, subsection = (heading if depth == 2 else ""), ""
+                skip = bool(SKIP.match(heading))
+            else:
+                subsection = heading
+            header = None
+            continue
+        if skip or not line or line == "---":
+            flush()
+            header = None
+            continue
+        if line.startswith("|"):
+            flush()
+            values = [x.strip() for x in line.strip("|").split("|")]
+            if all(re.fullmatch(r":?-+:?", v) for v in values):
+                continue
+            if header is None:
+                header = values
+            else:
+                emit(" · ".join(f"{k}: {v}" for k,v in zip(header, values)), number, True)
+            continue
+        header = None
+        if line.startswith(("- ", "* ")):
+            flush()
+            line = line[2:].strip()
+        elif re.match(r"^\*\*(?:Snapshot|Purpose|Classification):", line, re.I):
+            continue
+        block.append((number,line))
+    flush()
+    if len(items) > 1500:
+        raise ValueError("Review this document in smaller sections.")
+    return items
+
+
+class Review:
+    def __init__(self):
+        self.lock = RLock()
+        self.sessions = {}
+
+    def start(self, text):
+        items = parse_markdown(text)
+        with self.lock:
+            now = time.monotonic()
+            self.sessions = {k:v for k,v in self.sessions.items() if v[0] > now}
+            if len(self.sessions) >= 4:
+                del self.sessions[next(iter(self.sessions))]
+            key = secrets.token_hex(16)
+            self.sessions[key] = (now + 1800, items)
+        return {"session":key, "total":len(items)}
+
+    def items(self, key):
+        with self.lock:
+            found = self.sessions.get(key)
+            if not found or found[0] <= time.monotonic():
+                self.sessions.pop(key, None)
+                raise ValueError("Preview expired. Open the source again.")
+            return found[1]
+
+    def page(self, req):
+        items = self.items(req.get("session"))
+        offset = max(0, int(req.get("offset",0)))
+        return {"items":items[offset:offset+8], "total":len(items)}
+
+    def commit(self, store, req):
+        items = {i["key"]:i for i in self.items(req.get("session"))}
+        choices = req.get("choices")
+        if not isinstance(choices, list) or not 0 < len(choices) <= 1500:
+            raise ValueError("Select records to approve.")
+        batch = secrets.token_hex(12)
+        added = skipped = 0
+        vectors = {}
+        for choice in choices:
+            if isinstance(choice, dict) and choice.get("key") in items and store.embedder:
+                text = str(choice.get("text", items[choice["key"]]["text"]))
+                vectors[choice["key"]] = store.embedder.question(text[:2000])
+        with store.tx():
+            for choice in choices:
+                if not isinstance(choice, dict) or choice.get("key") not in items:
+                    raise ValueError("Invalid review selection.")
+                item = items[choice["key"]]
+                if store.db.execute("SELECT 1 FROM import_items WHERE item_key=?", (item["key"],)).fetchone():
+                    skipped += 1
+                    continue
+                if item["restricted"] and choice.get("approve_restricted") is not True:
+                    raise ValueError("Explicit approval required for restricted material.")
+                text = choice.get("text", item["text"])
+                entity = str(choice.get("subject_entity") or "").strip().lower()
+                if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",entity):
+                    raise ValueError("Confirm the subject for each selected memory.")
+                if not isinstance(text,str) or not 3 <= len(text) <= 1200:
+                    raise ValueError("Edit this memory to between 3 and 1200 characters.")
+                matches = store.review_matches(text, entity, vectors.get(item["key"]), batch=batch)
+                if any(m["exact"] for m in matches):
+                    skipped += 1
+                    continue
+                # Review the exact versions of potential conflicts. A changed
+                # or newly added record invalidates the previous decision.
+                if matches and choice.get("reviewed") != [m["revision"] for m in matches]:
+                    raise ValueError("Review the current similar memories before keeping a distinct account.")
+                store.import_reviewed(item, choice, text, entity, batch)
+                added += 1
+        return {"batch":batch, "added":added, "skipped":skipped}
