@@ -53,6 +53,13 @@ with tempfile.TemporaryDirectory() as d:
     try:
         one = ask("Who tuned the amber trumpet?","deck","fixture-00001")
         assert "amber trumpet" in one["text"] and str(mid) in str(v.CONVO["recalled"])
+        archive = v.Chats(str(root/"dated"))
+        archive.save({"id":"00000000000a","history":[],"via":"deck","dialogue":[
+            {"question":"Which instrument?","answer":"An amber trumpet.","at":v.time.time(),"speaker":"casey"}]})
+        miss = archive.investigate({"action":"search","after":"today","before":"tomorrow","query":"ultramarinequartz"})
+        assert not miss["items"] and "amber trumpet" in miss["date_range_examples"][0]["answer"]
+        assert miss["date_range_examples"][0]["authors"]["answer"] == "Douglas"
+        assert not archive.investigate({"action":"search","after":"yesterday","before":"today","query":"ultramarinequartz"})["date_range_examples"]
         two = ask("Which instrument was that?","phone","fixture-00002",thread=one["thread"])
         assert two["thread"]==one["thread"] and "amber trumpet" in two["text"]
         assert ask("Which instrument was that?","phone","fixture-00002",thread=one["thread"])==two

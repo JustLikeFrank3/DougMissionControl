@@ -827,7 +827,13 @@ class Chats:
             rows=[{"thread":r[0],"position":int(r[1]),"at":r[2],"question":r[3][:420],"answer":r[4][:650],"authors":{"question":r[5] or "unidentified speaker","answer":"Douglas"}}
                   for r in self.excerpts.db.execute("SELECT chat,pos,at,question,answer,speaker FROM exchanges"+where+
                       " ORDER BY "+order+" LIMIT ? OFFSET ?",(*params,limit+1,offset))]
-        return knowledge.page(rows,limit,offset)
+        result = knowledge.page(rows,limit,offset)
+        if not rows and offset == 0 and args["action"] == "search" and terms and (args.get("after") or args.get("before")):
+            # A time range can contain conversations even when none use the supplied search terms.
+            date_query = {k:v for k,v in args.items() if k != "query"}
+            date_query["limit"] = min(limit, 2)
+            result["date_range_examples"] = Chats.investigate(self,date_query,allow_private)["items"]
+        return result
 
     def opened(self, mark: str) -> str:
         """The conversation a chat page's chat is, by the mark of how it began."""
@@ -4845,6 +4851,13 @@ def knowledge_tool(name, **args):
                 result={"ok":False,"error":"No conversation archive is available in this scope."}
             else:
                 result=PIPE.chats.investigate(args,allow_private=OWNER_RUNTIME)
+                for field in ("items","date_range_examples"):
+                    for row in result.get(field,[]):
+                        authors = row.pop("authors",{})
+                        row["turns"] = [{"speaker":authors.get("question") or "unidentified speaker","role":"user","text":row.pop("question","")},
+                                        {"speaker":"Douglas","role":"assistant","text":row.pop("answer","")}]
+                if result.get("date_range_examples"):
+                    result["match_note"] = "No words matched. These separate examples match only the requested dates."
         elif name == "memory_change":
             ctx["knowledge_action"]=args["action"]
             result=knowledge_change(args,ctx)
@@ -8385,7 +8398,7 @@ def investigate_turn(messages,ctx,ask):
                  "A question about what is stored overall needs memory_inspect.inventory, which gives the actual count. "
                  "For an existence or count question, the inventory alone is sufficient. Choose answer_with_count=true for this. Choose false if the question asks for more. A question about a person needs memory_entities.profile(entity) or memory_search.search(query). For 'me' "
                  "use the speaker ID. A family title may occur only in memory text: try a shorter name on an empty lookup. "
-                 "Earlier dialogue is in conversation_history.search, with after and before for time, e.g. yesterday to today. "
+                 "Earlier dialogue is in conversation_history.search. To browse a period send after and before alone. Only set query for a specific topic. "
                  "Why you believe a remembered detail needs memory_search.provenance(id): explain source, not motivation. "
                  "Search returns current assertions. For conflicting or replaced values, memory_search.get(id) includes "
                  "the previous wording, while memory_search.conflicts inspects both claims. Repeating an active search "
@@ -10585,7 +10598,9 @@ class Pipeline:
                 count = ctx["inventory_answer"]
                 instruction = f"The inventory returned exactly {count} accessible memories. State this number in your own voice."
                 grounded = [dict(msgs[0],content=msgs[0]["content"]+"\n\n"+instruction),*msgs[1:],*looked]
-                answer = str(complete(grounded,None,240,0.0).get("content") or "")
+                answer = str(complete(grounded,None,700,0.0).get("content") or "")
+                if not unthought(answer).strip():
+                    answer = self.llm(grounded)
             else:
                 answer = "" if ctx["held"] else (ctx.get("conversational_reply") or self.llm(msgs + looked))
             if (TOOLS_ON and JC["areas"] and not ctx["lookups"]

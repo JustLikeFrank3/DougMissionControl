@@ -190,7 +190,10 @@ class OwnerConversation:
                 combined=[dict(row,archive=source) for source,page in (("owner",local),("household",remote))
                           for row in page.get("items",[])]
                 combined.sort(key=lambda r:float(r.get("at") or 0),reverse=True)
-                return {"items":combined[:limit],"next_by_archive":{source:page.get("next_offset")
+                examples=[dict(row,archive=source) for source,page in (("owner",local),("household",remote))
+                          for row in page.get("date_range_examples",[])]
+                return {"items":combined[:limit],"date_range_examples":sorted(examples,key=lambda r:float(r.get("at") or 0),reverse=True)[:2] if not combined else [],
+                        "next_by_archive":{source:page.get("next_offset")
                         for source,page in (("owner",local),("household",remote))},"more":len(combined)>limit}
             self.chats.investigate=investigate
         owner = self
