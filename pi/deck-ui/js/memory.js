@@ -122,6 +122,10 @@ export function memoryView(host, opts) {
     const result = await ask({op:'delete_selected', choices:[...selected.values()]});
     if (result) {selected.clear(); refresh(true);}
   }));
+  manage.appendChild(button('', 'Export records and history on Douglas', async () => {
+    const result = await ask({op:'export_archive'});
+    if (result) say('Exported '+result.count+' records to private file '+result.filename+' on Douglas.');
+  }));
   manage.appendChild(button('', 'Back up database on Douglas', async () => {
     const result = await ask({op:'backup_memory'});
     if (result) say('Saved private backup '+result.filename+' on Douglas.');

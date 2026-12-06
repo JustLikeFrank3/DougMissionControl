@@ -690,9 +690,9 @@ class Store:
             # in the way of a new one, and is not replaced by it.
             same = self.db.execute("SELECT * FROM memories WHERE kind = ? AND subject_key = ? AND "
                                    "status = 'active' AND audience = 'owner' AND (source != 'owner' OR ? = 'owner') AND verified='unverified' AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
-                                   "ORDER BY updated DESC", (kind, key, who, source_entity, subject_entity, predicate)).fetchall() if key else []
+                                   "ORDER BY updated DESC", (kind, key, READ_AUDIENCE.get(), source_entity, subject_entity, predicate)).fetchall() if key else []
             near = same or [row for row in self.like(text, kind, self.db)
-                            if (row["source"] != "owner" or who == "owner") and row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
+                            if (row["source"] != "owner" or READ_AUDIENCE.get() == "owner") and row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
             for old in near:
                 if said_again(text, old["text"]):             # the same memory, said twice
                     self.db.execute("UPDATE memories SET updated = ?, confidence = ? WHERE id = ?",
@@ -1875,6 +1875,31 @@ class Desk:
 
     def owner(self, op: str, r: dict):
         s = self.store
+        if op == "export_archive":
+            directory = os.path.join(os.path.dirname(s.path), "backups")
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            filename = "memories-" + secrets.token_hex(10) + ".jsonl"
+            dest = os.path.join(directory,filename)
+            temporary = dest + ".partial"
+            try:
+                with os.fdopen(os.open(temporary,os.O_WRONLY | os.O_CREAT | os.O_EXCL,0o600),"w") as out:
+                    with contextlib.closing(sqlite3.connect(s.path)) as reader:
+                        reader.row_factory = sqlite3.Row
+                        reader.execute("BEGIN")
+                        count = 0
+                        for row in reader.execute("SELECT * FROM memories ORDER BY id"):
+                            record = dict(row)
+                            record["history"] = [dict(event) for event in reader.execute(
+                                "SELECT * FROM history WHERE memory=? ORDER BY id",(row["id"],))]
+                            out.write(json.dumps(record) + "\n")
+                            count += 1
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(temporary,dest)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            return {"filename":filename,"count":count}
         if op == "backup_memory":
             directory = os.path.join(os.path.dirname(s.path), "backups")
             os.makedirs(directory, mode=0o700, exist_ok=True)

@@ -2258,7 +2258,7 @@ CONTENT_TYPES = {
 # and changing are separate lists, so that a GET changes nothing whatever it
 # asks; and only these names travel, each as one plain value.
 MEMORY_LOOKS = ("list", "get", "events", "stats", "notices")
-MEMORY_CHANGES = ("entities","backup_memory","delete_selected","correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs", "import_preview","import_page","import_matches","import_commit","import_rollback","publish_memory","review_attribution","enroll_member","revoke_member","member_recall","owner_recall","pending_corrections","resolve_correction")
+MEMORY_CHANGES = ("entities","export_archive","backup_memory","delete_selected","correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs", "import_preview","import_page","import_matches","import_commit","import_rollback","publish_memory","review_attribution","enroll_member","revoke_member","member_recall","owner_recall","pending_corrections","resolve_correction")
 MEMORY_FIELDS = ("entity","id", "kind", "status", "q", "limit", "offset", "text", "subject", "confidence", "done",
                  "severity", "tell", "aloud", "quiet_from", "quiet_to")
 REVIEW_FIELDS = {"pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),

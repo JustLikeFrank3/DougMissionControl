@@ -1166,7 +1166,7 @@ MEMORY_CHANGES = {"correct": ("id", "text", "subject", "kind", "confidence", "do
 # above: nothing that comes in over the network can raise or clear a notice.
 WATCH_ASKS = {"notice_raise": ("key", "rule", "subject", "severity", "text"), "notice_clear": ("key",),
               "notices": ("limit",), "list": ("kind", "status", "limit")}
-MEMORY_CHANGES.update({"entities":(), "backup_memory":(), "delete_selected":("choices",), "pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
+MEMORY_CHANGES.update({"entities":(), "export_archive":(), "backup_memory":(), "delete_selected":("choices",), "pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
                        "owner_recall":("text",),"member_recall":("text","member_key"),"import_preview":("document",),"import_page":("session","offset"),
                        "import_matches":("session","key","text","subject_entity"),
                        "import_commit":("session","choices"),"import_rollback":("batch",),

@@ -89,6 +89,9 @@ with tempfile.TemporaryDirectory() as d:
     owner("revoke_member",subject_entity="casey")
     assert http(web.server_port,"/api/douglas/member-recall",{"text":"ferry"},user)[0]==403
     assert owner("entities")["entities"]
+    export = owner("export_archive")
+    line = json.loads((Path(d)/"backups"/export["filename"]).read_text())
+    assert line["text"] == row["text"] and line["history"] and export["count"]==1
     backup = owner("backup_memory")["filename"]
     assert (Path(d)/"backups"/backup).stat().st_mode & 0o777 == 0o600
     current = read("owner","get",id=row["id"])
