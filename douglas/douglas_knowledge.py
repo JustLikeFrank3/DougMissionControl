@@ -75,7 +75,7 @@ def validate(obj,spec):
         if not isinstance(obj,str) or len(obj)>spec.get("maxLength",240) or ("enum" in spec and obj not in spec["enum"]):
             raise ValueError("Invalid text or operation name.")
     elif typ in ("integer","number"):
-        if type(obj) not in ((int,) if typ=="integer" else (int,float)) or not math.isfinite(obj) or not spec.get("minimum",0)<=obj<=spec.get("maximum",2**53):
+        if type(obj) not in ((int,) if typ=="integer" else (int,float)) or not spec.get("minimum",0)<=obj<=spec.get("maximum",2**53):
             raise ValueError("Numeric argument outside the supported range.")
 
 def instant(text, now=None):
@@ -141,7 +141,10 @@ def query(store,name,args,audience):
                         "fts5":bool(data.execute("SELECT 1 FROM sqlite_master WHERE name='memories_fts'").fetchone())}
             dates=data.execute("SELECT min(created),max(updated) FROM memories WHERE "+visible).fetchone()
             subject_count=data.execute("SELECT count(distinct subject_entity) FROM memories WHERE "+visible).fetchone()[0]
-            return {"count":total,"by_kind":stats,"subject_count":subject_count,"earliest_created":dates[0],"latest_updated":dates[1]}
+            subjects=[{"entity":r[0],"count":r[1]} for r in data.execute(
+                "SELECT subject_entity,count(*) FROM memories WHERE "+visible+
+                " AND subject_entity IS NOT NULL GROUP BY subject_entity ORDER BY count(*) DESC,subject_entity LIMIT 12")]
+            return {"count":total,"by_kind":stats,"subject_count":subject_count,"top_subjects":subjects,"earliest_created":dates[0],"latest_updated":dates[1]}
     q=args.get("query","").strip()
     if name=="memory_entities":
         return entities(store,args,audience)
@@ -152,7 +155,11 @@ def query(store,name,args,audience):
         if audience=="owner":
             with store.rlock:
                 row=data.execute("SELECT evidence,narrative,provenance,source_entity,subject_entity,object_entity,predicate,verified,confidence,updated FROM memories WHERE id=? AND status!='deleted'",(mid,)).fetchone()
-                if row:result["evidence"]={k:row[k][:1500] if isinstance(row[k],str) else row[k] for k in row.keys()}
+                if row:
+                    result["evidence"]={k:row[k][:1500] if isinstance(row[k],str) else row[k] for k in row.keys()}
+                    if row["verified"]=="owner-corrected":
+                        result["correction"]={"approved_by":"authenticated owner","subject_entity":row["subject_entity"],
+                                              "asserted_by":row["source_entity"]}
         return result
     if action=="related":
         rows=store.related(mid,limit)

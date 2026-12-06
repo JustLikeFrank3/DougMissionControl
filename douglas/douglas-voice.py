@@ -365,7 +365,8 @@ APART_TURNS = 12                # exchanges of the caller's own conversation he 
 # written), and what is offered to the model is the same on every line: left
 # out, the model server would read his instructions over again. It is the
 # running that is refused, here, whatever the model asks for.
-LINE_TOOLS = {CHATGPT_VIA: ("memory","abilities","memory_search","memory_inspect","memory_entities")}
+LINE_TOOLS = {CHATGPT_VIA: (("memory","abilities") if MEMORY_ROUTING=="legacy" else
+                           ("abilities","memory_search","memory_inspect","memory_entities"))}
 NO_TOOLS_SAID = ("Not done. On this line you can talk, look in your memory and in the list of what you can do, "
                  "and nothing else: you cannot look anything else up, see or make a picture, or reach anybody's "
                  "records, the workshop, Retro Lab or the machines from here. Answer from what you know, what "
@@ -686,7 +687,7 @@ class ConversationIndex:
         self.lock = threading.Lock()
         self.db = sqlite3.connect(":memory:", check_same_thread=False)
         self.db.execute("PRAGMA temp_store=MEMORY")
-        self.db.execute("CREATE VIRTUAL TABLE exchanges USING fts5(chat UNINDEXED, question, answer, pos UNINDEXED, at UNINDEXED)")
+        self.db.execute("CREATE VIRTUAL TABLE exchanges USING fts5(chat UNINDEXED, question, answer, pos UNINDEXED, at UNINDEXED, speaker UNINDEXED)")
 
     def replace(self, chat_id, chat=None):
         with self.lock, self.db:
@@ -698,8 +699,8 @@ class ConversationIndex:
                 return
             if chat.get("dialogue"):
                 for pos,row in enumerate(chat["dialogue"]):
-                    self.db.execute("INSERT INTO exchanges VALUES(?,?,?,?,?)",
-                                    (chat_id,row["question"][:4000],row["answer"][:4000],pos,row.get("at")))
+                    self.db.execute("INSERT INTO exchanges VALUES(?,?,?,?,?,?)",
+                                    (chat_id,row["question"][:4000],row["answer"][:4000],pos,row.get("at"),row.get("speaker")))
                 return
             question = ""
             pos = 0
@@ -711,7 +712,7 @@ class ConversationIndex:
                 if turn.get("role") == "user":
                     question = content[:4000]
                 elif question and turn.get("role") == "assistant" and content and not turn.get("tool_calls"):
-                    self.db.execute("INSERT INTO exchanges VALUES(?,?,?,?,?)", (chat_id, question, content[:4000],pos,None))
+                    self.db.execute("INSERT INTO exchanges VALUES(?,?,?,?,?,?)", (chat_id, question, content[:4000],pos,None,None))
                     pos += 1
                     question = ""
 
@@ -823,8 +824,8 @@ class Chats:
         order=("CAST(pos AS INTEGER)" if args["action"]=="get" else
                "bm25(exchanges),rowid DESC" if "exchanges MATCH ?" in clauses else "CAST(at AS REAL) DESC,rowid DESC")
         with self.excerpts.lock:
-            rows=[{"thread":r[0],"position":int(r[1]),"at":r[2],"question":r[3][:420],"answer":r[4][:650]}
-                  for r in self.excerpts.db.execute("SELECT chat,pos,at,question,answer FROM exchanges"+where+
+            rows=[{"thread":r[0],"position":int(r[1]),"at":r[2],"question":r[3][:420],"answer":r[4][:650],"authors":{"question":r[5] or "unidentified speaker","answer":"Douglas"}}
+                  for r in self.excerpts.db.execute("SELECT chat,pos,at,question,answer,speaker FROM exchanges"+where+
                       " ORDER BY "+order+" LIMIT ? OFFSET ?",(*params,limit+1,offset))]
         return knowledge.page(rows,limit,offset)
 
@@ -4866,7 +4867,10 @@ def knowledge_change(args,ctx):
         return {"ok":False,"error":"This conversation is read-only."}
     action=args["action"]
     if action=="create":
-        if not re.search(r"\b(remember|note down|keep in mind|save (?:that|this)|make a note)\b",said,re.I):
+        explicit=re.match(r"^\s*(?:(?:hey |okay |ok )?(?:doug(?:las)?[, ]+))?"
+                          r"(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)*"
+                          r"(?:remember|note down|keep in mind|save (?:that|this)|make a note)\b",said,re.I)
+        if not explicit:
             return {"ok":False,"error":"Confirm what you want remembered in your own words."}
         past=ctx.get("said") or []
         proposals=to_record(said,previous=past[-2] if len(past)>1 else "")
@@ -5685,6 +5689,9 @@ def vitals_read() -> dict:
     return got
 
 
+def tool_installed(name):
+    return name in TOOLS or (name=="memory" and "memory_inspect" in TOOLS)
+
 def tools_said() -> str:
     """What he has been given to work with, and what each may change."""
     gone = switched_off()
@@ -5692,11 +5699,11 @@ def tools_said() -> str:
             if name not in gone] if TOOLS_ON else []
     lines = ["Your tools, as they are switched on now:" if have else
              "You have no tools switched on: you can only talk."] + have
-    theirs = [n for n in TOOL_FACTS if n in gone and n in TOOLS]
+    theirs = [n for n in TOOL_FACTS if n in gone and tool_installed(n)]
     if theirs and TOOLS_ON:
         lines.append("Switched off by the owner in Mission Control, and theirs alone to switch on again: "
                      + ", ".join(theirs) + ".")
-    off = [n for n in TOOL_FACTS if n not in TOOLS or not TOOLS_ON]
+    off = [n for n in TOOL_FACTS if not tool_installed(n) or not TOOLS_ON]
     if off and have:
         lines.append("Not set up on this machine: " + ", ".join(off) + ".")
     return "\n".join(lines)
@@ -5785,9 +5792,10 @@ def tool_self() -> str:
     # missing, with only the list of limits to go by, he said he could not
     # see the other machines and had no memory, an hour after getting both.
     have = []
-    if TOOLS_ON and "memory" in TOOLS:
-        kept = memory("stats")
-        n = num(kept.get("active")) if kept.get("ok") else None
+    if TOOLS_ON and tool_installed("memory") and "memory" not in switched_off():
+        kept = (memory("stats") if MEMORY_ROUTING=="legacy" else
+                memory("investigate",tool="memory_inspect",arguments={"action":"inventory"}))
+        n = num(kept.get("active",kept.get("count"))) if kept.get("ok") else None
         have.append("you keep a memory from one conversation to the next"
                     + (f", with {n} thing{'' if n == 1 else 's'} noted in it now" if n is not None else ""))
     if TOOLS_ON and "fleet" in TOOLS:
@@ -6967,7 +6975,7 @@ def caps_tools(units: dict | None, vitals_ok: bool, files: dict | None = None) -
     out = []
     for name in dict.fromkeys([*TOOL_FACTS, *TOOLS]):
         meta = TOOL_META.get(name, {})
-        spec = TOOLS.get(name)
+        spec = TOOLS.get(name) or (TOOLS.get("memory_inspect") if name=="memory" else None)
         there = bool(TOOLS_ON and spec)
         unit = meta.get("unit") or ""
         u = units.get(unit) if units is not None and unit else None
@@ -7578,7 +7586,8 @@ def offer_tools() -> None:
     TOOL_SPECS = [{"type": "function", "function": {
         "name": name, "description": desc,
         "parameters": {"type": "object", "properties": props, "required": need}}}
-        for name, (_fn, desc, props, need) in list(TOOLS.items()) if name not in off]
+        for name, (_fn, desc, props, need) in list(TOOLS.items()) if name not in off
+        and not ("memory" in off and name in (*knowledge.READS,"memory_change"))]
 
 
 def switched_off() -> frozenset:
@@ -7618,7 +7627,7 @@ def tools_shown() -> dict:
     """For the owner's screens: each thing he could be given, and whether he
     has it, has had it switched off, or it is not set up on this machine."""
     off = switched_off()
-    return {name: "off" if name in off else "on" if name in TOOLS and TOOLS_ON else "absent" for name in TOOL_FACTS}
+    return {name: "off" if name in off else "on" if tool_installed(name) and TOOLS_ON else "absent" for name in TOOL_FACTS}
 
 
 # ── the doorbell: a page to the owner about what is waiting ───────────────
@@ -10537,6 +10546,15 @@ class Pipeline:
             if (MEMORY_ROUTING=="agentic" and TOOLS_ON and "memory_inspect" in TOOLS and "memory" not in switched_off()
                     and not looked and not ctx["held"] and not image):
                 looked=investigate_turn(msgs,ctx,complete)
+            if looked and all(m.get("role")!="tool" or m.get("name") in knowledge.READS or m.get("name")=="memory_change" for m in looked):
+                # These are runtime facts about the evidence format, outside retrieved text.
+                guidance=("Speak as Douglas. Answer the question from the returned evidence. Scope every claim to what the "
+                          "results actually establish. An inventory counts accessible records; answer with the count, and "
+                          "do not infer missing personal facts from a count or an incomplete list. With provenance, the "
+                          "authenticated owner alone can approve a change. You can propose or apply it. Read the authors "
+                          "on historical exchanges: the question belongs to its identified speaker and the answer to Douglas. "
+                          "If the service is down, that tells you only that this lookup failed.")
+                msgs=[dict(msgs[0],content=msgs[0]["content"]+"\n\n"+guidance),*msgs[1:]]
             answer = "" if ctx["held"] else (ctx.get("conversational_reply") or self.llm(msgs + looked))
             if (TOOLS_ON and JC["areas"] and not ctx["lookups"]
                     and about_records(asked, CONVO["private"])
@@ -10676,7 +10694,7 @@ class Pipeline:
                     elif prev and m.get("role")=="assistant" and not m.get("tool_calls"):
                         self.chat["dialogue"].append({"question":prev,"answer":str(m.get("content","")),"at":None})
                         prev=""
-            self.chat["dialogue"].append({"question":said.split("\n\n[",1)[0],"answer":reply,"at":time.time()})
+            self.chat["dialogue"].append({"question":said.split("\n\n[",1)[0],"answer":reply,"at":time.time(),"speaker":getattr(TURN,"speaker",None)})
         self.history = (self.history + [{"role": "user", "content": said}] + list(trace or [])
                         + [{"role": "assistant", "content": reply}])
         def size() -> int:

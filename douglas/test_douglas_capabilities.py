@@ -33,6 +33,7 @@ def check(name, got, want):
 tmp = tempfile.mkdtemp(prefix="douglas-caps-")
 build_file = os.path.join(tmp, "BUILD")
 os.environ.update({
+    "DOUGLAS_MEMORY_ROUTING":"legacy",  # exercise retained operator rollback and its original read-backs
     "VOICE_STATE_FILE": os.path.join(tmp, "run", "voice.json"),
     "TRANSCRIPT_FILE": os.path.join(tmp, "lib", "transcript.jsonl"), "VOICE_CHATS_DIR": "-",
     "DOUGLAS_AGENT_TOKEN": "t", "VOICE_PTT_URL": "", "MEMORY_SOCKET": "stand-in", "RETRO_SOCKET": "",

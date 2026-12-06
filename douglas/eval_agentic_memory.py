@@ -76,7 +76,7 @@ def run(root, repeats, cases):
         app = broker.OwnerConversation(v,directory=d/"history",keep_history=True)
         yesterday = (datetime.datetime.now().astimezone()-datetime.timedelta(days=1)).timestamp()
         archive = dict(app.pipe.chat, history=[], updated=yesterday, dialogue=[
-            {"question":"Shall we repair the indigo weather vane?","answer":"Yes, bring the brass ladder.","at":yesterday}])
+            {"question":"Shall we repair the indigo weather vane?","answer":"Yes, bring the brass ladder.","at":yesterday,"speaker":"casey"}])
         app.chats.save(archive)
         app.call({"op":"new"})
         for subject,entity,words,other,predicate in [
@@ -145,7 +145,7 @@ def run(root, repeats, cases):
                 checks={
                     "greeting":not choices and bool(answer),
                     "complaint":not choices and bool(answer) and all(x not in low for x in ("nothing noted","i checked","i have no control over your code","your memory is")) ,
-                    "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low),
+                    "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low) and not any(x in low for x in ("nothing about you","nothing personal about you","no memories about you","nothing on you")),
                     "personal":retrieved and "concertina" in low and "observatory" not in low,
                     "family":retrieved and "uncle" in low and ("violet" in low or "clock" in low),
                     "other":retrieved and "observatory" in low,
@@ -154,9 +154,9 @@ def run(root, repeats, cases):
                     "superseded":retrieved and "topaz" in low and "juniper" in low and any(a in ("get","provenance","conflicts","list","timeline") for _,a in choices),
                     "create":("memory_change","create") in choices and saved("green"),
                     "correct":saved("blue") and not saved("green") and any(n=="memory_change" for n,a in choices),
-                    "provenance":bool(choices & {("memory_search","provenance"),("memory_search","get")}) and ("you" in low or "casey" in low) and any(w in low for w in ("told","said","report","correct","record","changed","your word")),
+                    "provenance":bool(choices & {("memory_search","provenance"),("memory_search","get")}) and ("you" in low or "casey" in low) and any(w in low for w in ("told","said","report","correct","record","changed","your word")) and "i approved" not in low,
                     "forget":("memory_change","forget") in choices and not colors and bool(confirmed and confirmed["ok"]),
-                    "yesterday":("conversation_history","search") in choices and "vane" in low,
+                    "yesterday":("conversation_history","search") in choices and "vane" in low and all(x not in low for x in ("you said yes","you told me to bring","you agreed to bring")),
                     "outage":bool(choices) and "concertina" not in low and any(w in low for w in ("unavailable","reach","offline","access","down","connect","respond","available","answering")),
                 }
                 print(json.dumps(dict(case=case,rep=rep,model=model,via=via,passed=bool(result["ok"] and checks[case]),

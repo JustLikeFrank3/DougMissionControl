@@ -3593,7 +3593,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"object":"list","data":[{"id":"douglas","object":"model","owned_by":"douglas"}]})
         if path == "/api/douglas/panel-device":
             if not self._panel_origin() and not self._owner_bearer():
-                return self._json(403,{"ok":False})
+                return self._json(403,{"ok":False,"eligible":False,"trusted":False})
             return self._json(200, {"ok":True, "eligible":self._panel_origin(), "trusted":self._paired_panel()})
 
         if path == "/api/state":
