@@ -332,7 +332,9 @@ describe('the words on the cards', () => {
   });
   test('what he remembers, and where it came from', () => {
     expect(provenance({ source: 'said', via: 'phone', updated: now - 7200, confidence: 0.9, uses: 3 }, now))
-      .toBe('you said so · phone · 2 h 0 m ago · sure 90% · used 3×');
+      .toBe('speaker unidentified · phone · 2 h 0 m ago · sure 90% · used 3×');
+    expect(provenance({ source: 'said', source_entity: 'casey', updated: now }, now)).toMatch(/^reported by casey/);
+    expect(provenance({ source: 'inferred', via: 'import', updated: now }, now)).toMatch(/^reviewed document/);
     expect(pastLine({ action: 'restored', who: 'owner', at: now - 60, before: 'old' }, { text: 'new' }, now))
       .toBe('brought back by you · 60 s ago · was: old');
     expect(listPath({ status: 'active', kind: 'task', q: 'a b' }, 30))

@@ -20,7 +20,7 @@ import { reviewPanel } from './memory-import.js';
 import { wireHold } from './ui.js';
 import { fmtAgo, fmtClock } from './format.js';
 
-var HOW = { owner: 'you set this', said: 'you said so', observed: 'he saw it happen',
+var HOW = { owner: 'you set this', said: 'speaker unidentified', observed: 'he saw it happen',
             inferred: 'he worked it out' };
 var STATES = [['active', 'KEPT'], ['superseded', 'REPLACED'], ['deleted', 'DELETED']];
 var KINDS = ['preference', 'fact', 'project', 'decision', 'task', 'lesson', 'fleet', 'summary', 'place',
@@ -55,7 +55,10 @@ export function pastLine(h, m, now) {
 
 /** Where a memory came from and how far to trust it, in one line. */
 export function provenance(m, now) {
-  var parts = [HOW[m.source] || m.source || 'unknown'];
+  var origin = HOW[m.source] || m.source || 'unknown';
+  if (m.via === 'import' && m.source === 'inferred') origin = 'reviewed document';
+  else if (m.source === 'said' && m.source_entity) origin = 'reported by ' + m.source_entity;
+  var parts = [origin];
   if (m.via) parts.push(m.via);
   parts.push(fmtAgo(m.updated, now) + ' ago');
   parts.push('sure ' + Math.round((m.confidence || 0) * 100) + '%');

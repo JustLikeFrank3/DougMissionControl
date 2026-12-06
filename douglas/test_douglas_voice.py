@@ -5147,7 +5147,7 @@ check("what he remembers that may bear on a message is looked up by the program 
       "with how it is known and when, and with nothing in it that could close the note",
       (got, MEM["calls"][0], voice.MEMORY_NOTE in note,
        f"- His sister Ann lives in (York). (fact; the owner wrote this down; {day})" in note,
-       f"- He takes his tea black. (preference; they said so; {day})" in note,
+       f"- He takes his tea black. (preference; speaker unidentified; {day})" in note,
        note.count("[From your memory"), "[York]" in note),
       ("She is in York.", ("recall", {"text": "Where does my sister live these days?", "limit": 6, "budget": 900}),
        True, True, True, 1, False))

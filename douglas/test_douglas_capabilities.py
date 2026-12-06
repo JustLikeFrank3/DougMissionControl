@@ -431,7 +431,7 @@ on("deck", "memory", {"do": "recall", "words": "boiler decision"})
 check("what the owner has him look up is", uses(boiler2) > was, True)
 rec = on("webui", "memory", {"do": "record", "id": boiler2})
 check("one note with where it came from, what it replaced and when",
-      [f"Note #{boiler2}: They decided to keep the boiler" in rec, "How it is known: they said so." in rec,
+      [f"Note #{boiler2}: They decided to keep the boiler" in rec, "How it is known: speaker unidentified." in rec,
        "Before it, the same thing was noted as:" in rec and "replace the boiler in March" in rec,
        "What was done to it: kept by douglas on" in rec], [True] * 4)
 old = on("deck", "memory", {"do": "record", "id": boiler})
