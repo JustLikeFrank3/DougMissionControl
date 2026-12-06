@@ -97,6 +97,21 @@ with tempfile.TemporaryDirectory() as root:
     prior = store.stats()["active"]
     denied = call("owner","import_commit",session=conflict,choices=pair)
     assert not denied["ok"] and "lines 2 and 3" in denied["text"] and store.stats()["active"]==prior
+    # Bulk consent retains both sides of a conflict and commits all independent choices together.
+    preview = owner("import_preview",document="# Trips\n- Ari joined the band in 2006.\n- Ari joined the band in 2009.\n- Cedar ferry.\n- Cedar ferry.\n## Career\n- Mapped quarries.")["session"]
+    rows = owner("import_page", session=preview)["items"]
+    bulk = [dict(key=r["key"], subject_entity="ari", on_conflict="hold") for r in rows]
+    assert not call("owner","import_commit",session=preview,choices=bulk)["ok"]
+    assert store.stats()["active"] == prior
+    bulk[-1]["approve_restricted"] = True
+    result = owner("import_commit",session=preview,choices=bulk)
+    assert (result["added"],result["skipped"]) == (2,1)
+    assert {r["key"] for r in result["held"]} == {r["key"] for r in rows[:2]}
+    assert store.stats()["active"] == prior + 2
+    replay = owner("import_commit",session=preview,choices=bulk)
+    assert (replay["added"],replay["skipped"],len(replay["held"])) == (0,3,2)
+    assert owner("import_rollback",batch=result["batch"])["removed"] == 2
+    assert store.stats()["active"] == prior
     assert store.db.execute("pragma integrity_check").fetchone()[0]=="ok"
     # A self-report never grants access. Only separate conversations corroborate a style.
     pref = attr.extract("I'm Alex. I prefer brief replies.",names)[1][0]

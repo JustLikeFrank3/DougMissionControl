@@ -153,15 +153,22 @@ class Review:
             if isinstance(choice, dict) and choice.get("key") in items and store.embedder:
                 text = str(choice.get("text", items[choice["key"]]["text"]))
                 vectors[choice["key"]] = store.embedder.question(text[:2000])
-        accepted = {}
+        # A batch can explicitly ask to leave ambiguous statements in its preview.
+        # Older clients retain the all-or-nothing conflict response.
+        hold_conflicts = all(isinstance(c, dict) and c.get("on_conflict") == "hold" for c in choices)
+        held = {}
+        pending = []
+        by_entity = {}
+        seen_keys = set()
         with store.tx():
             for choice in choices:
                 if not isinstance(choice, dict) or choice.get("key") not in items:
                     raise ReviewError("Invalid review selection.")
                 item = items[choice["key"]]
-                if store.db.execute("SELECT 1 FROM import_items WHERE item_key=?", (item["key"],)).fetchone():
+                if choice["key"] in seen_keys or store.db.execute("SELECT 1 FROM import_items WHERE item_key=?", (item["key"],)).fetchone():
                     skipped += 1
                     continue
+                seen_keys.add(choice["key"])
                 if (item["restricted"] or choice.get("classify_restricted") is True or SENSITIVE.search(str(choice.get("text","")))) and choice.get("approve_restricted") is not True:
                     raise ReviewError("Explicit approval required for restricted material.")
                 text = choice.get("text", item["text"])
@@ -177,20 +184,42 @@ class Review:
                 # Review the exact versions of potential conflicts. A changed
                 # or newly added record invalidates the previous decision.
                 if matches and choice.get("reviewed") != [m["revision"] for m in matches]:
-                    raise ReviewError("Review the current similar memories before keeping a distinct account.")
-                # Compare selected source lines too. No part of this batch is visible to
-                # the background indexer until commit. Use the vectors already computed.
+                    reason = f"Compare source line {item['line']} with the current similar memories."
+                    if not hold_conflicts:
+                        raise ReviewError(reason)
+                    held[item["key"]] = reason
                 terms = set(re.findall(r"\w+",text.casefold())) - {"a","an","the","is","was","of","to","in","and"}
                 vector = vectors.get(item["key"])
-                for previous_terms, previous_vector, line in accepted.get(entity,[]):
-                    union = terms | previous_terms
-                    overlap = len(terms & previous_terms) / len(union) if union else 0.0
-                    semantic = (math.sumprod(vector,previous_vector)
-                                if vector is not None and previous_vector is not None else 0.0)
+                normalized = " ".join(text.casefold().split()).strip(".!")
+                previous = by_entity.setdefault(entity, [])
+                for other, other_text, other_terms, other_vector in previous:
+                    if normalized == other_text:
+                        continue
+                    union = terms | other_terms
+                    overlap = len(terms & other_terms) / len(union) if union else 0.0
+                    semantic = (math.sumprod(vector,other_vector)
+                                if vector is not None and other_vector is not None else 0.0)
                     if overlap >= 0.55 or semantic >= 0.90:
-                        raise ReviewError(f"Selected source lines {line} and {item['line']} may overlap. "
-                                          "Keep one, or approve one first and compare the other before keeping both.")
+                        reason = f"Selected source lines {other['line']} and {item['line']} may overlap."
+                        if not hold_conflicts:
+                            raise ReviewError(reason + " Keep one, or approve one first and compare the other.")
+                        # Neither version wins because of its position in the document.
+                        held.setdefault(other["key"], reason)
+                        held.setdefault(item["key"], reason)
+                previous.append((item, normalized, terms, vector))
+                pending.append((item, choice, text, entity, normalized))
+
+            inserted = set()
+            for item, choice, text, entity, normalized in pending:
+                if item["key"] in held:
+                    continue
+                if (entity, normalized) in inserted:
+                    skipped += 1
+                    continue
                 store.import_reviewed(item, choice, text, entity, batch)
-                accepted.setdefault(entity,[]).append((terms,vector,item["line"]))
+                inserted.add((entity, normalized))
                 added += 1
-        return {"batch":batch, "added":added, "skipped":skipped}
+        result = {"batch":batch, "added":added, "skipped":skipped}
+        if hold_conflicts:
+            result["held"] = [{"key":key, "reason":reason} for key,reason in held.items()]
+        return result
