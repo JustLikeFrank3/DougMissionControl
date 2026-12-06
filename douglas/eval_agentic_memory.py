@@ -86,7 +86,11 @@ def run(root, repeats, cases):
             store.add("fact",subject,words,"said","fixture",subject_entity=entity,source_entity="casey",
                       evidence=words,object_entity=other,predicate=predicate,durable=True)
         stats = {}
-        v.knowledge_metric=lambda *a,**kw:None
+        def measure(event, **fields):
+            # Keep the same counters as production, without retaining queries or evidence.
+            allowed = ("action","strategy","count","ok","ms","depth","error","prevented")
+            stats.setdefault("events",[]).append({"event":event,**{k:fields[k] for k in allowed if k in fields}})
+        v.knowledge_metric=measure
         def complete(msgs, tools=None, max_tokens=1800, temperature=None, response_schema=None):
             body=dict(model=model,messages=msgs,max_tokens=max_tokens,stream=False)
             if response_schema:body["response_format"]={"type":"json_schema","json_schema":{"name":"knowledge_decision","schema":response_schema}}
@@ -120,7 +124,7 @@ def run(root, repeats, cases):
                 if case not in cases:continue
                 if case not in ("correct","provenance","forget"):
                     app.call({"op":"new"})
-                stats={"model_calls":0,"tokens":0,"tools":[],"decisions":[]}
+                stats={"model_calls":0,"tokens":0,"tools":[],"decisions":[],"events":[]}
                 v.MEMORY_SOCKET=str(d/"absent.sock") if case=="outage" else sock
                 if case=="superseded":
                     for place in ("Juniper","Topaz"):

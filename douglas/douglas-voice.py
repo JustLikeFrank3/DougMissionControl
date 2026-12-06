@@ -4872,7 +4872,9 @@ def knowledge_tool(name, **args):
         ok=result.get("ok",True)
         if name=="memory_change" and ok and result.get("saved_ids"):ctx["knowledge_receipt"]=True
         result_count=len(items) if "items" in result else result.get("count",int(ok))
-        knowledge_metric(name,action=args["action"],strategy=args.get("strategy","default"),
+        strategy = result.get("strategy") or args.get("strategy") or (
+            "hybrid" if name == "memory_search" and args["action"] == "search" else "structured")
+        knowledge_metric(name,action=args["action"],strategy=strategy,
                          count=result_count,ok=bool(ok),ms=round((time.monotonic()-start)*1000))
         if not ok:result.setdefault("error",result.get("text") or "Service unavailable.")
         return knowledge.bounded(result,RESULT_MAX,args.get("offset",0))
