@@ -282,6 +282,36 @@ def main():
     assert result["claims"] and sum(stage=="digest" for stage,_ in sizes)>20
     assert all(size<6500 for _,size in sizes)
     assert not R.build(maintenance,water,lambda *args:{})["claims"]
+    # A report editor may reorder related claims. Unsupported prose, omissions,
+    # and an out-of-range source ID must never erase previously checked facts.
+    facts = ["The office accepts online loan requests.", "The docket records each transfer.",
+             "The museum still checks each form.", "The scanner was proposed for a trial."]
+    gallery_lines, gallery_items = fixture(facts, ["point"] * 4)
+    paper = [dict(text=t, section="executive", lines=[i], times=[gallery_lines[i]["t0"]])
+             for i, t in enumerate(facts)]
+    follow = dict(text="How often is the scanner used?", section="recommendation",
+                  origin="editorial_question", lines=[3], times=[gallery_lines[3]["t0"]])
+    rewrite = "The docket records transfers, and the office accepts online loan requests."
+    def editor(stage, instruction, data):
+        if stage == "copyedit":
+            return {"brief":[{"ids":[3],"text":facts[3]}, {"ids":[0,1],"text":rewrite},
+                             {"ids":[9],"text":"The museum has bought the scanner."}]}
+        if stage == "copyedit_meaning":
+            return {"equivalent":True}
+        assert stage == "verify"
+        return {"verdicts":[{"id":0,"supported":True,"lines":[0,1]}]}
+    def edit_with(reviewer):
+        return R.edit_front_page(paper+[follow], gallery_items, gallery_lines, reviewer, 6300, [],
+                                 dict(proposed=0,rejected=0,duplicates=0))
+    edited = edit_with(editor)
+    assert [c["text"] for c in edited] == [facts[3],rewrite,facts[2],follow["text"]]
+    assert edited[1]["lines"] == [0,1] and edited[-1] == follow
+    for veto_stage in ("copyedit_meaning","verify"):
+        def rejects(stage, instruction, data):
+            if stage == veto_stage:
+                return {"equivalent":False,"verdicts":[{"id":0,"supported":False,"lines":[]}]}
+            return editor(stage, instruction, data)
+        assert [c["text"] for c in edit_with(rejects)] == [facts[3],facts[0],facts[1],facts[2],follow["text"]]
     print("Report contract, grounding, attribution, themes, normalization and long-input gates passed.")
 
 if __name__=="__main__":
