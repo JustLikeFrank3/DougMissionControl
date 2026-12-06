@@ -1398,6 +1398,7 @@ def system_prompt() -> str:
              "program adds it, not the person: it gives the time, the device the message "
              "came from and how your reply will be delivered. Go by it, and never mention "
              "it.",
+             "The account owner may be different from the person speaking. Treat an unidentified speaker as unknown. "
              "Keep your own Douglas persona across conversations: dry, deadpan, and quietly "
              "fond of the people you help. Be intellectually confident where the evidence "
              "supports it. Occasional sarcasm, understated exasperation, or reluctant enthusiasm "
@@ -4487,6 +4488,15 @@ def direct_douglas_fact(message: str) -> dict | None:
             "source": "said", "subject_entity": "douglas", "predicate": "described_as"}
 
 
+def supported_entities(statement, evidence):
+    names = attribution.registry(E("MEMORY_ENTITIES",""), OWNER)
+    for name in names:
+        pattern = r"\b" + re.escape(name) + r"\b"
+        if re.search(pattern,statement,re.I) and not re.search(pattern,evidence,re.I):
+            return False
+    return True
+
+
 def records_of(items, evidence: str, least: float = 0.6) -> list[dict]:
     """What a model proposed to keep, checked: of a kind there is, not too
     long, and made of the person's own words."""
@@ -4499,7 +4509,7 @@ def records_of(items, evidence: str, least: float = 0.6) -> list[dict]:
         if kind not in MEMORY_KINDS or not 8 <= len(text) <= 320 or not subject or len(subject) > 70:
             continue
         sure = grounded(text, evidence)
-        if sure < least:
+        if sure < least or not supported_entities(subject + " " + text,evidence):
             continue
         out.append({"kind": kind, "subject": subject, "text": text,
                     "source": "said" if it.get("said", True) is not False and sure >= 0.8 else "inferred"})
@@ -4510,7 +4520,7 @@ def to_record(said: str, ask=None, previous="") -> list[dict]:
     """What a message says to remember, as memories. The model words them;
     if what it wrote does not hold up, the person's own sentence is kept as
     it stands, which is always true to what they said."""
-    said = " ".join(str(said).split())[:900]
+    said = " ".join(str(said).split())[:16000]
     direct = direct_douglas_fact(said)
     if direct is not None:
         return [direct]
@@ -4681,6 +4691,23 @@ def memory_looked(do: str, ctx: dict, words: str, said: str, mid, kind: str, aft
 
 def tool_memory(do: str = "", words: str = "", text: str = "", id="", kind: str = "",       # noqa: A002
                 after="", before="") -> str:
+    ctx = getattr(TURN, "ctx", None)
+    reading = str(do).lower() in (*MEMORY_LOOKS, "recall", "tasks")
+    if reading and ctx is not None:
+        room = max(0, MEMORY_TOKENS - ctx.get("memory_context_bytes",0))
+        if room == 0:
+            return ""
+    result = _tool_memory(do, words, text, id, kind, after, before)
+    if reading and ctx is not None:
+        data = result.encode()
+        if len(data) > room:
+            # Keep complete lines (records); never invent a partial fact.
+            result = data[:room].decode("utf-8","ignore").rpartition("\n")[0]
+        ctx["memory_context_bytes"] = ctx.get("memory_context_bytes",0) + len(result.encode())
+    return result
+
+
+def _tool_memory(do, words, text, id, kind, after, before):
     """Everything he does with his memory: one tool, and `do` says what.
     Looking is his to do when he likes. Noting down and forgetting happen
     only when the person asked for it in their own message and this program
@@ -4764,7 +4791,7 @@ def tool_memory(do: str = "", words: str = "", text: str = "", id="", kind: str 
                              "replaced": "Noted down, in place of what was noted before: ",
                              "refused": "Not changed: what the owner wrote down about that in Mission "
                                         "Control stands, and is changed there. It says: "}.get(
-                                 got.get("what"), "Noted down: ") + str(got.get("memory")))
+                                 got.get("what"), "Noted down: ") + str(got.get("memory") or ""))
                 for odd in [p for p in got.get("odds") or [] if isinstance(p, dict)][:2]:
                     # What it may be at odds with, said in the same breath: the person can say which is right.
                     other = odd.get("b") if (odd.get("a") or {}).get("id") == got.get("id") else odd.get("a")
@@ -4978,7 +5005,7 @@ def consolidated(conv: dict, ask=None) -> list[dict]:
     # out, not stated. But it too has to be made of the person's words: held
     # against both sides, it would carry what a web page said, or a thing he
     # recited from his memory, into every later conversation as a note.
-    if not direct and 20 <= len(summary) <= 400 and len(theirs) >= 2 and grounded(summary, evidence) >= 0.5:
+    if not direct and 20 <= len(summary) <= 400 and len(theirs) >= 2 and grounded(summary, evidence) >= 0.5 and supported_entities(summary,evidence):
         day = time.strftime("%Y-%m-%d %H:%M", time.localtime(conv["started"]))
         items.append({"kind": "summary", "subject": f"conversation {day}", "text": summary,
                       "source": "inferred"})
@@ -8784,7 +8811,14 @@ class Pipeline:
         said. A turn puts the person's message after this, and a warm-up a
         full stop."""
         gone = self.chat.get("summary") if not self._guesting else ""
-        return [{"role": "system", "content": system_prompt() + (
+        # The shared prompt may contain local instructions, career context and writing samples.
+        # Guest messages never receive those files, including requests with no memory matches.
+        prompt = ("You are Douglas, a helpful, understated household assistant. Your conversation "
+                  "is with an external caller. Draw on information shared with that caller. "
+                  "Use relevant notes as evidence and preserve uncertainty. An unidentified "
+                  "speaker is unknown. Give a direct answer and use dry humor sparingly."
+                  if self._guesting else system_prompt())
+        return [{"role": "system", "content": prompt + (
             "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
             f"the part you can see, summed up by this program: {gone}]" if gone else "")}] + self.history
 
@@ -9844,6 +9878,7 @@ class Pipeline:
         msgs = self.opening() + [put()]
         warm_over()             # a warm-up that is reading this very opening is let finish, not raced
         ctx = TURN.ctx = {"via": via, "spoken": spoken, "held": None, "lookups": 0,
+                          "memory_context_bytes": len(noted_now.encode()),
                           "picture": "", "editing": False, "trace": [], "sent": bool(image),
                           "called": set(), "began": time.time(), "said": earlier + [asked],
                           # The turns that were about a repository, for a job

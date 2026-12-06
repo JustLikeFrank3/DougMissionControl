@@ -2258,8 +2258,8 @@ CONTENT_TYPES = {
 # and changing are separate lists, so that a GET changes nothing whatever it
 # asks; and only these names travel, each as one plain value.
 MEMORY_LOOKS = ("list", "get", "events", "stats", "notices")
-MEMORY_CHANGES = ("correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs", "import_preview","import_page","import_matches","import_commit","import_rollback","publish_memory","review_attribution","enroll_member","revoke_member","member_recall","owner_recall","pending_corrections","resolve_correction")
-MEMORY_FIELDS = ("id", "kind", "status", "q", "limit", "offset", "text", "subject", "confidence", "done",
+MEMORY_CHANGES = ("entities","backup_memory","delete_selected","correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs", "import_preview","import_page","import_matches","import_commit","import_rollback","publish_memory","review_attribution","enroll_member","revoke_member","member_recall","owner_recall","pending_corrections","resolve_correction")
+MEMORY_FIELDS = ("entity","id", "kind", "status", "q", "limit", "offset", "text", "subject", "confidence", "done",
                  "severity", "tell", "aloud", "quiet_from", "quiet_to")
 REVIEW_FIELDS = {"pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
                  "owner_recall":("text",),"member_recall":("text","member_key"),"import_preview":("document",),"import_page":("session","offset"),
@@ -2276,7 +2276,7 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     if not DOUGLAS_AGENT_TOKEN:
         return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
     ask = {k: fields[k] for k in REVIEW_FIELDS.get(op,MEMORY_FIELDS) if isinstance(fields.get(k), (str, int, float))}
-    if op == "import_commit" and isinstance(fields.get("choices"),list):
+    if op in ("import_commit","delete_selected") and isinstance(fields.get("choices"),list):
         ask["choices"] = fields["choices"]
     ask["op"] = op
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/memory?token={DOUGLAS_AGENT_TOKEN}"

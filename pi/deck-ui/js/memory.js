@@ -101,6 +101,31 @@ export function memoryView(host, opts) {
     auth.onchange = () => refresh(true);
     host.appendChild(button('', 'LOCK', () => location.reload()));
   }
+  const manage = el('details', 'mem-manage');
+  manage.appendChild(el('summary', '', 'Browse and manage memories'));
+  host.appendChild(manage);
+  const entities = el('select', '');
+  entities.setAttribute('aria-label', 'Filter by entity');
+  entities.appendChild(new Option('All entities', ''));
+  manage.appendChild(entities);
+  manage.ontoggle = async function () {
+    paint();
+    if (!manage.open) return;
+    const result = await ask({op:'entities'});
+    if (result) entities.replaceChildren(new Option('All entities',''), ...result.entities.map(e => new Option(e.display,e.id)));
+    entities.value = st.entity || '';
+  };
+  entities.onchange = () => {st.entity=entities.value; st.open=0; load();};
+  const selected = new Map();
+  manage.appendChild(button('', 'Delete selected', async () => {
+    if (!selected.size || !confirm('Move '+selected.size+' selected records to deleted memories?')) return;
+    const result = await ask({op:'delete_selected', choices:[...selected.values()]});
+    if (result) {selected.clear(); refresh(true);}
+  }));
+  manage.appendChild(button('', 'Back up database on Douglas', async () => {
+    const result = await ask({op:'backup_memory'});
+    if (result) say('Saved private backup '+result.filename+' on Douglas.');
+  }));
   host.appendChild(reviewPanel((path,body)=>opts.post(path,body),say));
   if (!opts.type) {                       // a screen with a keyboard: a box to search in
     find = el('form', 'mem-find');
@@ -265,6 +290,14 @@ export function memoryView(host, opts) {
   function paintRow(m, now) {
     var open = st.open === m.id;
     var row = el('div', 'mem' + (open ? ' open' : '') + (m.done ? ' done' : ''));
+    if (manage.open && m.status === 'active') {
+      const select = el('input', '');
+      select.type = 'checkbox'; select.checked = selected.has(m.id);
+      select.setAttribute('aria-label','Select memory '+m.id);
+      select.onclick = event => event.stopPropagation();
+      select.onchange = () => select.checked ? selected.set(m.id,{id:m.id,revision:m.updated}) : selected.delete(m.id);
+      row.appendChild(select);
+    }
     row.dataset.id = m.id;
     var top = el('div', 'mem-top');
     top.appendChild(el('b', 'mem-k', (m.kind || '').toUpperCase()));
@@ -341,7 +374,7 @@ export function memoryView(host, opts) {
     var mine = ++st.seq;
     var path = ROUTE + '?op=list&status=' + st.status + '&limit=' + PAGE +
       '&offset=' + (further ? st.rows.length : 0) + (st.kind ? '&kind=' + st.kind : '') +
-      (st.q ? '&q=' + encodeURIComponent(st.q) : '');
+      (st.q ? '&q=' + encodeURIComponent(st.q) : '') + (st.entity ? '&entity=' + encodeURIComponent(st.entity) : '');
     return opts.get(path).then(function (r) {
       if (mine !== st.seq) return;                  // a newer question is out
       if (!r || !r.ok) {

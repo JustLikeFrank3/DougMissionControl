@@ -79,27 +79,41 @@ export function reviewPanel(post, status) {
           const group = field('details', review);
           field('summary', group, item.section);
           const members = [];
+          const subjects = [];
           action(group, 'Select category', () => members.forEach(x => {x.checked = true;}));
           action(group, 'Clear category', () => members.forEach(x => {x.checked = false;}));
-          groups.set(item.section,{group,members});
+          const categorySubject = field('input',group);
+          categorySubject.placeholder = 'Subject for selected items';
+          action(group,'Apply subject to selection', () => {
+            if (!categorySubject.value.trim()) throw new Error('Enter a subject entity ID.');
+            subjects.filter(x=>x.selected.checked).forEach(x=>{
+              x.who.value=categorySubject.value.trim(); x.who.dispatchEvent(new Event('input'));
+            });
+          });
+          groups.set(item.section,{group,members,subjects});
         }
-        const {group,members} = groups.get(item.section);
+        const {group,members,subjects} = groups.get(item.section);
         const row = field('fieldset', group);
         field('legend',row,'Line ' + item.line + ' · ' + item.temporal + (item.restricted ? ' · restricted' : ''));
         const selectLabel = field('label',row,'Include ');
         const selected = field('input',selectLabel); selected.type = 'checkbox'; members.push(selected);
         const text = field('textarea',row); text.value = item.text; text.setAttribute('aria-label','Reviewed wording');
         const who = field('input',row); who.placeholder = 'Subject entity ID'; who.setAttribute('aria-label','Subject entity ID');
+        who.value = item.suggested_entity || '';
+        subjects.push({selected,who});
         const context = field('details',row); field('summary',context,'Source and narrative'); field('p',context,item.evidence);
         const conflicts = field('div',row);
         const narrativeLabel = field('label',context,'Include the full source paragraph in this memory ');
         const narrative = field('input',narrativeLabel); narrative.type = 'checkbox';
         let sensitiveApproval;
-        if (item.restricted) {
-          const label = field('label',row,'Approve import of this restricted information ');
+        {
+          const label = field('label',row,item.restricted ? 'Approve import of this restricted information ' : 'Classify and approve as restricted ');
           sensitiveApproval = field('input',label);
           sensitiveApproval.type = 'checkbox';
         }
+        if (item.narrative !== item.text) action(context,'Use full paragraph as the memory',() => {
+          text.value=item.narrative; text.dispatchEvent(new Event('input')); narrative.checked=true;
+        });
         const s = {selected,item,text,who,narrative,sensitiveApproval,reviewed:[]}; controls.push(s);
         action(row,'Compare with memory',async () => {
           const r = await call({op:'import_matches',session,key:item.key,text:text.value,subject_entity:who.value});
@@ -126,7 +140,7 @@ export function reviewPanel(post, status) {
       if (!confirm('Approve ' + selected.length + ' selected memories for private owner access, including ' + restricted + ' flagged as restricted?')) return;
       const r = await call({op:'import_commit',session,choices:selected.map(x=>({
         key:x.item.key,text:x.text.value,subject_entity:x.who.value.trim(),
-        restricted:true,approve_restricted:x.sensitiveApproval?.checked === true,include_narrative:x.narrative.checked,reviewed:x.reviewed
+        restricted:true,classify_restricted:x.sensitiveApproval.checked,approve_restricted:x.sensitiveApproval.checked,include_narrative:x.narrative.checked,reviewed:x.reviewed
       }))});
       batch.value = r.batch; review.replaceChildren(); file.value = '';
       status('Added ' + r.added + ', skipped ' + r.skipped + '. Batch ' + r.batch);

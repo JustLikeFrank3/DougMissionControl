@@ -314,12 +314,10 @@ check("the journal has which reading and how long, and nothing of what was asked
 
 print("== the one note a reader may leave, where the owner has switched that on")
 mem.READER_NOTES = True
-mcp.NOTES_ON[1] = 0.0
 names = [t["name"] for t in http({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})[1]["result"]["tools"]]
 check("legacy configuration cannot offer an external write", "note" in names, False)
 check("a reader cannot write via the memory door", door("reader", op="note", text="A test note.")["ok"], False)
 mem.READER_NOTES = False
-mcp.NOTES_ON[1] = 0.0
 check("switched off again it is gone, and the door refuses whatever the server thinks",
       ("note" in [t["name"] for t in http({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})[1]["result"]["tools"]],
        door("reader", op="note", kind="fact", subject="x", text="Something or other.")["ok"]), (False, False))

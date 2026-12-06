@@ -268,6 +268,15 @@ def words(text: str) -> list[str]:
             if w not in STOP and len(w) > 1]
 
 
+# A request for a particular attribute should not trigger a different anecdote
+# just because the two mention the same person.
+ATTRIBUTE_TERMS = {
+    "nickname": re.compile(r"\b(?:nicknames?|stage name|known as|called)\b", re.I),
+    "birthday": re.compile(r"\b(?:birthdays?|birth date|born)\b", re.I),
+    "salary": re.compile(r"\b(?:salar(?:y|ies)|compensation|earnings)\b", re.I),
+}
+
+
 def key_of(subject: str) -> str:
     """What two subjects have to share to be the same subject: their words,
     whatever order, case or filler they came in."""
@@ -437,6 +446,7 @@ class Store:
     def __init__(self, path: str, embedder: Embedder | None = None) -> None:
         self.lock = threading.RLock()
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         for pragma in ("journal_mode=WAL", "synchronous=FULL", "foreign_keys=ON", "secure_delete=ON"):
@@ -679,10 +689,10 @@ class Store:
             # What there is on this subject already. A task that is done is not
             # in the way of a new one, and is not replaced by it.
             same = self.db.execute("SELECT * FROM memories WHERE kind = ? AND subject_key = ? AND "
-                                   "status = 'active' AND audience = 'owner' AND verified='unverified' AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
-                                   "ORDER BY updated DESC", (kind, key, source_entity, subject_entity, predicate)).fetchall() if key else []
+                                   "status = 'active' AND audience = 'owner' AND (source != 'owner' OR ? = 'owner') AND verified='unverified' AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
+                                   "ORDER BY updated DESC", (kind, key, who, source_entity, subject_entity, predicate)).fetchall() if key else []
             near = same or [row for row in self.like(text, kind, self.db)
-                            if row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
+                            if (row["source"] != "owner" or who == "owner") and row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
             for old in near:
                 if said_again(text, old["text"]):             # the same memory, said twice
                     self.db.execute("UPDATE memories SET updated = ?, confidence = ? WHERE id = ?",
@@ -705,7 +715,7 @@ class Store:
                             (source_entity, object_entity, clean(evidence, 1200), int(bool(durable)), new))
             self.preference_observed(new, conversation, subject_entity, source_entity, predicate)
             if predicate in ("recounted","unresolved_episode"):
-                self.db.execute("UPDATE memories SET temporal='historical',narrative=? WHERE id=?", (clean(evidence,1200),new))
+                self.db.execute("UPDATE memories SET temporal='historical',narrative=? WHERE id=?", (clean(evidence,16000),new))
             elif predicate == "conversation_style":
                 self.db.execute("UPDATE memories SET temporal='preference' WHERE id=?", (new,))
             self.index(new, subject, text)
@@ -819,7 +829,15 @@ class Store:
         rows = [r for r in rows if not (r["kind"] == "task" and r["done"])]
         sense = [r for r in sense if not (r["kind"] == "task" and r["done"])]
         prior = lambda r: (0.4 + 0.6 * r["confidence"]) * (1.0 + 0.15 * SOURCES[r["source"]]) \
-            * math.pow(0.5, max(0.0, now - r["updated"]) / 86400 / HALF_LIFE[r["kind"]])   # noqa: E731
+            * math.pow(0.5, max(0.0, now - r["updated"]) / 86400 / (max(730,HALF_LIFE[r["kind"]]) if r["durable"] else HALF_LIFE[r["kind"]]))   # noqa: E731
+        # Apply the same eligibility filter to lexical and vector matches.
+        requested = [ATTRIBUTE_TERMS[w] for w in words(text) if w in ATTRIBUTE_TERMS]
+        if requested:
+            def relevant(row):
+                description = row["subject"] + " " + row["text"]
+                return any(pattern.search(description) for pattern in requested)
+            rows = [row for row in rows if relevant(row)]
+            sense = [row for row in sense if relevant(row)]
         byid = {r["id"]: r for r in [*sense, *rows]}
         if sense or near:
             fused: dict[int, float] = {}
@@ -1250,7 +1268,7 @@ class Store:
         narrative = item["narrative"] if choice.get("include_narrative") is True else ""
         if SECRET.search(" ".join((text, evidence, narrative, item["source_title"],item["heading"],item["section"]))):
             raise Problem("Credential-like material cannot be imported.")
-        sensitivity = "restricted" if item["restricted"] else ("unreviewed" if choice.get("restricted", True) else "ordinary")
+        sensitivity = "restricted" if item["restricted"] or imports.SENSITIVE.search(text) or choice.get("classify_restricted") is True else ("unreviewed" if choice.get("restricted", True) else "ordinary")
         audience = choice.get("audience", "owner")
         if audience not in ("owner", "household", "external") or (audience != "owner" and sensitivity != "ordinary"):
             raise Problem("Sharing requires an explicit ordinary sensitivity classification.")
@@ -1521,8 +1539,11 @@ class Store:
 
     # -- reading and changing, for the owner -------------------------------------
 
-    def list(self, kind: str = "", status: str = "active", q: str = "", limit=50, offset=0) -> dict:
+    def list(self, kind: str = "", status: str = "active", q: str = "", limit=50, offset=0, entity="") -> dict:
         where, args = [], []
+        if entity:
+            where.append("(m.subject_entity=? OR m.object_entity=?)")
+            args.extend([entity,entity])
         if kind in KINDS:
             where, args = where + ["m.kind = ?"], args + [kind]
         if status in ("active", "superseded", "deleted"):
@@ -1822,23 +1843,6 @@ class Desk:
             return {"memories": s.known()}
         if op == "tasks":
             return self.assistant("tasks", {})
-        if op == "notices":
-            return {"open": s.notices_for_him()["open"]}
-        if op == "stats":
-            return dict(s.stats(), notes=READER_NOTES)
-        if op == "note":
-            # The one thing a reader may leave, and only where the owner has
-            # switched it on: a note, kept as worked out and not as said, so
-            # that it replaces nothing the person said or the owner wrote,
-            # and written to the log of changes with where it came from.
-            if not READER_NOTES:
-                raise Problem("Nothing is noted down through this door: it is for reading. The owner can "
-                              "switch that on (MEMORY_READER_NOTES=1).")
-            i, what = s.add(r.get("kind"), r.get("subject"), r.get("text"), "inferred", "reader", 0.5,
-                            via=clean(r.get("via"), 20) or "mcp", model=clean(r.get("model"), 80))
-            s.event("change", "memory", "note", True, 0, clean(r.get("via"), 20) or "mcp", f"{what} by a reader")
-            return {"id": i, "what": what, "memory": s.get(i)["text"],
-                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
         raise Problem(f"That is not something the reader's door answers: {op!r}.")
 
     def looked(self, op: str, r: dict):
@@ -1859,6 +1863,25 @@ class Desk:
 
     def owner(self, op: str, r: dict):
         s = self.store
+        if op == "backup_memory":
+            directory = os.path.join(os.path.dirname(s.path), "backups")
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            filename = "memory-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4) + ".db"
+            backup(os.path.join(directory,filename), s.path)
+            return {"filename":filename}
+        if op == "delete_selected":
+            choices = r.get("choices")
+            if not isinstance(choices,list) or not 1 <= len(choices) <= 200:
+                raise Problem("Select up to 200 active memories.")
+            with s.tx():
+                for item in choices:
+                    if not isinstance(item,dict):
+                        raise Problem("Review the selected memories.")
+                    row = s.get(item.get("id"))
+                    if row["status"] != "active" or row["updated"] != item.get("revision"):
+                        raise Problem("Review the latest version of the selected records.")
+                    s.set_status(row["id"],"owner","deleted")
+            return {"deleted":len(choices)}
         if op == "operational_notices":
             # Task notices contain a snapshot of old wording, even after a memory is edited.
             notices = s.notices(r.get("limit"))
@@ -1909,7 +1932,13 @@ class Desk:
             finally:
                 READ_AUDIENCE.reset(token)
         if op == "owner_recall":
-            return self.assistant("recall", dict(r,mark=False))
+            results = self.assistant("recall",dict(r,mark=False))
+            with s.rlock:
+                for row in results["memories"]:
+                    context = s.rd.execute("SELECT narrative FROM memories WHERE id=?",(row["id"],)).fetchone()
+                    if context and context[0]:
+                        row["narrative"] = context[0][:2000]
+            return results
         if op == "entities":
             with s.lock:
                 return {"entities":[dict(row) for row in s.db.execute("SELECT * FROM entities ORDER BY display")]}
@@ -1935,7 +1964,9 @@ class Desk:
                 s.wake.set()
             return {"id":row["id"]}
         if op == "import_preview":
-            return s.review.start(r.get("document"))
+            with s.rlock:
+                aliases = dict(s.rd.execute("SELECT lower(name),entity FROM aliases UNION SELECT id,id FROM entities"))
+            return s.review.start(r.get("document"),aliases)
         if op == "import_page":
             return s.review.page(r)
         if op == "import_matches":
@@ -1967,7 +1998,7 @@ class Desk:
             return {"audience":audience}
         if op == "list":
             return s.list(str(r.get("kind") or ""), str(r.get("status") or "active"), str(r.get("q") or ""),
-                          r.get("limit"), r.get("offset"))
+                          r.get("limit"), r.get("offset"), str(r.get("entity") or ""))
         if op == "get":
             return s.get(r.get("id"))
         if op == "correct":
@@ -2112,7 +2143,7 @@ def serve() -> None:
     servers[0].serve_forever()
 
 
-def backup(to: str) -> str:
+def backup(to: str, source=None) -> str:
     """A copy of the database as it stands, through SQLite's own way of
     copying one that is in use: whole, and never half of a change. To go
     back to it: stop the service, put the copy where the database is (and
@@ -2121,7 +2152,7 @@ def backup(to: str) -> str:
         os.close(os.open(to, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
     except FileExistsError:
         raise Problem(f"{to} is there already: a backup does not write over anything.") from None
-    src = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
+    src = sqlite3.connect(f"file:{source or DB}?mode=ro", uri=True, timeout=30)
     try:
         dst = sqlite3.connect(to)
         with dst:

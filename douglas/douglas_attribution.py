@@ -90,14 +90,18 @@ def extract(turn, names, previous=""):
         predicate = "described_as" if subject == "douglas" else "reported"
     kind = {"conversation_style":"lesson","prefers":"preference","recounted":"summary"}.get(predicate,"fact")
     prefix = (speaker or "An unidentified speaker") + " said about " + subject + ": "
-    if len(prefix+raw) > 1200:
+    if len(prefix+raw) > 1200 and kind != "summary":
         return True, []
+    statement = raw
+    if len(prefix+raw) > 1200:
+        first = re.split(r"(?<=[.!?])\s+", raw, maxsplit=1)[0]
+        statement = first if len(first) < 1100 else raw[:1090].rsplit(" ",1)[0] + "…"
     phrase = hashlib.sha256(raw.casefold().encode()).hexdigest()[:12]
     if predicate == "conversation_style":
         slot = style_slot(raw)
         if not slot or re.search(r"\b(?:this|that) way\b", raw, re.I):
             return True,[]
         phrase = slot
-    return True,[dict(kind=kind,subject=f"{subject} {predicate} {phrase}",text=prefix+raw,
+    return True,[dict(kind=kind,subject=f"{subject} {predicate} {phrase}",text=prefix+statement,
                  subject_entity=subject,source_entity=speaker,object_entity=obj,predicate=predicate,
                  evidence=original,source="said",durable=kind == "summary")]

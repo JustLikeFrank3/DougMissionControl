@@ -88,6 +88,12 @@ with tempfile.TemporaryDirectory() as d:
     assert code==200 and allowed["memories"][0]["id"]==row["id"]
     owner("revoke_member",subject_entity="casey")
     assert http(web.server_port,"/api/douglas/member-recall",{"text":"ferry"},user)[0]==403
+    assert owner("entities")["entities"]
+    backup = owner("backup_memory")["filename"]
+    assert (Path(d)/"backups"/backup).stat().st_mode & 0o777 == 0o600
+    current = read("owner","get",id=row["id"])
+    owner("delete_selected",choices=[{"id":row["id"],"revision":current["updated"]}])
+    assert not read("assistant","recall",text="trumpet")["memories"]
     for srv in [web,a,*sockets]:
         srv.shutdown();srv.server_close()
     store.db.close();store.rd.close()

@@ -30,6 +30,7 @@ def parse_markdown(document):
     if not isinstance(document, str) or not 1 <= len(document.encode()) <= 100_000:
         raise ValueError("Choose a Markdown document of at most 100 KB.")
     section = subsection = ""
+    headings = {}
     skip = False
     title = ""
     date = re.search(r"(?im)^\*?\*?snapshot:\*?\*?\s*([^\n]{1,100})", document)
@@ -42,7 +43,7 @@ def parse_markdown(document):
         label = LABEL.match(raw)
         content = raw[label.end():].strip() if label else raw
         status = temporal((label[1] if label else "") + " " + section)
-        restricted = bool(SENSITIVE.search(" ".join((section, subsection, raw))))
+        restricted = bool(SENSITIVE.search(" ".join([*headings.values(), raw])))
         if not content:
             return
         for pos, fact in enumerate([content] if is_table else SENTENCE.split(content)):
@@ -62,6 +63,8 @@ def parse_markdown(document):
             flush()
             depth = len(line) - len(line.lstrip("#"))
             heading = line[depth:].strip()
+            headings = {level:name for level,name in headings.items() if level < depth}
+            headings[depth] = heading
             if depth == 1:
                 title = heading
             if depth <= 2:
@@ -103,8 +106,14 @@ class Review:
         self.lock = RLock()
         self.sessions = {}
 
-    def start(self, text):
+    def start(self, text, aliases=None):
         items = parse_markdown(text)
+        if aliases:
+            pattern = re.compile(r"^(" + "|".join(re.escape(a) for a in sorted(aliases,key=len,reverse=True)) + r")\b",re.I)
+            for item in items:
+                first = pattern.match(item["text"])
+                if first:
+                    item["suggested_entity"] = aliases.get(first[1].casefold())
         with self.lock:
             now = time.monotonic()
             self.sessions = {k:v for k,v in self.sessions.items() if v[0] > now}
@@ -147,7 +156,7 @@ class Review:
                 if store.db.execute("SELECT 1 FROM import_items WHERE item_key=?", (item["key"],)).fetchone():
                     skipped += 1
                     continue
-                if item["restricted"] and choice.get("approve_restricted") is not True:
+                if (item["restricted"] or choice.get("classify_restricted") is True or SENSITIVE.search(str(choice.get("text","")))) and choice.get("approve_restricted") is not True:
                     raise ValueError("Explicit approval required for restricted material.")
                 text = choice.get("text", item["text"])
                 entity = str(choice.get("subject_entity") or "").strip().lower()

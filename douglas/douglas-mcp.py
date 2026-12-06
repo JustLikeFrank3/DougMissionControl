@@ -34,19 +34,12 @@ writes for readers (CAPABILITIES_FILE). It has no way to correct or forget
 anything, to say a word to Douglas, to see what was said to him, or to run
 anything.
 
-One exception, and only where the owner has made it: with
-MEMORY_READER_NOTES=1 in the memory's own settings, a twelfth tool is there,
-note(text), which leaves a note in his memory. The memory keeps it as the
-weakest word there is (worked out, not said), so it replaces nothing the
-person said or the owner wrote, and writes it to the log of changes as a
-reader's. Without that setting the tool is not listed and the door refuses.
+Only records the owner published for external readers are available through the memory socket.
 
 Who may ask: whoever holds DOUGLAS_MCP_TOKEN (Authorization: Bearer). A
 request from a web page (one that carries an Origin) is refused whatever it
 holds, and the unit lets this be reached from this machine and the tailnet
-only. What comes back is the owner's. Which program is given the token is
-the owner's to decide: that program, and whoever is behind it, then reads
-what Douglas remembers.
+only. The owner chooses which programs receive the credential.
 
 Settings (environment; /etc/douglas/mcp.env):
     DOUGLAS_MCP_TOKEN       required: without one this does not start
@@ -156,6 +149,9 @@ def day(when, clock: bool = False) -> str:
         return time.strftime("%-d %B %Y" + (" at %H:%M" if clock else ""), time.localtime(float(when)))
     except (TypeError, ValueError, OverflowError, OSError):
         return "a day not known"
+
+
+KINDS = ("preference", "fact", "project", "decision", "task", "lesson")
 
 
 def noted(m: dict, more: str = "") -> str:
@@ -288,38 +284,6 @@ def tool_conflicts(args: dict) -> tuple[str, bool]:
         return ("Douglas has nothing noted about that." if not got.get("looked") else
                 "Nothing Douglas has noted about that is at odds with anything else he has noted."), False
     return "\n".join(lines), False
-
-
-def notes_on() -> bool:
-    """Whether the owner has let readers leave a note: asked of the memory, and kept for a minute."""
-    if time.time() - NOTES_ON[1] > 60:
-        got = memory("stats")
-        NOTES_ON[:] = [bool(got.get("ok") and got.get("notes") is True), time.time()]
-    return NOTES_ON[0]
-
-
-NOTES_ON = [False, 0.0]
-KINDS = ("preference", "fact", "project", "decision", "task", "lesson")
-
-
-def tool_note(args: dict) -> tuple[str, bool]:
-    text, subject, kind = args.get("text"), args.get("subject"), args.get("kind")
-    if not isinstance(text, str) or len(text.strip()) < 3:
-        return "note needs text: one sentence to keep, about the owner in the third person.", True
-    got = memory("note", kind=kind if kind in KINDS else "fact", subject=subject if isinstance(subject, str) else "",
-                 text=text[:600], via="mcp")
-    if not got.get("ok"):
-        return str(got.get("text") or "Douglas's memory did not answer."), True
-    said = {"kept": "Noted, as something worked out and not said: ", "known": "That was noted already: ",
-            "replaced": "Noted, in place of an earlier note of the same weight: ",
-            "refused": "Not noted: a firmer note of that stands (what the person said, or the owner wrote). It says: "}
-    lines = [said.get(got.get("what"), "Noted: ") + str(got.get("memory"))]
-    for odd in [p for p in got.get("odds") or [] if isinstance(p, dict)][:2]:
-        other = odd.get("b") if (odd.get("a") or {}).get("id") == got.get("id") else odd.get("a")
-        if isinstance(other, dict):
-            lines.append(f"It may be at odds with #{other.get('id')} \"{other.get('text')}\": "
-                         + "; ".join(str(w) for w in odd.get("why") or []) + ".")
-    return "\n".join(lines), got.get("what") == "refused"
 
 
 def caps_seen() -> dict | None:
@@ -466,23 +430,11 @@ TOOLS = [
           "about": {"type": "string", "description": "For about: a capability's name or id, or a word for it."},
           "days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "For changes: how far back (30)."}}),
 ]
-# The one tool that is not a reading, listed only where the owner has let readers leave a note.
-NOTE = tool("note", "Leave a note in Douglas's memory",
-            "Leave one note in Douglas's memory, where the owner has switched that on. It is kept as something "
-            "worked out by a program, not as something the owner said: it replaces nothing the owner said or "
-            "wrote, and the owner can read, correct and delete it in Mission Control. One sentence, about the "
-            "owner in the third person. Never a password, a key or a code: those are refused.", tool_note,
-            {"text": {"type": "string", "description": "What to note: one sentence that will make sense months "
-                                                        "from now."},
-             "subject": {"type": "string", "description": "Two to five words naming what it is about."},
-             "kind": {"type": "string", "enum": list(KINDS)}}, ("text",))
-NOTE["annotations"] = {"title": NOTE["title"], "readOnlyHint": False, "destructiveHint": False,
-                       "idempotentHint": True, "openWorldHint": False}
-CALLS = {t["name"]: t.pop("call") for t in [*TOOLS, NOTE]}
+CALLS = {tool["name"]: tool.pop("call") for tool in TOOLS}
 
 
 def offered() -> list[dict]:
-    return TOOLS + ([NOTE] if notes_on() else [])
+    return TOOLS
 
 
 # ── the protocol ─────────────────────────────────────────────────────────
@@ -520,7 +472,7 @@ def answer(msg) -> dict | None:
         return result(mid, {"tools": offered()})
     if method == "tools/call":
         name = params.get("name")
-        if name not in CALLS or (name == "note" and not notes_on()):
+        if name not in CALLS:
             return error(mid, -32602, f"Unknown tool: {str(name)[:60]}")
         args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         began = time.time()
