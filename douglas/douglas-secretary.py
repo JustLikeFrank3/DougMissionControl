@@ -1118,6 +1118,7 @@ class Secretary:
                     if a.get("review_publication") is True:
                         # Replay only the final reader review from this meeting's persisted, approved prose.
                         checkpoint["published"] = [c for group in published["sections"] for c in group["claims"]]
+                        checkpoint["practical_reviewed"] = published.get("practical_reviewed", False)
                         checkpoint["copyedited"] = published.get("copyedited", False)
                         previously_reviewed = any(c.get("stage")=="reconcile" for c in plan.get("synthesis",{}).get("calls",[]))
                         checkpoint["reconciled"] = published.get("reconciled",previously_reviewed)
@@ -1439,6 +1440,10 @@ class Secretary:
                 report["claims"] = R.usage_inquiry(report["claims"],items,lines,ask,limit,report["warnings"],report)
                 report["claims"] = R.edit_front_page(report["claims"], items, lines, ask, limit,
                                                      report["warnings"], report)
+            if not work.get("practical_reviewed"):
+                report["claims"] = R.practical_review(report["claims"], report.get("inventory", []),
+                                                      items, lines, ask, limit, report["warnings"], report)
+            report["practical_reviewed"] = True
             report["copyedited"] = True
             report["reconciled"] = True
         calls = [v[1] for v in cache.values()]
@@ -1480,7 +1485,7 @@ class Secretary:
         by = "synthesis"
         groups = [{"kind":key,"title":title,"claims":claims} for key,title,claims in R.grouped(report)]
         report = {"version":1,"sections":groups,"inventory":report.get("inventory",[]),"reconciled":report.get("reconciled",False),
-                  "copyedited":report.get("copyedited",False)}
+                  "copyedited":report.get("copyedited",False), "practical_reviewed":report.get("practical_reviewed",False)}
         text = " ".join(f"{c['text']} [{', '.join(P.stamp(t) for t in c['times'])}]" for group in groups
                         if group["kind"]=="executive" for c in group["claims"])
         if not text:

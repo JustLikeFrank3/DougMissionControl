@@ -312,6 +312,58 @@ def main():
                 return {"equivalent":False,"verdicts":[{"id":0,"supported":False,"lines":[]}]}
             return editor(stage, instruction, data)
         assert [c["text"] for c in edit_with(rejects)] == [facts[3],facts[0],facts[1],facts[2],follow["text"]]
+    # A distribution brief for a food bank, with distinct evidence for uptake,
+    # record upkeep and inspection. The proposed inquiry must retain both scopes.
+    observations = ["Only the river site uses the Cold Cart.",
+                    "Incomplete packing lists slow down loading.",
+                    "Staff inspect each crate by hand.",
+                    "Could photographs automate part of the crate inspection?",
+                    "Which sites use the Cold Cart, and which use vans?"]
+    raw, notes = fixture(observations, ["point"]*3+["question"]*2)
+    def claim(i, section, **extra):
+        return dict(text=observations[i], lines=[i], times=[raw[i]["t0"]], section=section, **extra)
+    existing = [claim(2,"executive"), claim(3,"recommendation",origin="editorial_question"),
+                claim(4,"recommendation",origin="editorial_question")]
+    inv = [claim(i,"finding") for i in range(3)]
+    combined = "Investigate whether photographs could automate crate inspection, which sites use the Cold Cart and, if uptake varies, why."
+    def logistics(stage, instruction, data):
+        if stage == "constraint_sources": return {"use":[0],"upkeep":[1],"validation":[2]}
+        if stage == "constraint_fact":
+            t=data["findings"][0]
+            return {"text":t, "quotes":[t], "lines":[observations.index(t)]}
+        if stage == "verify":
+            k = observations.index(data[0]["claim"])
+            return {"verdicts":[dict(id=0,supported=True,lines=[k])]}
+        if stage == "constraint_overlap": return {"adds":True, "subsumed":[0]}
+        if stage == "inquiry_pair": return {"work":0,"use":1,"name":"Cold Cart"}
+        if stage == "paired_investigation": return {"text":combined}
+        assert stage == "paired_investigation_check"
+        return {"supported":True,"lines":[3,4]}
+    def review_with(reply):
+        return R.practical_review(existing, inv, notes, raw, reply, 6300, [],
+                                  dict(proposed=0,rejected=0,duplicates=0))
+    result = review_with(logistics)
+    assert len(result)==2 and result[0]["lines"]==[0,1,2] and result[1]["lines"]==[3,4]
+    assert result[1]["origin"]=="editorial_investigation" and result[1]["text"]==combined
+    assert R.grouped({"claims":result})[-1][1]=="Suggested next investigation"
+    def veto(stage, instruction, data):
+        if stage == "constraint_fact":
+            return {"text":"Ferries cause all the delays.", "lines":[0], "quotes":["invented source"]}
+        if stage in ("paired_investigation_check","conditional_inquiry"): return {"supported":False,"lines":[]}
+        return logistics(stage,instruction,data)
+    assert review_with(veto)==existing
+    def narrowed(stage, instruction, data):
+        if stage == "paired_investigation_check": return {"supported":False,"lines":[]}
+        if stage == "conditional_inquiry": return {"supported":True,"lines":[4]}
+        return logistics(stage,instruction,data)
+    restored = review_with(narrowed)[-1]
+    assert all(observations[i] in restored["text"] for i in (3,4))
+    assert restored["text"].endswith("If use of Cold Cart varies, investigate why.")
+    def bad_pair(stage, instruction, data):
+        if stage == "inquiry_pair": return {"work":0,"use":9,"name":"Cold Cart"}
+        if stage == "constraint_sources": return {}
+        return logistics(stage,instruction,data)
+    assert review_with(bad_pair)==existing
     print("Report contract, grounding, attribution, themes, normalization and long-input gates passed.")
 
 if __name__=="__main__":
