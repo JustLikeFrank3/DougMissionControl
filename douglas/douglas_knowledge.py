@@ -80,7 +80,8 @@ def validate(obj,spec):
 
 def instant(text, now=None):
     if not text:return None
-    now=now or dt.datetime.now().astimezone()
+    # A naive local midnight uses the timezone rules for that date, including DST transitions.
+    now=now or dt.datetime.now()
     low=text.strip().lower()
     if low in ("today","yesterday","tomorrow"):
         shift={"today":0,"yesterday":-1,"tomorrow":1}[low]

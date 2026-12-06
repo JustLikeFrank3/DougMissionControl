@@ -96,7 +96,7 @@ import urllib.parse
 import urllib.request
 import wave
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -8398,7 +8398,8 @@ def investigate_turn(messages,ctx,ask):
                  "A question about what is stored overall needs memory_inspect.inventory, which gives the actual count. "
                  "For an existence or count question, the inventory alone is sufficient. Choose answer_with_count=true for this. Choose false if the question asks for more. A question about a person needs memory_entities.profile(entity) or memory_search.search(query). For 'me' "
                  "use the speaker ID. A family title may occur only in memory text: try a shorter name on an empty lookup. "
-                 "Earlier dialogue is in conversation_history.search. To browse a period send after and before alone. Only set query for a specific topic. "
+                 "Earlier dialogue is in conversation_history.search. To browse yesterday send after='yesterday', before='today' and omit query. "
+                 "Use the supplied local calendar and the relative date literals when applicable. Only set query for a specific topic. "
                  "Why you believe a remembered detail needs memory_search.provenance(id): explain source, not motivation. "
                  "Search returns current assertions. For conflicting or replaced values, memory_search.get(id) includes "
                  "the previous wording, while memory_search.conflicts inspects both claims. Repeating an active search "
@@ -8410,7 +8411,9 @@ def investigate_turn(messages,ctx,ask):
     past=[{"role":m["role"],"text":m["content"].split("\n\n[",1)[0][:420]}
           for m in messages[:-1] if m.get("role") in ("user","assistant") and m.get("content")][-4:]
     prior_ids=sorted(i for i in CONVO["recalled"] if isinstance(i,int))[-6:]
-    request={"speaker":getattr(TURN,"speaker",None),"recent":past,"previous_record_ids":prior_ids,
+    today = datetime.now().date()
+    calendar = {"today":today.isoformat(),"yesterday":(today-timedelta(days=1)).isoformat(),"zone":time.strftime("%Z")}
+    request={"speaker":getattr(TURN,"speaker",None),"local_calendar":calendar,"recent":past,"previous_record_ids":prior_ids,
              "current":(ctx.get("said") or [""])[-1][:4000]}
     steps=[];done=set();evidence=[]
     started=time.monotonic()
