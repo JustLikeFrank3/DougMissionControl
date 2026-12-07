@@ -1,5 +1,13 @@
 # What Douglas can do, as it is found
 
+## Memory and jobContext in conversation
+
+The authenticated phone and Flight Deck share an owner conversation. Douglas can recall an approved memory, find an earlier exchange, or consult jobContext in the normal chat. Career exchanges use temporary session state. A career write requires approval of the displayed change. The Memory view can resume a pending Markdown import and approve selected entries or categories.
+
+The agent reads its provider URL and credential from `DOUGLAS_PRIVATE_JOB_URL` and `DOUGLAS_PRIVATE_JOB_TOKEN` in the root-readable `/etc/douglas/private-jobcontext.env`. Configure `DOUGLAS_OWNER_MEMORY_RELAY` for the agent to match the owner proof derived by Flight Deck. Keep career credentials and private tone settings out of shared voice, archive pre-cutover transcripts privately, and start shared voice with fresh history and public prompt inputs. The agent can read owner capability settings from `/etc/douglas/owner-capabilities.env`.
+
+The room microphone and external clients use their configured audience. Identifying a speaker grants no owner privileges. For a private room question, Douglas can deliver the answer on an authenticated screen. The external MCP exposes only records approved for its audience.
+
 Douglas was asked, through ChatGPT's connector, about Retro Lab, which had
 been merged the same week. He did not know of it until he was briefed by
 hand, and he said he had no memory on that line. This is what was wrong,
@@ -198,6 +206,18 @@ nothing about one that has since changed again or gone. Left as a plain
 log, "recovering Macintosh files is now verified on real hardware" stood
 there after Retro Lab had been taken away, and he read it as how things
 are.
+
+Where nothing has changed, that is said too ("nothing since this list was
+begun, on ...", and after a fortnight "nothing in the last fortnight"), with
+what to say when asked what is new. Left unsaid, on Douglas, he was asked
+what he had gained lately and gave what he has, as if it had just come.
+
+The first look after a start waits for the records server to have said what
+it offers (or to have been tried), and a records server that has not
+answered is "installed, not available", never "not set up". Without that,
+the records tool was not there at the first look and there at the second,
+and he was told "the owner's records is installed and set up now": on the
+first day, and it would have been after every restart.
 
 His face is in the list, and was not: asked about his avatar the evening it
 was first drawn, he said he had none, because nothing he was told said that he
@@ -445,10 +465,14 @@ had missed were asked again.
 
 ## What this does not show
 
-- **Nothing here was run on Douglas.** The tests ran in CI and the model
-  questions ran from the workstation against Douglas's model server, with
-  the pipeline from this checkout. The deployed pipeline, `douglas-mcp`,
-  ChatGPT's connector and Open WebUI were not touched. `--live` is for that.
+- **On Douglas, once.** It was deployed on 2026-12-01 (`update.sh`; every
+  service up, Retro Lab among them with an empty archive) and
+  `douglas-eval.py --live` was run through his real chat-page, editor and
+  ChatGPT lines: 25 of 30 answers agreed with the list his running pipeline
+  had written. What the five showed is in
+  [`docs/evals/`](evals/README.md), and two of them were faults of this,
+  put right since. `douglas-mcp`, ChatGPT's connector as a program, Open
+  WebUI's own page, the panel and the phone were not asked that day.
 - **No hardware.** No drive, cartridge reader or old machine was connected
   to anything. "Hardware that is connected" was a stand-in saying so. Retro
   Lab's own record stands: nothing has been verified on physical hardware

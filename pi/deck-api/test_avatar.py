@@ -73,13 +73,23 @@ class Workstation(BaseHTTPRequestHandler):
 ws = ThreadingHTTPServer(("127.0.0.1", 0), Workstation)
 threading.Thread(target=ws.serve_forever, daemon=True).start()
 
-server = d.ThreadingHTTPServer(("127.0.0.1", 0), d.Handler)
+handled = threading.Event()
+
+class ReportedHandler(d.Handler):
+    def handle(self):
+        try:
+            super().handle()
+        finally:
+            handled.set()
+
+server = d.ThreadingHTTPServer(("127.0.0.1", 0), ReportedHandler)
 port = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 def call(path, body=None):
     """(status, content type, bytes, what the journal got)."""
     journal, real = io.StringIO(), sys.stderr
+    handled.clear()
     sys.stderr = journal
     try:
         data = None if body is None else json.dumps(body).encode()
@@ -90,6 +100,8 @@ def call(path, body=None):
                 out = (r.status, r.headers.get_content_type(), r.read())
         except urllib.error.HTTPError as e:
             out = (e.code, e.headers.get_content_type(), e.read())
+        # The relay logs the completed byte count after writing the response.
+        assert handled.wait(5), "the request handler did not finish"
     finally:
         sys.stderr = real
     return out + (journal.getvalue(),)

@@ -20,6 +20,7 @@
    Absent is not zero: with the agent unreachable every meter reads "—", not
    0 %, because an idle Douglas and a missing one are different facts. */
 
+import { ownerConversation } from './conversation.js';
 import { $, rows, post, getJSON } from './ui.js';
 import { openKeyboard, closeKeyboard, keyboardOpen } from './keyboard.js';
 import { fmtAgo } from './format.js';
@@ -93,6 +94,16 @@ function paintRec() {
 
 /* ── surface poll ─────────────────────────────────────────────────────── */
 
+let ownerChat, ownerButton;
+function syncConversation() {
+  if (!ownerChat) return;
+  const unlocked = memory.owner.active(), active = tab === 'convo';
+  ownerButton.hidden = !active;
+  ownerButton.textContent = unlocked ? 'Lock owner conversation' : 'Unlock owner conversation';
+  ownerChat.root.hidden = !active || !unlocked;
+  $('dgl-log').hidden = !active || unlocked;
+  ownerChat.observe(active && unlocked && memory.owner.paired());
+}
 export function douglasPoll(on) {
   if (!on && surfaceOn && keyboardOpen()) closeKeyboard();     // leaving the surface
   surfaceOn = on;
@@ -145,7 +156,9 @@ function showTab(name) {
   $('dgl-cam').hidden = name !== 'cam';
   if (cameras) { if (name === 'cam') cameras.refresh(); else cameras.close(); }
   $('dgl-did').hidden = name !== 'did';
+  syncConversation();
   if (name === 'convo' && convo) convo.toBottom();
+  ownerChat?.refresh();
   tickMemory();
 }
 
@@ -155,6 +168,8 @@ function isBusy(d) {
 }
 
 function tick() {
+  syncConversation();
+  ownerChat?.refresh();
   getJSON('/api/douglas').then(function (d) {
     paint(d);
     // Re-pace: speed up while a conversation is moving, settle after.
@@ -224,10 +239,11 @@ function paint(d) {
     ['last heard', agent && voice.last_turn ? fmtAgo(voice.last_turn) : '—'],
   ]);
   // Asking needs the agent and a pipeline that is not mid-turn.
-  var canAsk = agent && vstate !== 'absent' && vstate !== 'thinking' && vstate !== 'listening';
+  var ownerLine = memory?.owner?.active();
+  var canAsk = agent && (ownerLine || (vstate !== 'absent' && vstate !== 'thinking' && vstate !== 'listening'));
   $('dgl-askbar').disabled = !canAsk;
   $('dgl-askbar-s').textContent = !agent ? 'Douglas is unreachable'
-    : vstate === 'absent' ? 'no voice pipeline on Douglas'
+    : ownerLine ? 'tap to type' : vstate === 'absent' ? 'no voice pipeline on Douglas'
     : vstate === 'thinking' ? 'Douglas is thinking…' : 'tap to type';
   if (!agent) $('dgl-note').textContent = d.why || 'douglas-agent did not answer';
   else if ($('dgl-note').dataset.sticky !== '1') $('dgl-note').textContent = '';
@@ -369,9 +385,20 @@ export function wireDouglas() {
   // The panel is the owner's own screen, on the Pi itself: what it asks of
   // his memory needs no token. Typing goes through the on-screen keyboard.
   memory = memoryView($('dgl-mem'), {
-    get: getJSON, post: post, count: $('dgl-mem-count'),
+    get: getJSON, post: post, count: $('dgl-mem-count'), changed:syncConversation,
     type: function (title, text, save) { openKeyboard(title, save, text); },
   });
+  ownerChat = ownerConversation(memory.owner.request, 'deck');
+  ownerChat.root.className = 'dgl-log';
+  $('dgl-log').after(ownerChat.root);
+  ownerButton = document.createElement('button');
+  ownerButton.type = 'button'; ownerButton.className = 'mem-chip';
+  $('dgl-askbar').before(ownerButton);
+  ownerButton.onclick = () => {
+    if (memory.owner.active()) { ownerChat.clear(); memory.owner.lock(); }
+    else { showTab('mem'); memory.owner.focus(() => showTab('convo')); }
+  };
+  syncConversation();
   did = didView($('dgl-did'), { get: getJSON, rows: 40 });
   approval = approvalView($('dgl-apv'), { post: post, via: 'deck', changed: tick });
   switches = switchesView($('dgl-sw'), { post: post });
@@ -435,7 +462,29 @@ export function wireDouglas() {
     if (sticky) setTimeout(function () { n.dataset.sticky = ''; }, 5000);
   }
 
-  function send(action) {
+  let pressTicket, started;
+  async function send(action) {
+    if (action === 'start') {
+      pressTicket = ownerChat.id();
+      const ticket = pressTicket;
+      started = memory.owner.ready.then(() => {
+        if (!memory.owner.checked()) return {ok:false,text:'Could not verify this panel.'};
+        if (!memory.owner.active()) { pressTicket = null; return householdPress('start'); }
+        return memory.owner.request('/api/douglas/conversation',{op:'panel_capture',action,ticket});
+      });
+      const r = await started;
+      if (!r?.ok) note(r?.text || r?.message || 'Microphone unavailable.',true);
+      return;
+    }
+    const r = await started;
+    if (!r?.ok) return;
+    if (!pressTicket) return householdPress(action);
+    const ticket=pressTicket; pressTicket=null;
+    const result=await memory.owner.request('/api/douglas/conversation',{op:'panel_capture',action,ticket});
+    if (!result?.ok) note(result?.text || 'Could not finish this press.',true);
+    else { showTab('convo'); ownerChat.refresh(); }
+  }
+  function householdPress(action) {
     return post('/api/douglas/ptt', { action: action }).then(function (r) {
       var why = !r ? 'deck-api did not answer' : !r.ok ? (r.message || 'Douglas refused') : '';
       if (why) {
@@ -451,9 +500,15 @@ export function wireDouglas() {
   $('dgl-askbar').addEventListener('click', function () {
     if ($('dgl-askbar').disabled) return;
     openKeyboard('ASK DOUGLAS', function (text) {
+      return memory.owner.ready.then(async () => {
+      if (!memory.owner.checked()) return 'Could not verify the panel. Reopen Flight Deck and try again.';
+      if (memory.owner.active()) {
+        return ownerChat.send({text}).then(r => r?.ok ? null : r?.text || 'Owner conversation unavailable.');
+      }
       return post('/api/douglas/say', { text: text, via: 'deck' }).then(function (r) {
         if (r && r.ok) { tick(); return null; }
         return r ? (r.message || 'Douglas refused') : 'deck-api did not answer';
+      });
       });
     });
   });

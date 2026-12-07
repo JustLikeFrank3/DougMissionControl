@@ -61,6 +61,7 @@ voice_file = os.path.join(tmp, "run", "voice.json")
 transcript_file = os.path.join(tmp, "lib", "transcript.jsonl")
 switches = os.path.join(tmp, "switches")
 os.environ.update({
+    "DOUGLAS_MEMORY_ROUTING":"legacy",  # exercise retained operator rollback and its original read-backs
     "VOICE_STATE_FILE": voice_file, "TRANSCRIPT_FILE": transcript_file,
     "VOICE_MIN_LISTEN_S": "0.1", "VOICE_MAX_LISTEN_S": "60",
     "DOUGLAS_AGENT_TOKEN": "t", "VOICE_PTT_URL": "", "DOUGLAS_SWITCHES": switches,

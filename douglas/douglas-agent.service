@@ -8,6 +8,21 @@ Wants=douglas-agent-vitals.socket
 
 [Service]
 EnvironmentFile=/etc/douglas/agent.env
+EnvironmentFile=-/etc/douglas/private-jobcontext.env
+EnvironmentFile=-/etc/douglas/owner-capabilities.env
+Environment=DOUGLAS_OWNER_CHAT_DIR=/var/lib/douglas-owner-chat
+StateDirectory=douglas-owner-chat
+StateDirectoryMode=0700
+# What of an owner's question any program here may read: that the model is in
+# use now, and nothing of what was asked (that stays in the folder above, which
+# only this service opens). The voice pipeline's state file is no place for it:
+# it is the pipeline's, it is shown to the house, and this service may not write
+# to it (everything is read-only below). The Secretary reads this one, to give
+# the model up to an owner's question as it does to one in the house.
+RuntimeDirectory=douglas-agent-state
+RuntimeDirectoryMode=0755
+Environment=DOUGLAS_OWNER_TURN_STATE=/run/douglas-agent-state/owner-turn.json
+UMask=0077
 ExecStart=/usr/bin/python3 /opt/douglas/douglas-agent.py
 # A user of its own with nothing to its name, made by setup.sh. Not one
 # systemd makes up at each start (DynamicUser): the system bus turns those
@@ -15,8 +30,7 @@ ExecStart=/usr/bin/python3 /opt/douglas/douglas-agent.py
 User=douglas-agent
 Group=douglas-agent
 # Reads /proc, /sys, the model folder, what is installed and the voice
-# pipeline's two files, and asks systemd how the services are; writes
-# nothing, anywhere.
+# pipeline files and systemd status. Owner conversations use the private state directory.
 ReadOnlyPaths=/
 ProtectSystem=strict
 ProtectHome=yes

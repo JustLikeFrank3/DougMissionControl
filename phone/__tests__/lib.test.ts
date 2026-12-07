@@ -93,9 +93,9 @@ describe('a question on its way', () => {
   test('with a photo the box asks about it', () => {
     expect(askView({ ...base, hasShot: true }).placeholder).toBe('Ask about the photo…');
   });
-  test('one in flight counts its seconds and offers STOP', () => {
+  test('a retried request counts from the original send and offers STOP', () => {
     const v = askView({ ...base, ask: { kind: 'photo', since: 90000, flying: true, last: 95000 } });
-    expect([v.go, v.locked, v.note, v.placeholder]).toEqual(['STOP', true, 'Sending the photo… 5 s', 'Sending the photo…']);
+    expect([v.go, v.locked, v.note, v.placeholder]).toEqual(['STOP', true, 'Waiting for Douglas’s reply · 10 s', 'Sending the photo…']);
   });
   test('one waiting on a lost link says it will go by itself', () => {
     const v = askView({ ...base, d: null, misses: 3, ask: { kind: 'text', since: 35000, flying: false, last: 0 } });
@@ -149,7 +149,7 @@ describe('a question on its way', () => {
     const m = meters({ agent: true, gpu: { busy_pct: 0 }, llm: {}, host: { temp_c: 61.4 } });
     expect(m[0]).toEqual(['GPU', '0', '%']);
     expect(m[1]).toEqual(['MEMORY', null, 'G']);
-    expect(m[2]).toEqual(['TOK/S', null, '']);
+    expect(m[2]).toEqual(['DECODE TOK/S', null, '']);
     expect(m[4]).toEqual(['TEMP', '61', '°C']);
     const full = meters({ agent: true, gpu: { vram_used_bytes: 8 * 1073741824, vram_total_bytes: 96 * 1073741824 } });
     expect(full[1]).toEqual(['MEMORY', '8', '/96G']);
@@ -332,7 +332,9 @@ describe('the words on the cards', () => {
   });
   test('what he remembers, and where it came from', () => {
     expect(provenance({ source: 'said', via: 'phone', updated: now - 7200, confidence: 0.9, uses: 3 }, now))
-      .toBe('you said so · phone · 2 h 0 m ago · sure 90% · used 3×');
+      .toBe('speaker unidentified · phone · 2 h 0 m ago · sure 90% · used 3×');
+    expect(provenance({ source: 'said', source_entity: 'casey', updated: now }, now)).toMatch(/^reported by casey/);
+    expect(provenance({ source: 'inferred', via: 'import', updated: now }, now)).toMatch(/^reviewed document/);
     expect(pastLine({ action: 'restored', who: 'owner', at: now - 60, before: 'old' }, { text: 'new' }, now))
       .toBe('brought back by you · 60 s ago · was: old');
     expect(listPath({ status: 'active', kind: 'task', q: 'a b' }, 30))

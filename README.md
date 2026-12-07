@@ -839,6 +839,13 @@ satellite's speaker, resampled to the format its `run-pipeline` asked for.
 idle and is rewritten at least every 5 s; each side of the exchange is one
 line in `/var/lib/douglas/transcript.jsonl`. Pressing again while Douglas is
 speaking interrupts the reply; cancel drops the turn wherever it is.
+A question the owner asks from the phone or Flight Deck is answered by
+`douglas-agent`, not here, and never shows in that file. So that a meeting
+being summarized still gives the model up to it, the agent keeps a file of its
+own, `/run/douglas-agent-state/owner-turn.json`, which says only the state
+and when (written again every 5 s while a turn lasts): nothing of the question,
+and nothing the house's screens show. `douglas-secretary` reads both
+(`SECRETARY_VOICE_STATE` and `SECRETARY_OWNER_STATE`).
 
 **What he can look up.** A model on a box with an Ethernet cable still has no
 internet: it can only use what the program around it hands over. So

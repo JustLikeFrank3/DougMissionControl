@@ -116,6 +116,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import hashlib
 import json
 import math
 import os
@@ -123,6 +124,8 @@ import re
 import shlex
 import shutil
 import signal
+import secrets
+import tempfile
 import sys
 import socket
 import subprocess
@@ -1170,12 +1173,12 @@ def sim_state() -> dict:
         return {"link": False, "session": False, "reason": "no link to the workstation"}
 
 
-def _ws_json(url: str, payload: dict | None = None, timeout: float = 3, most: int = 256_000) -> dict | None:
+def _ws_json(url: str, payload: dict | None = None, timeout: float = 3, most: int = 256_000, headers=None) -> dict | None:
     """One JSON round-trip to the workstation; None on any failure."""
     try:
         req = urllib.request.Request(
             url, data=json.dumps(payload).encode() if payload is not None else None,
-            headers={"Content-Type": "application/json"} if payload is not None else {},
+            headers={**({"Content-Type": "application/json"} if payload is not None else {}), **(headers or {})},
             method="POST" if payload is not None else "GET")
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read(most).decode("utf-8", "replace"))
@@ -2283,9 +2286,14 @@ CONTENT_TYPES = {
 # and changing are separate lists, so that a GET changes nothing whatever it
 # asks; and only these names travel, each as one plain value.
 MEMORY_LOOKS = ("list", "get", "events", "stats", "notices")
-MEMORY_CHANGES = ("correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs")
-MEMORY_FIELDS = ("id", "kind", "status", "q", "limit", "offset", "text", "subject", "confidence", "done",
+MEMORY_CHANGES = ("entities","export_archive","backup_memory","delete_selected","correct", "add", "delete", "restore", "purge", "notice_ack", "notice_prefs", "import_reviews","import_dismiss","import_preview","import_page","import_matches","import_commit","import_rollback","publish_memory","review_attribution","enroll_member","revoke_member","member_recall","owner_recall","pending_corrections","resolve_correction")
+MEMORY_FIELDS = ("entity","id", "kind", "status", "q", "limit", "offset", "text", "subject", "confidence", "done",
                  "severity", "tell", "aloud", "quiet_from", "quiet_to")
+REVIEW_FIELDS = {"pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
+                 "owner_recall":("text",),"member_recall":("text","member_key"),"import_reviews":(),"import_dismiss":("session","key"),"import_preview":("document","save_review"),"import_page":("session","offset"),
+                 "import_matches":("session","key","text","subject_entity"),"import_commit":("session",),
+                 "import_rollback":("batch",),"publish_memory":("id","revision","audience","ordinary"),
+                 "review_attribution":("id","revision","subject_entity","text")}
 
 
 def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
@@ -2295,10 +2303,15 @@ def douglas_memory(op: object, fields: dict, change: bool) -> tuple[int, dict]:
         return 400, {"ok": False, "text": "That is not something to ask of his memory this way."}
     if not DOUGLAS_AGENT_TOKEN:
         return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
-    ask = {k: fields[k] for k in MEMORY_FIELDS if isinstance(fields.get(k), (str, int, float))}
+    ask = {k: fields[k] for k in REVIEW_FIELDS.get(op,MEMORY_FIELDS) if isinstance(fields.get(k), (str, int, float))}
+    if op in ("import_commit","delete_selected") and isinstance(fields.get("choices"),list):
+        ask["choices"] = fields["choices"]
     ask["op"] = op
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/memory?token={DOUGLAS_AGENT_TOKEN}"
-    got = _ws_json(url, ask, timeout=8) if change else _ws_json(url + "&" + urlencode(ask), timeout=8)
+    relay_key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
+    headers = {"X-Memory-Owner":relay_key}
+    got = (_ws_json(url, ask, timeout=120 if op == "import_commit" else 45, headers=headers) if change
+           else _ws_json(url+"&"+urlencode(ask),timeout=8,headers=headers))
     if not isinstance(got, dict):
         return 502, {"ok": False, "text": "douglas-agent did not answer"}
     if change and op.startswith("notice"):
@@ -3254,6 +3267,75 @@ def page_watch() -> None:
             DECK.event("deck-api", f"page look failed: {type(exc).__name__}", "warn")
 
 
+def relay_owner_chat(body, name="conversation"):
+    if not DOUGLAS_AGENT_TOKEN:
+        return 503, {"ok":False,"text":"Douglas is unavailable."}
+    key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/{name}?token={DOUGLAS_AGENT_TOKEN}"
+    result = _ws_json(url, body, timeout=150, most=10_000_000 if name=="conversation" else 256_000,
+                      headers={"X-Memory-Owner":key})
+    if not isinstance(result,dict):
+        return 502, {"ok":False,"text":"Douglas did not answer. Check before retrying a change."}
+    return 200,result
+
+
+PANEL_DEVICE = Path("/var/lib/flightdeck/owner-panel")
+PANEL_GRANT = RUN_DIR / "panel-enrollment"
+PANEL_COOKIE = "douglas_panel"
+panel_lock = threading.Lock()
+PANEL_SESSION = "douglas_panel_session"
+panel_session_digest = ""  # A service restart locks the screen and preserves its enrollment.
+
+
+def panel_cookie(name, value, age=None):
+    cookie = f"{name}={value}; Path=/api/douglas/; HttpOnly; SameSite=Strict"
+    return cookie if age is None else cookie + f"; Max-Age={age}"
+
+
+def panel_pin_hash(pin, salt):
+    # The server-side key also changes if the owner rotates the deck token.
+    material = hmac.digest(DECK_TOKEN.encode(), ("panel-pin:" + pin).encode(), "sha256")
+    return hashlib.scrypt(material, salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+
+
+
+def panel_digest(value):
+    return hmac.digest(DECK_TOKEN.encode(), ("panel-device-v1:" + value).encode(), "sha256").hex()
+
+
+def write_private(path, value):
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(value)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def panel_matches(path, secret):
+    if not DECK_TOKEN or not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
+        return False
+    try:
+        return hmac.compare_digest(path.read_bytes(), panel_digest(secret).encode())
+    except OSError:
+        return False
+
+
+def prepare_panel_enrollment():
+    """Run as the kiosk service account. Only the local browser receives this single-use grant."""
+    if not DECK_TOKEN:
+        raise SystemExit("Deck credential unavailable.")
+    destination = Path(os.environ["XDG_RUNTIME_DIR"]) / "flightdeck-enroll.html"
+    grant = secrets.token_urlsafe(32)
+    write_private(PANEL_GRANT, panel_digest(grant))
+    write_private(destination, '<meta name="referrer" content="no-referrer"><form method="post" '
+                  f'action="http://127.0.0.1:{LISTEN_PORT}/api/douglas/panel-device">'
+                  f'<input type="hidden" name="grant" value="{grant}"></form>'
+                  '<script>document.forms[0].submit()</script>')
+    print(destination)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "deck-api/0.1"
@@ -3306,6 +3388,153 @@ class Handler(BaseHTTPRequestHandler):
         if not DECK_TOKEN:
             return False
         return self._token(query) == DECK_TOKEN
+
+    def _local_panel(self):
+        return (self.client_address[0] == "127.0.0.1" and not self._proxied()
+                and self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+                and not any(self.headers.get(h) for h in ("X-Forwarded-Host", "X-Forwarded-Proto", "Via")))
+
+    def _panel_origin(self):
+        origin = self.headers.get("Origin")
+        return (self._local_panel() and self.headers.get("Sec-Fetch-Site") in (None, "same-origin")
+                and (origin == "http://" + self.headers["Host"] or (not origin and self.command == "GET")))
+
+    def _cookie(self, key):
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == key and re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+                return value
+        return ""
+
+    def _panel_state(self):
+        secret = self._cookie(PANEL_COOKIE)
+        if not self._panel_origin() or not secret or not DECK_TOKEN:
+            return None
+        try:
+            raw = PANEL_DEVICE.read_text()
+            state = {"device":raw} if re.fullmatch(r"[a-f0-9]{64}",raw) else json.loads(raw)
+            if isinstance(state,dict) and hmac.compare_digest(state["device"],panel_digest(secret)):
+                return state
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+        return None
+
+    def _paired_panel(self):
+        session = self._cookie(PANEL_SESSION)
+        return bool(session and panel_session_digest and self._panel_state()
+                    and hmac.compare_digest(panel_session_digest,panel_digest(session)))
+
+    def _panel_pin(self, state, op):
+        global panel_session_digest
+        pin = op.get("pin")
+        if not isinstance(pin,str) or not re.fullmatch(r"[0-9]{6}",pin):
+            return self._json(400,{"ok":False,"text":"Enter six digits."})
+        now = time.time()
+        if state.get("retry_at",0) > now:
+            return self._json(429,{"ok":False,"text":"Too many attempts. Try again in five minutes."})
+        if op["op"] == "set_pin":
+            if "hash" in state:
+                return self._json(409,{"ok":False,"text":"This panel already has a PIN."})
+            state["salt"]=secrets.token_hex(16)
+            state["hash"]=panel_pin_hash(pin,state["salt"])
+        elif "hash" not in state:
+            return self._json(409,{"ok":False,"text":"Choose a PIN on this panel first."})
+        elif not hmac.compare_digest(state["hash"],panel_pin_hash(pin,state["salt"])):
+            failures = state.get("failures",0)+1
+            state.update(failures=failures%5, retry_at=now+300 if failures>=5 else 0)
+            write_private(PANEL_DEVICE,json.dumps(state))
+            return self._json(429 if failures>=5 else 403,{"ok":False,"text":
+                "Too many attempts. Try again in five minutes." if failures>=5 else "Incorrect PIN."})
+        state.update(failures=0,retry_at=0)
+        write_private(PANEL_DEVICE,json.dumps(state))
+        session=secrets.token_urlsafe(32)
+        panel_session_digest=panel_digest(session)
+        return self._send(200,b'{"ok":true}',"application/json",{"Set-Cookie":panel_cookie(PANEL_SESSION,session)})
+
+    def _owner_bearer(self):
+        auth = self.headers.get("Authorization", "")
+        return bool(DECK_TOKEN) and hmac.compare_digest(auth.encode(), ("Bearer " + DECK_TOKEN).encode())
+
+    def _owner_completion(self):
+        if not self._owner_bearer():
+            self._drop_body()
+            return self._json(401, {"error":{"message":"An individual owner credential is required."}})
+        try:
+            n = int(self.headers.get("Content-Length","0"))
+        except ValueError:
+            n = -1
+        if not 0 < n <= 512000:
+            self.close_connection = True
+            return self._json(413, {"error":{"message":"Conversation request too large."}})
+        body = self._body() or {}
+        messages = body.get("messages")
+        last = messages[-1] if isinstance(messages,list) and messages else None
+        if not isinstance(last,dict) or last.get("role") != "user" or not isinstance(last.get("content"),str) or body.get("tools"):
+            return self._json(400, {"error":{"message":"Send a user text turn. Douglas supplies the tools for this endpoint."}})
+        rid = self.headers.get("Idempotency-Key") or secrets.token_hex(16)
+        code,r = relay_owner_chat({"op":"turn","via":"webui","request_id":rid,"text":last["content"]})
+        if not r.get("ok"):
+            return self._json(code if code!=200 else 409,{"error":{"message":r.get("text","Could not answer.")}})
+        # An OpenAI-compatible client can persist its own transcript independently.
+        # Protected career content stays on the in-memory surface for this same thread.
+        answer=("I’ve put the private reply in this conversation on your authenticated Flight Deck or phone."
+                if r.get("ephemeral") else r.get("text",""))
+        if r.get("approval"):
+            answer+="\nConfirm the proposed change on your phone or Flight Deck."
+        meta={"id":"chatcmpl-"+rid,"model":"douglas","created":int(time.time())}
+        if body.get("stream") is True:
+            payload=dict(meta,object="chat.completion.chunk",choices=[
+                {"index":0,"delta":{"role":"assistant","content":answer},"finish_reason":None}])
+            stop=dict(meta,object="chat.completion.chunk",choices=[{"index":0,"delta":{},"finish_reason":"stop"}])
+            events="".join("data: "+json.dumps(o)+"\n\n" for o in (payload,stop))+"data: [DONE]\n\n"
+            return self._send(200,events.encode(),"text/event-stream")
+        return self._json(200,dict(meta,object="chat.completion",choices=[
+            {"index":0,"message":{"role":"assistant","content":answer},"finish_reason":"stop"}]))
+
+    def _panel_device(self):
+        global panel_session_digest
+        if not self._local_panel():
+            self._drop_body()
+            return self._json(403, {"ok":False})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = -1
+        if not 0 < size <= 512:
+            self.close_connection = True
+            return self._json(400, {"ok":False})
+        form = self.headers.get_content_type() == "application/x-www-form-urlencoded"
+        raw = self.rfile.read(size)
+        with panel_lock:
+            if form:
+                grant = parse_qs(raw.decode("ascii", "replace")).get("grant", [""])[0]
+                if (self.headers.get("Origin") != "null" or not panel_matches(PANEL_GRANT, grant)
+                        or not 0 <= time.time() - PANEL_GRANT.stat().st_mtime <= 120):
+                    return self._json(403, {"ok":False})
+                PANEL_GRANT.unlink()
+            else:
+                if not self._panel_origin():
+                    return self._json(403, {"ok":False})
+                try:
+                    op = json.loads(raw)
+                except ValueError:
+                    op = {}
+                state = self._panel_state()
+                if state and isinstance(op,dict) and op.get("op") in ("unlock","set_pin"):
+                    return self._panel_pin(state,op)
+                if op == {"op":"lock"} and (state or self._owner_bearer()):
+                    panel_session_digest=""
+                    return self._send(200,b'{"ok":true}',"application/json",
+                                      {"Set-Cookie":panel_cookie(PANEL_SESSION,"",0)})
+                if op != {"op":"trust"} or not self._owner_bearer():
+                    return self._json(403, {"ok":False})
+            secret = secrets.token_urlsafe(32)
+            panel_session_digest=""
+            write_private(PANEL_DEVICE,json.dumps({"device":panel_digest(secret)}))
+            headers = {"Set-Cookie": panel_cookie(PANEL_COOKIE,secret,34560000)}
+            if form:
+                headers["Location"] = "/"
+            return self._send(303 if form else 200, b'{"ok":true}', "application/json", headers)
 
     def _may_read(self, query: dict) -> bool:
         """For the one route that is a reading and nothing else: whoever may
@@ -3448,11 +3677,26 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         path = url.path
 
+        if path == "/api/douglas/v1/models":
+            if not self._owner_bearer():
+                return self._json(401, {"error":{"message":"An individual owner credential is required."}})
+            return self._json(200, {"object":"list","data":[{"id":"douglas","object":"model","owned_by":"douglas"}]})
+        if path == "/api/douglas/panel-device":
+            if not self._panel_origin() and not self._owner_bearer():
+                return self._json(403,{"ok":False,"eligible":False,"trusted":False})
+            state = self._panel_state()
+            return self._json(200, {"ok":True, "eligible":self._panel_origin(), "paired":bool(state),
+                                    "pin_set":bool(state and state.get("hash")), "trusted":self._paired_panel()})
+
         if path == "/api/state":
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
             return self._json(200, DECK.snapshot())
 
+        if path == "/api/douglas/external-events":
+            if not (self._paired_panel() or self._owner_bearer()):
+                return self._json(403, {"ok":False})
+            return self._external_stream()
         if path == "/api/events":
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
@@ -3584,7 +3828,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # What he remembers and what he did, for the owner to read.
         if path == "/api/douglas/memory":
-            if not self._authorised(query):
+            if not self._paired_panel() and (not DECK_TOKEN or not hmac.compare_digest(self._token(query).encode(), DECK_TOKEN.encode())):
                 return self._json(403, {"error": "forbidden"})
             fields = {k: v[0] for k, v in query.items()}
             code, out = douglas_memory(fields.get("op"), fields, change=False)
@@ -3753,6 +3997,67 @@ class Handler(BaseHTTPRequestHandler):
         # `retry` tells a caller the failure is the kind that passes: sending
         # the same thing again is worth doing.
         cut_short = {"ok": False, "retry": True, "message": "the request did not arrive whole"}
+        if url.path == "/api/douglas/mcp":
+            if not self._owner_bearer() or self.headers.get("Origin"):
+                self._drop_body()
+                return self._json(403,{"error":"Individual owner credential required."})
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+            except ValueError:length=0
+            if not 0<length<=32768:
+                self.close_connection=True
+                return self._json(413,{"error":"Invalid request size."})
+            code,result=relay_owner_chat({"op":"knowledge_rpc","request":self._body()})
+            if code==200 and "reply" in result:
+                return self._json(200,result["reply"]) if result["reply"] is not None else self._send(202,b"","text/plain")
+            return self._json(code if code!=200 else 503,{"error":"Knowledge service unavailable."})
+        if url.path == "/api/douglas/v1/chat/completions":
+            return self._owner_completion()
+        if url.path == "/api/douglas/panel-device":
+            return self._panel_device()
+        if url.path in ("/api/douglas/jobcontext", "/api/douglas/conversation"):
+            conversation = url.path.endswith("/conversation")
+            if not self._owner_bearer() and not self._paired_panel():
+                self._drop_body()
+                return self._json(403, {"ok": False, "text": "Owner credential required."})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if not 0 < length <= (12*1024*1024 if conversation else 16384):
+                self.close_connection = True
+                return self._json(413, {"ok": False, "text": "Private request too large."})
+            body = self._body() or {}
+            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture") if conversation else
+                          ("career_chat", "career_confirm", "career_close", "career_status"))
+            if body.get("op") not in operations:
+                return self._json(400, {"ok": False, "text": "Unknown private chat operation."})
+            panel = not self._owner_bearer()
+            code, result = relay_owner_chat(body,"conversation" if conversation else "jobcontext")
+            if panel and not self._paired_panel():
+                return self._json(403, {"ok":False,"text":"Owner session locked."})
+            return self._json(code,result)
+
+        if url.path == "/api/douglas/member-recall":
+            scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
+            if scheme.lower() != "bearer" or not re.fullmatch(r"[a-zA-Z0-9_-]{43}",key):
+                self._drop_body()
+                return self._json(403, {"ok":False,"text":"Member credential required."})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= 8192:
+                self.close_connection = True
+                return self._json(413, {"ok":False,"text":"Question too large."})
+            body = self._body() or {}
+            code,out = douglas_memory("member_recall",{"member_key":key,"text":str(body.get("text") or "")[:1500]},True)
+            return self._json(code if out.get("ok") else 403,out)
+        if url.path == "/api/douglas/memory" and not self._paired_panel() and (not DECK_TOKEN or
+                not hmac.compare_digest(self._token(query).encode(),DECK_TOKEN.encode())):
+            self._drop_body()
+            return self._json(403, {"error":"Owner credential required."})
+
         if url.path == "/api/phase":
             body = self._body()
             if body is None:
@@ -4062,6 +4367,36 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- SSE ----------------------------------------------------------------
 
+    def _external_stream(self):
+        """An owner-only observer. A locked PIN revokes even an already-open subscription."""
+        url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/external-events?token={DOUGLAS_AGENT_TOKEN}"
+        headers = {"X-Memory-Owner":hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()}
+        cursor = self.headers.get("Last-Event-ID", "")
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Connection","close")
+        self.close_connection = True
+        self.end_headers()
+        try:
+            while self._paired_panel() or self._owner_bearer():
+                result = _ws_json(url, timeout=3, most=2_000_000, headers=headers)
+                if not (self._paired_panel() or self._owner_bearer()):
+                    break
+                for event in (result or {}).get("events",[]):
+                    key = f"{event['at']:022.6f}-{event['phase']}"
+                    if key <= cursor:
+                        continue
+                    self.wfile.write(f"id: {key}\nevent: turn\ndata: {json.dumps(event)}\n\n".encode())
+                    cursor = key
+                self.wfile.write(b": heartbeat\n\n")
+                self.wfile.flush()
+                time.sleep(1)
+            self.wfile.write(b"event: locked\ndata: {}\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError,ConnectionResetError,OSError):
+            pass
+
     def _sse(self) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -4146,4 +4481,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--enroll-local-panel"]:
+        prepare_panel_enrollment()
+    else:
+        main()

@@ -154,6 +154,7 @@ from __future__ import annotations
 import base64
 import glob
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -162,6 +163,7 @@ import socket
 import struct
 import subprocess
 import threading
+import importlib.util
 import time
 import urllib.error
 import urllib.request
@@ -195,7 +197,7 @@ VOICE_PTT_URL = os.environ.get("VOICE_PTT_URL", "")
 MEMORY_OWNER_SOCKET = os.environ.get("MEMORY_OWNER_SOCKET", "")
 # The door of douglas-switch: where the owner's screens switch his tools on and off.
 SWITCH_SOCKET = os.environ.get("SWITCH_SOCKET", "")
-MEMORY_BODY_MAX = 64 * 1024              # a correction is a sentence or two
+MEMORY_BODY_MAX = 240 * 1024              # a correction is a sentence or two
 # The owner's door of douglas-retro: Retro Lab, for Mission Control.
 RETRO_OWNER_SOCKET = os.environ.get("RETRO_OWNER_SOCKET", "")
 RETRO_BODY_MAX = 2 * 1024 * 1024         # a megabyte of an upload, as base64, and its envelope
@@ -949,7 +951,7 @@ def relay_voice_preset(body: dict) -> tuple[int, dict]:
     return 200, switch_request({"op": "voice-set", "voice": body["voice"], "daniel": body["daniel"]})
 
 
-def transcript(chat: str = "") -> list[dict]:
+def transcript(chat: str = "", *, external=False) -> list[dict]:
     """The last N turns. Reads only the file's tail, so a transcript that
     has grown for a year costs the same as one from this morning. With
     `chat`, the last N of that conversation: looked for further back, since
@@ -970,7 +972,7 @@ def transcript(chat: str = "") -> list[dict]:
     # first would let one torn write cost the panel a real turn.
     for line in tail:
         turn = _turn(line)
-        if turn is not None and (not chat or turn.get("chat") == chat):
+        if turn is not None and (turn["via"] == "chatgpt") == external and (not chat or turn.get("chat") == chat):
             turns.append(turn)
     turns, size = turns[-TRANSCRIPT_TURNS:], 0
     for i in range(len(turns) - 1, -1, -1):
@@ -1001,6 +1003,8 @@ def _turn(line) -> dict | None:
             "who": "user" if t.get("who") == "user" else "douglas",
             "text": str(t["text"])[:LINE_MAX],
             "via": str(t.get("via") or "voice")}
+    if turn["via"]=="chatgpt" and t.get("phase") in ("failed","cancelled"):
+        turn["phase"]=t["phase"]
     if PICTURE_ID.fullmatch(str(t.get("image") or "")):
         turn["image"] = t["image"]       # he drew one: GET /picture?id= has it
     if CHAT_ID.fullmatch(str(t.get("chat") or "")):
@@ -1064,7 +1068,7 @@ def transcript_before(before: object, limit: object, chat: object = "") -> dict:
 def _older(line: bytes, before: float, found: list, chat: str = "") -> None:
     turn = _turn(line.decode("utf-8", "replace")) if line.strip() else None
     ts = turn.get("ts") if turn else None
-    if chat and turn and turn.get("chat") != chat:
+    if turn and (turn["via"] == "chatgpt" or (chat and turn.get("chat") != chat)):
         return
     if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts < before:
         found.append(turn)
@@ -1179,7 +1183,7 @@ def picture(pid: str) -> tuple[int, bytes | dict, str]:
 # question may carry: one plain value per name. Reading is one list and
 # changing another, so that a GET can never change anything. Nothing else
 # the memory's door answers (the whole of it at once, say) is passed on.
-MEMORY_LOOKS = {"list": ("kind", "status", "q", "limit", "offset"), "get": ("id",),
+MEMORY_LOOKS = {"list": ("kind", "status", "q", "limit", "offset", "entity"), "get": ("id",),
                 "events": ("limit", "kind"), "stats": (), "notices": ("limit",)}
 MEMORY_CHANGES = {"correct": ("id", "text", "subject", "kind", "confidence", "done"),
                   "add": ("kind", "subject", "text"),
@@ -1191,6 +1195,12 @@ MEMORY_CHANGES = {"correct": ("id", "text", "subject", "kind", "confidence", "do
 # above: nothing that comes in over the network can raise or clear a notice.
 WATCH_ASKS = {"notice_raise": ("key", "rule", "subject", "severity", "text"), "notice_clear": ("key",),
               "notices": ("limit",), "list": ("kind", "status", "limit")}
+MEMORY_CHANGES.update({"entities":(), "export_archive":(), "backup_memory":(), "delete_selected":("choices",), "pending_corrections":(),"resolve_correction":("id","approve","text"),"enroll_member":("subject_entity",),"revoke_member":("subject_entity",),
+                       "owner_recall":("text",),"member_recall":("text","member_key"),"import_reviews":(),"import_dismiss":("session","key"),"import_preview":("document","save_review"),"import_page":("session","offset"),
+                       "import_matches":("session","key","text","subject_entity"),
+                       "import_commit":("session","choices"),"import_rollback":("batch",),
+                       "review_attribution":("id","subject_entity","text","revision"),
+                       "publish_memory":("id","audience","ordinary","revision")})
 MEMORY_MOST = {"list": 50, "events": 200}        # rows at a time
 
 
@@ -1205,7 +1215,11 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
     ask: dict = {"op": op}
     for name in allowed[op]:
         v = fields.get(name)
-        if isinstance(v, bool) or isinstance(v, (int, float)):
+        if name == "choices" and isinstance(v,list):
+            ask[name] = v
+        elif name == "document" and isinstance(v,str):
+            ask[name] = v
+        elif isinstance(v, bool) or isinstance(v, (int, float)):
             ask[name] = v
         elif isinstance(v, str):
             ask[name] = v[:4000]
@@ -1216,7 +1230,7 @@ def memory(op: object, fields: dict, allowed: dict) -> tuple[int, dict]:
             ask["limit"] = MEMORY_MOST[op]
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(5)
+            s.settimeout(110 if op == "import_commit" else 5)
             s.connect(MEMORY_OWNER_SOCKET)
             s.sendall(json.dumps(ask).encode() + b"\n")
             with s.makefile("rb") as f:
@@ -1937,6 +1951,102 @@ def serve_vitals(sock: socket.socket) -> None:
 
 # ── http ─────────────────────────────────────────────────────────────────
 
+_career_chat = None
+_career_init = threading.Lock()
+
+
+def private_jobcontext(body):
+    global _career_chat
+    try:
+        shared = get_owner_conversation()
+        with _career_init:
+            if _career_chat is None:
+                path = os.path.join(os.path.dirname(__file__), "douglas_private_chat.py")
+                spec = importlib.util.spec_from_file_location("douglas_private_chat", path)
+                private = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(private)
+                _career_chat = private.PrivateChat(shared=shared)
+        return 200, _career_chat.call(body)
+    except Exception:
+        return 503, {"ok": False, "text": "Private jobContext did not answer. Check the record before retrying a change."}
+
+
+_owner_conversation = None
+
+
+def latest_room_question():
+    # This is a household utterance already available to this device. Only an
+    # authenticated recipient may take it into an owner conversation.
+    if VOICE_PTT_URL:
+        try:
+            with urllib.request.urlopen(VOICE_PTT_URL.replace("/ptt","/room-question",1),timeout=1) as response:
+                private = json.loads(response.read(20000)).get("room")
+                if private:
+                    return private
+        except (OSError,ValueError):
+            pass
+    now = time.time()
+    for row in reversed(transcript()):
+        if row.get("who") != "user" or row.get("via") != "voice":
+            continue
+        ts = row.get("ts")
+        if not isinstance(ts, (int,float)) or not 0 <= now-ts < 300:
+            return None
+        text = str(row.get("text") or "")[:2000]
+        if text:
+            key = hashlib.sha256(json.dumps([ts,text]).encode()).hexdigest()[:24]
+            return {"id":key, "text":text}
+    return None
+
+
+def get_owner_conversation():
+    global _owner_conversation
+    with _career_init:
+        if _owner_conversation is None:
+            path = os.path.join(os.path.dirname(__file__), "douglas_private_chat.py")
+            spec = importlib.util.spec_from_file_location("owner_runtime",path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            directory = os.environ.get("DOUGLAS_OWNER_CHAT_DIR")
+            _owner_conversation = module.OwnerConversation(directory=directory,keep_history=bool(directory))
+        return _owner_conversation
+
+
+def owner_conversation(body):
+    try:
+        conversation = get_owner_conversation()
+        if body.get("op") == "knowledge_rpc":
+            request=body.get("request")
+            return (200,{"reply":conversation.mcp(request)}) if isinstance(request,dict) else (400,{"ok":False})
+        if body.get("op") == "panel_capture":
+            ticket, action = body.get("ticket"), body.get("action")
+            if not isinstance(ticket,str) or not re.fullmatch(r"[0-9a-f]{32}",ticket) or action not in ("start","stop","cancel"):
+                return 400, {"ok":False,"text":"Invalid panel capture."}
+            url = VOICE_PTT_URL.replace("/ptt","/panel-capture",1)
+            req = urllib.request.Request(url,data=json.dumps({"action":action,"ticket":ticket}).encode(),
+                                         headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req,timeout=50) as response:
+                captured = json.loads(response.read(32768))
+            if not captured.get("ok") or action != "stop":
+                return 200, captured
+            body = {"op":"turn","via":"deck","text":captured["text"],"room_source":True,"request_id":"press-"+ticket}
+        room = latest_room_question() if body.get("op") in ("history","room_turn") else None
+        if body.get("op") == "room_turn":
+            if not room or room["id"] != body.get("room_id"):
+                return 409, {"ok":False,"text":"That room question expired or changed."}
+            body = {"op":"turn", "text":room["text"], "room_source":True, "via":body.get("via"),
+                    "thread":body.get("thread"), "request_id":"room-"+room["id"]}
+        if room and room.get("private_delivery") and body.get("op")=="history":
+            conversation.deliver_room_memory(room)
+        result = conversation.call(body)
+        if room and body.get("op") == "history" and room["id"] != conversation.delivered:
+            result = dict(result,room=room)
+        return 200, result
+    except Exception as error:
+        print("owner conversation failed: " + type(error).__name__, file=sys.stderr, flush=True)
+        return 503, {"ok":False, "text":"Douglas could not finish this turn. Check before retrying a change."}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "douglas-agent/1"
 
@@ -1956,6 +2066,10 @@ class Handler(BaseHTTPRequestHandler):
     def _authorised(self) -> bool:
         q = parse_qs(urlparse(self.path).query)
         return bool(TOKEN) and (q.get("token") or [""])[0] == TOKEN
+
+    def _memory_owner(self):
+        secret = os.environ.get("DOUGLAS_OWNER_MEMORY_RELAY","")
+        return bool(secret) and hmac.compare_digest(secret.encode(), (self.headers.get("X-Memory-Owner") or "").encode())
 
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
@@ -1990,6 +2104,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "forbidden"})
             code, out, kind = picture((parse_qs(urlparse(self.path).query).get("id") or [""])[0])
             return self._send(code, out, kind)
+        if path == "/external-events":
+            if not self._authorised() or not self._memory_owner():
+                return self._send(403, {"error":"Owner credential required."})
+            # Observation is a projection of the existing record. Never accept a caller's speaker label.
+            events = [{"at":r["ts"],"speaker":"ChatGPT" if r["who"]=="user" else "Douglas",
+                       "phase":"received" if r["who"]=="user" else r.get("phase","completed"),"text":r["text"]}
+                      for r in transcript(external=True) if isinstance(r["ts"],(float,int))]
+            return self._send(200, {"ok":True,"events":events})
         if path == "/transcript":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
@@ -1999,7 +2121,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            code, out = memory(q.get("op"), q, MEMORY_LOOKS)
+            if q.get("op") not in ("notices","stats") and not self._memory_owner():
+                return self._send(403, {"error":"Owner credential required."})
+            if q.get("op") == "notices" and not self._memory_owner():
+                code, out = memory("operational_notices", q, {"operational_notices": ("limit",)})
+            else:
+                code, out = memory(q.get("op"), q, MEMORY_LOOKS)
             return self._send(code, out)
         if path == "/retro":
             if not self._authorised():
@@ -2135,21 +2262,31 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
+        if path not in ("/ptt", "/say", "/hear", "/conversation", "/jobcontext", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
                         "/compute", "/secretary", "/mute", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
         try:
             n = min(int(self.headers.get("Content-Length") or 0),
-                    {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX,
+                    {"/say": SAY_BODY_MAX, "/hear": HEAR_BODY_MAX, "/conversation": SAY_BODY_MAX,
                      "/memory": MEMORY_BODY_MAX, "/retro": RETRO_BODY_MAX,
                      "/secretary": SECRETARY_BODY_MAX}.get(path, 16384))
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
+        if path == "/conversation":
+            if not self._memory_owner():
+                return self._send(403, {"ok": False, "text": "Owner credential required."})
+            return self._send(*owner_conversation(body if isinstance(body, dict) else {}))
+        if path == "/jobcontext":
+            if not self._memory_owner():
+                return self._send(403, {"ok": False, "text": "Owner credential required."})
+            return self._send(*private_jobcontext(body if isinstance(body, dict) else {}))
         if path == "/memory":
             body = body if isinstance(body, dict) else {}
+            if not self._memory_owner():
+                return self._send(403, {"error":"Owner credential required."})
             code, out = memory(body.get("op"), body, MEMORY_CHANGES)
             return self._send(code, out)
         if path == "/retro":

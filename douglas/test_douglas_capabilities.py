@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 FAILS = 0
@@ -33,6 +34,7 @@ def check(name, got, want):
 tmp = tempfile.mkdtemp(prefix="douglas-caps-")
 build_file = os.path.join(tmp, "BUILD")
 os.environ.update({
+    "DOUGLAS_MEMORY_ROUTING":"legacy",  # exercise retained operator rollback and its original read-backs
     "VOICE_STATE_FILE": os.path.join(tmp, "run", "voice.json"),
     "TRANSCRIPT_FILE": os.path.join(tmp, "lib", "transcript.jsonl"), "VOICE_CHATS_DIR": "-",
     "DOUGLAS_AGENT_TOKEN": "t", "VOICE_PTT_URL": "", "MEMORY_SOCKET": "stand-in", "RETRO_SOCKET": "",
@@ -190,6 +192,23 @@ before = said()
 rounds(3)
 check("looked at again with nothing changed, his instructions are the same to the letter: the model server reads "
       "them once", said() == before, True)
+lately = [x for x in said().split("\n") if x.startswith("Changed lately")][0]
+check("with nothing changed since the list was begun, that is what he is told, and what to say when asked what is "
+      "new: left unsaid, he gave what he has as if it had just come",
+      (lately.startswith("Changed lately: nothing since this list was begun, on "),
+       "asked what is new, say that nothing has changed since it began" in lately,
+       "Changed lately: nothing since this list was begun" in voice.tool_self()), (True, True, True))
+check("and once the list is older than a fortnight, that nothing has changed lately",
+      caps.nothing_new({"begun": time.time() - 30 * 86400}, time.time()),
+      "nothing in the last fortnight. Asked what is new, say that nothing has changed lately.")
+with open(voice.CAPS_FILE) as f:
+    older = json.load(f)
+older.pop("begun")
+with open(os.path.join(tmp, "older.json"), "w") as f:
+    json.dump(older, f)
+check("a list kept before its beginning was written down takes it from its history",
+      abs(caps.Registry(os.path.join(tmp, "older.json"), voice.CAPS_HISTORY).snapshot()["begun"]
+          - voice.REGISTRY.snapshot()["begun"]) < 1 and voice.REGISTRY.snapshot()["begun"] > 0, True)
 
 print("== 1. a tool that is registered is known, with nothing else written")
 facts, meta, prompt = dict(voice.TOOL_FACTS), dict(voice.TOOL_META), voice.SYSTEM_PROMPT
@@ -390,6 +409,9 @@ desk.call("assistant", {"op": "remember", "kind": "fact", "subject": "dentist ap
                         "text": "The dentist appointment is on the 14th at 9:30."})
 desk.call("assistant", {"op": "remember", "kind": "fact", "subject": "dentist date", "source": "inferred",
                         "text": "The dentist appointment is on the 21st at 9:30."})
+# These synthetic records are explicitly approved for all the test interfaces.
+for row in desk.store.db.execute("SELECT id,updated FROM memories").fetchall():
+    assert desk.call("owner",dict(op="publish_memory",id=row["id"],revision=row["updated"],audience="external",ordinary=True))["ok"]
 got = {}
 for via in LINES:
     voice.CONVO["recalled"] = set()             # each a conversation of its own: a note is put with a message once in one
@@ -428,9 +450,9 @@ on("deck", "memory", {"do": "recall", "words": "boiler decision"})
 check("what the owner has him look up is", uses(boiler2) > was, True)
 rec = on("webui", "memory", {"do": "record", "id": boiler2})
 check("one note with where it came from, what it replaced and when",
-      [f"Note #{boiler2}: They decided to keep the boiler" in rec, "How it is known: they said so." in rec,
+      [f"Note #{boiler2}: They decided to keep the boiler" in rec, "How it is known: speaker unidentified." in rec,
        "Before it, the same thing was noted as:" in rec and "replace the boiler in March" in rec,
-       "What was done to it: kept by douglas on" in rec], [True] * 4)
+       "What was done to it:" not in rec], [True] * 4)
 old = on("deck", "memory", {"do": "record", "id": boiler})
 check("asked for the note that was replaced, he is told it is not how things stand and what is",
       ["It has been replaced, so it is not how things stand." in old,
@@ -461,6 +483,8 @@ check("looking closer is refused nowhere it may be read, and writing is still re
        "needs a note's number" in on("deck", "memory", {"do": "related"})), (True, True, True))
 desk.call("assistant", {"op": "remember", "kind": "decision", "subject": "boat name", "source": "said",
                         "text": "They decided to name the boat Kittiwake."})
+boat = desk.store.list(q="Kittiwake")["memories"][0]
+assert desk.call("owner",dict(op="publish_memory",id=boat["id"],revision=boat["updated"],audience="household",ordinary=True))["ok"]
 LOOK = {"calls": 0, "tools": []}
 
 
@@ -515,6 +539,41 @@ check("with the memory not answering the turn goes on without it, he is told it 
        [("health", "memory across conversations: not available now: its service is not running.")], True))
 W["memory"] = True
 rounds()
+
+print("== a records server that has not answered yet is not a tool that was taken away")
+voice.JOBCONTEXT_URL, voice.JOBCONTEXT_TOKEN = "https://records.invalid/mcp", "k" * 30
+start = caps.Registry()
+start.reconcile({"tools": voice.caps_tools(None, True)}, holds={"tools": 1})
+entry = [e for e in start.snapshot()["capabilities"] if e["id"] == "jobcontext"][0]
+check("at start-up, set up and with its server not heard from: installed, and not available, as a service that is "
+      "down", (entry["status"]["deployed"], entry["status"]["available"], entry["blocked"], entry["why"]),
+      ("yes", "no", "service", "the records server has not said what it offers"))
+voice.JC.update(areas={"stories": {"actions": {}}}, catalogue="")
+voice.offer_tools()
+heard = start.reconcile({"tools": voice.caps_tools(None, True)}, holds={"tools": 1})
+check("and when it has said what it offers, a moment later, that is no news of a thing installed: he was told "
+      "\"the owner's records was installed\" on the first day, and would have been after every restart",
+      ([c["kind"] for c in heard], start.changed(quiet=False)), (["health"], []))
+voice.JC.update(areas={}, catalogue="")
+voice.offer_tools()
+check("nor is its not answering after a restart news of a thing taken away",
+      ([c["kind"] for c in start.reconcile({"tools": voice.caps_tools(None, True)}, holds={"tools": 1})],
+       start.changed(quiet=False)), (["health"], []))
+voice.JOBCONTEXT_URL = voice.JOBCONTEXT_TOKEN = ""
+check("where there is no records server at all, it is not set up, as before",
+      [(e["status"]["deployed"], e["blocked"]) for e in voice.caps_tools(None, True) if e["id"] == "jobcontext"],
+      [("no", "setting")])
+voice.JC_READY.clear()
+voice.CAPS_EVERY_S, was_rounds = 3600.0, voice.CAPS["rounds"]
+threading.Thread(target=voice.caps_loop, daemon=True).start()
+time.sleep(0.3)
+waited = voice.CAPS["rounds"] == was_rounds
+voice.JC_READY.set()
+end = time.time() + 5
+while voice.CAPS["rounds"] == was_rounds and time.time() < end:
+    time.sleep(0.02)
+check("the first look waits for the records server to have said what it offers, or to have been tried",
+      (waited, voice.CAPS["rounds"] == was_rounds + 1, voice.CAPS_READY.is_set()), (True, True, True))
 
 print("== 9. what he knew before a restart he knows after it")
 before, history = said(), len(voice.REGISTRY.changes)
@@ -634,6 +693,11 @@ same = {}
 for via in LINES:
     W["asked"].clear()
     _ok, system, message = told(pipe(), "What can you do with my old Macintosh disks and my Amiga?", via)
+    if via == "chatgpt":
+        check("the restricted opening carries identity and access policy without the full home inventory",
+              (voice.IDENTITY in system, voice.EXTERNAL_SCOPE in system, "Retro Lab, part by part." in system),
+              (True, True, False))
+        continue
     part = system.split("Retro Lab, part by part.")[1].split("\n")[0]
     work = part.split("working:")[1].split(";")[0]
     same[via] = (["recovering Macintosh files" in work, "recovering Amiga files" in work, "imaging a drive" in work,
@@ -644,7 +708,7 @@ for via in LINES:
 check("on every line he is shown the same account of it, as it is found: what recovers Macintosh and Amiga files "
       "works, imaging needs a drive that is not connected, the emulator's program is missing, writing back is not "
       "built, and one part is verified on real hardware; and nothing is asked of Retro Lab to tell him so",
-      same, {via: ([True, True, False, True, True, True, True], []) for via in LINES})
+      same, {via: ([True, True, False, True, True, True, True], []) for via in LINES if via != "chatgpt"})
 check("on ChatGPT's line his instructions say to answer from that list, since the tool does not run there",
       "on a line where the retro tool does not run, answer from that list" in said(), True)
 with open(voice.CAPS_SHARED) as f:

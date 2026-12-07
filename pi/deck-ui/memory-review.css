@@ -1,0 +1,85 @@
+/* The kiosk page is fixed to the panel. Keep all memory controls in one scroll area. */
+.dgl-mem.memv {
+  display: block;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 2px 10px 16px 2px;
+}
+.dgl-mem.memv > * + * { margin-top: 10px; }
+.dgl-mem.memv .mem-list { overflow: visible; }
+.dgl-mem.memv .mem-chip, .dgl-mem.memv > button, .dgl-mem.memv > details > summary,
+.dgl-mem.memv .mem-token, .dgl-mem.memv .mem-manage :is(button, select) {
+  min-height: 48px;
+  padding: 10px 14px;
+  font: inherit;
+}
+.import-review { min-width: 0; color: var(--fg); }
+.import-review :is(button, input, textarea, select, summary, label) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 48px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.import-review :is(button, input, select, textarea), .dgl-mem.memv > button, .dgl-mem.memv .mem-token {
+  background: var(--pan); color: var(--fg); border: 1px solid var(--mut);
+  border-radius: 4px; padding: 10px 14px;
+}
+.import-review :is(button, summary, label) { cursor: pointer; touch-action: manipulation; }
+.import-review :is(button, summary, select, input, textarea):focus-visible { outline: 2px solid var(--cy); outline-offset: -2px; }
+.import-review button:disabled { opacity: .55; }
+.import-review summary { padding: 12px 4px; }
+.import-review label { display: flex; align-items: center; gap: 10px; }
+.import-review input[type="checkbox"] { width: 24px; height: 24px; min-height: 24px; accent-color: var(--cy); }
+.import-review input[type="file"] { width: 100%; padding: 4px; margin-bottom: 8px; }
+.import-review input::file-selector-button { min-height: 44px; margin-right: 12px; padding: 0 16px; font: inherit; cursor: pointer; }
+.import-review textarea { display: block; width: 100%; min-height: 72px; user-select: text; }
+.import-review fieldset { min-width: 0; margin: 10px 0; padding: 12px; border: 1px solid var(--ln); }
+.import-review fieldset > * + * { margin-top: 6px; }
+.import-review legend { color: var(--mut); padding: 0 6px; }
+.import-toolbar, .import-bulk, .import-category { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.import-toolbar {
+  position: sticky; top: 0; z-index: 2; margin: 10px 0;
+  padding: 8px; background: var(--bg); border-bottom: 1px solid var(--ln);
+}
+.import-toolbar > span { flex: 1 1 12rem; }
+.import-review .import-primary { background: var(--cy); border-color: var(--cy); color: var(--bg); font-weight: 700; }
+.import-bulk label { flex-wrap: wrap; }
+.import-groups section { margin: 12px 0; padding: 12px; background: var(--pan); border: 1px solid var(--ln); }
+.import-groups h3 { flex: 1 1 12rem; font-size: 17px; overflow-wrap: anywhere; }
+.import-groups h3 small { display: inline-block; margin-left: 8px; color: var(--mut); font-size: 14px; }
+.import-feedback { flex-basis: 100%; overflow-wrap: anywhere; }
+.import-feedback:empty { display: none; }
+.import-feedback.bad, .import-held { color: var(--am); }
+.import-confirm {
+  box-sizing: border-box; margin: auto; padding: 22px; width: min(32rem, 92vw);
+  max-height: 90vh; overflow: auto; border: 1px solid var(--mut); border-radius: 6px;
+  background: var(--bg); color: var(--fg);
+}
+.import-confirm::backdrop { background: rgb(0 0 0 / 70%); }
+.import-confirm > * + * { margin-top: 14px; }
+.import-confirm h3 { font-size: 20px; }
+.import-confirm p { line-height: 1.45; }
+.import-confirm label { padding: 8px; border: 1px solid var(--mut); border-radius: 4px; }
+.import-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+[data-owner-conversation] { min-width: 0; }
+[data-owner-conversation][hidden] { display: none; }
+[data-owner-conversation] [role=log] {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 14px; padding: 4px 8px 8px 0;
+}
+[data-owner-conversation] .turn { flex: none; max-width: min(84%, 64ch); }
+[data-owner-conversation] .douglas { align-self: flex-start; }
+[data-owner-conversation] .txt { text-align: start; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-owner-conversation] .user .txt { background: #102630; border-color: #315461; }
+[data-owner-conversation] .douglas .txt { background: #18202b; border-color: #364354; }
+[data-owner-conversation] time { text-transform: none; letter-spacing: normal; }
+.conversation-actions { flex: none; max-height: 34%; overflow-y: auto; }
+.conversation-actions summary, .conversation-actions select, .conversation-actions button {
+  min-height: 44px; padding: 10px 14px; box-sizing: border-box;
+}
+.conversation-actions summary { cursor: pointer; color: var(--cy); }

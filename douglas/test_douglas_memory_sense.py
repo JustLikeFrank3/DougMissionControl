@@ -129,6 +129,14 @@ def o(**req):
     return desk.call("owner", req)
 
 
+
+def share_fixture(desk, memory, audience="household"):
+    row = desk.call("owner", {"op":"get", "id":memory})
+    result = desk.call("owner", {"op":"publish_memory", "id":memory, "revision":row["updated"],
+                                "audience":audience, "ordinary":True})
+    assert result["ok"], result
+
+
 def texts(got):
     return [m["text"] for m in got.get("memories", got) if isinstance(m, dict)] if isinstance(got, dict) \
         else [m["text"] for m in got]
@@ -154,14 +162,14 @@ check("which is named for the model, the length and the way it is asked",
 
 print("== found by its sense, and still by its letters")
 check("a question that shares no word with the memory finds it",
-      texts(a(op="recall", text="what does she like to drink at breakfast")), ["She takes her coffee black."])
-check("so does one about the pet", texts(a(op="recall", text="how old is our puppy")),
+      texts(o(op="owner_recall", text="what does she like to drink at breakfast")), ["She takes her coffee black."])
+check("so does one about the pet", texts(o(op="owner_recall", text="how old is our puppy")),
       ["Biscuit is a terrier, nine years old."])
-check("an identifier is found by its letters, as it always was", texts(a(op="recall", text="whose is RX-7734")),
+check("an identifier is found by its letters, as it always was", texts(o(op="owner_recall", text="whose is RX-7734")),
       ["The van's registration is RX-7734."])
-check("a name too", texts(a(op="recall", text="tell me about Biscuit"))[:1], ["Biscuit is a terrier, nine years old."])
-check("something unrelated finds nothing", texts(a(op="recall", text="when is the dentist appointment")), [])
-check("what both ways find comes first", texts(a(op="recall", text="coffee in the morning"))[0],
+check("a name too", texts(o(op="owner_recall", text="tell me about Biscuit"))[:1], ["Biscuit is a terrier, nine years old."])
+check("something unrelated finds nothing", texts(o(op="owner_recall", text="when is the dentist appointment")), [])
+check("what both ways find comes first", texts(o(op="owner_recall", text="coffee in the morning"))[0],
       "She takes her coffee black.")
 
 print("== a vector never outlives the wording it was made of")
@@ -172,11 +180,11 @@ check("and a new one is made of the new words", vectors_of(coffee), 1)
 new = a(op="remember", kind="fact", subject="the dog", text="Biscuit turned ten in March.", source="said")
 check("a memory replaced loses its vector", (new["what"], vectors_of(dog)), ("replaced", 0))
 store.embed()
-check("and the old wording is not found by sense", texts(a(op="recall", text="how old is our puppy")),
+check("and the old wording is not found by sense", texts(o(op="owner_recall", text="how old is our puppy")),
       ["Biscuit turned ten in March."])
 o(op="delete", id=plate)
 check("a memory deleted loses its vector", vectors_of(plate), 0)
-check("and is found neither way", texts(a(op="recall", text="whose is RX-7734 vehicle")), [])
+check("and is found neither way", texts(o(op="owner_recall", text="whose is RX-7734 vehicle")), [])
 o(op="restore", id=plate)
 store.embed()
 check("brought back, it is given one again", vectors_of(plate), 1)
@@ -185,6 +193,7 @@ check("purged, the vector is gone with it", store.db.execute("SELECT COUNT(*) FR
                                                               (plate,)).fetchone()[0], 0)
 sis = a(op="remember", kind="fact", subject="sister", text="Her sister lives in Leeds.", source="inferred")["id"]
 store.embed()
+share_fixture(desk, sis)
 a(op="forget", ids=[sis])
 check("forgotten by Douglas, it loses its vector", vectors_of(sis), 0)
 
@@ -208,12 +217,12 @@ check("the next round makes one of what it says now", vectors_of(car), 1)
 print("== the model changes")
 STATE["model"] = "fake-embed-v2.gguf"
 store.embedder.known = None
-check("nothing made by the old model is used", texts(a(op="recall", text="what does she brew at dawn")), [])
+check("nothing made by the old model is used", texts(o(op="owner_recall", text="what does she brew at dawn")), [])
 made = store.embed()
 check("every memory is embedded again by the new one",
       (made, store.db.execute("SELECT COUNT(DISTINCT model) FROM embeddings").fetchone()[0]),
       (store.db.execute("SELECT COUNT(*) FROM memories WHERE status='active'").fetchone()[0], 1))
-check("and is found by sense again", texts(a(op="recall", text="what does she brew at dawn"))[:1],
+check("and is found by sense again", texts(o(op="owner_recall", text="what does she brew at dawn"))[:1],
       ["She has given up caffeine and drinks herbal tea."])
 check("the owner can have them all made again", (o(op="reindex")["dropped"] > 0, store.embed() > 0), (True, True))
 
@@ -222,10 +231,10 @@ STATE["down"] = True
 store.embedder.cache.clear()
 began = time.time()
 check("a question by sense finds nothing, and says nothing is wrong",
-      (a(op="recall", text="what does she brew at dawn")["ok"],
-       texts(a(op="recall", text="what does she brew at dawn"))), (True, []))
+      (o(op="owner_recall", text="what does she brew at dawn")["ok"],
+       texts(o(op="owner_recall", text="what does she brew at dawn"))), (True, []))
 check("a question in the memory's words is answered as before",
-      texts(a(op="recall", text="herbal tea")), ["She has given up caffeine and drinks herbal tea."])
+      texts(o(op="owner_recall", text="herbal tea")), ["She has given up caffeine and drinks herbal tea."])
 check("and after the first try it is not waited for", time.time() - began < 1.5, True)
 check("a memory kept meanwhile is kept", a(op="remember", kind="fact", subject="bike",
                                             text="The bike is in the shed.", source="said")["what"], "kept")
@@ -239,7 +248,7 @@ print("== a slow model does not hold a recall up for long")
 STATE["delay"] = 2.0
 store.embedder.cache.clear()
 began = time.time()
-got = a(op="recall", text="herbal tea in the mornings")
+got = o(op="owner_recall", text="herbal tea in the mornings")
 check("the recall goes on without the question's vector", (time.time() - began < 1.0, texts(got)[:1]),
       (True, ["She has given up caffeine and drinks herbal tea."]))
 STATE["delay"] = 0.0
@@ -260,7 +269,7 @@ def writer():
 threading.Thread(target=writer).start()
 held.wait()
 began = time.time()
-got = a(op="recall", text="what does she like to drink")
+got = o(op="owner_recall", text="what does she like to drink")
 check("a recall, by words and by sense, while a slow change holds the writer",
       (time.time() - began < 0.5, texts(got)[:1]), (True, ["She has given up caffeine and drinks herbal tea."]))
 time.sleep(1.6)
@@ -269,16 +278,17 @@ print("== two memories that say the same: the firmer word")
 o(op="add", kind="fact", subject="peanut allergy", text="He is allergic to peanuts.")
 a(op="remember", kind="lesson", subject="nuts", text="He has a peanut allergy.", source="inferred")
 store.embed()
-got = a(op="recall", text="does he have any allergies to nuts")["memories"]
+got = o(op="owner_recall", text="does he have any allergies to nuts")["memories"]
 check("handed out once, the owner's", [(m["text"], m["source"]) for m in got], [("He is allergic to peanuts.", "owner")])
 check("the other is still kept", o(op="list", q="peanut allergy")["total"], 1 + 1)
 
 print("== categories")
-o(op="add", kind="place", subject="garage", text="The garage workshop has the bike tools.")
+garage = o(op="add", kind="place", subject="garage", text="The garage workshop has the bike tools.")
+share_fixture(desk, garage["id"])
 store.embed()
-check("each memory says what category it is in", {m["kind"]: m["category"] for m in a(op="recall", text="bike ride")["memories"]},
+check("each memory says what category it is in", {m["kind"]: m["category"] for m in o(op="owner_recall", text="bike ride")["memories"]},
       {"fact": "semantic", "place": "spatial"})
-check("and recall can be asked of one", [m["kind"] for m in a(op="recall", text="bike ride", categories=["spatial"])["memories"]],
+check("and recall can be asked of one", [m["kind"] for m in o(op="owner_recall", text="bike ride", categories=["spatial"])["memories"]],
       ["place"])
 check("a place is among what he is surest of", "place" in [m["kind"] for m in a(op="known")["memories"]], True)
 
@@ -294,7 +304,7 @@ got = o(op="get", id=obs["id"])
 check("kept as seen, at most as sure as a guess, and running out",
       (obs["what"], got["source"], got["confidence"], 3500 < got["expires"] - time.time() <= 3600), ("kept", "observed", 0.6, True))
 store.embed()
-m = a(op="recall", text="is there a package delivery")["memories"][0]
+m = o(op="owner_recall", text="is there a package delivery")["memories"][0]
 check("handed out with when it was seen, and never as how things are now",
       (m["text"], m["current"], m["category"], "observed" in m), ("A parcel is on the porch.", False, "observational", True))
 fact = o(op="add", kind="fact", subject="porch", text="Parcels go in the porch box.")
@@ -304,7 +314,7 @@ check("and never a fact", o(op="get", id=fact["id"])["status"], "active")
 store.embed()
 store.db.execute("UPDATE memories SET expires = ? WHERE id = ?", (time.time() - 1, obs2["id"]))
 check("run out, it is not handed out even before it is let go",
-      "The porch is empty." in texts(a(op="recall", text="porch parcel delivery")), False)
+      "The porch is empty." in texts(o(op="owner_recall", text="porch parcel delivery")), False)
 check("and is let go by the clock, losing its vector", (store.expire(), o(op="get", id=obs2["id"])["status"],
                                                         vectors_of(obs2["id"])), (1, "deleted", 0))
 check("nothing can be made an observation by the owner",
@@ -315,6 +325,7 @@ check("and where it is not switched on, none is kept",
       "What the cameras see is not kept in memory on this machine.")
 
 print("== a reader reads, and only what is active")
+share_fixture(desk, coffee, "external")
 before = o(op="get", id=coffee)["uses"]
 got = desk.call("reader", {"op": "recall", "text": "what does she like to drink"})
 check("by sense too, and nothing marked as used", (texts(got)[:1], (store.flush(), o(op="get", id=coffee)["uses"])[1]),

@@ -364,6 +364,63 @@ def main():
         if stage == "constraint_sources": return {}
         return logistics(stage,instruction,data)
     assert review_with(bad_pair)==existing
+    # The final review of a long meeting must keep every published claim in its own
+    # section. Relabelling decisions, actions and questions as executive conclusions
+    # would hide them from their headings and from the checks that guard them.
+    stock, entries = fixture(["The group wants every loan to leave on time.",
+                              "Seal inspection takes most of the week.",
+                              "We agreed to inspect the seals before buying a pump.",
+                              "Priya will contact the lender by Thursday.",
+                              "Why are lenders not using the docket?"]
+                             + [f"The panel catalog includes painting {i}." for i in range(75)],
+                             ["point","point","decision","action","question"] + ["point"]*75)
+    entries[3].update(owner="Priya",due="Thursday")
+    texts = [stock[i]["text"] for i in range(5)]
+    def published(i, section, **extra):
+        return dict(section=section,text=texts[i],lines=[i],times=[stock[i]["t0"]],**extra)
+    approved = [published(0,"executive"),published(1,"finding"),published(2,"decision"),
+                published(3,"action",owner="Priya",due="Thursday"),published(4,"question")]
+    def last_reader(stage,instruction,data):
+        if stage=="reconcile":return {"main":[0],"detail":[],"investigate":[]}
+        if stage=="mechanisms":return {"keep":[]}
+        if stage=="bottom_line":return {}
+        if stage=="open_inquiry":return {"questions":[]}
+        raise AssertionError(stage)
+    finished = R.complete_brief(copy.deepcopy(approved),copy.deepcopy(approved),entries,stock,last_reader,6300,[],
+                                dict(proposed=0,rejected=0,duplicates=0))
+    assert [(c["section"],c["text"]) for c in finished]==[(c["section"],c["text"]) for c in approved], \
+        "complete_brief changed the section of a published claim"
+    assert [(c.get("owner"),c.get("due")) for c in finished if c["section"]=="action"]==[("Priya","Thursday")]
+    # Without a verified executive conclusion there is nothing to reconcile, and no
+    # other claim may be promoted to fill the gap.
+    unreviewed = [dict(c) for c in approved[1:]]
+    assert R.complete_brief(unreviewed,unreviewed,entries,stock,
+                            lambda *a: (_ for _ in ()).throw(AssertionError()),6300,[],{})==unreviewed
+    # The same, end to end: build a long meeting's brief, then complete it.
+    meeting, ledger = fixture([stock[0]["text"],"Seal inspection takes most of the week.",stock[2]["text"],
+                               stock[3]["text"],stock[4]["text"]]
+                              + [f"The panel catalog includes painting {i}." for i in range(75)],
+                              ["point","point","decision","action","question"] + ["point"]*75)
+    ledger[3].update(owner="Priya",due="Thursday")
+    brief = [("executive",texts[0]),("finding",texts[1]),("decision","The group agreed to inspect the seals."),
+             ("action",texts[3]),("question",texts[4])]
+    def long_meeting(stage,instruction,data):
+        if stage=="digest":return {"claims":[dict(text=row[2],lines=[row[0]]) for row in data]}
+        if stage=="edit":return {"claims":[proposal(section,text,i) for i,(section,text) in enumerate(brief)]}
+        if stage in ("coverage","select"):return {"additional":[],"selected":[]}
+        if stage=="focus":return {"claims":[]}
+        if stage=="agenda":return {"topics":[dict(text=text,lines=[i]) for i,(_,text) in enumerate(brief)]}
+        if stage=="assign":return {"assignments":[]}
+        if stage=="brief":return {"brief":[dict(section=section,text=text,topics=[i]) for i,(section,text) in enumerate(brief)]}
+        if stage=="verify":
+            return {"verdicts":[dict(id=e["id"],supported=True,lines=[r[0] for r in e["source"]]) for e in data]}
+        return last_reader(stage,instruction,data)
+    built = R.build(ledger,meeting,long_meeting)
+    assert [key for key,_,_ in R.grouped(built)]==["executive","finding","decision","action","question"], built["claims"]
+    built["claims"] = R.complete_brief(built["claims"],built["inventory"],ledger,meeting,long_meeting,6300,
+                                       built["warnings"],built)
+    assert [key for key,_,_ in R.grouped(built)]==["executive","finding","decision","action","question"], built["claims"]
+    assert [(c["owner"],c["due"]) for c in built["claims"] if c["section"]=="action"]==[("Priya","Thursday")]
     print("Report contract, grounding, attribution, themes, normalization and long-input gates passed.")
 
 if __name__=="__main__":
