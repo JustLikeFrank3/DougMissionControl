@@ -259,6 +259,22 @@ def entities(store,args,audience):
             op="instr(lower(id),lower(?))" if action=="search" else "lower(id)=lower(?)"
             found=[{"id":x[0]} for x in db.execute("SELECT id FROM (SELECT subject_entity AS id FROM memories WHERE status='active' AND (expires IS NULL OR expires>unixepoch()) UNION "
                 "SELECT object_entity FROM memories WHERE status='active' AND (expires IS NULL OR expires>unixepoch())) WHERE id IS NOT NULL AND "+op+" ORDER BY id LIMIT ? OFFSET ?",(value,lim+1,lookup_offset))]
+        if not found and value and not off:
+            # A person can appear in a story without having a directory entry. Keep
+            # those references distinct from resolved identities and verified edges.
+            words = re.findall(r"[^\W_]+", value, re.UNICODE)
+            mentions = []
+            if words:
+                phrase = '"' + " ".join(words) + '"'
+                mentions = [dict(row) for row in db.execute(
+                    "SELECT m.id, substr(m.text,1,600) AS text, m.source, m.verified "
+                    "FROM memories_fts JOIN memories m ON m.id=memories_fts.rowid "
+                    "WHERE memories_fts MATCH ? AND m.status='active' "
+                    "AND (m.expires IS NULL OR m.expires>unixepoch()) "
+                    "ORDER BY bm25(memories_fts,3.0,1.0),m.id LIMIT ?", (phrase,min(lim,3)))]
+            return {**page([],lim,off), "directory_match":False, "record_mentions":mentions,
+                    "note":"These are references in accessible records. Use their text as evidence. "
+                           "An empty directory result alone cannot establish that the person is unknown."}
         if action in ("search","resolve") or len(found)!=1:return page(found,lim,off)
         entity=found[0]["id"]
         if audience=="owner":

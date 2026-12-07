@@ -66,6 +66,17 @@ class KnowledgeTests(unittest.TestCase):
             thread=threading.Thread(target=read);thread.start()
             self.assertTrue(finished.wait(1))
         thread.join()
+    def test_unregistered_name_can_have_scoped_documentary_evidence(self):
+        memory = self.add("Aunt Lark gave Alex a brass telescope.", "alex")
+        for action,key in (("search","query"),("resolve","query"),("profile","entity")):
+            args={key:"Aunt_Lark"}
+            result=self.read("memory_entities",action,**args)
+            self.assertEqual(result["items"],[])
+            self.assertFalse(result["directory_match"])
+            self.assertEqual([r["id"] for r in result["record_mentions"]],[memory])
+            self.assertEqual(self.read("memory_entities",action,"reader",**args)["record_mentions"],[])
+        self.assertEqual(self.read("memory_entities","search",query="Larkspur")["record_mentions"],[])
+        self.assertIsNone(self.store.db.execute("SELECT id FROM entities WHERE id='lark'").fetchone())
     def test_evidence_receipt_and_roles(self):
         args={"action":"update","id":self.one,"text":"Alex owns a purple compass."}
         self.assertFalse(self.desk.call("assistant",{"op":"knowledge_preview","arguments":args})["ok"])

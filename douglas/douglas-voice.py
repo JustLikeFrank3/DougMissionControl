@@ -4866,7 +4866,8 @@ def knowledge_tool(name, **args):
         else:
             result=memory("investigate",tool=name,arguments=args,external=external)
         items=result.get("items",[]) if isinstance(result,dict) else []
-        cited=[i["id"] for i in items if isinstance(i,dict) and isinstance(i.get("id"),int)]
+        mentions = result.get("record_mentions", []) if name=="memory_entities" else []
+        cited=[i["id"] for i in [*items,*mentions] if isinstance(i,dict) and isinstance(i.get("id"),int)]
         if name in ("memory_search","memory_entities") and (cited or result.get("memory") or result.get("record")):
             CONVO["recalled"].update(cited or [args.get("id")])
         ok=result.get("ok",True)
@@ -4877,7 +4878,7 @@ def knowledge_tool(name, **args):
             if not args.get("predicate") and args.get("direction","either")=="either":
                 ctx.setdefault("profile_counts",{})[result["entity"]] = result["matching_record_count"]
         if name=="memory_change" and ok and result.get("saved_ids"):ctx["knowledge_receipt"]=True
-        result_count=len(items) if "items" in result else result.get("count",int(ok))
+        result_count=len(items)+len(mentions) if "items" in result else result.get("count",int(ok))
         strategy = result.get("strategy") or args.get("strategy") or (
             "hybrid" if name == "memory_search" and args["action"] == "search" else "structured")
         knowledge_metric(name,action=args["action"],strategy=strategy,
