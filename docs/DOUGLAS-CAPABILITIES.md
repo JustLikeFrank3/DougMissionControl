@@ -1,11 +1,12 @@
 # What Douglas can do, as it is found
 
-## Private jobContext chat
+## Memory and jobContext in conversation
 
-The phone Chat tab and mobile Flight Deck chat have a **Private jobContext chat** control. The owner can ask Douglas to consult the records or draft a change. Douglas shows the exact proposed operation before the owner confirms it. The reply and confirmation live only in the private view and the agent's short-lived session. Closing the view clears it. The shared microphone and external connectors have no owner credential.
+The authenticated phone and Flight Deck share an owner conversation. Douglas can recall an approved memory, find an earlier exchange, or consult jobContext in the normal chat. Career exchanges use temporary session state. A career write requires approval of the displayed change. The Memory view can resume a pending Markdown import and approve selected entries or categories.
 
-For the owner-only deployment, give the agent a root-readable `/etc/douglas/private-jobcontext.env` with `DOUGLAS_PRIVATE_JOB_URL` and `DOUGLAS_PRIVATE_JOB_TOKEN`. Use the owner relay credential configured for memory. Move the old jobContext and tone credentials out of the shared voice service, archive the old transcript and chats privately, and start shared voice with fresh history and public prompt inputs. The private agent discovers all advertised jobContext areas. The existing action rules govern read-backs, confirmations, and operations reserved for the jobContext app.
+The agent reads its provider URL and credential from `DOUGLAS_PRIVATE_JOB_URL` and `DOUGLAS_PRIVATE_JOB_TOKEN` in the root-readable `/etc/douglas/private-jobcontext.env`. Configure `DOUGLAS_OWNER_MEMORY_RELAY` for the agent to match the owner proof derived by Flight Deck. Keep career credentials and private tone settings out of shared voice, archive pre-cutover transcripts privately, and start shared voice with fresh history and public prompt inputs. The agent can read owner capability settings from `/etc/douglas/owner-capabilities.env`.
 
+The room microphone and external clients use their configured audience. Identifying a speaker grants no owner privileges. For a private room question, Douglas can deliver the answer on an authenticated screen. The external MCP exposes only records approved for its audience.
 
 Douglas was asked, through ChatGPT's connector, about Retro Lab, which had
 been merged the same week. He did not know of it until he was briefed by
