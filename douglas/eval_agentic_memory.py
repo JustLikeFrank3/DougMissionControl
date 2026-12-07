@@ -137,18 +137,20 @@ def run(root, repeats, cases, without_memory=False, cache_probe=False):
                 stats["decisions"].append([choice["finish_reason"],choice["message"].get("content","")[:500]])
             return result["choices"][0]["message"]
         v.complete=complete
-        executor=v.run_tool
-        def observed(name,args,quiet=False,theirs=False):
-            obj=v.as_json(args) if isinstance(args,str) else args
-            when=time.monotonic()
-            if name in (*v.knowledge.READS,"memory_change"):
-                result=executor(name,args,quiet,theirs)
-            else:
-                result="This capability is unavailable in the isolated evaluation."
-            stats["tools"].append([name,obj.get("action") if isinstance(obj,dict) else None,
-                                  round(time.monotonic()-when,3)])
-            return result
-        v.run_tool=observed
+        def instrument_tools(runtime):
+            execute = runtime.run_tool
+            def observed(name,args,quiet=False,theirs=False):
+                obj=runtime.as_json(args) if isinstance(args,str) else args
+                when=time.monotonic()
+                if name in (*runtime.knowledge.READS,"memory_change"):
+                    result=execute(name,args,quiet,theirs)
+                else:
+                    result="This capability is unavailable in the isolated evaluation."
+                stats["tools"].append([name,obj.get("action") if isinstance(obj,dict) else None,
+                                      round(time.monotonic()-when,3)])
+                return result
+            runtime.run_tool = observed
+        instrument_tools(v)
         guest = broker.load_runtime()
         guest.OWNER_RUNTIME = False
         guest.MEMORY_SOCKET = str(d/"reader.sock")
@@ -161,6 +163,7 @@ def run(root, repeats, cases, without_memory=False, cache_probe=False):
         guest.switches_seen = lambda:None
         guest.offer_tools()
         guest.knowledge_metric = measure
+        instrument_tools(guest)
         guest_pipe = guest.Pipeline(guest.StateFile(str(d/"guest-state")),guest.Transcript(str(d/"guest-transcript")),
             send=lambda *a:True, snd_format=lambda:(16000,2,1),stt=lambda *a:"",tts=lambda *a:(b"",(16000,2,1)))
         installed = False
