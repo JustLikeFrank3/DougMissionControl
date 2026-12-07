@@ -434,7 +434,7 @@ rec = on("webui", "memory", {"do": "record", "id": boiler2})
 check("one note with where it came from, what it replaced and when",
       [f"Note #{boiler2}: They decided to keep the boiler" in rec, "How it is known: speaker unidentified." in rec,
        "Before it, the same thing was noted as:" in rec and "replace the boiler in March" in rec,
-       "What was done to it: kept by douglas on" in rec], [True] * 4)
+       "What was done to it:" not in rec], [True] * 4)
 old = on("deck", "memory", {"do": "record", "id": boiler})
 check("asked for the note that was replaced, he is told it is not how things stand and what is",
       ["It has been replaced, so it is not how things stand." in old,
@@ -640,6 +640,11 @@ same = {}
 for via in LINES:
     W["asked"].clear()
     _ok, system, message = told(pipe(), "What can you do with my old Macintosh disks and my Amiga?", via)
+    if via == "chatgpt":
+        check("the restricted opening carries identity and access policy without the full home inventory",
+              (voice.IDENTITY in system, voice.EXTERNAL_SCOPE in system, "Retro Lab, part by part." in system),
+              (True, True, False))
+        continue
     part = system.split("Retro Lab, part by part.")[1].split("\n")[0]
     work = part.split("working:")[1].split(";")[0]
     same[via] = (["recovering Macintosh files" in work, "recovering Amiga files" in work, "imaging a drive" in work,
@@ -650,7 +655,7 @@ for via in LINES:
 check("on every line he is shown the same account of it, as it is found: what recovers Macintosh and Amiga files "
       "works, imaging needs a drive that is not connected, the emulator's program is missing, writing back is not "
       "built, and one part is verified on real hardware; and nothing is asked of Retro Lab to tell him so",
-      same, {via: ([True, True, False, True, True, True, True], []) for via in LINES})
+      same, {via: ([True, True, False, True, True, True, True], []) for via in LINES if via != "chatgpt"})
 check("on ChatGPT's line his instructions say to answer from that list, since the tool does not run there",
       "on a line where the retro tool does not run, answer from that list" in said(), True)
 with open(voice.CAPS_SHARED) as f:

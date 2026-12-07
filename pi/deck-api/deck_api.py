@@ -116,6 +116,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import hashlib
 import json
 import math
 import os
@@ -3257,6 +3258,20 @@ PANEL_DEVICE = Path("/var/lib/flightdeck/owner-panel")
 PANEL_GRANT = RUN_DIR / "panel-enrollment"
 PANEL_COOKIE = "douglas_panel"
 panel_lock = threading.Lock()
+PANEL_SESSION = "douglas_panel_session"
+panel_session_digest = ""  # A service restart locks the screen and preserves its enrollment.
+
+
+def panel_cookie(name, value, age=None):
+    cookie = f"{name}={value}; Path=/api/douglas/; HttpOnly; SameSite=Strict"
+    return cookie if age is None else cookie + f"; Max-Age={age}"
+
+
+def panel_pin_hash(pin, salt):
+    # The server-side key also changes if the owner rotates the deck token.
+    material = hmac.digest(DECK_TOKEN.encode(), ("panel-pin:" + pin).encode(), "sha256")
+    return hashlib.scrypt(material, salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+
 
 
 def panel_digest(value):
@@ -3359,14 +3374,57 @@ class Handler(BaseHTTPRequestHandler):
         return (self._local_panel() and self.headers.get("Sec-Fetch-Site") in (None, "same-origin")
                 and (origin == "http://" + self.headers["Host"] or (not origin and self.command == "GET")))
 
-    def _paired_panel(self):
-        if not self._panel_origin():
-            return False
+    def _cookie(self, key):
         for part in self.headers.get("Cookie", "").split(";"):
-            name, _, secret = part.strip().partition("=")
-            if name == PANEL_COOKIE:
-                return panel_matches(PANEL_DEVICE, secret)
-        return False
+            name, _, value = part.strip().partition("=")
+            if name == key and re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+                return value
+        return ""
+
+    def _panel_state(self):
+        secret = self._cookie(PANEL_COOKIE)
+        if not self._panel_origin() or not secret or not DECK_TOKEN:
+            return None
+        try:
+            raw = PANEL_DEVICE.read_text()
+            state = {"device":raw} if re.fullmatch(r"[a-f0-9]{64}",raw) else json.loads(raw)
+            if isinstance(state,dict) and hmac.compare_digest(state["device"],panel_digest(secret)):
+                return state
+        except (OSError,ValueError,KeyError,TypeError):
+            pass
+        return None
+
+    def _paired_panel(self):
+        session = self._cookie(PANEL_SESSION)
+        return bool(session and panel_session_digest and self._panel_state()
+                    and hmac.compare_digest(panel_session_digest,panel_digest(session)))
+
+    def _panel_pin(self, state, op):
+        global panel_session_digest
+        pin = op.get("pin")
+        if not isinstance(pin,str) or not re.fullmatch(r"[0-9]{6}",pin):
+            return self._json(400,{"ok":False,"text":"Enter six digits."})
+        now = time.time()
+        if state.get("retry_at",0) > now:
+            return self._json(429,{"ok":False,"text":"Too many attempts. Try again in five minutes."})
+        if op["op"] == "set_pin":
+            if "hash" in state:
+                return self._json(409,{"ok":False,"text":"This panel already has a PIN."})
+            state["salt"]=secrets.token_hex(16)
+            state["hash"]=panel_pin_hash(pin,state["salt"])
+        elif "hash" not in state:
+            return self._json(409,{"ok":False,"text":"Choose a PIN on this panel first."})
+        elif not hmac.compare_digest(state["hash"],panel_pin_hash(pin,state["salt"])):
+            failures = state.get("failures",0)+1
+            state.update(failures=failures%5, retry_at=now+300 if failures>=5 else 0)
+            write_private(PANEL_DEVICE,json.dumps(state))
+            return self._json(429 if failures>=5 else 403,{"ok":False,"text":
+                "Too many attempts. Try again in five minutes." if failures>=5 else "Incorrect PIN."})
+        state.update(failures=0,retry_at=0)
+        write_private(PANEL_DEVICE,json.dumps(state))
+        session=secrets.token_urlsafe(32)
+        panel_session_digest=panel_digest(session)
+        return self._send(200,b'{"ok":true}',"application/json",{"Set-Cookie":panel_cookie(PANEL_SESSION,session)})
 
     def _owner_bearer(self):
         auth = self.headers.get("Authorization", "")
@@ -3409,6 +3467,7 @@ class Handler(BaseHTTPRequestHandler):
             {"index":0,"message":{"role":"assistant","content":answer},"finish_reason":"stop"}]))
 
     def _panel_device(self):
+        global panel_session_digest
         if not self._local_panel():
             self._drop_body()
             return self._json(403, {"ok":False})
@@ -3435,16 +3494,19 @@ class Handler(BaseHTTPRequestHandler):
                     op = json.loads(raw)
                 except ValueError:
                     op = {}
-                if op == {"op":"lock"} and (self._paired_panel() or self._owner_bearer()):
-                    PANEL_DEVICE.unlink(missing_ok=True)
-                    PANEL_GRANT.unlink(missing_ok=True)
-                    return self._send(200, b'{"ok":true}', "application/json",
-                                      {"Set-Cookie": f"{PANEL_COOKIE}=; Path=/api/douglas/; HttpOnly; SameSite=Strict; Max-Age=0"})
+                state = self._panel_state()
+                if state and isinstance(op,dict) and op.get("op") in ("unlock","set_pin"):
+                    return self._panel_pin(state,op)
+                if op == {"op":"lock"} and (state or self._owner_bearer()):
+                    panel_session_digest=""
+                    return self._send(200,b'{"ok":true}',"application/json",
+                                      {"Set-Cookie":panel_cookie(PANEL_SESSION,"",0)})
                 if op != {"op":"trust"} or not self._owner_bearer():
                     return self._json(403, {"ok":False})
             secret = secrets.token_urlsafe(32)
-            write_private(PANEL_DEVICE, panel_digest(secret))
-            headers = {"Set-Cookie": f"{PANEL_COOKIE}={secret}; Path=/api/douglas/; HttpOnly; SameSite=Strict; Max-Age=34560000"}
+            panel_session_digest=""
+            write_private(PANEL_DEVICE,json.dumps({"device":panel_digest(secret)}))
+            headers = {"Set-Cookie": panel_cookie(PANEL_COOKIE,secret,34560000)}
             if form:
                 headers["Location"] = "/"
             return self._send(303 if form else 200, b'{"ok":true}', "application/json", headers)
@@ -3597,13 +3659,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/douglas/panel-device":
             if not self._panel_origin() and not self._owner_bearer():
                 return self._json(403,{"ok":False,"eligible":False,"trusted":False})
-            return self._json(200, {"ok":True, "eligible":self._panel_origin(), "trusted":self._paired_panel()})
+            state = self._panel_state()
+            return self._json(200, {"ok":True, "eligible":self._panel_origin(), "paired":bool(state),
+                                    "pin_set":bool(state and state.get("hash")), "trusted":self._paired_panel()})
 
         if path == "/api/state":
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
             return self._json(200, DECK.snapshot())
 
+        if path == "/api/douglas/external-events":
+            if not (self._paired_panel() or self._owner_bearer()):
+                return self._json(403, {"ok":False})
+            return self._external_stream()
         if path == "/api/events":
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
@@ -3934,7 +4002,10 @@ class Handler(BaseHTTPRequestHandler):
                           ("career_chat", "career_confirm", "career_close", "career_status"))
             if body.get("op") not in operations:
                 return self._json(400, {"ok": False, "text": "Unknown private chat operation."})
+            panel = not self._owner_bearer()
             code, result = relay_owner_chat(body,"conversation" if conversation else "jobcontext")
+            if panel and not self._paired_panel():
+                return self._json(403, {"ok":False,"text":"Owner session locked."})
             return self._json(code,result)
 
         if url.path == "/api/douglas/member-recall":
@@ -4265,6 +4336,36 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
     # -- SSE ----------------------------------------------------------------
+
+    def _external_stream(self):
+        """An owner-only observer. A locked PIN revokes even an already-open subscription."""
+        url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/external-events?token={DOUGLAS_AGENT_TOKEN}"
+        headers = {"X-Memory-Owner":hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()}
+        cursor = self.headers.get("Last-Event-ID", "")
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Connection","close")
+        self.close_connection = True
+        self.end_headers()
+        try:
+            while self._paired_panel() or self._owner_bearer():
+                result = _ws_json(url, timeout=3, most=2_000_000, headers=headers)
+                if not (self._paired_panel() or self._owner_bearer()):
+                    break
+                for event in (result or {}).get("events",[]):
+                    key = f"{event['at']:022.6f}-{event['phase']}"
+                    if key <= cursor:
+                        continue
+                    self.wfile.write(f"id: {key}\nevent: turn\ndata: {json.dumps(event)}\n\n".encode())
+                    cursor = key
+                self.wfile.write(b": heartbeat\n\n")
+                self.wfile.flush()
+                time.sleep(1)
+            self.wfile.write(b"event: locked\ndata: {}\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError,ConnectionResetError,OSError):
+            pass
 
     def _sse(self) -> None:
         self.send_response(200)

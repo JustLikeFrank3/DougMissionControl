@@ -143,3 +143,36 @@ with tempfile.TemporaryDirectory() as root:
     assert "Old private wording" not in str(owner("operational_notices"))
     store.rd.close(); store.db.close()
 print("Attribution, owner approval, narrative consent, atomic rollback, retry, cross-door recall and revocation passed.")
+
+# A release biography is independent from a private record about the same subject.
+with tempfile.TemporaryDirectory() as root:
+    path=str(Path(root)/"identity.db")
+    store=mem.Store(path)
+    desk=mem.Desk(store)
+    hidden,_=store.add("fact","Douglas's memory development","An unshared copper keepsake.",
+                       "said","fixture",subject_entity="douglas",source_entity="alex")
+    assert store.install_identity(robot_avatar=True,signature_voice=True)==4 and store.install_identity()==0
+    def inspect(role,tool,**args):
+        return desk.call(role,dict(op="investigate",tool=tool,arguments=args))
+    def bio():
+        return inspect("reader","memory_entities",action="profile",entity="douglas")
+    assert bio()["matching_record_count"] == 4 and "robot portrait" in str(bio()) and "British" in str(bio())
+    assert inspect("owner","memory_entities",action="profile",entity="douglas")["matching_record_count"]==5
+    assert inspect("reader","memory_inspect",action="inventory")["scope"]=="external"
+    assert not inspect("reader","memory_search",action="get",id=hidden)["ok"]
+    assert not desk.call("owner",dict(op="record",external=True,id=hidden))["ok"]
+    assert not desk.call("owner",dict(op="forget",external=True,ids=[hidden]))["ok"]
+    mid=bio()["items"][0]["id"]
+    source=inspect("reader","memory_search",action="provenance",id=mid)
+    assert source["evidence"]["source_title"] and "conversation" not in source["memory"]
+    store.correct(mid,"owner",text="A private revised biography.")
+    store.db.close(); store.rd.close()
+    store=mem.Store(path); desk=mem.Desk(store)
+    assert store.install_identity()==0 and bio()["matching_record_count"]==3
+    assert not inspect("reader","memory_search",action="get",id=mid)["ok"]
+    assert inspect("owner","memory_search",action="get",id=mid)["memory"]["text"]=="A private revised biography."
+    assert store.withdraw_identity()==3 and store.withdraw_identity()==0 and store.install_identity()==0
+    assert inspect("reader","memory_inspect",action="inventory")["inventory"]=="empty"
+    assert inspect("owner","memory_search",action="get",id=hidden)["ok"]
+    assert inspect("owner","memory_search",action="get",id=mid)["ok"]
+    store.db.close(); store.rd.close()

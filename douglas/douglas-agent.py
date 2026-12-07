@@ -925,7 +925,7 @@ def relay_voice_preset(body: dict) -> tuple[int, dict]:
     return 200, switch_request({"op": "voice-set", "voice": body["voice"], "daniel": body["daniel"]})
 
 
-def transcript(chat: str = "") -> list[dict]:
+def transcript(chat: str = "", *, external=False) -> list[dict]:
     """The last N turns. Reads only the file's tail, so a transcript that
     has grown for a year costs the same as one from this morning. With
     `chat`, the last N of that conversation: looked for further back, since
@@ -946,7 +946,7 @@ def transcript(chat: str = "") -> list[dict]:
     # first would let one torn write cost the panel a real turn.
     for line in tail:
         turn = _turn(line)
-        if turn is not None and (not chat or turn.get("chat") == chat):
+        if turn is not None and (turn["via"] == "chatgpt") == external and (not chat or turn.get("chat") == chat):
             turns.append(turn)
     turns, size = turns[-TRANSCRIPT_TURNS:], 0
     for i in range(len(turns) - 1, -1, -1):
@@ -977,6 +977,8 @@ def _turn(line) -> dict | None:
             "who": "user" if t.get("who") == "user" else "douglas",
             "text": str(t["text"])[:LINE_MAX],
             "via": str(t.get("via") or "voice")}
+    if turn["via"]=="chatgpt" and t.get("phase") in ("failed","cancelled"):
+        turn["phase"]=t["phase"]
     if PICTURE_ID.fullmatch(str(t.get("image") or "")):
         turn["image"] = t["image"]       # he drew one: GET /picture?id= has it
     if CHAT_ID.fullmatch(str(t.get("chat") or "")):
@@ -1040,7 +1042,7 @@ def transcript_before(before: object, limit: object, chat: object = "") -> dict:
 def _older(line: bytes, before: float, found: list, chat: str = "") -> None:
     turn = _turn(line.decode("utf-8", "replace")) if line.strip() else None
     ts = turn.get("ts") if turn else None
-    if chat and turn and turn.get("chat") != chat:
+    if turn and (turn["via"] == "chatgpt" or (chat and turn.get("chat") != chat)):
         return
     if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts < before:
         found.append(turn)
@@ -2072,6 +2074,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "forbidden"})
             code, out, kind = picture((parse_qs(urlparse(self.path).query).get("id") or [""])[0])
             return self._send(code, out, kind)
+        if path == "/external-events":
+            if not self._authorised() or not self._memory_owner():
+                return self._send(403, {"error":"Owner credential required."})
+            # Observation is a projection of the existing record. Never accept a caller's speaker label.
+            events = [{"at":r["ts"],"speaker":"ChatGPT" if r["who"]=="user" else "Douglas",
+                       "phase":"received" if r["who"]=="user" else r.get("phase","completed"),"text":r["text"]}
+                      for r in transcript(external=True) if isinstance(r["ts"],(float,int))]
+            return self._send(200, {"ok":True,"events":events})
         if path == "/transcript":
             if not self._authorised():
                 return self._send(403, {"error": "forbidden"})

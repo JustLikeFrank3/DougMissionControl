@@ -119,8 +119,8 @@ export function askView(c: AskScreen): AskView {
       ? 'Listening through this phone. Let go when you have finished. ' + clock(c.now - c.rec.started)
       : 'Starting the microphone…';
   } else if (c.ask && c.ask.flying) {
-    const secs = Math.round((c.now - c.ask.last) / 1000);
-    note = sending + (secs >= 3 ? ' ' + secs + ' s' : '');
+    const secs = Math.max(0, Math.floor((c.now - c.ask.since) / 1000));
+    note = secs >= 3 ? 'Waiting for Douglas’s reply · ' + secs + ' s' : sending;
   } else if (c.ask) {
     const waited = clock(c.now - c.ask.since);
     note = vstate === 'thinking' || vstate === 'listening'
@@ -128,7 +128,7 @@ export function askView(c: AskScreen): AskView {
       : link ? 'No answer from node1 yet. Your question will go by itself when the link ' +
                'is back: keep the app open. ' + waited
       : why ? why + '. Your question will go by itself when that clears: keep the app open. ' + waited
-      : sending;
+      : c.ask.last ? 'Reconnecting to Douglas · ' + waited : sending;
   } else {
     // What DougVoice made of the last press, while it is still news. A
     // press that gets no answer is otherwise indistinguishable from a
@@ -163,7 +163,7 @@ export function meters(d: any): [string, string | null, string][] {
   return [
     ['GPU', fix(gpu.busy_pct, 0), '%'],
     ['MEMORY', tot ? fix(used / G, 0) : null, tot ? '/' + Math.round(tot / G) + 'G' : 'G'],
-    ['TOK/S', fix(llm.gen_tps, 1), ''],
+    ['DECODE TOK/S', fix(llm.gen_tps, 1), ''],
     ['CPU', fix(host.cpu_pct, 0), '%'],
     ['TEMP', fix(host.temp_c, 0), '°C'],
     ['POWER', fix(host.power_w, 0), 'W'],

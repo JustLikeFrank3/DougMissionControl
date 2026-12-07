@@ -102,6 +102,7 @@ function syncConversation() {
   ownerButton.textContent = unlocked ? 'Lock owner conversation' : 'Unlock owner conversation';
   ownerChat.root.hidden = !active || !unlocked;
   $('dgl-log').hidden = !active || unlocked;
+  ownerChat.observe(active && unlocked && memory.owner.paired());
 }
 export function douglasPoll(on) {
   if (!on && keyboardOpen()) closeKeyboard();     // leaving the surface
@@ -224,10 +225,11 @@ function paint(d) {
     ['last heard', agent && voice.last_turn ? fmtAgo(voice.last_turn) : '—'],
   ]);
   // Asking needs the agent and a pipeline that is not mid-turn.
-  var canAsk = agent && vstate !== 'absent' && vstate !== 'thinking' && vstate !== 'listening';
+  var ownerLine = memory?.owner?.active();
+  var canAsk = agent && (ownerLine || (vstate !== 'absent' && vstate !== 'thinking' && vstate !== 'listening'));
   $('dgl-askbar').disabled = !canAsk;
   $('dgl-askbar-s').textContent = !agent ? 'Douglas is unreachable'
-    : vstate === 'absent' ? 'no voice pipeline on Douglas'
+    : ownerLine ? 'tap to type' : vstate === 'absent' ? 'no voice pipeline on Douglas'
     : vstate === 'thinking' ? 'Douglas is thinking…' : 'tap to type';
   if (!agent) $('dgl-note').textContent = d.why || 'douglas-agent did not answer';
   else if ($('dgl-note').dataset.sticky !== '1') $('dgl-note').textContent = '';
@@ -380,7 +382,7 @@ export function wireDouglas() {
   $('dgl-askbar').before(ownerButton);
   ownerButton.onclick = () => {
     if (memory.owner.active()) { ownerChat.clear(); memory.owner.lock(); }
-    else { showTab('mem'); memory.owner.focus(); }
+    else { showTab('mem'); memory.owner.focus(() => showTab('convo')); }
   };
   syncConversation();
   did = didView($('dgl-did'), { get: getJSON, rows: 40 });

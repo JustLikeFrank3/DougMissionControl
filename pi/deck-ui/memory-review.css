@@ -65,3 +65,21 @@
 .import-confirm p { line-height: 1.45; }
 .import-confirm label { padding: 8px; border: 1px solid var(--mut); border-radius: 4px; }
 .import-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+[data-owner-conversation] { min-width: 0; }
+[data-owner-conversation][hidden] { display: none; }
+[data-owner-conversation] [role=log] {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 14px; padding: 4px 8px 8px 0;
+}
+[data-owner-conversation] .turn { flex: none; max-width: min(84%, 64ch); }
+[data-owner-conversation] .douglas { align-self: flex-start; }
+[data-owner-conversation] .txt { text-align: start; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-owner-conversation] .user .txt { background: #102630; border-color: #315461; }
+[data-owner-conversation] .douglas .txt { background: #18202b; border-color: #364354; }
+[data-owner-conversation] time { text-transform: none; letter-spacing: normal; }
+.conversation-actions { flex: none; max-height: 34%; overflow-y: auto; }
+.conversation-actions summary, .conversation-actions select, .conversation-actions button {
+  min-height: 44px; padding: 10px 14px; box-sizing: border-box;
+}
+.conversation-actions summary { cursor: pointer; color: var(--cy); }

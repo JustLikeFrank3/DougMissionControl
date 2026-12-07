@@ -143,9 +143,9 @@ for fixture in reversed(o(op="list")["memories"]):
     share_fixture(desk, fixture["id"], "external")
 got = a(op="recall", text="Where had we got to with the kettle display?")["memories"]
 check("the memories that share the message's words, the nearest first, each with where it came from",
-      ([m["subject"] for m in got], sorted(k for k in got[0] if k in ("confidence","conversation","created","done","due","id")), got[0]["uses"] >= 0),
+      ([m["subject"] for m in got], sorted(k for k in got[0] if k in ("confidence","conversation","created","done","due","id")), "uses" not in got[0]),
       (["kettle display driver", "kettle firmware"],
-       ["confidence", "conversation", "created", "done", "due", "id"], True))
+       ["confidence", "created", "done", "due", "id"], True))
 check("and each that was handed out is marked as used", o(op="get", id=got[0]["id"])["uses"], 1)
 check("a message that shares nothing gets nothing, and one that is all filler asks nothing",
       (a(op="recall", text="What is the capital of France?")["memories"], a(op="recall", text="so what do you think")

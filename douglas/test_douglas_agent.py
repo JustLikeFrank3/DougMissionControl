@@ -191,6 +191,14 @@ with open(transcript_file, "w") as f:
     f.write("not json\n")
 t = agent.transcript()
 check("last N turns, bad line skipped", [x["text"] for x in t], ["turn 2", "turn 3", "turn 4"])
+with open(transcript_file,"a") as stream:
+    for ts,who,phase in ((5,"user",""),(6,"douglas","completed"),(7,"douglas","cancelled")):
+        stream.write(json.dumps({"ts":ts,"via":"chatgpt","who":who,"phase":phase,"text":"external fixture"})+"\n")
+external=agent.transcript(external=True)
+check("external turns are isolated from public status and ordinary pagination",
+      ([r["ts"] for r in external],external[-1].get("phase"),
+       [r["ts"] for r in agent.transcript()],any(r["via"]=="chatgpt" for r in agent.transcript_before(None,100)["lines"])),
+      ([5,6,7],"cancelled",[2,3,4],False))
 check("ptt without a pipeline says so",
       agent.relay_ptt({"action": "start"}),
       (200, {"ok": False, "message": "no voice pipeline installed on Douglas yet"}))

@@ -77,15 +77,13 @@ second = note("decision", "boiler", "They decided to keep the boiler and have it
 share_fixture(desk, first, "external")
 share_fixture(desk, second, "external")
 got = a(op="record", id=second)
-check("the memory itself comes with who vouches, how sure, where from and by which model",
-      (got["ok"], [got["memory"][k] for k in ("text", "source", "confidence", "via", "conversation", "model", "status")]),
-      (True, ["They decided to keep the boiler and have it serviced in May.", "said", 0.9, "phone", "c-feb",
-              "model-two", "active"]))
+check("shared wording retains confidence without exposing a private conversation or model",
+      (got["ok"], got["memory"]["source"], got["memory"]["confidence"], "conversation" in got["memory"],
+       "model" in got["memory"]), (True, "said", .9, False, False))
 check("and with what it took the place of, in the words that had",
       [(m["id"], m["text"], m["status"]) for m in got["replaced"]],
       [(first, "They decided to replace the boiler in March.", "superseded")])
-check("its history says what was done and when, and none of the words",
-      (sorted(got["history"][0]), [h["action"] for h in got["history"]]), (["action", "at", "who"], ["changed audience", "kept"]))
+check("the owner's audit log is private", got["history"], [])
 old = a(op="record", id=first)
 check("asked for the one that was replaced, he is told what stands in its place now",
       (old["memory"]["status"], old["current"]["id"], old["gone"]), ("superseded", second, False))
@@ -104,8 +102,8 @@ assert not a(op="record", id=fixed)["ok"]
 share_fixture(desk, fixed)
 got = a(op="record", id=fixed)
 check("what the owner corrected away is not handed back: the correction is on record, its old words are not",
-      (got["memory"]["text"], got["memory"]["source"], [h["action"] for h in got["history"] if h["action"] != "changed audience"][0],
-       "Leeds" in str(got)), ("His sister Ann lives in York.", "owner", "corrected", False))
+      (got["memory"]["text"], got["memory"]["source"], got["history"],
+       "Leeds" in str(got)), ("His sister Ann lives in York.", "owner", [], False))
 
 print("== what goes with it")
 ann = note("fact", "Ann birthday", "Ann's birthday is the 14th of June.", conversation="c-feb")
@@ -116,8 +114,8 @@ for mid in (ann,plan,other):
 rel = a(op="related", id=ann)["memories"]
 check("the same subject under another kind is found, and said to be that",
       [(m["id"], m["why"]) for m in rel if m["id"] == plan], [(plan, "the same subject")])
-check("and what was noted in the same conversation", [m["why"] for m in rel if m["id"] == second],
-      ["noted in the same conversation"])
+check("a shared relationship does not disclose a private conversation link", [m["why"] for m in rel if m["id"] == second],
+      [])
 check("what has nothing to do with it is not", [m["id"] for m in rel if m["id"] == other], [])
 check("nothing deleted is among them", gone in [m["id"] for m in rel], False)
 before_use = o(op="get", id=plan)["uses"]

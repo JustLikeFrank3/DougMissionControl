@@ -95,18 +95,66 @@ export function memoryView(host, opts) {
     const auth = el('input', 'mem-token');
     auth.type = 'password'; auth.placeholder = 'Owner deck token'; auth.autocomplete = 'off';
     host.appendChild(auth);
-    let trusted = false, eligible = false, checked = false;
+    let trusted = false, paired = false, pinSet = false, eligible = false, checked = false;
+    let digits = '', first = '', submitting = false, afterUnlock = null;
+    const pad = el('section','mem-pin');
+    pad.setAttribute('aria-label','Owner console keypad');
+    const prompt = el('strong'), dots = el('div'), notice = el('div');
+    notice.setAttribute('role','status');
+    const keys = el('div');
+    keys.style.cssText='display:grid;grid-template-columns:repeat(3,minmax(64px,1fr));gap:8px;max-width:340px';
+    pad.append(prompt,dots,keys,notice);
+    host.appendChild(pad);
+    function paintPin() {
+      prompt.textContent = pinSet ? 'Unlock owner console' : first ? 'Confirm your six-digit PIN' : 'Choose your six-digit PIN';
+      dots.textContent = '●'.repeat(digits.length)+'○'.repeat(6-digits.length);
+      dots.setAttribute('aria-label',digits.length+' of 6 digits');
+    }
+    async function enter(key) {
+      if (submitting) return;
+      notice.textContent='';
+      if (key==='Clear') digits='';
+      else if (key==='Delete') digits=digits.slice(0,-1);
+      else digits+=key;
+      paintPin();
+      if (digits.length!==6) return;
+      const value=digits;
+      digits='';
+      if (!pinSet && !first) { first=value; paintPin(); return; }
+      if (!pinSet && first!==value) {
+        first=''; paintPin(); notice.textContent='The entries differed. Choose your PIN again.'; return;
+      }
+      first=''; submitting=true;
+      try {
+        const response=await fetch(device,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({op:pinSet?'unlock':'set_pin',pin:value})});
+        const r=await response.json();
+        if (!r.ok) { notice.textContent=r.text || 'Could not unlock the panel.'; return; }
+        trusted=pinSet=true;
+        controls();
+        refresh(true);
+        if (afterUnlock) { const fn=afterUnlock; afterUnlock=null; fn(); }
+      } catch { notice.textContent='Could not reach the panel. Try again.'; }
+      finally { submitting=false; paintPin(); }
+    }
+    for (const key of ['1','2','3','4','5','6','7','8','9','Clear','0','Delete']) {
+      const b=button('mem-chip',key,()=>enter(key));
+      b.style.cssText='min-height:52px;font-size:20px;touch-action:manipulation';
+      keys.appendChild(b);
+    }
+    paintPin();
     const device = '/api/douglas/panel-device';
     const trust = button('mem-chip', 'Trust this Flight Deck', async () => {
       const r = await request(device, {op:'trust'});
       if (r?.ok) location.reload();
       else say('Could not trust this panel. Check the owner credential.', true);
     });
-    const lock = button('mem-chip', 'Require sign-in', () => owner.lock());
+    const lock = button('mem-chip', 'Lock owner console', () => owner.lock());
     host.append(trust, lock);
     function controls() {
-      auth.hidden = trusted;
-      trust.hidden = trusted || !eligible || !auth.value.trim();
+      auth.hidden = paired || trusted;
+      pad.hidden = !paired || trusted;
+      trust.hidden = paired || trusted || !eligible || !auth.value.trim();
       lock.hidden = !trusted && !auth.value.trim();
       opts.changed?.();
     }
@@ -122,17 +170,31 @@ export function memoryView(host, opts) {
         }).catch(()=>null);
     }
     const ready = fetch(device, {cache:'no-store'}).then(r=>r.json()).then(info=>{
+      paired = info.paired === true; pinSet=info.pin_set===true; paintPin();
       trusted = info.trusted === true; eligible = info.eligible === true; checked = info.ok === true;
     }).catch(()=>{}).finally(controls);
     opts = {...opts,get:path=>request(path),post:request};
-    owner = {active:() => trusted || Boolean(auth.value.trim()), ready, checked:()=>checked,
-      request, focus:() => auth.focus(), lock:async () => {
+    owner = {active:() => trusted || Boolean(auth.value.trim()), paired:()=>trusted, ready, checked:()=>checked,
+      request, focus:(onUnlock) => {
+        afterUnlock=onUnlock;
+        if (paired) { pad.scrollIntoView({block:'nearest'}); keys.querySelector('button')?.focus(); }
+        else auth.focus();
+      }, lock:async () => {
         if (trusted && !(await request(device,{op:'lock'}))?.ok) {
           say('Could not lock this panel. Try again.',true); return;
         }
         auth.value=''; location.reload();
       }};
+    // A history navigation can restore the old DOM before an asynchronous auth check.
+    // Hide it before the browser takes that snapshot; a restored page starts with fresh credentials.
+    window.addEventListener('pagehide', () => {
+      if (owner.active()) document.documentElement.style.visibility = 'hidden';
+    });
+    window.addEventListener('pageshow', e => {
+      if (e.persisted && document.documentElement.style.visibility === 'hidden') location.reload();
+    });
     document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { first=digits=''; paintPin(); }
       if (document.hidden && auth.value && !trusted) {auth.value=''; location.reload();}
     });
     auth.oninput = controls;

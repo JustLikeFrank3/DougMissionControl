@@ -102,6 +102,49 @@ with tempfile.TemporaryDirectory() as d:
         assert all(b"temporary" not in f.read_bytes().lower() for f in (root/"owner"/"chats").glob("*.json"))
         app.end_ephemeral()
         assert "Temporary synthetic" not in str(app.view()) and not app.results
+        # Older replies and records can both describe the current listener in third person.
+        replies=iter(["Ari gave Casey a glass compass.","Ari gave you a glass compass."])
+        phases=[]
+        def review(messages, tools, *_):
+            phases.append(v.TURN.phase)
+            assert tools is None
+            return {"content":next(replies)}
+        body={"speaker":"casey","question":"What did Ari give me?","evidence":[]}
+        assert v.memory_answer(body,"",review)=="Ari gave you a glass compass."
+        assert phases==["memory_answer","perspective_review"]
+        def unknown(messages, tools, *_):
+            assert v.TURN.phase=="memory_answer"
+            return {"content":"Ari gave Casey a glass compass."}
+        assert v.memory_answer(dict(body,speaker=None),"",unknown)=="Ari gave Casey a glass compass."
+        # An old answer is a hint. Re-read only a search still permitted for this scope.
+        question = {"role":"user","content":"Who is Ari?"}
+        lookup = {"name":"memory_search","arguments":'{"action":"search","query":"Ari"}'}
+        mutation = {"name":"memory_change","arguments":'{"action":"forget","id":1}'}
+        old = [question,{"role":"assistant","tool_calls":[{"function":lookup},{"function":mutation}]},
+               {"role":"assistant","content":"Earlier answer"},question]
+        assert v.previous_memory_read(old,"Who is Ari?",{"memory_search":["search"]}) == (
+            "memory_search","search",{"action":"search","query":"Ari"})
+        assert v.previous_memory_read(old,"Who is Ari?",{"memory_change":["forget"]}) is None
+        assert v.previous_memory_read(old,"Who is somebody else?",{"memory_search":["search"]}) is None
+        # A passive memory write may be slow. The owner can read the answer and send another turn meanwhile.
+        entered, release = threading.Event(), threading.Event()
+        slow = broker.load_runtime()
+        def blocked_write(op, **fields):
+            if op=="conversation_memory" and fields.get("action")=="remember":
+                entered.set()
+                assert release.wait(4)
+            return {"ok":True}
+        slow.memory = blocked_write
+        passive = broker.OwnerConversation(slow)
+        passive.pipe.ask = lambda *args: (True,"Understood.")
+        slow.attributed = lambda *args: ("speaker",[{"source_entity":"casey","predicate":"prefers","text":"synthetic"}])
+        try:
+            assert passive.call(dict(op="turn",text="Please use shorter replies.",via="phone",request_id="passive-slow-01"))["ok"]
+            assert entered.wait(1)
+            assert passive.call(dict(op="turn",text="Ready?",via="deck",request_id="passive-slow-02"))["ok"]
+        finally:
+            release.set()
+            passive.passive.join()
         for role in ("assistant","reader"):
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.connect(str(root/(role+".sock")))
