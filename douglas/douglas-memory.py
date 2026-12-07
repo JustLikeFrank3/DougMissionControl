@@ -505,7 +505,7 @@ class Store:
         self.wake = threading.Event()
         self.review = imports.Review()
 
-    def install_identity(self):
+    def install_identity(self, *, robot_avatar=False, signature_voice=False):
         """Install reviewed release facts once. An owner's later edits and removals take precedence."""
         facts = (
             ("persona", "Douglas's conversational identity",
@@ -526,6 +526,12 @@ class Store:
                 return 0
             now = time.time()
             for predicate, subject, text, source in facts:
+                if predicate=="avatar" and robot_avatar:
+                    text += " A robot portrait was subsequently selected as his visual identity."
+                    source += "; operator-verified robot renderer"
+                if predicate=="voice" and signature_voice:
+                    text += " His selected signature voice blends two British synthetic voices."
+                    source += "; operator-verified voice preset"
                 # A separate release assertion cannot deduplicate with or publish an owner's private source.
                 mid = self.db.execute(
                     "INSERT INTO memories(kind,subject,subject_key,text,source,confidence,via,created,updated,"
@@ -2356,8 +2362,9 @@ if __name__ == "__main__":
         serve()
     elif what == "withdraw-identity":
         print("Unmodified release records withdrawn:", Store(DB).withdraw_identity())
-    elif what == "install-identity":
-        print("Approved biographical records added:", Store(DB).install_identity())
+    elif what == "install-identity" and set(sys.argv[2:]) <= {"--robot-avatar","--signature-voice"}:
+        print("Approved biographical records added:", Store(DB).install_identity(
+            robot_avatar="--robot-avatar" in sys.argv[2:], signature_voice="--signature-voice" in sys.argv[2:]))
     elif what == "backup" and len(sys.argv) == 3:
         try:
             print(backup(sys.argv[2]))

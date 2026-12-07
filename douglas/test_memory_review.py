@@ -151,12 +151,12 @@ with tempfile.TemporaryDirectory() as root:
     desk=mem.Desk(store)
     hidden,_=store.add("fact","Douglas's memory development","An unshared copper keepsake.",
                        "said","fixture",subject_entity="douglas",source_entity="alex")
-    assert store.install_identity()==4 and store.install_identity()==0
+    assert store.install_identity(robot_avatar=True,signature_voice=True)==4 and store.install_identity()==0
     def inspect(role,tool,**args):
         return desk.call(role,dict(op="investigate",tool=tool,arguments=args))
     def bio():
         return inspect("reader","memory_entities",action="profile",entity="douglas")
-    assert bio()["matching_record_count"] == 4
+    assert bio()["matching_record_count"] == 4 and "robot portrait" in str(bio()) and "British" in str(bio())
     assert inspect("owner","memory_entities",action="profile",entity="douglas")["matching_record_count"]==5
     assert inspect("reader","memory_inspect",action="inventory")["scope"]=="external"
     assert not inspect("reader","memory_search",action="get",id=hidden)["ok"]
