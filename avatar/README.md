@@ -505,26 +505,11 @@ or leave both and keep the two switches off. Any one is enough.
 
 ## How it behaves
 
-- **The voice owns the clock.** The phone plays his reply through the same
-  media element as before (no Web Audio graph was added, so the iOS
-  loudspeaker routing is untouched) and the face shows the frame that
-  element's `currentTime` has reached. With the face on, the voice waits for
-  three frames or 700 ms, whichever is first, and not at all if there are
-  none to be had.
-- **Cutting in** stops the audio as before, hides the mouth in the same
-  call, aborts the stream and tells the workstation, which stops drawing.
-  New speech takes the card from old speech.
-- **States**: this screen recording → listening; this screen playing →
-  speaking; waiting for his reply, or the server thinking → thinking;
-  otherwise idle. A typed turn answered in writing never moves the mouth.
-  The three non-speaking states are loops drawn from silence, so the mouth
-  is shut; listening nods a little, thinking looks slightly away.
-- **Flight Deck**: a layer under the top strip, over whichever surface is
-  up. A change of his waiting for a yes and a critical notice have the
-  screen first. A touch puts the face away for that turn. It makes no sound
-  and changes nothing about where sound goes.
-- **Reduced motion** (the browser's setting, or `deck-avatar-still=1` in the
-  panel's storage) shows the still portrait and nothing else.
+- **Playback timing.** The phone starts the audio and schedules optional frame work separately. It selects frames by the media player's playback clock. House mirrors receive the clock and playback end through the existing frame stream.
+- **Interruption.** Pausing or cutting in closes the local jaw, releases the frame buffer and cancels optional work. DougVoice also follows Wyoming interruption events and refreshes its house playback cue while speaking.
+- **Expressions.** The operational state selects the pose. The approval queue, Secretary recorder and microphone contribute independent visible signals. The state table and palette are in [DESIGN.md](../docs/DESIGN.md#expressions-and-operational-signals).
+- **Flight Deck.** The portrait docks while approvals and meetings need the existing controls. Critical notices keep priority. The owner can dismiss the face or select classic, auto or always.
+- **Reduced motion.** System settings, the Flight Deck still preference and DougVoice's still setting retain the portrait and status marks.
 - **What is kept**: nothing. Sound is held while it is drawn; a house turn's
   frames are dropped when it ends; the journal has sizes and timings.
 - **`X-Seed`**, on `POST /render` only, is for the bench and for nothing
@@ -569,3 +554,60 @@ python3 pi/deck-api/test_avatar.py        # the routes, with a stand-in workstat
 bash tests/test_deck_ui.sh                # the frame stream, which frame, what the face does, the Flight Deck's rules
 python3 douglas/test_douglas_voice.py     # the house is told, never waited for; an overtaken reply keeps no sound
 ```
+
+## Robot identity migration
+
+The default renderer is now `robot`, not Ditto. It uses existing OpenCV
+and NumPy on CPU. The canonical JPEG is in `assets/`; no facial landmark
+detector, TensorRT, or new inference model is needed. Ditto was validated
+against a human portrait, not this robot; do not feed the robot to Ditto
+without separate validation. The original human image remains at
+`AVATAR_PORTRAIT`, untouched. For an operator-selected legacy presentation,
+set `AVATAR_RENDERER=ditto` on the workstation and `AVATAR_IDENTITY=legacy`
+in node1's boot.env; restore robot by setting both values to `robot`.
+The old human portrait is site-local, so no new copy is committed.
+
+### Deploy to an existing installation
+
+Check out the release revision from `codex/douglas-avatar-identity`. Confirm that the voice state is idle and that there is no recording or pending approval. Back up each destination with its ownership and mode before copying the files below.
+
+| Host | Files and activation |
+|---|---|
+| Linux workstation | Install `avatar/douglas-avatar.py` and `avatar/assets/douglas-canonical.jpeg` under `/opt/douglas-avatar/`. Set `AVATAR_RENDERER=robot` in the service environment, reload systemd if using a drop-in, and restart `douglas-avatar`. The installed NumPy, OpenCV, imageio and ffmpeg suffice. |
+| Douglas | Install `douglas/douglas-agent.py` and `douglas/douglas-voice.py` under `/opt/douglas/`. Restart `douglas-agent` and `douglas-voice` together. These provide state, playback and the time-limited satellite jaw cue. |
+| node1 | Install `pi/deck-api/deck_api.py` as `/opt/flightdeck/deck_api.py`. Update the matching `pi/deck-ui/` assets under `/opt/flightdeck/deck-ui/`, including `avatar.css`, the desktop and mobile stylesheets, JavaScript and robot portrait. Restart `deck-api` for API changes. Reload the kiosk and open web clients. |
+| DougVoice | Install `dougvoice.py`, `douglas-robot.rgb565` and `douglas-poses.zip` from `dougvoice/` under `/opt/dougvoice/`. Restart `dougvoice-face`. The satellite and wake services can continue running. |
+| Native phone / Windows | Rebuild the native app with its bundled portrait through the existing app release process. For Windows, stage the same Python renderer and canonical asset and set `AVATAR_RENDERER=robot` before using `run-avatar.ps1`. |
+
+The Windows release includes a loopback preflight for the existing Python environment. Run it from the staged directory before updating the installed launcher files. [Windows preflight and activation](WINDOWS-ROBOT.md)
+
+Use the normal authenticated health route to confirm `renderer=robot`, `backend=cpu` and seven cached clips. On node1, `/api/avatar` reports the robot identity. If the renderer goes away it returns the static identity and serves the canonical derivative locally. Loop encoding runs in the background on first startup. The GPU worker is optional for this renderer. Retain the installed worker configuration when deploying the display changes.
+
+To select the previous workstation portrait, set `AVATAR_RENDERER=ditto` on the workstation with the existing site-local human portrait configured as `AVATAR_PORTRAIT`. Set `AVATAR_IDENTITY=legacy` on node1. Restart the affected services. DougVoice's previous disc display is selectable with `DOUGVOICE_AVATAR=legacy`. To roll back a deployment, restore the backed-up file versions and service environment for each host, restart its listed units, and reload the kiosk. Node1 web-only updates can be restored and reloaded independently.
+
+### Linux deployment verification, 4 December 2026
+
+The Linux renderer, Douglas agent and voice service, Mission Control web, Flight Deck kiosk and DougVoice face service were deployed. The source JPEG matched the attachment byte for byte. Tests used the same synthetic microphone sample, the same web turn submission and the live voice stack. Each sample starts at the phone's audio POST and ends at the browser's `playing` event. WAV timing starts when the speech response headers arrive. Timings exclude the time spent holding the microphone button.
+
+| Browser measurement, milliseconds | Ditto baseline, three turns | Robot release, three turns |
+|---|---|---|
+| Submission to playing | 5,490 / 4,338 / 3,288 | 10,119 / 21,098 / 3,114 |
+| Median submission to playing | 4,338 | 10,119 |
+| WAV response to playing | 408 / 245 / 225 | 13 / 11 / 12 |
+| Median WAV response to playing | 245 | 12 |
+
+The model journal recorded a 19.16 s prompt evaluation during the 21.10 s turn. The first post-restart turn, measured separately, took 39.10 s. A subsequent animated turn took 3.102 s and a subsequent static-only turn took 3.101 s. The sample establishes faster playback startup and exposes upstream variation. It is too small to establish whole-conversation latency parity.
+
+- **Speech and interruption.** Seventeen distinct displayed frames were matched to their stream timestamps. They fell 0–16 ms behind the web audio clock. Pausing live playback at 53 ms closed the mouth in 2 ms. During a house count, Flight Deck and Mission Control drew 78 and 71 frames respectively. The DougVoice SPI bus recorded 22 mouth-strip writes and zero errors. A compositor capture also matched the canonical face during thinking on the physical 2560 × 720 Flight Deck. Acoustic speaker-to-panel skew was not measured.
+- **Concurrent signals.** Read-only state replay through both deployed web clients exercised pending approval during thinking and speaking, recording and mute together, queue resolution during recording, pause, completion, error, sleep, loss and recovery of the voice link. The checks also covered steady cues under reduced motion. Agent tests exercised real Secretary fixtures and the ledger success/expiry rule, and satellite tests covered concurrent signals and offline button behavior.
+- **Fallback and resources.** Stopping the Linux renderer produced a visible 768 px canonical Mission Control portrait. A separate voiced turn in a static-only browser played with zero frame requests. After restoration the endpoint exposed all seven clips. The Linux renderer reported 47.9 MiB current service memory and a 171.7 MiB peak. An offline 512 px render including JPEG encoding produced 250 frames in 0.577 s. The workstation reported the RTX 5060 Ti and an inactive GPU worker. System-wide GPU use was 3,759 MiB before the migration and 1,082 MiB in a post-deployment sample. No GPU compute process was listed in that sample.
+- **Regression coverage.** Renderer and house-stream tests, deck API and UI tests, native TypeScript and 118 Jest tests, Douglas agent/voice, DougVoice, Secretary Mode, wake, paging, memory and GPU worker fixture suites passed. Windows playback, a physical native phone, room-level wake accuracy and physical LCD-to-speaker timing were outside the measured environments.
+
+On the installed hosts, the first rollout's root-owned backups are in `/var/backups/douglas-avatar-release-<suffix>/`. Their `manifest.json` maps each destination to its saved copy.
+
+| Host | Pre-migration backup suffix | Backup before the integrated expression release |
+|---|---|---|
+| Linux workstation | `d2b69zt4` | `3liibprx` |
+| node1 | `j18jmmj0` | `3yjq8wxo` (subsequent web-only patch backed up under `6lxd3k7j`) |
+| Douglas | `b3yhd2ji` | `sn_v2hkr` |
+| DougVoice | `3uoyqwed` | `2rv8qj9g` |

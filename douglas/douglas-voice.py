@@ -617,6 +617,7 @@ class StateFile:
         self.line = ""                  # which line the turn in hand is on; none between turns
         self.satellite = False
         self.last_turn: float | None = None
+        self.avatar_error_until = 0.0
         self.eyes = False               # a vision model is configured
         self.shot = 0                   # the long side of a photo he can use, if more than a screen sends
         self.heard: dict | None = None  # the last time it listened: how long, how loud, how many words
@@ -632,7 +633,8 @@ class StateFile:
                 log(f"what the screens are shown could not be worked out: {type(e).__name__}")
         return {**more, "state": self.state, "line": self.line, "satellite": self.satellite, "eyes": self.eyes,
                 "shot": self.shot,
-                "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard}
+                "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard,
+                **({"avatar_error_until": self.avatar_error_until} if self.avatar_error_until > time.time() else {})}
 
     def update(self, **kw) -> None:
         """Change any of state / line / satellite / last_turn; writes if
@@ -1380,7 +1382,9 @@ class Face:
         self.at, self.token = at or FaceAt(url), token
         self._to = ""                   # where the request now being sent is going
         self._send = send or self._post
-        self._q: "queue.Queue[tuple[str, str, bytes]]" = queue.Queue(maxsize=6)
+        self._q: "queue.Queue[tuple[str, str, bytes, float, tuple | None]]" = queue.Queue(maxsize=6)
+        self.motion_path = None            # optional small, volatile satellite timing cue
+        self._motion = ("", "")
         self._now = ""                  # the turn the workstation was last told is being spoken
         self._said = 0.0                # when a failure was last put in the journal
         threading.Thread(target=self._run, daemon=True).start()
@@ -1401,7 +1405,17 @@ class Face:
 
     def _run(self) -> None:
         while True:
-            path, turn, body = self._q.get()
+            path, turn, body, event_time, fmt = self._q.get()
+            if fmt:
+                try:
+                    body = wav_of(body, fmt)
+                except (ValueError, OSError, wave.Error):
+                    continue
+            if self.motion_path:
+                try:
+                    self._satellite_motion(path, turn, body, event_time)
+                except (OSError, ValueError, wave.Error):
+                    pass
             self._to = self.at.url()                 # the address in use, as this one is sent
             try:
                 self._send(path, turn, body)
@@ -1415,19 +1429,39 @@ class Face:
                     self._said = time.time()
                     log(f"his face was not told ({type(e).__name__}); the voice goes on without it")
 
-    def _put(self, path: str, turn: str, body: bytes = b"") -> None:
+    def _satellite_motion(self, path, turn, body, event_time):
+        # This runs on the existing optional face worker. Send only jaw
+        # positions, 12.5 Hz, to the LCD. The playback event owns the clock.
+        if path == "/house":
+            with wave.open(io.BytesIO(body), "rb") as sound:
+                steps = []
+                while part := sound.readframes(max(1,round(sound.getframerate()*.08))):
+                    db = loudness(part,sound.getsampwidth())
+                    steps.append(str(min(8,round(8*(min(1, 8*max(0.,10**(db/20)-.004)))**.75))))
+            self._motion = (turn,"".join(steps))
+        elif path == "/house/started" and self._motion[0] == turn:
+            with open(self.motion_path+".tmp","w") as f:
+                json.dump({"start":event_time,"steps":self._motion[1],"turn":turn},f)
+            os.replace(self.motion_path+".tmp",self.motion_path)
+        elif path == "/house/ended" and self._motion[0] == turn:
+            self._motion = ("","")
+            try:
+                os.unlink(self.motion_path)
+            except FileNotFoundError:
+                pass
+
+    def _put(self, path: str, turn: str, body: bytes = b"", fmt=None) -> None:
         try:
-            self._q.put_nowait((path, turn, body))
+            self._q.put_nowait((path, turn, body, time.monotonic(), fmt))
         except queue.Full:
             pass
 
     def speech(self, turn: str, pcm: bytes, fmt: tuple[int, int, int]) -> None:
         """This is about to be played: draw it."""
-        wav = wav_of(pcm, fmt)
-        if len(wav) > self.MOST:
+        if len(pcm) + 44 > self.MOST:
             return
         self._now = turn
-        self._put("/house", turn, wav)
+        self._put("/house", turn, pcm, fmt)
 
     def started(self, turn: str) -> None:
         """Playback of it began just now, as near as this side can tell."""
@@ -1813,7 +1847,9 @@ def system_prompt() -> str:
             "call it your avatar. It is yours in the way your voice is: asked whether you have a face or "
             "an avatar, say that you do, and what it is. You have never seen it, so you do not know what "
             "you look like: say so rather than describe it, unless the person has told you what it "
-            "shows. You cannot switch it on or off or change the picture: those are the owner's to do. "
+            "shows. The canonical portrait supplied by your owner is a friendly retro-futuristic robot, "
+            "with glowing amber eyes, copper antennae, teal accents, and a charcoal background. "
+            "You cannot switch it on or off or change the picture: those are the owner's to do. "
             "Whether it is being drawn at this moment you know only from a reading of yourself"
             + (" (the self tool)" if TOOLS_ON and "self" in TOOLS else "") + ", never from memory.")
     if CAPS_ON:
@@ -10170,15 +10206,17 @@ class Pipeline:
         return turn == self._turn
 
     def run_turn(self, audio: bytes, fmt, via: str, turn: int) -> None:
+        fault = False
         try:
             self._run_turn(audio, fmt, via, turn)
         except Exception as e:                   # noqa: BLE001 — never wedge
+            fault = True
             log(f"turn failed: {e}")
             self.send("error", {"text": str(e)[:200]})
         finally:
             with self._lock:
                 if self._current(turn) and self.state != "listening":
-                    self.st.update(state="idle")
+                    self.st.update(state="idle", avatar_error_until=(time.time() + 4 if fault else 0.0))
 
     def _run_turn(self, audio: bytes, fmt, via: str, turn: int) -> None:
         heard = self._listen(audio, fmt, via)
@@ -10203,6 +10241,7 @@ class Pipeline:
         """A recording from elsewhere: the same turn, with the reply's audio
         kept for collection rather than played here."""
         state = "failed"
+        fault = False
         try:
             heard = self._listen(audio, fmt, via)
             if not heard:
@@ -10225,13 +10264,14 @@ class Pipeline:
                         log("a recorded turn was overtaken while its reply was "
                             "being voiced - the sound is not kept")
         except Exception as e:                   # noqa: BLE001 — never wedge
+            fault = True
             log(f"recorded turn failed: {e}")
         finally:
             if state != "spoken":
                 self._outcome(ask_id, state)
             with self._lock:
                 if self._current(turn) and self.state != "listening":
-                    self.st.update(state="idle")
+                    self.st.update(state="idle", avatar_error_until=(time.time() + 4 if fault else 0.0))
 
     def _listen(self, audio: bytes, fmt, via: str) -> str:
         """Speech to words, and a note of how long and how loud it was."""
@@ -10255,17 +10295,19 @@ class Pipeline:
 
     def run_text(self, text: str, via: str, turn: int, speak: bool,
                  image: bytes = b"") -> None:
+        fault = False
         try:
             reply = self._exchange(text, via, turn, readable, speak, image)
             if reply is not None and speak:
                 self._speak(speakable(reply), turn)
         except Exception as e:                   # noqa: BLE001 — never wedge
+            fault = True
             log(f"typed turn failed: {e}")
             self.tr.append("douglas", f"(I could not answer: {str(e)[:120]})", via)
         finally:
             with self._lock:
                 if self._current(turn) and self.state != "listening":
-                    self.st.update(state="idle")
+                    self.st.update(state="idle", avatar_error_until=(time.time() + 4 if fault else 0.0))
 
     def agent(self, messages, tools, wait: float | None = None) -> tuple[bool, dict | str]:
         """A turn in the editor's agent mode (see EDITOR_AGENT): the
@@ -11880,6 +11922,8 @@ def main() -> None:
                     linked=lambda: bool(sat and sat.connected),
                     speaker=Speaker(SPEAKER_URL) if SPEAKER_URL else None,
                     face=Face(AVATAR_URL, AVATAR_TOKEN, at=FACE_AT) if AVATAR_URL else None)
+    if PIPE.face is not None:
+        PIPE.face.motion_path = VOICE_STATE_FILE + ".motion"
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
     if audmod is not None:
         link, why = wake_link(lambda name, at: PIPE.ears.detected(name, at))

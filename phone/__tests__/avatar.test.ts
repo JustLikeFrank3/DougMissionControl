@@ -114,11 +114,20 @@ describe('what the face is doing', () => {
     expect([presentation(null), presentation({ on: false, playing: true })]).toEqual(['off', 'off']);
   });
   test('this phone is believed before the server', () => {
-    expect(presentation({ on: true, dropped: true, recording: true })).toBe('idle');
+    expect(presentation({ on: true, dropped: true, recording: true })).toBe('offline');
     expect(presentation({ on: true, recording: true, playing: true, server: 'thinking' })).toBe('listening');
     expect(presentation({ on: true, playing: true, server: 'idle' })).toBe('speaking');
     expect(presentation({ on: true, awaiting: true, server: 'idle' })).toBe('thinking');
     expect(presentation({ on: true, server: 'listening' })).toBe('listening');
+  });
+  test('concurrent signals preserve activity', () => {
+    expect(presentation({ on: true, pending: true })).toBe('approval');
+    expect(presentation({ on: true, completed: true })).toBe('completed');
+    expect(presentation({ on: true, pending: true, server: 'thinking' })).toBe('thinking');
+    expect(presentation({ on: true, pending: true, meeting: true, playing: true })).toBe('speaking');
+    expect(presentation({ on: true, server: 'sleeping' })).toBe('sleeping');
+    expect(presentation({ on: true, server: 'error' })).toBe('error');
+    expect(presentation({ on: true, server: 'idle', error: true })).toBe('error');
   });
   test('speech the house is hearing is not this phone\'s to mouth', () => {
     expect(presentation({ on: true, server: 'speaking' })).toBe('idle');

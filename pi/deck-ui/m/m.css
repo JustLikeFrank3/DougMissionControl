@@ -1,3 +1,4 @@
+@import url("../avatar.css");
 /* m.css — the deck at phone width. Same palette and the same rule as the
    panel: colour means state (green up, amber busy, red fault) and nothing
    else. One column, thumb-sized targets, no horizontal scroll. */
@@ -527,3 +528,7 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .mtv .mem-acts .hold-btn { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .mtv .mem-acts .hold-btn .hold { opacity: .35; }
 .mtv .mem-acts .warn .hold { background: var(--am); }
+
+/* Preserve canonical robot proportions; letterbox with its charcoal backdrop. */
+.av { background: #373737; }
+.av .av-still, .av .av-loop, .av .av-speak { object-fit: contain; }

@@ -1085,6 +1085,21 @@ def face_send(path, turn, body):
 
 
 mirror = voice.Face("http://workstation.invalid:9112", "FACE-TOKEN", send=face_send)
+# The satellite gets age and jaw levels only once house playback begins.
+motion = voice.Face("http://fixture.invalid", send=lambda *args: None)
+motion.motion_path = os.path.join(tmp, "jaw.motion")
+pcm = b"\0\0" * 1280 + b"\0\x30" * 1280
+motion.speech("cue-test", pcm, (16000, 2, 1))
+check("preparing pictures never starts the satellite jaw", os.path.exists(motion.motion_path), False)
+motion.started("cue-test")
+until(lambda: os.path.isfile(motion.motion_path))
+with open(motion.motion_path) as f:
+    cue = json.load(f)
+check("silence then a voiced syllable", (cue["turn"],cue["steps"]), ("cue-test","08"))
+motion.ended()
+until(lambda: not os.path.exists(motion.motion_path))
+check("interrupt withdraws the cue", os.path.exists(motion.motion_path),False)
+
 FSENT = []
 faced = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
                        send=lambda *a: FSENT.append(a[0]) or True,

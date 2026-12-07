@@ -34,7 +34,7 @@ import { convoLog, whoLabel } from './convo.js';
 import { meetingsView, recMark, micView } from './secretary.js';
 
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
-var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
+var timer = null, timerMs = 0, last = null, pressed = false, convo = null, surfaceOn = false;
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
@@ -105,9 +105,17 @@ function syncConversation() {
   ownerChat.observe(active && unlocked && memory.owner.paired());
 }
 export function douglasPoll(on) {
-  if (!on && keyboardOpen()) closeKeyboard();     // leaving the surface
-  memoryPoll(on);
-  var want = !on ? 0 : pressed || isBusy(last) ? POLL_FAST_MS : POLL_MS;
+  if (!on && surfaceOn && keyboardOpen()) closeKeyboard();     // leaving the surface
+  surfaceOn = on;
+  repoll();
+}
+
+/* Polled while his surface shows, and also, from anywhere, for as long as
+   a turn begun with the strip's TALK button goes on. */
+function repoll() {
+  memoryPoll(surfaceOn);
+  var busy = pressed || isBusy(last);
+  var want = !(surfaceOn || busy) ? 0 : busy ? POLL_FAST_MS : POLL_MS;
   if (want === timerMs) return;
   if (timer) { clearInterval(timer); timer = null; }
   timerMs = want;
@@ -165,7 +173,7 @@ function tick() {
   getJSON('/api/douglas').then(function (d) {
     paint(d);
     // Re-pace: speed up while a conversation is moving, settle after.
-    if (timerMs) douglasPoll(true);
+    if (timerMs) repoll();
   });
 }
 
@@ -218,6 +226,12 @@ function paint(d) {
   ptt.disabled = (vstate === 'absent' || !!(mic && mic.press && vstate === 'idle')) && !pressed;
   $('dgl-ptt-s').textContent = !agent ? 'NO AGENT'
     : vstate === 'absent' ? 'NO VOICE PIPELINE' : mic && mic.press && vstate === 'idle' ? mic.press : VOICE_SUB[vstate];
+  var talk = $('nav-talk');
+  if (talk) {
+    talk.disabled = ptt.disabled;
+    talk.dataset.state = vstate;
+    $('nav-talk-s').textContent = $('dgl-ptt-s').textContent.toLowerCase();
+  }
 
   rows($('dgl-voice-rows'), [
     ['dougvoice', !agent ? '—' : voice.satellite ? 'connected' : 'not connected'],
@@ -472,8 +486,11 @@ export function wireDouglas() {
   }
   function householdPress(action) {
     return post('/api/douglas/ptt', { action: action }).then(function (r) {
-      if (!r) note('deck-api did not answer', true);
-      else if (!r.ok) note(r.message || 'Douglas refused', true);
+      var why = !r ? 'deck-api did not answer' : !r.ok ? (r.message || 'Douglas refused') : '';
+      if (why) {
+        note(why, true);
+        if ($('nav-talk-s')) $('nav-talk-s').textContent = why.toLowerCase();
+      }
       return r;
     });
   }
@@ -498,26 +515,31 @@ export function wireDouglas() {
 
   // Pointer events with capture: this panel's Chromium delivers pointer
   // events, not Touch Events, and capture keeps a thumb that drifts off the
-  // button from ending the utterance early.
-  ptt.addEventListener('pointerdown', function (e) {
-    if (ptt.disabled || pressed) return;
-    e.preventDefault();
-    try { ptt.setPointerCapture(e.pointerId); } catch (ignored) { }
-    pressed = true;
-    ptt.classList.add('pressed');
-    douglasPoll(true);
-    send('start');
-  });
-  function release(action) {
-    return function () {
-      if (!pressed) return;
-      pressed = false;
-      ptt.classList.remove('pressed');
-      send(action);
-    };
+  // button from ending the utterance early. The strip's TALK button is the
+  // same button, on every surface, for a quick question.
+  function hold(btn) {
+    btn.addEventListener('pointerdown', function (e) {
+      if (btn.disabled || pressed) return;
+      e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch (ignored) { }
+      pressed = true;
+      btn.classList.add('pressed');
+      repoll();
+      send('start');
+    });
+    function release(action) {
+      return function () {
+        if (!pressed || !btn.classList.contains('pressed')) return;
+        pressed = false;
+        btn.classList.remove('pressed');
+        send(action);
+      };
+    }
+    btn.addEventListener('pointerup', release('stop'));
+    // A cancelled pointer (palm, system gesture) is not "I finished speaking".
+    btn.addEventListener('pointercancel', release('cancel'));
+    btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
-  ptt.addEventListener('pointerup', release('stop'));
-  // A cancelled pointer (palm, system gesture) is not "I finished speaking".
-  ptt.addEventListener('pointercancel', release('cancel'));
-  ptt.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  hold(ptt);
+  if ($('nav-talk')) hold($('nav-talk'));
 }

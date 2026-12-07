@@ -29,7 +29,7 @@ here = pathlib.Path(__file__).resolve().parent
 scratch = tempfile.mkdtemp()
 
 # ── a stand-in for his face: says whether it is drawing ──────────────────
-FACE = {"busy": False, "asked": 0}
+FACE = {"busy": False, "asked": 0, "renderer": "fake"}
 
 
 class FaceStub(BaseHTTPRequestHandler):
@@ -38,7 +38,7 @@ class FaceStub(BaseHTTPRequestHandler):
 
     def do_GET(self):                              # noqa: N802
         FACE["asked"] += 1
-        data = json.dumps({"ok": True, "busy": FACE["busy"], "renderer": "fake", "backend": "cpu"}).encode()
+        data = json.dumps({"ok": True, "busy": FACE["busy"], "renderer": FACE["renderer"], "backend": "cpu"}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -429,6 +429,13 @@ st, r = ask("POST", "/jobs", wav_of(2), headers={"X-Job": "f3", "X-Kind": "trans
 check("no new work while he is drawn", (st, r["why"]), (409, "face"))
 FACE["busy"] = False
 until(lambda: not w.face.busy)
+
+# The CPU robot is not a card owner, even while drawing.
+FACE.update(busy=True, renderer="robot")
+until(lambda: w.face.now().get("renderer") == "robot")
+check("robot does not take the GPU lane or reserve avatar VRAM", (w.face.busy, w.face.uses_card), (False, False))
+FACE.update(busy=False, renderer="fake")
+until(lambda: w.face.now().get("renderer") == "fake")
 
 print("the owner's own use of the machine")
 check("the engine is still loaded from the last job", ENGINE.running, True)

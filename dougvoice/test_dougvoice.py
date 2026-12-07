@@ -7,6 +7,7 @@
 import asyncio
 import importlib.util
 import os
+import pathlib
 import sys
 
 FAILS = 0
@@ -167,6 +168,7 @@ print("face")
 check("rgb565 white", dv.rgb565(255, 255, 255), b"\xff\xff")
 check("rgb565 pure red, high byte first", dv.rgb565(255, 0, 0), b"\xf8\x00")
 check("rgb565 pure blue", dv.rgb565(0, 0, 255), b"\x00\x1f")
+os.environ["DOUGVOICE_AVATAR"] = "legacy"
 for s in dv.STATES:
     f = dv.render(s)
     check(f"{s}: full 240x280 RGB565 frame", len(f), 240 * 280 * 2)
@@ -282,6 +284,296 @@ check("proxies openWakeWord, button injects a detection", asyncio.run(wake_shim(
       ("openwakeword", "detection", "ok_nabu", ["describe", "audio-chunk"]))
 check("without openWakeWord it answers describe itself; button still wakes",
       asyncio.run(wake_shim(False))[:3], ("dougvoice-button", "detection", "ok_nabu"))
+
+os.environ.pop("DOUGVOICE_AVATAR", None)
+portrait = (pathlib.Path(dv.__file__).parent / "douglas-robot.rgb565").read_bytes()
+check("robot portrait on the satellite", dv.render("idle")[:len(portrait)] == portrait, True)
+for s_ in dv.MIC_STATES:
+    f_ = dv.render(s_)
+    check(f"{s_}: what this microphone is doing is the screen, not the robot's portrait over it",
+          (f_[:len(portrait)] != portrait, len(f_)), (True, 240 * 280 * 2))
+    check(f"{s_}: the centre of the screen is the ring or disc the earlier face had",
+          f_[(130 * 240 + 120) * 2:(130 * 240 + 120) * 2 + 2],
+          dv.rgb565(0, 0, 0) if s_ in dv.RINGS else dv.rgb565(*dv.COLOURS[s_]))
+
+visual = dv.StateTracker()
+visual.douglas({"state":"idle", "pending": True, "satellite":True}, 10)
+check("approval is a visual hint, not a button state", (visual.visual(10), visual.current(10)), ("approval","idle"))
+visual.douglas({"state":"idle", "avatar_error":True, "satellite":True}, 11)
+check("error is a visual hint", visual.visual(11), "error")
+check("a stale error is no longer shown", visual.visual(14), "idle")
+check("recording is told apart from every other screen, the idle robot included",
+      len({dv.render(s_) for s_ in dv.STATES + dv.MIC_STATES}), len(dv.STATES) + 3)
+
+visual.douglas({"state":"speaking", "pending":True, "satellite":True,
+                "audio":{"muted":True}}, 20, "recording")
+check("independent indicators during speech", (visual.visual(20),visual.signals(20)),
+      ("speaking",("recording",True,True)))
+visual.douglas({"state":"thinking", "pending":False, "satellite":True}, 21, "paused")
+check("approval resolves while recording is paused", (visual.visual(21),visual.signals(21)),
+      ("thinking",("paused",False,False)))
+visual.douglas({"state":"idle", "avatar_completed":True, "satellite":True}, 22)
+check("completion ends even if no fresh poll arrives", (visual.visual(22),visual.visual(25)),("completed","idle"))
+visual.event("satellite-disconnected", 26)
+check("offline clears indications", (visual.visual(26),visual.signals(26)), ("offline",("",False,False)))
+visual.douglas({"state":"idle", "satellite":True}, 27)
+check("reconnected idle", visual.visual(27), "idle")
+check("dimmed offline portrait", dv.render("offline")[:len(portrait)] != portrait, True)
+check("both tips pulse while body is available", dv.antenna_band(portrait,.2) != dv.antenna_band(portrait,.9), True)
+check("recording, mute and approval can share one strip",len(dv.indicator_strip("recording",True,True)),240*16*2)
+
+# ── what this microphone is doing is what the screen says ────────────────
+print("the microphone's state overrides the expression")
+PAUSED = {**HOUSE, "mode": "recording_paused", "session": {"scope": "house", "state": "paused"}}
+MUTED = {"mode": "muted", "mic": "", "muted": True}
+busy = {"pending": True, "avatar_error": True, "avatar_completed": True, "satellite": True}
+for name, audio, want in (("recording", HOUSE, "recording"), ("paused", PAUSED, "paused"), ("muted", MUTED, "muted")):
+    V = dv.StateTracker()
+    V.douglas({"state": "idle", "audio": audio, **busy}, 300)
+    check(f"{name}: the screen says so over an approval, an error and a completion",
+          (V.visual(300), V.current(300)), (want, want))
+    V.douglas({"state": "idle", "audio": audio, "satellite": True}, 301)
+    check(f"{name}: and over the quiet robot", V.visual(301), want)
+    check(f"{name}: a press of the button is not heard",
+          (dv.Button("stream").press(V.visual(301), 302), dv.Button("wake").press(V.visual(301), 302)), (None, None))
+V = dv.StateTracker()
+V.douglas({"state": "speaking", "audio": MUTED, "satellite": True}, 310)
+check("muted, he may still speak: the same as current() says", (V.visual(310), V.current(310)), ("speaking", "speaking"))
+V.douglas({"state": "thinking", "audio": HOUSE, "satellite": True}, 311)
+check("a turn in hand does not overrule a recording", V.visual(311), "recording")
+check("Douglas no longer answering: offline, not a recording last heard of",
+      V.visual(311 + dv.DOUGLAS_TIMEOUT_S + 1), "offline")
+V.douglas({"state": "idle", "satellite": True}, 330)
+check("the meeting over: the robot's own expression again", V.visual(330), "idle")
+
+
+# ── the draw loop, on a board that records what it is told ──────────────
+class FakeBoard:
+    """What the Whisplay driver is, as far as the face can tell: it keeps
+    what was drawn and what the LED was set to, and fails when told to."""
+
+    def __init__(self, fail_next=0, fail_always=False):
+        self.draws, self.rgbs = [], []
+        self.fail_next, self.fail_always, self.calls = fail_next, fail_always, 0
+
+    def set_backlight(self, _v): pass
+    def on_button_press(self, _cb): pass
+    def on_button_release(self, _cb): pass
+
+    def set_rgb(self, *rgb):
+        self.rgbs.append(rgb)
+
+    def draw_image(self, x, y, w, h, data):
+        self.calls += 1
+        if self.fail_always or self.fail_next:
+            self.fail_next = max(0, self.fail_next - 1)
+            raise OSError("SPI transfer failed")
+        self.draws.append((x, y, w, h, bytes(data)))
+
+
+def make_face(board, poses=False):
+    real, dv.open_board = dv.open_board, lambda _env: board
+    try:
+        env = {"DOUGVOICE_REDUCED_MOTION": "0" if poses else "1"}
+        return dv.Face(env)
+    finally:
+        dv.open_board = real
+
+
+def screen(board):
+    """The last whole-screen frame, and the last LED value."""
+    whole = [d[4] for d in board.draws if d[:4] == (0, 0, 240, 280)]
+    return (whole[-1] if whole else None), (board.rgbs[-1] if board.rgbs else None)
+
+
+def feed(face, state, audio=None, **more):
+    voice = {"state": state, "satellite": True, **more}
+    if audio:
+        voice["audio"] = audio
+    face.tracker.douglas(voice, dv.time.monotonic())
+
+
+async def running(face, script):
+    """The face's own tasks, as run() starts them, while `script` plays the
+    part of Douglas."""
+    tasks = [asyncio.ensure_future(face.display()), asyncio.ensure_future(face.led_loop())]
+    try:
+        return await script()
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+SETTLE = 0.45
+
+
+async def through_the_states():
+    board = FakeBoard()
+    face = make_face(board)
+    seen = []
+
+    async def script():
+        for name, audio, shows in (("idle", None, "idle"), ("recording", HOUSE, "recording"),
+                                   ("paused", PAUSED, "paused"), ("muted", MUTED, "muted"),
+                                   ("recording", HOUSE, "recording"), ("idle", None, "idle")):
+            feed(face, "idle", audio)
+            await asyncio.sleep(SETTLE)
+            frame, rgb = screen(board)
+            seen.append((name, frame == dv.render(shows), rgb == dv.led_rgb(shows, 0)))
+    await running(face, script)
+    return seen, board
+
+
+print("the draw loop: idle, recording, paused, muted, idle")
+seen, board = asyncio.run(through_the_states())
+for name, frame_ok, led_ok in seen:
+    check(f"{name}: the whole screen is that state's frame", frame_ok, True)
+    check(f"{name}: and the LED follows", led_ok, True)
+frame, _ = screen(board)
+check("a recording is a full red disc and not a smiling robot",
+      (dv.render("recording")[(130 * 240 + 120) * 2:][:2], dv.render("recording")[:len(portrait)] == portrait),
+      (dv.rgb565(*dv.COLOURS["recording"]), False))
+check("the recording's strip is still drawn under it",
+      any(d[:4] == (0, 262, 240, 16) and d[4] == dv.indicator_strip("recording", False, False) for d in board.draws), True)
+
+
+async def recording_with_an_approval_waiting():
+    board = FakeBoard()
+    face = make_face(board)
+
+    async def script():
+        feed(face, "idle", HOUSE, pending=True)
+        await asyncio.sleep(SETTLE)
+        face.tracker.douglas({"state": "idle", "satellite": True, "audio": HOUSE, "pending": True}, dv.time.monotonic(), "recording")
+        await asyncio.sleep(SETTLE)
+    await running(face, script)
+    return board
+
+
+board = asyncio.run(recording_with_an_approval_waiting())
+check("a recording with an approval waiting: the red disc, the strip says both, no glow where there is no antenna",
+      (screen(board)[0] == dv.render("recording"),
+       any(d[:4] == (0, 262, 240, 16) and d[4] == dv.indicator_strip("recording", False, True) for d in board.draws),
+       len([d for d in board.draws if d[:4] == (0, 0, 240, 24)])), (True, True, 0))
+
+
+async def with_the_real_poses():
+    board = FakeBoard()
+    face = make_face(board, poses=True)
+
+    async def script():
+        feed(face, "thinking")
+        await asyncio.sleep(SETTLE)
+        feed(face, "idle", HOUSE)
+        await asyncio.sleep(SETTLE)
+        return screen(board)
+    return await running(face, script)
+
+
+frame, rgb = asyncio.run(with_the_real_poses())
+check("thinking with the poses on, then a recording: the red disc and the red light",
+      (frame == dv.render("recording"), rgb), (True, dv.led_rgb("recording", 0)))
+
+print("a display that fails")
+dv.LCD_BACKOFF_S = 0.05
+
+
+async def transient(fail_next, feeds):
+    board = FakeBoard(fail_next=fail_next)
+    face = make_face(board)
+    marks = []
+
+    async def script():
+        for audio, wait in feeds:
+            feed(face, "idle", audio)
+            await asyncio.sleep(wait)
+            marks.append(screen(board) + (len(board.rgbs),))
+    await running(face, script)
+    return board, marks
+
+
+board, marks = asyncio.run(transient(2, [(HOUSE, 1.0), (None, 1.0)]))
+check("an error twice running does not stop the screen: the recording frame comes",
+      marks[0][0] == dv.render("recording"), True)
+check("and the light was red", marks[0][1], dv.led_rgb("recording", 0))
+check("the recording over: the screen is the idle robot, not a stale recording",
+      marks[1][0] == dv.render("idle"), True)
+check("and the light is the idle one", marks[1][1], dv.led_rgb("idle", 0))
+
+dv.LCD_RETRIES = 50                       # a long outage: the LED must go on without the screen
+
+
+async def outage():
+    board = FakeBoard()
+    face = make_face(board)
+    log = []
+
+    async def script():
+        feed(face, "idle", HOUSE)
+        await asyncio.sleep(SETTLE)
+        board.fail_always = True          # the LCD goes
+        feed(face, "idle")
+        await asyncio.sleep(SETTLE)
+        log.append(("recording over, LCD down: LED", board.rgbs[-1]))
+        feed(face, "idle", HOUSE)
+        await asyncio.sleep(SETTLE)
+        log.append(("recording again, LCD down: LED", board.rgbs[-1]))
+        feed(face, "idle", MUTED)
+        await asyncio.sleep(SETTLE)
+        log.append(("muted, LCD down: LED", board.rgbs[-1]))
+        feed(face, "idle")
+        board.fail_always = False         # the LCD comes back
+        await asyncio.sleep(1.0)
+        log.append(("LCD back: screen", screen(board)[0] == dv.render("idle")))
+    await running(face, script)
+    return log
+
+
+log = asyncio.run(outage())
+check("while the screen is down the LED goes on following the microphone, and the screen is put right when it is back",
+      log, [("recording over, LCD down: LED", dv.led_rgb("idle", 0)),
+            ("recording again, LCD down: LED", dv.led_rgb("recording", 0)),
+            ("muted, LCD down: LED", dv.led_rgb("muted", 0)),
+            ("LCD back: screen", True)])
+
+dv.LCD_RETRIES = 2
+dv.LCD_STABLE_S = 0.3
+
+
+async def stable_between():
+    board = FakeBoard(fail_next=1)
+    face = make_face(board)
+    out = []
+
+    async def script():
+        feed(face, "idle")
+        await asyncio.sleep(0.8)          # recovered, and running for longer than LCD_STABLE_S
+        board.fail_next = 1
+        feed(face, "idle", HOUSE)
+        await asyncio.sleep(0.8)
+        out.append(screen(board)[0] == dv.render("recording"))
+    await running(face, script)
+    return out
+
+
+check("failures far apart are each the first: one retry each is enough to go on", asyncio.run(stable_between()), [True])
+
+dv.LCD_RETRIES = 4
+
+
+async def hopeless():
+    board = FakeBoard(fail_always=True)
+    face = make_face(board)
+    try:
+        await asyncio.wait_for(face.display(), 10)
+    except OSError:
+        return "re-raised", board.calls
+    return "returned", board.calls
+
+
+check("a screen that never comes back ends the process, for systemd to restart, after LCD_RETRIES tries",
+      asyncio.run(hopeless()), ("re-raised", 4))
 
 print("dougvoice tests passed" if not FAILS else f"{FAILS} FAILED")
 sys.exit(1 if FAILS else 0)

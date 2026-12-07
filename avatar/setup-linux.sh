@@ -122,6 +122,7 @@ done
 install -d -m 755 "$opt" "$opt/bench" "$R/etc/dualboot" "$R/etc/systemd/system"
 install -d -m 750 "$var" "$var/cache"
 install -m 644 "$here/douglas-avatar.py" "$opt/douglas-avatar.py"
+install -D -m 644 "$here/assets/douglas-canonical.jpeg" "$opt/assets/douglas-canonical.jpeg"
 for f in ditto_build_trt.py ditto_bench.py service_bench.py frames.py; do
     [ -f "$here/bench/$f" ] && install -m 644 "$here/bench/$f" "$opt/bench/$f"
 done

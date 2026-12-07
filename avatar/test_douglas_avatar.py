@@ -169,6 +169,15 @@ time.sleep(0.2)
 call("POST", "/house/ended", turn="house-2")
 check("cut short in the house, the drawing stops", until(lambda: not av.STAGE.health()["busy"], 3), True)
 
+call("POST", "/house", wav_of(4.0), turn="house-cut")
+call("POST", "/house/started", turn="house-cut")
+c, r = call("GET", "/house/watch", stream=True)
+t0 = time.monotonic()
+meta, frames, total, _ = read_stream(r, on_frame=lambda n: call("POST", "/house/ended", turn="house-cut") if n==3 else None)
+c.close()
+check("the playback-ended record cuts the mirror short", (meta.get("playback_end"), total == len(frames),
+      time.monotonic()-t0 < 2), (True, True, True))
+
 print("-- what it keeps and says --")
 sys.stderr = real_err
 log = journal.getvalue()

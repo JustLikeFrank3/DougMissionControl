@@ -1,3 +1,4 @@
+@import url("avatar.css");
 /* Flight Deck v0.1 — 2560 x 720 on the XENEON Edge.
    Authored at true panel pixels; #fit scales it down on a laptop so the
    layout can be checked without the hardware.
@@ -76,6 +77,11 @@ html, body {
 .navb.on { color: var(--fg); background: #141d29; box-shadow: inset 0 -3px 0 var(--acc); }
 .navb.alert .s { color: var(--am); }
 .navb.grave .s { color: var(--rd); }
+.navb.talk { color: var(--cy); touch-action: none; user-select: none; }
+.navb.talk.pressed, .navb.talk[data-state="listening"] { color: var(--fg); background: #22142a;
+  box-shadow: inset 0 -3px 0 var(--acc); }
+.navb.talk[data-state="thinking"] .s { color: var(--am); }
+.navb.talk:disabled { opacity: .35; cursor: default; }
 
 .status { margin-left: auto; display: flex; align-items: center; gap: 26px;
           padding: 0 22px; font-size: 16px; color: var(--mut); }
@@ -1136,10 +1142,17 @@ html, body {
 .deckface { position: absolute; inset: 0; z-index: 3; background: var(--bg);
             display: flex; align-items: center; justify-content: center; gap: 48px; }
 .deckface[hidden] { display: none; }
-.deckface .av { position: relative; height: 100%; aspect-ratio: 1; overflow: hidden; background: #1c2630; }
-.deckface .av > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+:is(.deckface, .dgl-ptt) .av { position: relative; height: 100%; aspect-ratio: 1; overflow: hidden; background: #1c2630; }
+:is(.deckface, .dgl-ptt) .av > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
                     transition: opacity .16s linear; }
-.deckface .av .av-loop, .deckface .av .av-speak { opacity: 0; }
+:is(.deckface, .dgl-ptt) .av .av-loop, :is(.deckface, .dgl-ptt) .av .av-speak { opacity: 0; }
+/* On his own surface the face is the talk button's: above its words, so
+   they never cover his mouth, and never in the way of a press. */
+.dgl-ptt > .av { position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+                 height: calc(100% - 92px); max-width: 100%; z-index: 0; pointer-events: none; }
+.dgl-ptt > .av > .av-status { inset: 3% auto auto 50%; }
+.dgl-ptt.has-face { justify-content: flex-end; padding-bottom: 14px; gap: 6px; }
+.dgl-ptt.has-face .dgl-ptt-t { font-size: 26px; }
 .deckface-s { position: absolute; left: 40px; bottom: 32px; font-size: 18px; letter-spacing: .22em;
               color: var(--mut); }
 .deckface-out { position: absolute; right: 40px; bottom: 28px; display: flex; align-items: center; gap: 22px;
@@ -1466,3 +1479,7 @@ html, body {
 .mtv .mem-acts .warn .hold { background: var(--am); }
 .mtv .mem-empty { margin: 0; }
 .mtv .mem-acts .hold-btn { touch-action: none; }
+
+/* Preserve canonical robot proportions; letterbox with its charcoal backdrop. */
+:is(.deckface, .dgl-ptt) .av { background: #373737; }
+.av .av-still, .av .av-loop, .av .av-speak { object-fit: contain; }
