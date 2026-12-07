@@ -82,6 +82,8 @@ done
 install -m 644 "$here/douglas-embed.service" /etc/systemd/system/douglas-embed.service
 install -d -m 755 "$(dirname "$dropin")"
 printf '# Written by embed-setup.sh: douglas-memory may open the embedding service'"'"'s socket.\n[Unit]\nWants=douglas-embed.service\nAfter=douglas-embed.service\n[Service]\nSupplementaryGroups=douglas-embed\n' > "$dropin"
+install -m 644 "$here/douglas_import.py" /opt/douglas/douglas_import.py
+install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
 install -m 755 "$here/douglas-memory.py" /opt/douglas/douglas-memory.py
 systemctl daemon-reload
 systemctl enable --now douglas-embed.service >/dev/null 2>&1

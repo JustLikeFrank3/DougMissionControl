@@ -1,5 +1,13 @@
 # What Douglas can do, as it is found
 
+## Memory and jobContext in conversation
+
+The authenticated phone and Flight Deck share an owner conversation. Douglas can recall an approved memory, find an earlier exchange, or consult jobContext in the normal chat. Career exchanges use temporary session state. A career write requires approval of the displayed change. The Memory view can resume a pending Markdown import and approve selected entries or categories.
+
+The agent reads its provider URL and credential from `DOUGLAS_PRIVATE_JOB_URL` and `DOUGLAS_PRIVATE_JOB_TOKEN` in the root-readable `/etc/douglas/private-jobcontext.env`. Configure `DOUGLAS_OWNER_MEMORY_RELAY` for the agent to match the owner proof derived by Flight Deck. Keep career credentials and private tone settings out of shared voice, archive pre-cutover transcripts privately, and start shared voice with fresh history and public prompt inputs. The agent can read owner capability settings from `/etc/douglas/owner-capabilities.env`.
+
+The room microphone and external clients use their configured audience. Identifying a speaker grants no owner privileges. For a private room question, Douglas can deliver the answer on an authenticated screen. The external MCP exposes only records approved for its audience.
+
 Douglas was asked, through ChatGPT's connector, about Retro Lab, which had
 been merged the same week. He did not know of it until he was briefed by
 hand, and he said he had no memory on that line. This is what was wrong,

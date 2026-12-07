@@ -513,7 +513,9 @@ try:
     SENT.clear()
     feed(pipe, WORD)
     feed(pipe, VOICE * 5)                               # said straight after the word, before he is known to be listening
-    check("the word: he listens", bool(until(lambda: pipe.state == "listening")), True)
+    # The callback updates the state, sends the face event and then ends standby.
+    check("the word: he listens", bool(until(lambda: pipe.state == "listening" and
+                                             "voice-started" in SENT and not link.streaming)), True)
     check("as on a press, and the face is told", (on_disk()["line"], SENT[:1], ears.shown()["mic"]), ("voice", ["voice-started"], "turn"))
     check("standby is over: nothing is held, and the detector's stream has ended", (ears.ring.held(), link.streaming), (0.0, False))
     feed(pipe, VOICE * 10)

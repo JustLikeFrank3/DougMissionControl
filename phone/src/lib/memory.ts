@@ -10,7 +10,7 @@ export const MEMORY_PAGE = 30;
 export const STATES: [string, string][] = [['active', 'KEPT'], ['superseded', 'REPLACED'], ['deleted', 'DELETED']];
 export const KINDS = ['preference', 'fact', 'project', 'decision', 'task', 'lesson', 'fleet', 'summary', 'place',
                       'observation'];
-const HOW: Record<string, string> = { owner: 'you set this', said: 'you said so', observed: 'he saw it happen',
+const HOW: Record<string, string> = { owner: 'you set this', said: 'speaker unidentified', observed: 'he saw it happen',
                                       inferred: 'he worked it out' };
 const WHO: Record<string, string> = { owner: 'you', douglas: 'him', memory: 'the memory itself' };
 
@@ -25,7 +25,10 @@ export function pastLine(h: any, m: any, now: number): string {
 
 /** Where a memory came from and how far to trust it, in one line. */
 export function provenance(m: any, now: number): string {
-  const parts = [HOW[m.source] || m.source || 'unknown'];
+  let origin = HOW[m.source] || m.source || 'unknown';
+  if (m.via === 'import' && m.source === 'inferred') origin = 'reviewed document';
+  else if (m.source === 'said' && m.source_entity) origin = 'reported by ' + m.source_entity;
+  const parts = [origin];
   if (m.via) parts.push(m.via);
   parts.push(fmtAgo(m.updated, now) + ' ago');
   parts.push('sure ' + Math.round((m.confidence || 0) * 100) + '%');

@@ -1,8 +1,9 @@
+import { Alert } from 'react-native';
 /* Douglas.tsx — talk to him, see what he said, see what it costs. */
 
-import { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ComponentRef, useRef, useState } from 'react';
 import {
-  ActionSheetIOS, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View,
+  ActionSheetIOS, Linking, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View,
 } from 'react-native';
 import { Image } from 'expo-image';
 
@@ -10,123 +11,30 @@ import { useDeck } from '../deck';
 import type { Douglas } from '../douglas';
 import { FaceView } from '../FaceView';
 import { douglasHead, meters } from '../lib/ask';
-import { earlierLabel, earlierPath, mergeTurns, oldestTs, Turn, turnKey, whoLabel } from '../lib/convo';
-import { fmtClock } from '../lib/format';
 import { jobLine, jobRows, jobShort } from '../lib/owner';
 import { pick } from '../photo';
 import { Btn, C, Card, Head, s as ui, T, Tone, toneColor } from '../ui';
 import { Approval } from './Approval';
 
-/* ── a picture he drew ──────────────────────────────────────────────────── */
-// It comes as an id on his line. The image is kept by its address, so a log
-// drawn again does not fetch it again: a few hundred kilobytes each time,
-// over a link that is sometimes a relay. A tap fills the screen with it;
-// another puts it back.
-function Picture({ id }: { id: string }) {
-  const { deck } = useDeck();
-  const [ratio, setRatio] = useState(1);
-  const [failed, setFailed] = useState(0);
-  const [big, setBig] = useState(false);
-  const source = useMemo(() => deck.image('/api/douglas/picture?id=' + encodeURIComponent(id)), [deck, id]);
-  // One that did not load is tried again after a quarter of a minute.
-  useEffect(() => {
-    if (!failed) return;
-    const t = setTimeout(() => setFailed(0), 15000);
-    return () => clearTimeout(t);
-  }, [failed]);
-  if (failed) return <T size={12} tone="mut">his picture did not load</T>;
-  return (
-    <>
-      <Pressable onPress={() => setBig(true)} accessibilityLabel="a picture Douglas drew" style={st.pic}>
-        <Image source={source} style={{ width: '100%', aspectRatio: ratio }} contentFit="contain"
-               cachePolicy="memory-disk" recyclingKey={id}
-               onLoad={(e) => { if (e.source.width && e.source.height) setRatio(e.source.width / e.source.height); }}
-               onError={() => setFailed(Date.now())} />
-      </Pressable>
-      <Modal visible={big} animationType="fade" onRequestClose={() => setBig(false)} statusBarTranslucent>
-        <Pressable style={{ flex: 1, backgroundColor: '#000' }} onPress={() => setBig(false)}
-                   accessibilityLabel="put the picture back">
-          <Image source={source} style={{ flex: 1 }} contentFit="contain" cachePolicy="memory-disk" />
-        </Pressable>
-      </Modal>
-    </>
-  );
-}
-
-function TurnLine({ t }: { t: Turn }) {
-  const me = t.who === 'user';
-  return (
-    <View style={[st.turn, me ? { alignSelf: 'flex-end', alignItems: 'flex-end' } : { alignSelf: 'flex-start' }]}>
-      <T size={10} ls={0.14} tone="mut">
-        <T size={10} ls={0.14} tone={me ? 'cy' : 'acc'}>{whoLabel(t)}</T>
-        {' · ' + (t.via || 'voice') + (t.ts ? ' · ' + fmtClock(t.ts) : '')}
-      </T>
-      <View style={st.txt}><T selectable>{t.text || ''}</T></View>
-      {!me && t.image ? <Picture id={t.image} /> : null}
-    </View>
-  );
-}
-
-/* ── the log ────────────────────────────────────────────────────────────── */
-// What /api/douglas carries is only the last few lines. Scrolled to the
-// top, or with EARLIER touched, the log asks for the lines before the oldest
-// it shows and puts them above. It scrolls in its own box, so the page
-// around it stays put while the conversation is read back; only a log
-// already at the bottom follows a new line down.
-function Log({ recent, chat, tall }: { recent: Turn[] | null; chat: string; tall: number }) {
-  const { deck } = useDeck();
-  const { height } = useWindowDimensions();
-  const [, redraw] = useState(0);
-  const m = useRef({ older: [] as Turn[], more: true, loading: false, failed: false, chat: '', stuck: true }).current;
+function ConversationLog({ turns, pending }: { turns: {role:string; text:string}[]; pending:string }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  if (chat !== m.chat) {
-    // Another conversation is in front of him: the log starts again, with
-    // none of the last one's earlier lines.
-    Object.assign(m, { older: [], more: true, loading: false, failed: false, chat, stuck: true });
-  }
-  // Earlier lines, once there are any, keep every line seen since: what
-  // /api/douglas carries slides on, and a line slid out of it must not leave
-  // a hole between the earlier ones and the newest.
-  const shown = recent === null ? m.older : m.older.length ? (m.older = mergeTurns(m.older, recent)) : recent;
-
-  const earlier = useCallback(() => {
-    const before = oldestTs(shown);
-    if (m.loading || !m.more || before == null) return;
-    m.loading = true;
-    m.failed = false;
-    redraw((n) => n + 1);
-    const asked = m.chat;
-    deck.get(earlierPath(before, 0, m.chat)).then((r) => {
-      m.loading = false;
-      if (asked === m.chat) {
-        if (r && r.ok && Array.isArray(r.lines)) {
-          m.older = mergeTurns(r.lines, m.older.length ? m.older : shown);
-          // An answer with nothing in it ends the asking even if it says
-          // more remains: asking again with the same time would get the
-          // same nothing.
-          m.more = !!r.more && r.lines.length > 0;
-        } else {
-          m.failed = true;
-        }
-      }
-      redraw((n) => n + 1);
-    });
-  }, [deck, m, shown]);
-
-  if (!shown.length) return null;
+  const atBottom = useRef(true);
+  const shown = pending ? [...turns, {role:'user', text:pending}] : turns;
   return (
-    <ScrollView ref={scroll} style={{ maxHeight: height * tall }} contentContainerStyle={{ gap: 8 }} nestedScrollEnabled
-                scrollEventThrottle={64} maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
-                onContentSizeChange={() => { if (m.stuck) scroll.current?.scrollToEnd({ animated: false }); }}
-                onScroll={(e) => {
-                  const n = e.nativeEvent;
-                  m.stuck = n.contentSize.height - n.layoutMeasurement.height - n.contentOffset.y <= 24;
-                  if (n.contentOffset.y <= 4) earlier();
-                }}>
-      <Pressable onPress={m.more && !m.loading ? earlier : undefined} style={{ alignSelf: 'center', padding: 6 }}>
-        <T size={10} ls={0.14} tone={!m.more && !m.failed ? 'mut' : 'cy'}>{earlierLabel(m.loading, m.failed, m.more)}</T>
-      </Pressable>
-      {shown.map((t) => <TurnLine key={turnKey(t)} t={t} />)}
+    <ScrollView ref={scroll} style={{maxHeight:360}} nestedScrollEnabled contentContainerStyle={{gap:8}}
+      onContentSizeChange={() => { if (atBottom.current) scroll.current?.scrollToEnd({animated:false}); }}
+      onScroll={({nativeEvent:e}) => {
+        atBottom.current = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height < 24;
+      }} scrollEventThrottle={64}>
+      {shown.map((turn,i) => {
+        const me = turn.role === 'user';
+        return <View key={i} style={[st.turn, {alignSelf:me ? 'flex-end' : 'flex-start'}]}>
+          <T size={11} tone={me ? 'cy' : 'acc'}>{me ? 'You' : 'Douglas'}</T>
+          <View style={[st.txt, me && {borderColor:C.cy, backgroundColor:'#142831'}]}>
+            <T selectable>{turn.text}</T>
+          </View>
+        </View>;
+      })}
     </ScrollView>
   );
 }
@@ -210,14 +118,14 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
   const d = dgl.d || {};
   const agent = !!d.agent;
   const voice = agent && d.voice ? d.voice : null;
-  const chats = voice ? voice.chats || null : null;
   const v = dgl.view;
   const g = (state && state.douglas) || {};
+  const [threadsOpen,setThreadsOpen] = useState(false);
   const talk = part === 'voice';
   // On the page for talking, the last thing he said stands in for the log:
   // a reply whose sound did not come is still there to read.
-  const lines: Turn[] = agent ? d.transcript || [] : [];
-  const last = lines.filter((t) => t.who !== 'user').slice(-1)[0];
+  const privateTurns = dgl.owner?.turns || [];
+  const last = privateTurns.filter(t=>t.role==='assistant').slice(-1)[0];
 
   const camera = () => {
     ActionSheetIOS.showActionSheetWithOptions(
@@ -249,14 +157,28 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
           ))}
         </View>
       ) : null}
+
       <Approval pending={voice ? voice.pending : null} settled={voice ? voice.settled : null}
                 handed={voice ? voice.handed : null} refresh={dgl.refresh} />
       {talk ? (last ? (
-        <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><TurnLine t={last} /></ScrollView>
+        <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><T selectable>{last.text}</T></ScrollView>
       ) : null) : (
         <>
           <Job job={voice ? voice.job : null} />
-          <Log recent={agent ? d.transcript || [] : null} chat={chats ? chats.id : ''} tall={0.42} />
+          <ConversationLog key={dgl.owner?.thread} turns={privateTurns} pending={dgl.pendingText} />
+          {dgl.owner?.room && <Btn label={'ANSWER HERE · '+dgl.owner.room.text}
+            onPress={()=>void dgl.conversation('room_turn',dgl.owner?.room?.id)} />}
+          {dgl.owner && <Btn label="CONVERSATIONS" onPress={()=>setThreadsOpen(!threadsOpen)} />}
+          {threadsOpen && dgl.owner && <View>
+            <Btn label="NEW CONVERSATION" onPress={()=>void dgl.conversation('new')} />
+            {dgl.owner.threads.filter(t=>t.id!==dgl.owner?.thread).map(t=>
+              <Btn key={t.id} label={t.title || 'Untitled'} onPress={()=>void dgl.conversation('resume',t.id)} />)}
+            <Btn label="DELETE THIS CONVERSATION" onPress={()=>Alert.alert('Delete this saved conversation?',undefined,
+              [{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:()=>void dgl.conversation('delete')}])} />
+          </View>}
+          {!!dgl.owner?.approval && <View><T selectable>{dgl.owner.readback}</T>
+            <Btn label="CONFIRM CHANGE" onPress={()=>void dgl.confirm(true)} />
+            <Btn label="DISCARD CHANGE" onPress={()=>void dgl.confirm(false)} /></View>}
         </>
       )}
       {!talk && dgl.shot ? (
@@ -275,7 +197,7 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
           <Btn label="PHOTO" aria="show Douglas a photo" tone="cy" onPress={camera} disabled={v.locked}
                style={{ backgroundColor: C.well }} />
         ) : null}
-        <TextInput value={dgl.text} onChangeText={dgl.setText} editable={!v.locked} maxLength={2000}
+        <TextInput accessibilityLabel="Message Douglas" value={v.locked ? '' : dgl.text} onChangeText={dgl.setText} editable={!v.locked} maxLength={2000}
                    placeholder={v.placeholder} placeholderTextColor={C.mut} returnKeyType="send"
                    onSubmitEditing={dgl.send} autoCorrect keyboardAppearance="dark" submitBehavior="submit"
                    style={[ui.input, { flex: 1, minWidth: 0 }, v.locked && { opacity: 0.4 }]} />
@@ -311,7 +233,7 @@ const st = StyleSheet.create({
   meters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   m: { borderWidth: 1, borderColor: C.ln, padding: 8, flexBasis: '30%', flexGrow: 1, minWidth: 0 },
   turn: { maxWidth: '88%', gap: 2 },
-  txt: { paddingHorizontal: 10, paddingVertical: 8, backgroundColor: C.well, borderWidth: 1, borderColor: C.ln },
+  txt: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: C.well, borderWidth: 1, borderColor: C.ln },
   pic: { alignSelf: 'stretch', marginTop: 4, backgroundColor: C.well, borderWidth: 1, borderColor: C.ln },
   job: { gap: 4, paddingVertical: 10, paddingHorizontal: 12, borderLeftWidth: 2, borderLeftColor: C.ln },
   shot: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 6, borderWidth: 1, borderColor: C.cy,

@@ -445,7 +445,9 @@ test('a memory says where it came from, how old it is and how sure, in that orde
   const day = 86400, now = 2000000000;
   assert.equal(mem.provenance({ source: 'said', via: 'phone', updated: now - 3 * day,
                                 confidence: 0.8, uses: 4 }, now),
-               'you said so · phone · 3 d ago · sure 80% · used 4×');
+               'speaker unidentified · phone · 3 d ago · sure 80% · used 4×');
+  assert.match(mem.provenance({ source: 'said', source_entity: 'casey', updated: now }, now), /^reported by casey/);
+  assert.match(mem.provenance({ source: 'inferred', via: 'import', updated: now }, now), /^reviewed document/);
   assert.equal(mem.provenance({ source: 'owner', via: 'deck', updated: now - 30, confidence: 1 }, now),
                'you set this · deck · 30 s ago · sure 100%');
   assert.equal(mem.provenance({ source: 'inferred', updated: now - 7200, confidence: 0.55 }, now),
