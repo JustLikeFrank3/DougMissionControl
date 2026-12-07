@@ -329,6 +329,7 @@ class Stage:
         self._now_lock = threading.Lock()
         self.loops: dict[str, bytes] = {}
         self.portrait_jpeg = b""
+        self.look = ""                           # which portrait this is: changes when the picture does
         self.house = None                        # the house turn: see House
         self.drawn = {"turns": 0, "frames": 0, "cancelled": 0, "failed": 0}
 
@@ -341,6 +342,10 @@ class Stage:
             os.makedirs(CACHE, exist_ok=True)
             self.renderer = make_renderer()
             self.portrait_jpeg = self._still()
+            # Screens keep the portrait and the loops for an hour. They are
+            # told which look this is and ask by it, so a new portrait is
+            # seen at once and not when the hour is up.
+            self.look = self._loop_key() if PORTRAIT and os.path.isfile(PORTRAIT) else ""
             log(f"{self.renderer.name} ({self.renderer.backend}) ready in {time.time() - t0:.1f} s")
             self.ready.set()
             self._make_loops()
@@ -444,7 +449,8 @@ class Stage:
     def health(self) -> dict:
         out = {"ok": self.ready.is_set(), "renderer": getattr(self.renderer, "name", RENDERER),
                "backend": getattr(self.renderer, "backend", ""), "size": SIZE, "fps": FPS,
-               "busy": self._now is not None, "loops": sorted(self.loops), "drawn": dict(self.drawn)}
+               "busy": self._now is not None, "loops": sorted(self.loops), "drawn": dict(self.drawn),
+               "look": self.look}
         if self.error:
             out["error"] = self.error
         out.update(card())

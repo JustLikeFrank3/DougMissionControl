@@ -60,7 +60,8 @@
           "disableAndroid": true
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      "expo-video"
     ]
   }
 }

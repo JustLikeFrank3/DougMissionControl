@@ -43,6 +43,14 @@ button { font-family: inherit; color: inherit; }
 .conn, .clock { flex: none; }
 .conn { margin-left: auto; font-size: 12px; color: var(--mut); }
 .conn.live { color: var(--gr); }
+/* A change of Douglas's waiting for a yes: a line of its own under the
+   name. Amber and steady while it waits and once his page was seen;
+   pulsing while a page has not been. */
+.top .cue { flex: 1 0 100%; margin-top: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--am);
+            background: #241d0c; color: var(--am); font-size: 12px; letter-spacing: .12em; text-align: left;
+            font-variant-numeric: tabular-nums; cursor: pointer; }
+.top .cue[data-state="paged"] { animation: cue-page 1.2s ease-in-out infinite; }
+@keyframes cue-page { 50% { background: var(--am); color: #14100a; } }
 .conn.dead { color: var(--rd); }
 .clock { font-size: 14px; color: var(--mut); }
 
@@ -235,12 +243,30 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .mem-empty { padding: 6px 0; font-size: 13px; color: var(--mut); }
 
 /* ── a change waiting for a yes, and the switches ── */
-.apv { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px; border: 1px solid var(--acc);
-       background: #17141d; }
+.apv { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px; border: 1px solid var(--am);
+       border-left-width: 4px; background: #1b160c; }
 .apv[hidden] { display: none; }
-.apv-h { font-size: 11px; letter-spacing: .14em; color: var(--acc); }
-.apv-u { font-size: 11px; color: var(--mut); }
+.apv.paged { animation: apv-page 1.2s ease-in-out infinite; }
+@keyframes apv-page { 50% { border-color: #5c4217; background: #241d0c; } }
+.apv-h { font-size: 11px; letter-spacing: .14em; color: var(--am); }
+.apv-u { font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; }
+.apv-p { font-size: 11px; letter-spacing: .1em; color: var(--am); font-variant-numeric: tabular-nums; }
+.apv-w { font-size: 12px; color: var(--mut); overflow-wrap: anywhere; }
+/* SEEN has a row of its own under the two answers: three abreast on a phone
+   cut the words on the button that approves. */
+.apv .mem-acts .apv-seen { flex: 1 0 100%; color: var(--am); border-color: var(--am); }
+/* What became of it, for a short while after: no longer amber, since nothing waits. */
+.apv.done { border-color: var(--ln); background: transparent; animation: none; }
+.apv-o { font-size: 11px; letter-spacing: .14em; color: var(--mut); }
+.apv-o.approved { color: var(--gr); }
+/* With motion off a page is told apart by a heavier edge, not by pulsing. */
+@media (prefers-reduced-motion: reduce) {
+  .top .cue[data-state="paged"] { animation: none; box-shadow: inset 0 0 0 2px var(--am); }
+  .apv.paged { animation: none; border-width: 3px; border-left-width: 4px; }
+}
 .apv-t { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+/* What his code editor has: the words under it explain, they are not a read-back. */
+.apv.editor .apv-t { font-size: 13px; color: var(--mut); }
 .apv .mem-acts .go { touch-action: none; }
 .apv .mem-acts .go .hold { opacity: .35; }
 .jobl { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; padding: 10px 12px;

@@ -5,7 +5,7 @@ import { badge, HOME, menuMark, pageForPush, pageOf, PAGES, titleOf } from '../s
 describe('the pages of the deck', () => {
   test('every part of the deck has one, each named once', () => {
     const ids = PAGES.map((p) => p.id);
-    expect(ids).toEqual(['workstation', 'douglas', 'notices', 'memory', 'chats', 'tools', 'cameras', 'retro', 'fleet', 'phone']);
+    expect(ids).toEqual(['workstation', 'douglas', 'approval', 'voice', 'notices', 'memory', 'chats', 'tools', 'cameras', 'retro', 'fleet', 'phone']);
     expect(new Set(PAGES.map((p) => p.title)).size).toBe(PAGES.length);
   });
   test('a kept page that is no longer one opens on Douglas', () => {
@@ -14,8 +14,9 @@ describe('the pages of the deck', () => {
     expect(titleOf('tools')).toBe('WHAT HE MAY USE');
   });
   test('a tapped notification leads to what it is about', () => {
-    expect([pageForPush('approval'), pageForPush('notice'), pageForPush('probe'), pageForPush('test'), pageForPush(undefined)])
-      .toEqual(['douglas', 'notices', 'fleet', 'notices', 'notices']);
+    expect([pageForPush('approval'), pageForPush('page'), pageForPush('notice'), pageForPush('probe'), pageForPush('test'),
+            pageForPush(undefined)])
+      .toEqual(['approval', 'approval', 'notices', 'fleet', 'notices', 'notices']);
   });
 });
 

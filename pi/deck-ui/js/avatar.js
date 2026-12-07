@@ -98,7 +98,10 @@ export function pickFrame(count, fps, ms) {
    screen is playing his voice (the server calls itself idle by then, and is
    not the judge of that); the server says thinking / listening / speaking;
    nothing. A typed turn that is answered in writing never reaches
-   'speaking' here, because nothing is playing. */
+   'speaking' here, because nothing is playing. A turn the server calls
+   quiet came in on a line this screen is no part of (a chat page, a code
+   editor): he is busy and the face is not in it, so it stays as it was.
+   What he says aloud in the house is still mouthed. */
 export function presentation(s) {
   if (!s || !s.on) return 'off';
   if (s.dropped) return 'idle';
@@ -106,6 +109,7 @@ export function presentation(s) {
   if (s.playing) return 'speaking';
   if (s.awaiting) return 'thinking';
   var server = s.server;
+  if (s.quiet && (server === 'thinking' || server === 'listening')) return 'idle';
   if (server === 'thinking' || server === 'listening') return server;
   if (server === 'speaking') return s.mirror ? 'speaking' : 'idle';   // heard elsewhere: not this screen's to mouth
   return 'idle';
@@ -141,6 +145,25 @@ export function deckShows(mode, state, blocked) {
   return mode === 'always' || state !== 'idle';
 }
 
+/* The still and the loops are kept by a browser for an hour. Asked for by
+   which portrait they are of, a changed portrait is a different address
+   and is fetched at once. */
+export function byLook(path, look) {
+  if (!look || !/^[0-9a-f]{1,32}$/.test(look)) return path;
+  return path + (path.indexOf('?') < 0 ? '?' : '&') + 'v=' + look;
+}
+
+/* A touch puts the Flight Deck's face away; this says whether it is still
+   away. Put away during a turn, it stays away until that turn is over. Put
+   away while nothing was happening (it was being kept up), it stays away
+   until the next turn begins. Either way the touch always works: the face
+   covers the surface under it, and a face that cannot be put away leaves
+   the panel with nothing to press. */
+export function stillAway(whileIdle, state) {
+  var idle = state === 'idle' || state === 'off';
+  return whileIdle ? idle : !idle;
+}
+
 /* ── the DOM around it ─────────────────────────────────────────────── */
 
 /* opts: root (an element to fill), api(path) -> an address deck-api will
@@ -161,7 +184,7 @@ export function createAvatar(opts) {
   loop.muted = true;                       // never a sound from here, whatever the file holds
   loop.defaultMuted = true;
 
-  var state = 'off', loops = [], up = false;
+  var state = 'off', loops = [], up = false, look = '';
   var epoch = 0;                           // every stop and every new speech advances it
   var cur = null;                          // the speech showing now
   var raf = 0;
@@ -176,7 +199,7 @@ export function createAvatar(opts) {
     }
     if (loop.dataset.name !== name) {
       loop.dataset.name = name;
-      loop.src = api('/api/avatar/loop?state=' + name);
+      loop.src = api(byLook('/api/avatar/loop?state=' + name, look));
     }
     var p = loop.play();
     if (p && p.catch) p.catch(function () { show(loop, false); });   // not allowed to: the still stands in
@@ -189,7 +212,7 @@ export function createAvatar(opts) {
     root.dataset.state = next;
     root.hidden = next === 'off';
     if (next === 'off') { stop(); return; }
-    if (!still.getAttribute('src')) still.src = api('/api/avatar/portrait');
+    if (!still.getAttribute('src')) still.src = api(byLook('/api/avatar/portrait', look));
     // While he speaks the loop underneath is the idle one: it is what shows
     // through if the frames are late, and what he returns to.
     setLoop(next === 'speaking' ? 'idle' : next);
@@ -198,6 +221,13 @@ export function createAvatar(opts) {
   function setStatus(st) {
     up = !!(st && st.up);
     loops = (st && st.loops) || [];
+    var now = (st && st.look) || '';
+    if (now !== look) {                    // a different portrait: what is on screen is the old one
+      look = now;
+      loop.dataset.name = '';
+      if (state !== 'off') still.src = api(byLook('/api/avatar/portrait', look));
+      else still.removeAttribute('src');
+    }
     if (!up) stop();
     if (state !== 'off') setLoop(state === 'speaking' ? 'idle' : state);
   }

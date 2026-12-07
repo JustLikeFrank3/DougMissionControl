@@ -126,7 +126,63 @@ with open(voice_file, "w") as f:
     json.dump({"state": "listening", "satellite": True, "ts": time.time()}, f)
 check("fresh heartbeat", agent.voice_state()["state"], "listening")
 check("in brief, for a face to follow: one word and no more",
-      agent.voice_brief(), {"state": "listening", "pending": False})
+      agent.voice_brief(), {"state": "listening", "line": "", "pending": False, "page": "", "waiting": None})
+
+
+def brief_line(line):
+    with open(voice_file, "w") as f:
+        json.dump({"state": "thinking", "line": line, "satellite": True, "ts": time.time()}, f)
+    return agent.voice_brief()["line"], agent.voice_state()["line"]
+
+
+check("which line the turn in hand came in on goes with it, for a screen in the house to know whose turn it is",
+      [brief_line(l) for l in ("editor", "voice")], [("editor", "editor"), ("voice", "voice")])
+check("what is not a short word is no line", [brief_line(l)[0] for l in ("The Editor!", 7, ["editor"], "x" * 40, None)],
+      [""] * 5)
+
+
+def with_handed(handed, pending=None, settled=None):
+    with open(voice_file, "w") as f:
+        json.dump({"state": "idle", "satellite": True, "ts": time.time(), "handed": handed, "pending": pending,
+                   "settled": settled or []}, f)
+    return agent.voice_state(), agent.voice_brief()
+
+
+HAS = {"id": "c0ffee11", "asked": 1000.0, "until": 1600.0, "calls": 2, "page": None,
+       "tools": ["run_terminal_command"], "text": "pytest -q"}
+full, brief = with_handed(HAS)
+check("what his code editor has of his and has not come back with is passed on in the shape it is known to "
+      "have: a number, since when, until when, how many calls, the page. Nothing else that came with it",
+      full["handed"], {"id": "c0ffee11", "asked": 1000.0, "until": 1600.0, "calls": 2, "page": None})
+check("in brief it is told of as what it is, and not as a change: nothing is pending",
+      brief, {"state": "idle", "line": "", "pending": False, "page": "",
+              "waiting": {"id": "c0ffee11", "asked": 1000.0, "until": 1600.0, "page": None, "what": "editor"}})
+rung = dict(HAS, page={"at": 1090.0, "why": "", "sent": {"to": 1, "of": 1, "at": 1091.0}, "acked": None,
+                       "acked_via": ""})
+check("with a page about it, how the page stands is said in the same word as for any page",
+      [with_handed(dict(HAS, page=dict(rung["page"], **over)))[1]["page"]
+       for over in ({"sent": None}, {}, {"acked": 1100.0, "acked_via": "phone"})], ["due", "sent", "acked"])
+CHANGE = {"id": "a1b2c3d4", "kind": "forget", "via": "phone", "text": "This would forget 2 things.",
+          "asked": 1050.0, "until": 1230.0, "page": None}
+full, brief = with_handed(rung, CHANGE)
+check("a change that waits for a yes comes first, since it can be answered on a screen: the short of it is the "
+      "change's, and the full state has both",
+      (brief["pending"], brief["page"], brief["waiting"], full["handed"]["id"], full["pending"]["id"]),
+      (True, "", {"id": "a1b2c3d4", "asked": 1050.0, "until": 1230.0, "page": None}, "c0ffee11", "a1b2c3d4"))
+check("what is not in that shape is nothing: no number, a number that is not one, or not a thing at all",
+      [with_handed(h)[0]["handed"] for h in ({}, {"id": ""}, {"id": 7, "calls": 2}, "c0ffee11", ["c0ffee11"], None)],
+      [None] * 6)
+check("and a count of calls that makes no sense is no count",
+      [with_handed(dict(HAS, calls=c))[0]["handed"]["calls"] for c in (0, -1, 65, True, "2", None, 1, 64)],
+      [0, 0, 0, 0, 0, 0, 1, 64])
+rows = [{"id": "c0ffee11", "kind": "editor", "how": how, "at": 1700.0, "via": "editor", "asked": 1000.0,
+         "paged": None} for how in ("returned", "left", "expired", "approved-by-editor")]
+check("what became of it is passed on with what became of the changes: it came back, it went on to something "
+      "else, or it was no longer waited on. A word that is none of those is not",
+      [(r["kind"], r["how"]) for r in with_handed(None, None, rows)[0]["settled"]],
+      [("editor", "returned"), ("editor", "left"), ("editor", "expired")])
+with open(voice_file, "w") as f:
+    json.dump({"state": "listening", "satellite": True, "ts": time.time()}, f)
 check("no transcript file = empty", agent.transcript(), [])
 with open(transcript_file, "w") as f:
     for i in range(5):
@@ -176,7 +232,7 @@ check("what a job was handed and what became of it is passed on in the shape it 
        "", 1500, False))
 check("the change that is waiting is passed to the owner's screens in the shape it is known to have, and each tool "
       "as on, off or not set up and nothing else", (got["pending"], got["tools"]),
-      (WAITING, {"search": "on", "repo": "off", "draw": "absent"}))
+      (dict(WAITING, page=None), {"search": "on", "repo": "off", "draw": "absent"}))
 with open(voice_file, "w") as f:
     json.dump({"state": "idle", "ts": time.time(), "pending": {"text": "No number."}, "tools": ["search"]}, f)
 check("what is not in that shape is not passed on at all",
@@ -186,6 +242,80 @@ check("an answer needs the number of what it answers and a true or a false: noth
                                              {"id": "a1b2c3d4", "yes": 1}, {"id": 7, "yes": True}, {"id": "", "yes": True})],
       [400] * 6)
 check("and with no pipeline it says so", agent.relay_approval({"id": "a1b2c3d4", "yes": True}),
+      (200, {"ok": False, "message": "no voice pipeline installed on Douglas yet"}))
+
+print("-- a page about what is waiting: passed on, and never an answer --")
+PAGE = {"at": 1_800_000_010.0, "why": "It has waited ten minutes. " * 20, "sent": None, "acked": None,
+        "acked_via": "", "yes": True, "text": "x" * 500}
+
+
+def waiting_with(page):
+    """What the screens are given of a page, and the one word Mission Control looks for."""
+    with open(voice_file, "w") as f:
+        json.dump({"state": "idle", "ts": time.time(), "pending": dict(WAITING, page=page)}, f)
+    return agent.voice_state()["pending"]["page"], agent.voice_brief()["page"]
+
+
+got, word = waiting_with(PAGE)
+check("for the mark every screen shows while something waits, the short of it says which change, since when "
+      "and until when, and how its page stands: never what the change is, where it was asked or why he rang",
+      agent.voice_brief()["waiting"],
+      {"id": "a1b2c3d4", "asked": 1_800_000_000.0, "until": 1_800_000_180.0,
+       "page": {"at": 1_800_000_010.0, "sent": None, "acked": None, "acked_via": ""}})
+check("a page about it is passed to the owner's screens in the shape it is known to have: when it was made and "
+      "his reason, cut to size, and nothing it has no name for; in a word, it is still to go out",
+      (got["at"], len(got["why"]), got["sent"], got["acked"], got["acked_via"], sorted(got), word),
+      (1_800_000_010.0, 200, None, None, "", ["acked", "acked_via", "at", "sent", "why"], "due"))
+check("one that reached no phone is still to go out",
+      waiting_with(dict(PAGE, sent={"to": 0, "of": 2, "at": 1_800_000_012.0})),
+      ({"at": 1_800_000_010.0, "why": PAGE["why"][:200], "sent": {"to": 0, "of": 2, "at": 1_800_000_012.0},
+        "acked": None, "acked_via": ""}, "due"))
+got, word = waiting_with(dict(PAGE, sent={"to": 1, "of": 2, "at": 1_800_000_012.0, "token": "abc123"}))
+check("one that reached a phone has gone, and how many it reached is all that is said of where it went",
+      (got["sent"], word), ({"to": 1, "of": 2, "at": 1_800_000_012.0}, "sent"))
+got, word = waiting_with(dict(PAGE, sent={"to": 1, "of": 2, "at": 1_800_000_012.0}, acked=1_800_000_020.0,
+                              acked_via="phone"))
+check("one the owner says they have seen is that, with when and on which of their screens",
+      (got["acked"], got["acked_via"], word), (1_800_000_020.0, "phone", "acked"))
+got, word = waiting_with(dict(PAGE, sent={"to": "many", "of": True, "at": "soon"}, acked="yes", acked_via="root"))
+check("what is not a number is not passed on as one, nor a screen that is not one of theirs",
+      (got["sent"], got["acked"], got["acked_via"], word), ({"to": 0, "of": 0, "at": None}, None, "", "due"))
+check("with no page there is none, and no word of one; nor with something that is not a page",
+      (waiting_with(None), waiting_with("yes"), waiting_with(["due"])), ((None, ""),) * 3)
+with open(voice_file, "w") as f:
+    json.dump({"state": "idle", "ts": time.time(), "pending": None,
+               "settled": [{"id": "a1b2c3d4", "kind": "push", "how": "approved", "at": 3.0, "via": "phone",
+                            "asked": 1.0, "paged": 2.0, "text": "This would push 2 commits to kettle."},
+                           {"id": "b2b2b2b2", "how": "granted"}, "nor this", {"how": "refused"},
+                           {"id": "c3c3c3c3", "how": "expired"}],
+               "paging": {"on": True, "cooldown_s": 120, "per_hour": 6, "hour": 1, "made": 2, "ack_s": 4.5,
+                          "sent": "many", "why": "x" * 50}}, f)
+got = agent.voice_state()
+check("what became of the changes that waited is passed on as a number and an outcome each, one of the four there "
+      "are, and never the words of one",
+      got["settled"],
+      [{"id": "a1b2c3d4", "kind": "push", "how": "approved", "at": 3.0, "via": "phone", "asked": 1.0, "paged": 2.0},
+       {"id": "c3c3c3c3", "kind": "", "how": "expired", "at": None, "via": "", "asked": None, "paged": None}])
+check("how his doorbell stands is passed on as a yes or no and numbers, and nothing else",
+      (got["paging"]["on"], got["paging"]["cooldown_s"], got["paging"]["per_hour"], got["paging"]["hour"],
+       got["paging"]["made"], got["paging"]["ack_s"], got["paging"]["sent"], "why" in got["paging"],
+       agent.voice_brief()),
+      (True, 120, 6, 1, 2, 4.5, None, False,
+       {"state": "idle", "line": "", "pending": False, "page": "", "waiting": None}))
+with open(voice_file, "w") as f:
+    json.dump({"state": "idle", "ts": time.time(), "paging": {"on": 1}, "settled": "all of it"}, f)
+check("a doorbell is on only where the pipeline says so in as many words, and a list that is not one is empty",
+      (agent.voice_state()["paging"]["on"], agent.voice_state()["settled"]), (False, []))
+check("a word about a page is that it was seen, or how many phones it reached of how many, by the number of what "
+      "is waiting. Nothing else is passed to the pipeline, and nothing with a yes in it, true or false",
+      [agent.relay_page(b)[0] for b in (
+          {}, {"id": "a1b2c3d4"}, {"id": "a1b2c3d4", "do": "approve"}, {"id": "a1b2c3d4", "do": "ack", "yes": True},
+          {"id": "a1b2c3d4", "do": "ack", "yes": False}, {"id": 7, "do": "ack"}, {"id": "", "do": "ack"},
+          {"id": "a1b2c3d4", "do": "sent"}, {"id": "a1b2c3d4", "do": "sent", "to": 3, "of": 2},
+          {"id": "a1b2c3d4", "do": "sent", "to": True, "of": 2}, {"id": "a1b2c3d4", "do": "sent", "to": 1, "of": 999},
+          {"id": "a1b2c3d4", "do": "sent", "to": 1, "of": 2, "yes": True})],
+      [400] * 12)
+check("and with no pipeline it says so", agent.relay_page({"id": "a1b2c3d4", "do": "ack"}),
       (200, {"ok": False, "message": "no voice pipeline installed on Douglas yet"}))
 
 
@@ -218,6 +348,16 @@ check("a yes given on the phone goes to the pipeline with its number, as a yes f
        (200, {"ok": False, "message": "That is no longer waiting for an answer."}),
        [("/approve", {"id": "a1b2c3d4", "yes": True, "via": "phone"}), ("/approve", {"id": "a1b2c3d4", "yes": False, "via": "deck"}),
         ("/approve", {"id": "zzzz", "yes": True, "via": "deck"})]))
+Pipe.seen.clear()
+check("that a page was seen goes to a door of the pipeline's that answers nothing, and never to the one a yes goes "
+      "to: the number, which of the owner's screens, and nothing else. So does how far the page got",
+      (agent.relay_page({"id": "a1b2c3d4", "do": "ack", "via": "phone", "extra": "x"}),
+       agent.relay_page({"id": "a1b2c3d4", "do": "sent", "to": 1, "of": 2, "via": "phone"}),
+       agent.relay_page({"id": "zzzz", "do": "ack", "via": "somewhere"}), Pipe.seen),
+      ((200, {"ok": True, "message": "acknowledged"}), (200, {"ok": True, "message": "noted"}),
+       (200, {"ok": False, "message": "That is no longer waiting for an answer."}),
+       [("/page", {"id": "a1b2c3d4", "do": "ack", "via": "phone"}), ("/page", {"id": "a1b2c3d4", "do": "sent", "to": 1, "of": 2}),
+        ("/page", {"id": "zzzz", "do": "ack", "via": "deck"})]))
 Pipe.seen.clear()
 check("what is done with a conversation goes to the pipeline as which thing, the conversation's number and a name "
       "of a few words, and nothing else: what is not one of the four, or no number of his, is not passed on",
@@ -287,6 +427,9 @@ check("it is passed to the one program that writes it down, as one question and 
        [{"op": "set", "tool": "search", "on": False}, {"op": "set", "tool": "shell", "on": True}]))
 check("and the journal has which and which way", said_by_agent.getvalue().splitlines(),
       ["douglas-agent: search switched off from a screen", "douglas-agent: shell switched on from a screen, refused"])
+agent.relay_voice_preset({"op": "set", "voice": "douglas_v1", "daniel": 70, "path": "/etc/passwd"})
+check("the voice relay passes just the allowed fields to the owner service",
+      SWITCHED[-1], {"op": "voice-set", "voice": "douglas_v1", "daniel": 70})
 agent.SWITCH_SOCKET = os.path.join(sdir, "nobody.sock")
 check("the switches not answering is said", agent.relay_switch({"tool": "search", "on": True}),
       (200, {"ok": False, "message": "the switches did not answer"}))
@@ -689,6 +832,11 @@ def call(path, body=None):
 
 check("without the token, nothing", (call("/memory?op=list")[0], call("/memory", {"op": "purge", "id": first})[0],
                                      call("/memory?token=wrong&op=list")[0]), (403, 403, 403))
+check("a word about a page is asked for with the token like everything else, and a yes cannot be put in it",
+      (call("/page", {"id": "a1b2c3d4", "do": "ack"})[0], call("/page?token=wrong", {"id": "a1b2c3d4", "do": "ack"})[0],
+       call("/page?token=t", {"id": "a1b2c3d4", "do": "ack", "yes": True})[0],
+       call("/page?token=t", {"id": "a1b2c3d4", "do": "ack"})),
+      (403, 403, 400, (200, {"ok": False, "message": "no voice pipeline installed on Douglas yet"})))
 code, got = call("/memory?token=t&op=list&q=coffee&status=active")
 check("with it, the list", (code, [m["text"] for m in got["memories"]]), (200, ["Sam takes his coffee with milk."]))
 check("a GET cannot change anything", (call(f"/memory?token=t&op=delete&id={first}")[0],

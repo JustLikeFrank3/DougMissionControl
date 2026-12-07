@@ -70,7 +70,7 @@ VERSION = 1
 ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 TOOL = re.compile(r"[a-z_]{1,24}")
 CATEGORIES = ("conversation", "lookup", "memory", "records", "code", "machines", "pictures", "archive",
-              "recovery", "conversion", "emulation", "games", "interface", "other")
+              "recovery", "conversion", "emulation", "games", "interface", "presence", "other")
 DIMS = {"implemented": ("yes", "planned", "unknown"),
         "deployed": ("yes", "no", "unknown"),
         "available": ("yes", "no", "degraded", "unknown"),
@@ -618,9 +618,12 @@ def summary(snap: dict, changes=(), limit: int = 3400, now: float | None = None)
             said.append(("nothing of it has" if not real else f"the other {len(unreal)} have not")
                         + " been verified on real hardware: software tests only")
         lines.append(f"{top['name']}, part by part. " + "; ".join(said) + ".")
-    for label, some in (("What you run on", [e for e in under if e["category"] != "interface"]),
+    # How he is seen is neither what he runs on nor a way of reaching him: asked whether he
+    # had a face, with nothing here that said so, he said that he had none.
+    for label, some in (("What you run on", [e for e in under if e["category"] not in ("interface", "presence")]),
                         ("How you are reached, besides the house's own screens and DougVoice",
-                         [e for e in under if e["category"] == "interface"])):
+                         [e for e in under if e["category"] == "interface"]),
+                        ("How you are seen", [e for e in under if e["category"] == "presence"])):
         if some:
             lines.append(label + ": " + "; ".join(
                 f"{e['name']} ({'working' if _bucket(e) == 'ready' else dict(BUCKETS).get(_bucket(e), 'not known just now')})"

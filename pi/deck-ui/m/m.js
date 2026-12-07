@@ -17,7 +17,7 @@ import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
 import { retroView } from '../js/retro.js';
-import { approvalView, switchesView, jobView, chatsView, chatsCount } from '../js/owner.js';
+import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
@@ -344,6 +344,8 @@ function paintDouglasHead(dgl) {
     : m.state === 'loading' ? 'loading model…' : 'model server down';
   sub.className = 'sub' + (dgl.up && m.state === 'running' ? ' ok'
     : dgl.up && m.state === 'loading' ? ' busy' : '');
+  // A change of his waiting for a yes: the mark for it, at the top.
+  cue.paint(dgl.up ? dgl.waiting : null);
   // The chat UI is Douglas's own page, not ours: link straight to it. It is
   // only offered when its door is actually open.
   var chat = $('dgl-chat');
@@ -471,7 +473,8 @@ function paintDouglas(d) {
   var agent = !!d.agent;
   // What is waiting for a yes, and what he may use: both from his own state.
   var tools = agent && d.voice ? d.voice.tools : null;
-  approval.paint(agent && d.voice ? d.voice.pending : null);
+  approval.paint(agent && d.voice ? d.voice.pending : null, agent && d.voice ? d.voice.settled : null,
+    agent && d.voice ? d.voice.handed : null);
   job.paint(agent && d.voice ? d.voice.job : null);
   switches.paint(tools);
   var off = tools ? Object.keys(tools).filter(function (k) { return tools[k] === 'off'; }).length : -1;
@@ -787,6 +790,7 @@ function paintFace() {
     playing: !!speaking,
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
     server: d.agent ? voice.state : '',
+    quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show
   }));
 }
 
@@ -1186,7 +1190,14 @@ function tickMem() {
 var notices = noticesView($('ntc'), { get: getJSON, post: post, count: $('ntc-count') });
 function tickNotices() { notices.refresh(); }
 
-var approval = approvalView($('dgl-apv'), { post: post, via: 'phone' });
+var approval = approvalView($('dgl-apv'), { post: post, via: 'phone', changed: function () { tickDouglas(true); } });
+// The mark at the top while a change waits. A touch goes to the change,
+// and where it is not on the page yet, to his card, where it will be.
+var cue = cueView($('dgl-cue'));
+$('dgl-cue').addEventListener('click', function () {
+  var to = $('dgl-apv').hidden ? $('dgl') : $('dgl-apv');
+  to.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
 var switches = switchesView($('sw'), { post: post });
 // His conversations: a new one, another opened, a name, one deleted.
 var chats = chatsView($('ch'), {

@@ -186,6 +186,16 @@ Stopping it is the off switch for the whole feature. It holds about 2.7 GB of
 the card while it runs, whether or not anybody is talking: stop it before a
 flight.
 
+It does not start by itself. `avatar/start-at-login.ps1` changes that, where
+that is wanted: it puts one file, `douglas-face.cmd`, in the Startup folder of
+whoever runs it, which opens `run-avatar.ps1` minimised at each login (no
+service, no scheduled task, no administrator). Its window is still the off
+switch, and `-Remove` takes the file away again. It then holds its share of
+the card from every login, so the window is closed before a flight. Windows
+does not run a `.ps1` unasked: both scripts are started as
+`powershell -ExecutionPolicy Bypass -File avatar\<script>.ps1`, which lifts
+that for the one run.
+
 ### node1
 
 `/etc/flightsim/boot.env`: `AVATAR_URL=http://<workstation>:9112` and
@@ -193,11 +203,32 @@ flight.
 offers **SHOW HIS FACE**, and the DOUGLAS surface a **FACE · OFF** button
 (off → auto → always).
 
+In auto the face comes up for a turn the house is part of: one spoken to
+him, or asked at the panel, on the phone or in a chat window. A turn typed
+on the chat page, in a code editor or through ChatGPT is somebody working
+at a keyboard somewhere else, and the panel is left as it was while he
+thinks about it; kept up always, the face stays relaxed through it. Which
+lines the face is for is `DECK_FACE_LINES` in the same file, the lines'
+names with spaces between (as installed: `voice deck phone chat`; the
+others are `webui`, `editor`, `chatgpt` and `ops`). The pipeline says which
+line the turn in hand came in on, deck-api says only whether a face keeps
+out of it, and the faces on the phone page and in the app follow the same
+word. What he says aloud in the house is still mouthed on the panel
+whichever line it began on, and a pipeline too old to name the line is
+followed as before.
+
 ### Douglas (only for the Flight Deck to mirror what the house hears)
 
 The same two lines in the voice pipeline's environment. Without them
 `douglas-voice` tells nobody anything. `douglas-agent` gains one small route,
 `/voice`, that the face's state is read from.
+
+They are also how Douglas knows that he has a face. With them, it is in the
+list of what he can do and in his instructions (what it is, that he has never
+seen it, that the picture and the switches are the owner's), and a reading of
+himself says whether the workstation is drawing it at that moment. Without
+them the list says his face is not set up, which is all this program can say:
+node1 can be given a face without Douglas being told.
 
 ### Rolling back
 

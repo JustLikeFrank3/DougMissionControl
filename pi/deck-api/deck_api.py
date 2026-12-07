@@ -27,6 +27,10 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/picture    ?id=<a transcript line's "image">: a picture he drew
     GET  /api/douglas/speech     ?id=<the turn's id>: his reply as a WAV, for
                                  the phone to play
+    POST /api/douglas/approval   {"id":"<what is waiting>","yes":true|false} the
+                                 owner's answer to a change of his; or
+                                 {"id":"...","ack":true}: a page about it was
+                                 seen, which is not an answer
     GET  /api/avatar             whether Douglas's face can be drawn, and by what
     GET  /api/avatar/state       what Douglas is doing, in one word, for a face to follow
     GET  /api/avatar/portrait    the still portrait (JPEG)
@@ -60,7 +64,8 @@ following its journald output. flightsim-boot.sh is unmodified.
     POST /api/eyes/image         {"camera":"<id or name>"}: a picture for him to
                                  look at (DECK_CAMERA_TOKEN); X-Observation says
                                  which camera, when, and how old
-    GET  /api/push               whether notices can be pushed to a phone, and to how many
+    GET  /api/push               whether notices can be pushed to a phone, and to
+                                 how many; and how Douglas's pages have gone
     POST /api/push/register      {"token":"<Apple's device token>","env":"development|production"}
     POST /api/push/forget        {"token":"..."}
     POST /api/push/test          one notification to every registered phone
@@ -822,6 +827,9 @@ def fetch_douglas() -> dict:
             "tts": up and tcp_open(DOUGLAS_HOST, DOUGLAS_TTS_PORT),
             "model": douglas_model() if up else {"state": "absent", "name": None},
             "notices": douglas_notices() if up else None,
+            # A change of his waiting for a yes, and how its page stands: for
+            # the mark in the top bar, whichever surface is up.
+            "waiting": douglas_waiting() if up else None,
             "host": DOUGLAS_HOST,
             "last_alive": time.time() if up else
                 DECK.state.get("douglas", {}).get("last_alive")}
@@ -1818,6 +1826,10 @@ def douglas_status() -> dict:
     if not isinstance(got, dict):
         return {"agent": False, "why": "douglas-agent did not answer"}
     got["agent"] = True
+    # For the faces on the phone page and in the app, which follow this and
+    # not /api/avatar/state: whether the turn in hand is one they keep out of.
+    if isinstance(got.get("voice"), dict):
+        got["voice"]["quiet"] = face_quiet(got["voice"].get("line"))
     return got
 
 
@@ -1861,13 +1873,22 @@ def douglas_ptt(action: str) -> tuple[bool, str]:
 
 
 def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
-    """Two things only the owner's screens ask of Douglas, each passed to his
-    agent in the one shape it has. `approval`: the answer to a change of his
-    that is waiting for a yes, by the number of what was read back.
-    `switch`: one of his tools, on or off."""
+    """Pass validated commands from the owner's screens to Douglas's agent."""
     if not DOUGLAS_AGENT_TOKEN:
         return 502, {"ok": False, "message": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
-    if what == "approval":
+    if what == "approval" and "ack" in body:
+        # Not an answer: the owner saying that a page about what is waiting
+        # has reached them. It is asked for by the same number, and it goes
+        # to a door of Douglas's that can answer nothing (/page), so that no
+        # mistake here or there turns "I have seen it" into a yes. One that
+        # comes with a yes beside it, or with anything but a plain true, is
+        # neither.
+        pid = body.get("id")
+        if not isinstance(pid, str) or not pid or body.get("ack") is not True or "yes" in body:
+            return 400, {"ok": False, "message": "a page is acknowledged by the number of what is waiting and "
+                                                 "ack: true, and nothing else"}
+        what, ask = "page", {"id": pid[:32], "do": "ack", "via": "phone" if body.get("via") == "phone" else "deck"}
+    elif what == "approval":
         pid, yes = body.get("id"), body.get("yes")
         if not isinstance(pid, str) or not pid or not isinstance(yes, bool):
             return 400, {"ok": False, "message": "an answer is the number of what is waiting, and yes: true or false"}
@@ -1881,6 +1902,14 @@ def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
             return 400, {"ok": False, "message": "a conversation is asked for by op (new, switch, rename, "
                                                  "delete) and its number"}
         ask = {"op": op, "id": cid, "title": " ".join(title.split())[:80]}
+    elif what == "voice-preset":
+        op, voice, daniel = body.get("op"), body.get("voice"), body.get("daniel")
+        if op == "show":
+            ask = {"op": "show"}
+        elif op == "set" and voice in ("default", "douglas_v1") and type(daniel) is int and 0 <= daniel <= 100:
+            ask = {"op": "set", "voice": voice, "daniel": daniel}
+        else:
+            return 400, {"ok": False, "message": "invalid voice preset or blend"}
     else:
         tool, on = body.get("tool"), body.get("on")
         if not isinstance(tool, str) or not re.fullmatch(r"[a-z_]{1,24}", tool) or not isinstance(on, bool):
@@ -1994,7 +2023,10 @@ def avatar_status() -> dict:
             got = json.loads(r.read(20_000))
         out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
                    loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking")],
-                   size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")))
+                   size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")),
+                   # which portrait it is drawing: a screen asks for the still and the
+                   # loops by it, so that a changed portrait is not hidden by its cache
+                   look=got["look"] if re.fullmatch(r"[0-9a-f]{1,32}", str(got.get("look") or "")) else "")
     except (urllib.error.URLError, OSError, ValueError):
         pass
     _avatar.update(at=now, got=out)
@@ -2005,12 +2037,29 @@ _avatar_state = {"at": 0.0, "got": None}
 AVATAR_STATES = ("idle", "listening", "thinking", "speaking")
 
 
+# Which lines the face on the panel is for. A turn that came in on any other
+# (the chat page, a code editor, ChatGPT: somebody at a keyboard somewhere
+# else) is not one the room is part of, and the panel is left as it was while
+# he works on it. DECK_FACE_LINES in boot.env: the lines' names, with spaces
+# between. A pipeline that does not say which line a turn is on (an older
+# one) is followed as before: every turn brings the face up.
+FACE_LINES = frozenset(cfg("DECK_FACE_LINES", "voice deck phone chat").split())
+
+
+def face_quiet(line: object) -> bool:
+    """Whether a face keeps out of the turn in hand: it came in on a line,
+    and that line is not one of the face's."""
+    return isinstance(line, str) and bool(line) and line not in FACE_LINES
+
+
 def avatar_state() -> dict:
-    """What Douglas is doing, in one word, and whether something of his is
-    waiting for a yes: all a face needs to follow him, and all it is given.
-    None of what was said. "absent" when he cannot be asked, which a screen
-    takes as no face. Asked of douglas-agent's /voice, which reads one
-    file; kept for 400 ms, so several screens are one question."""
+    """What Douglas is doing, in one word, whether something of his is
+    waiting for a yes, and whether the turn in hand is one a face in the
+    house keeps out of ("quiet"): all a face needs to follow him, and all
+    it is given. None of what was said, and not which line it is.
+    "absent" when he cannot be asked, which a screen takes as no face.
+    Asked of douglas-agent's /voice, which reads one file; kept for 400 ms,
+    so several screens are one question."""
     now = time.monotonic()
     if _avatar_state["got"] is not None and now - _avatar_state["at"] < 0.4:
         return _avatar_state["got"]
@@ -2019,7 +2068,7 @@ def avatar_state() -> dict:
         got = _ws_json(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/voice?token={DOUGLAS_AGENT_TOKEN}",
                        timeout=2, most=2000)
         if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
-            out = {"state": got["state"], "pending": bool(got.get("pending"))}
+            out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
     _avatar_state.update(at=now, got=out)
     return out
 
@@ -2530,7 +2579,11 @@ def push_view(token: str = "") -> dict:
     phones, and whether the one asking is among them."""
     rows, why = push_devices(), push_why()
     return {"ok": True, "configured": not why, "why": why, "devices": len(rows),
-            "here": any(r["token"] == token.lower() for r in rows)}
+            "here": any(r["token"] == token.lower() for r in rows),
+            # Douglas's pages, as this Pi has sent them since it started: how
+            # many went out, how many reached no phone and why the last one
+            # did not, how many were held back by this Pi's own limits.
+            "pages": dict(PAGE_STATS, cooldown_s=PAGE_COOLDOWN_S, per_hour=PAGE_PER_HOUR)}
 
 
 def der_to_raw(der: bytes) -> bytes | None:
@@ -2623,16 +2676,30 @@ def apns_send(token: str, env: str, payload: dict, collapse: str = "") -> tuple[
     return int(code), reason
 
 
-def push(title: str, text: str, kind: str, collapse: str = "") -> dict:
+def push(title: str, text: str, kind: str, collapse: str = "", approval: str = "",
+         badge: int | None = None, urgent: bool = False) -> dict:
     """One notification to every registered phone: {sent, failed, why}.
     A phone Apple says is gone is dropped. A phone built for the other of
     Apple's two services (a build from Xcode uses the sandbox) is found by
-    trying that one, and remembered."""
+    trying that one, and remembered.
+
+    `approval` is the number of the change it is about, for the app to open
+    on: a number of Douglas's making that says nothing and opens nothing by
+    itself. `badge` is the count for the app's icon. `urgent` asks the phone
+    to show it through a Focus (it does where the app has been allowed to).
+    With no title, nothing is shown or sounded and only the count is set."""
     why = push_why()
     rows = push_devices()
     if why or not rows:
         return {"sent": 0, "failed": 0, "why": why or "no phone is registered"}
-    payload = {"aps": {"alert": {"title": title[:120], "body": text[:600]}, "sound": "default"}, "kind": kind}
+    aps: dict = {"alert": {"title": title[:120], "body": text[:600]}, "sound": "default"} if title else {}
+    if badge is not None:
+        aps["badge"] = max(0, int(badge))
+    if urgent and title:
+        aps["interruption-level"] = "time-sensitive"
+    payload = {"aps": aps, "kind": kind}
+    if APPROVAL_ID.fullmatch(approval or ""):
+        payload["approval"] = approval
     sent, failed, last = 0, 0, ""
     gone: set = set()                             # phones Apple says no longer have the app
     moved: dict = {}                              # phones found on the other of Apple's two services
@@ -2685,11 +2752,46 @@ def push_due(rows: list, seen: set | None) -> tuple[list[dict], set]:
     return due, ids
 
 
+def waiting_now(status: object) -> dict | None:
+    """The change of Douglas's that is waiting for a yes, from his status as
+    just read, or None. Only one that can still be answered: with no number,
+    or past its time, or where the time cannot be read, there is none.
+    Nothing is rung or counted for what cannot be verified."""
+    if not isinstance(status, dict) or not status.get("agent"):
+        return None
+    w = (status.get("voice") or {}).get("pending") if isinstance(status.get("voice"), dict) else None
+    if not isinstance(w, dict) or not APPROVAL_ID.fullmatch(str(w.get("id") or "")):
+        return None
+    until = w.get("until")
+    if not isinstance(until, (int, float)) or isinstance(until, bool) or until <= time.time():
+        return None
+    return w
+
+
+def waiting_told(waiting: dict | None, told: dict) -> str:
+    """What the phones are to be told about what is waiting for a yes, given
+    what they were told last: "ask" (a change they have not heard of),
+    "clear" (the one on the app's icon is over: take the number off), or ""
+    for nothing. `told` is updated: {"asked": the numbers already
+    announced, "badged": the one the icon's number stands for}."""
+    pid = waiting["id"] if waiting else ""
+    if pid and pid not in told["asked"]:
+        told["asked"].add(pid)
+        if len(told["asked"]) > 200:
+            told["asked"] = {pid}
+        told["badged"] = pid
+        return "ask"
+    if not pid and told["badged"]:
+        told["badged"] = ""
+        return "clear"
+    return ""
+
+
 def push_watch() -> None:
     """Looks at Douglas's notices and at what is waiting for a yes, and
-    pushes what is new. Only while there is a phone to push to."""
+    pushes what is new. Only while there is a phone to push to. When what
+    was waiting is over, the number on the app's icon is taken off again."""
     seen: set | None = None
-    asked: set = set()
     while True:
         time.sleep(PUSH_EVERY_S)
         try:
@@ -2704,17 +2806,211 @@ def push_watch() -> None:
                     push(f"{str(n.get('severity')).upper()} · {n.get('subject') or 'Douglas'}",
                          str(n.get("text") or ""), "notice", f"notice-{n['id']}")
             status = douglas_status()
-            waiting = (status.get("voice") or {}).get("pending") if status.get("agent") else None
-            if isinstance(waiting, dict) and waiting.get("id") and waiting["id"] not in asked:
-                asked.add(waiting["id"])
-                if len(asked) > 200:
-                    asked = {waiting["id"]}
+            waiting = waiting_now(status)
+            with _page_lock:
+                what = waiting_told(waiting, _told) if status.get("agent") else ""
+            if what == "ask":
                 push("Douglas is waiting for a yes",
                      f"{PUSH_WHAT.get(waiting.get('kind'), 'A change')}, asked on "
                      f"{PUSH_WHERE.get(waiting.get('via'), 'another line')}. Open the app to read it and answer.",
-                     "approval", "approval")
+                     "approval", "approval", approval=waiting["id"], badge=1)
+            elif what == "clear":
+                push("", "", "badge", badge=0)
         except Exception as exc:  # noqa: BLE001 - a dead watch pushes nothing, and says nothing
             DECK.event("deck-api", f"push look failed: {exc}", "warn")
+
+
+# -- a page: Douglas ringing for the owner ------------------------------------
+#
+# Douglas can be given a doorbell (douglas/douglas-voice.py, page_frank):
+# when a change of his is waiting for a yes that has to be given on one of
+# the owner's screens, he may ask for the owner to be paged about it. He
+# reaches nobody himself. The page is in his state, beside the change, and
+# this is what reads it there and rings: one notification to the registered
+# phones, through the same service as the notices, and word back to him of
+# how many it reached, so that every screen shows the same thing.
+#
+# What goes through Apple, and so onto a locked screen, is the same few
+# words every time and the number of the change, for the app to open on.
+# Never what the change is, what kind it is, where it was asked for, or his
+# reason: those are read in the app, behind the deck's token.
+#
+# A page is not an answer and this cannot give one: it reads his state and
+# reports a count, and the only thing it ever sends him is that count. It
+# rings once for a change. It keeps limits of its own, whatever he asks for:
+#   DECK_PAGE_EVERY       seconds between looks for a page to send (5)
+#   DECK_PAGE_COOLDOWN    seconds between one page and the next (60)
+#   DECK_PAGE_PER_HOUR    no more than this many in any hour (12); 0 sends none
+# A limit that cannot be read is taken as "send none".
+APPROVAL_ID = re.compile(r"[0-9a-f]{4,32}")
+PAGE_TITLE, PAGE_TEXT = "Douglas is paging you", "He is waiting for your yes. Open the app to read it and answer."
+# A page about what his code editor has of his: there is nothing to answer in
+# the app, and a locked screen is not told where the waiting is.
+PAGE_TEXT_ELSEWHERE = "Something of his is waiting on you. Open the app to see what."
+PAGE_TRIES = 4                                    # sendings of one page, when Apple is not reached
+
+
+def _page_number(name: str, default: str, least: float) -> float | None:
+    try:
+        v = float(cfg(name, default))
+    except ValueError:
+        return None
+    return v if least <= v < 1e9 else None
+
+
+PAGE_EVERY_S = _page_number("DECK_PAGE_EVERY", "5", 1) or 5.0
+PAGE_COOLDOWN_S = _page_number("DECK_PAGE_COOLDOWN", "60", 0)
+PAGE_PER_HOUR = _page_number("DECK_PAGE_PER_HOUR", "12", 0)
+_page_lock = threading.Lock()
+_told: dict = {"asked": set(), "badged": ""}      # what the phones have been told is waiting
+_pages: dict = {"sent": [], "by": {}}             # when pages went out, and each change's page: {tries, last, done}
+PAGE_STATS: dict = {"sent": 0, "failed": 0, "held": 0, "last": None, "why": ""}
+
+
+def page_due(waiting: dict | None, book: dict, now: float) -> tuple[str, str]:
+    """Whether the page about the change that is waiting is to be sent now:
+    ("send", ""), ("wait", why) for one that is held back for now, or
+    ("", why) for nothing to do. `book` is what has been sent so far.
+
+    Sent once for a change, and tried again only where Apple was not
+    reached, a few times and further apart each time. Not for one the owner
+    has said they saw, not for one that has gone out, and never beyond this
+    Pi's own limits. Where those cannot be read, nothing is sent."""
+    page = waiting.get("page") if waiting else None
+    if not isinstance(page, dict) or not isinstance(page.get("at"), (int, float)):
+        return "", "no page"
+    if page.get("acked"):
+        return "", "seen"
+    if isinstance(page.get("sent"), dict) and page["sent"].get("to"):
+        return "", "sent"
+    mine = book["by"].get(waiting["id"]) or {"tries": 0, "last": 0.0, "done": False}
+    if mine["done"]:
+        return "", "sent"
+    if mine["tries"] >= PAGE_TRIES:
+        return "", "given up"
+    if PAGE_COOLDOWN_S is None or PAGE_PER_HOUR is None or PAGE_PER_HOUR < 1:
+        return "wait", "paging is off on node1"
+    if mine["tries"] and now - mine["last"] < PAGE_EVERY_S * 2 ** mine["tries"]:
+        return "wait", "trying again shortly"
+    recent = [t for t in book["sent"] if now - t < 3600]
+    if recent and now - recent[-1] < PAGE_COOLDOWN_S:
+        return "wait", "cooldown"
+    if len(recent) >= PAGE_PER_HOUR:
+        return "wait", "hourly limit"
+    return "send", ""
+
+
+def page_send(waiting: dict, book: dict, now: float) -> dict:
+    """Ring: the page about this change, to every registered phone. What
+    became of it is written in `book`, counted, said in the deck's events
+    and returned: {to, of, why}."""
+    # What his code editor has is not something the app can answer: the
+    # page says so in other words, and puts no number on the app's icon.
+    elsewhere = waiting.get("what") == "editor"
+    got = push(PAGE_TITLE, PAGE_TEXT_ELSEWHERE if elsewhere else PAGE_TEXT, "page", "approval",
+               approval=waiting["id"], badge=None if elsewhere else 1, urgent=True)
+    to, of = got["sent"], got["sent"] + got["failed"]
+    mine = book["by"].setdefault(waiting["id"], {"tries": 0, "last": 0.0, "done": False})
+    mine.update(tries=mine["tries"] + 1, last=now, done=to > 0, got={"to": to, "of": of})
+    for old in list(book["by"])[:-50]:
+        del book["by"][old]
+    if to:
+        book["sent"] = [t for t in book["sent"] if now - t < 3600] + [now]
+        if not elsewhere:
+            _told["asked"].add(waiting["id"])     # the phones know of it now: no second, plainer notification
+            _told["badged"] = waiting["id"]
+        PAGE_STATS["sent"] += 1
+    else:
+        PAGE_STATS["failed"] += 1
+    PAGE_STATS.update(last=now, why="" if to else got["why"])
+    # How many it reached, and Apple's own word where it reached none: never what it was about.
+    DECK.event("deck-api", f"a page from Douglas reached {to} of {of} phones" if to else
+               f"a page from Douglas reached no phone: {got['why'] or 'no reason given'}", "info" if to else "warn")
+    return {"to": to, "of": of, "why": got["why"]}
+
+
+def douglas_brief() -> dict | None:
+    """His agent's /voice: what he is doing in a word, and the short of what
+    is waiting for a yes (its number, its times, how its page stands; never
+    what it is). It reads one file there, so it can be asked every few
+    seconds. None where he cannot be asked."""
+    if not DOUGLAS_AGENT_TOKEN:
+        return None
+    got = _ws_json(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/voice?token={DOUGLAS_AGENT_TOKEN}",
+                   timeout=2, most=4000)
+    return got if isinstance(got, dict) else None
+
+
+def douglas_waiting() -> dict | None:
+    """For the frame every screen is sent: that a change of Douglas's is
+    waiting for a yes, since when and until when, and how the page about it
+    stands, so that the mark for it can show wherever the panel is. Passed
+    on only in the shape it is known to have, and only while it can still
+    be answered. Never what the change is: that is read where it is
+    answered, behind the deck's token."""
+    brief = douglas_brief()
+    w = waiting_now({"agent": True, "voice": {"pending": brief.get("waiting")}}) if brief else None
+    if not w:
+        return None
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    count = lambda x: x if isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 64 else 0   # noqa: E731
+    page = w.get("page") if isinstance(w.get("page"), dict) and num(w["page"].get("at")) else None
+    sent = page.get("sent") if page and isinstance(page.get("sent"), dict) else None
+    out = {"id": w["id"], "asked": num(w.get("asked")), "until": w["until"],
+           "page": {"at": page["at"], "sent": {"to": count(sent.get("to")), "of": count(sent.get("of"))} if sent else None,
+                    "acked": num(page.get("acked")),
+                    "acked_via": page.get("acked_via") if page.get("acked_via") in ("deck", "phone") else ""}
+                   if page else None}
+    if w.get("what") == "editor":
+        # Not a change: calls of his that his code editor has and has not
+        # come back with. The mark says so, and nothing here answers it.
+        out["what"] = "editor"
+    return out
+
+
+def page_look(book: dict, now: float | None = None) -> str:
+    """One look for a page to send, and the sending. What was done: "sent",
+    "failed", "held" or "". Douglas is asked in a few words (his agent's
+    /voice, which reads one file), so this can look every few seconds.
+    Where he cannot be asked, or what he says is waiting cannot be verified
+    (no number, past its time), nothing is sent."""
+    brief = douglas_brief()
+    if not brief or brief.get("page") != "due":
+        return ""
+    waiting = waiting_now({"agent": True, "voice": {"pending": brief.get("waiting")}})
+    now = time.time() if now is None else now
+    with _page_lock:
+        do, why = page_due(waiting, book, now)
+        if do == "wait":
+            if book.get("held") != (waiting["id"], why):
+                book["held"] = (waiting["id"], why)
+                PAGE_STATS["held"] += 1
+                print(f"page: held back ({why})", file=sys.stderr, flush=True)
+            return "held"
+        # What this Pi made of the page already, and what he has heard of it.
+        mine = (book["by"].get(waiting["id"]) or {}).get("got") if waiting else None
+        heard = waiting["page"].get("sent") if mine else None
+        again = bool(mine) and (not isinstance(heard, dict) or (mine["to"] > 0 and not heard.get("to")))
+        if do != "send" and not again:
+            return ""
+        got = page_send(waiting, book, now) if do == "send" else mine
+    # Word back to him of how many it reached, for every screen to show. His
+    # "due" outlasting a page this Pi has sent means that word was lost: it
+    # is said again, and the phone is not rung again.
+    _ws_json(f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/page?token={DOUGLAS_AGENT_TOKEN}",
+             {"id": waiting["id"], "do": "sent", "to": got["to"], "of": got["of"]}, timeout=4)
+    return "" if do != "send" else "sent" if got["to"] else "failed"
+
+
+def page_watch() -> None:
+    """Looks, every few seconds, for a page of Douglas's to send. On a
+    thread of its own: nothing of his waits on Apple, or on this."""
+    while True:
+        time.sleep(PAGE_EVERY_S)
+        try:
+            page_look(_pages)
+        except Exception as exc:  # noqa: BLE001 - a dead watch rings nobody, and says nothing
+            DECK.event("deck-api", f"page look failed: {type(exc).__name__}", "warn")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3314,8 +3610,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/douglas/approval":
             code, out = douglas_owner("approval", body)
-            # That an answer was given and which way: never what it was to.
-            self._note(("yes" if body.get("yes") is True else "no" if body.get("yes") is False else "not an answer")
+            # That an answer was given and which way, or that a page was
+            # said to be seen: never what it was to.
+            self._note(("seen" if "ack" in body else "yes" if body.get("yes") is True
+                        else "no" if body.get("yes") is False else "not an answer")
                        + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
@@ -3325,6 +3623,10 @@ class Handler(BaseHTTPRequestHandler):
             op = body.get("op")
             self._note((op if op in ("new", "switch", "rename", "delete") else "not a thing to do")
                        + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/voice-preset":
+            code, out = douglas_owner("voice-preset", body)
             return self._json(code, out)
 
         if path == "/api/douglas/switch":
@@ -3516,7 +3818,7 @@ def main() -> None:
         # as an ordinary user is still useful, just without the state file.
         pass
 
-    for fn in (poller, journal_follower, push_watch):
+    for fn in (poller, journal_follower, push_watch, page_watch):
         threading.Thread(target=fn, daemon=True).start()
 
     server = ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)

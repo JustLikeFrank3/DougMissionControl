@@ -98,6 +98,16 @@ check("first write is idle, no satellite",
 check("agent reads it as idle", agent.voice_state()["state"], "idle")
 st.update(satellite=True)
 check("satellite change written", on_disk()["satellite"], True)
+st.update(state="thinking", line="editor")
+check("which line the turn in hand is on is written with it", (on_disk()["state"], on_disk()["line"]),
+      ("thinking", "editor"))
+st.update(state="speaking")
+check("and stays while the turn goes on", on_disk()["line"], "editor")
+st.update(state="idle")
+check("between turns there is no line", (on_disk()["state"], on_disk()["line"]), ("idle", ""))
+st.update(state="thinking", line="nonsense")
+check("and what is not a line is no line", on_disk()["line"], "")
+st.update(state="idle")
 before = on_disk()["ts"]
 time.sleep(0.02)
 st.heartbeat()
@@ -172,7 +182,9 @@ SYS = SEEN["messages"][0]["content"]
 check("prompt forbids inventing facts about the house", "Never invent facts" in SYS, True)
 check("prompt admits he has no sensors", "You have no sensors in it" in SYS, True)
 check("and knows nothing outside without a look", "without a look in this turn you do not know" in SYS, True)
-check("prompt separates banter from real questions", ("Banter:" in SYS, "Real questions:" in SYS), (True, True))
+check("prompt separates pure banter from real requests and preserves the task when both occur",
+      ("Banter on its own:" in SYS, "Real questions:" in SYS,
+       "If a joke accompanies a real request, carry out the request" in SYS), (True, True, True))
 NOTE = SEEN["messages"][-1]["content"]
 check("the message says where it came from", "Doug Mission Control touchscreen" in NOTE, True)
 check("and carries today's date", time.strftime("%A %d %B %Y") in NOTE, True)
@@ -645,7 +657,6 @@ try:
 except ValueError:
     opened = "refused"
 check("it will not send something that is not a picture", opened, "refused")
-es.shutdown()
 voice.EYES_URL = ""
 
 print("-- real speakers elsewhere, when they are up --")
@@ -1020,6 +1031,18 @@ check("a data: URL straight from a browser is accepted too",
       say({"text": "and this", "image": "data:image/png;base64," + base64.b64encode(PNG).decode()}),
       (200, "thinking"))
 until(lambda: voice.PIPE.state == "idle" and SAW[-1] == (len(PNG), "and this"))
+voice.PIPE.see = real_see
+before = len(lines())
+check("a mobile photo goes through the agent to the vision endpoint",
+      agent.relay_say({"text": "What color is the bicycle?", "image": base64.b64encode(PNG).decode(),
+                       "via": "phone"}), (200, {"ok": True, "message": "thinking"}))
+until(lambda: voice.PIPE.state == "idle" and len(lines()) >= before + 2)
+vision_messages = EYE["body"]["messages"]
+data_url = vision_messages[1]["content"][0]["image_url"]["url"]
+check("the vision endpoint gets the original image bytes and question, and its observation reaches the answer model",
+      (base64.b64decode(data_url.split(",", 1)[1]), "What color is the bicycle?" in vision_messages[-1]["content"],
+       "A red bicycle." in SHOWN[-1][-1]["content"]), (PNG, True, True))
+es.shutdown()
 check("a picture that is not base64 is refused", say({"text": "x", "image": "not base64!"}),
       (400, "image must be base64"))
 check("so is one the pipeline cannot open, through the agent, with the reason",
@@ -1673,8 +1696,10 @@ def douglas_lines():
 
 voice.EYES_URL = "http://eyes.invalid"
 check("and that words in the brackets are the picture arriving: it is never 'not come through'",
-      ("it did arrive, you have looked at it" in voice.system_prompt(),
-       "never say that it did not come through" in voice.system_prompt()), (True, True))
+      ("brackets say what you saw, the picture arrived, you have looked at it" in voice.system_prompt(),
+       "never say that it did not come through" in voice.system_prompt(),
+       "failed, say the picture arrived and you could not inspect it" in voice.system_prompt()),
+      (True, True, True))
 check("a picture that comes with a message is said to have arrived, and what can be done with it",
       (voice.kept_note(True), voice.kept_note(False)),
       (" The picture itself has arrived and is kept: the edit tool changes it, and the look tool looks at it again.",
@@ -2172,11 +2197,17 @@ check("he is told in that turn that the search is made and what to do with it: a
           "Answer from it now, in two or three sentences: the few things that bear most on the question, not page by page",
           "with the site that says each, and nothing that is not there.",
           "If it does not answer the question, say what it does say and what is missing: the person can have you search "
-          "again in other words.]")], [True] * 5)
+          "again in other words. If asked to choose or recommend")], [True] * 5)
 check("the results are handed to him as the turn's last lookup, with his tools still in what he is shown",
       (NOW["said"][-1]["role"], NOW["said"][-1]["content"].endswith("Answer now from what you have, and call no more tools.]"),
        bool(NOW["tools"])), ("tool", True, True))
 check("that is said for the turn and not kept", "This program has searched the web" in json.dumps(nowp.history), False)
+NOW["asked"].clear(); NOW["calls"].clear()
+NOW["answer"]["web"] = {"query": "public Piper voice catalog"}
+now_says("Research the public Piper voice catalog.")
+check("a delegated research imperative reaches the search tool and gets a sourced result",
+      (NOW["asked"], NOW["calls"], NOW["said"][-1]["role"], "reviews.example" in NOW["said"][-1]["content"]),
+      ([("web", "Research the public Piper voice catalog.")], [("search", "public Piper voice catalog")], "tool", True))
 NOW["asked"].clear(); NOW["calls"].clear()
 NOW["answer"]["web"] = {"query": "intel chief executive"}
 got = now_says("Who runs Intel these days?")
@@ -2434,7 +2465,7 @@ check("the journal says that the program looked again and how long it took, neve
        "name on the tag" in journal.getvalue().lower()), (1, False, False))
 check("and of a picture that arrives, how big it was and how long the look took, never what was in it",
       ("looked at a picture (640x480, 0 KB) in 0.0 s" in journal.getvalue(), "porch" in journal.getvalue().lower()), (True, False))
-check("the journal says a search was made before he answered", journal.getvalue().count("asked for a search: looked up before he answers"), 15)
+check("the journal says a search was made before he answered", journal.getvalue().count("asked for a search: looked up before he answers"), 16)
 check("and when it was the news that was searched in the web's place: how many headlines and how long, never the words",
       ("no web search, so the news was searched: 2 headlines in " in journal.getvalue(),
        journal.getvalue().count("no web search, and the news has no headlines for it"),
@@ -3358,6 +3389,55 @@ check("a yes from another device is not this person's yes",
       (typed("yes", "deck").startswith("That change was not saved."), sent()), (True, []))
 typed("I applied to Acme, log it")
 check("typed, ok will do", (typed("ok").startswith("Saved."), len(sent())), (True, 1))
+
+# With a doorbell (the whole of it is in test_douglas_page.py): a change he
+# puts forward himself, and a page called for in the same breath.
+voice.PAGE_ON = True
+voice.offer_tools()
+PAGE_CALL = {"id": "p1", "type": "function",
+             "function": {"name": "page_frank", "arguments": json.dumps({"reason": "They are out."})}}
+READ_BACK = ("Not saved yet. Applications, update: Create or update a tracked application.\n"
+             "Company: Acme\nRole: Senior Engineer\nStatus: applied\nReply yes to save it, or no to drop it.")
+MODEL["script"] = lambda text: ({"content": "Saved, and I paged them!", "tool_calls": [APPLIED, PAGE_CALL]}
+                                if "applied" in text else {"content": "Noted."})
+JOBS["calls"].clear()
+asks = MODEL["asks"]
+got = typed("Log that I applied to Acme for Senior Engineer")
+held = voice.CONVO["pending"]
+check("with a doorbell, a page he calls for in the same breath as a change is made once the change is waiting, "
+      "and said after the read-back, which is word for word what it was. The change is as it would be with no "
+      "page, he is not asked again, and nothing is sent",
+      (got, MODEL["asks"] - asks, sent(), sorted(held), voice.pending_shown()["page"]["why"],
+       list(voice.RUNG) == [held["id"]]),
+      (READ_BACK + "\n" + voice.PAGE_REPLY, 1, [], ["action", "area", "args", "id", "readback", "ts", "via"],
+       "They are out.", True))
+check("a yes still sends exactly what was read back, and no page does: what became of it is kept, with that "
+      "the owner was paged",
+      (typed("yes"), sent(), voice.CONVO["pending"], voice.settled_shown()[-1]["how"],
+       voice.settled_shown()[-1]["paged"] is not None),
+      ("Saved. Updated: Acme, Senior Engineer (applied)",
+       [("applications", {"action": "update", "company": "Acme", "role": "Senior Engineer", "status": "applied"})],
+       None, "approved", True))
+voice.PAGE_LOG.clear()
+MODEL["script"] = lambda text: ({"content": "", "tool_calls": [PAGE_CALL, APPLIED]}
+                                if "applied" in text else {"content": "Noted."})
+JOBS["calls"].clear()
+got = typed("Log that I applied to Acme for Senior Engineer")
+check("a page called for before there is a change to page about is refused, and the change that follows it is "
+      "read back with no page: he cannot ring for what is not yet waiting",
+      (got, voice.pending_shown()["page"], len(voice.PAGE_LOG), sent()), (READ_BACK, None, 0, []))
+typed("no")
+MODEL["script"] = script
+asks = MODEL["asks"]
+got = typed("Log that I applied to Acme for Senior Engineer")
+check("and where the yes can be given he is not asked whether to page: the turn costs what it always did",
+      (got, MODEL["asks"] - asks, voice.pending_shown()["page"]), (READ_BACK, 1, None))
+typed("no")
+voice.PAGE_ON = False
+voice.offer_tools()
+voice.RUNG.clear(), voice.PAGE_LOG.clear(), voice.SETTLED.clear()
+check("without the doorbell there is no such tool again",
+      ("page_frank" in voice.TOOLS, voice.run_tool("page_frank", {})), (False, "There is no tool called 'page_frank'."))
 
 JOBS["calls"].clear()
 got = spoke("I applied to Acme for Senior Engineer, log it.")
@@ -7066,6 +7146,197 @@ voice.switched_off = real_off
 voice.RETRO_SOCKET = ""
 voice.offer_tools()
 shutil.rmtree(rdir, ignore_errors=True)
+
+print("-- what the next turn begins with, kept read by the model server --")
+# The server goes on from what it read last, and reads a turn that begins
+# otherwise from its first word. So a warm-up has to be handed exactly what
+# the next turn will begin with, and must never be raced by one.
+WARMS, TURNS, ORDER = [], [], []
+GATE = threading.Event()
+GATE.set()
+
+
+def warm_ask(msgs, tools=None, max_tokens=0, temperature=None):
+    if max_tokens == 1:                 # the warm-up: one token asked for, and nothing wanted of it
+        WARMS.append((msgs, tools))
+        ORDER.append("warm begun")
+        GATE.wait(5)
+        ORDER.append("warm over")
+    return {"content": ""}
+
+
+def warm_llm(messages):
+    TURNS.append(messages)
+    ORDER.append("turn asked")
+    return "Half past."
+
+
+real_complete, voice.complete = voice.complete, warm_ask
+wp = voice.Pipeline(voice.StateFile(voice_file), voice.Transcript(transcript_file),
+                    send=lambda *a: True, llm=warm_llm, tts=fake_tts)
+was_pipe, voice.PIPE = voice.PIPE, wp
+said_so_far = [{"role": "user", "content": "What time is it?"}, {"role": "assistant", "content": "Ten past nine."}]
+wp.history, wp.last_exchange = list(said_so_far), time.time()
+
+
+def written():
+    with open(transcript_file, encoding="utf-8") as f:
+        return sum(1 for _ in f)
+
+
+wp.tr.append("user", "What time is it?", "phone")
+before = written()
+real_err, sys.stderr = sys.stderr, io.StringIO()
+check("with nobody being answered, the server is asked", voice.warm(), True)
+msgs, tools = WARMS[-1]
+check("it is handed his instructions, the conversation in front of him and a full stop, with the tools a turn is sent",
+      ([m["role"] for m in msgs], msgs[0]["content"] == voice.system_prompt(), msgs[1:-1] == said_so_far,
+       msgs[-1]["content"], tools == (voice.TOOL_SPECS if voice.TOOLS_ON else None)),
+      (["system", "user", "assistant", "user"], True, True, ".", True))
+check("and nothing of that is said, kept or written down", (wp.history, written() - before, wp.state),
+      (said_so_far, 0, "idle"))
+check("the turn that follows begins with the very same thing, so that the server goes on from it",
+      (wp.ask("And now?", "phone"), TURNS[-1][:len(msgs) - 1] == msgs[:-1], TURNS[-1][-1]["content"].startswith("And now?")),
+      ((True, "Half past."), True, True))
+check("when that turn let go of the conversation is when he was last at rest", 0 <= time.monotonic() - wp.rested < 5, True)
+n = len(WARMS)
+wp.st.update(state="thinking")
+check("while he is thinking there is no warm-up: the turn reads them itself", (voice.warm(), len(WARMS) - n), (False, 0))
+wp.st.update(state="listening")
+check("nor while he is listening", (voice.warm(), len(WARMS) - n), (False, 0))
+wp.st.update(state="idle")
+with wp._floor():
+    check("nor while a turn of the house's has the conversation, whatever the state says",
+          (voice.warm(), len(WARMS) - n), (False, 0))
+with wp._floor(guest=True):
+    check("nor while a guest's has", (voice.warm(), len(WARMS) - n), (False, 0))
+wp.st.update(state="speaking")
+check("while he is only speaking, the model is free and it goes", (voice.warm(), len(WARMS) - n), (True, 1))
+wp.st.update(state="idle")
+# A turn that arrives while a warm-up is with the server.
+del ORDER[:]
+GATE.clear()
+warming = threading.Thread(target=voice.warm, daemon=True)
+warming.start()
+until(lambda: ORDER == ["warm begun"])
+check("a second warm-up does not join one that is with the server", voice.warm(), False)
+got = {}
+turn = threading.Thread(target=lambda: got.update(r=wp.ask("And the day?", "phone")), daemon=True)
+turn.start()
+until(lambda: wp.state == "thinking")
+time.sleep(0.3)
+check("a turn that comes while a warm-up is with the server waits for it", ORDER, ["warm begun"])
+GATE.set()
+turn.join(5)
+warming.join(5)
+check("and is asked when it is over, going on from what was read", (ORDER, got.get("r")),
+      (["warm begun", "warm over", "turn asked"], (True, "Half past.")))
+# One that does not end: the turn is not held for ever.
+del ORDER[:]
+GATE.clear()
+was_wait, voice.WARM_WAIT_S = voice.WARM_WAIT_S, 0.3
+warming = threading.Thread(target=voice.warm, daemon=True)
+warming.start()
+until(lambda: ORDER == ["warm begun"])
+check("a warm-up that does not end is not waited for past its time", (wp.ask("Still there?", "phone"), ORDER),
+      ((True, "Half past."), ["warm begun", "turn asked"]))
+GATE.set()
+warming.join(5)
+voice.WARM_WAIT_S = was_wait
+# How long a slow one took is in the journal, and none of the words.
+voice.WARM_SLOW_S, was_slow = 0.0, voice.WARM_SLOW_S
+voice.warm()
+voice.WARM_SLOW_S = was_slow
+journal = sys.stderr.getvalue()
+sys.stderr = real_err
+check("a warm-up that had a good deal to read says how long it took, and nothing that was said",
+      ("read his instructions and the conversation again" in journal, "Ten past nine" in journal, "And now" in journal),
+      (True, False, False))
+
+
+def failing(msgs, tools=None, max_tokens=0, temperature=None):
+    raise urllib.error.URLError("refused")
+
+
+voice.complete = failing
+real_err, sys.stderr = sys.stderr, io.StringIO()
+check("with no model server it is skipped, and the lock is let go of", (voice.warm(), voice.WARMING.locked()), (False, False))
+sys.stderr = real_err
+check("when it is time for one: nobody answered for that long, and not handed it in that time either",
+      [voice.warm_due(1000.0, rested, warmed, 300.0) for rested, warmed in
+       ((700.0, 700.0), (701.0, 0.0), (0.0, 701.0), (0.0, 0.0))] + [voice.warm_due(1000.0, 0.0, 0.0, 0.0)],
+      [True, False, False, True, False])
+voice.complete, voice.PIPE = real_complete, was_pipe
+
+print("-- his face: that he has one, and whether it is being drawn --")
+# Asked about his avatar he said he had none: nothing he is told said that
+# he has a face. It is in the list of what he can do now, his instructions
+# say what it is, and whether it is being drawn is a reading taken when asked.
+FACE = {"answer": {"ok": True, "renderer": "ditto", "busy": False}, "auth": []}
+
+
+class FakeFace(BaseHTTPRequestHandler):
+    def do_GET(self):
+        FACE["auth"].append(self.headers.get("Authorization"))
+        if FACE["answer"] is None:
+            self.send_response(503)
+            self.end_headers()
+            return
+        body = json.dumps(FACE["answer"]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+fs = HTTPServer(("127.0.0.1", 0), FakeFace)
+threading.Thread(target=fs.serve_forever, daemon=True).start()
+was_face = (voice.AVATAR_URL, voice.AVATAR_TOKEN)
+voice.AVATAR_URL, voice.AVATAR_TOKEN = "", ""
+none = voice.caps_face()[0]
+check("where this program was told of no face, the list says it is not set up, and why that is not the last word",
+      (none["id"], none["category"], none["status"]["deployed"], none["status"]["available"], none["blocked"],
+       "Mission Control can be given one" in none["why"]), ("face", "presence", "no", "no", "setting", True))
+check("and neither his instructions nor a reading of himself speak of one",
+      ("You have a face." in voice.system_prompt(), voice.face_said()), (False, ""))
+voice.AVATAR_URL, voice.AVATAR_TOKEN = f"http://127.0.0.1:{fs.server_address[1]}", "face-token"
+has = voice.caps_face()[0]
+check("told where it is drawn, the list has it as his, by a name that says what it is",
+      (has["status"]["deployed"], has["status"]["available"], has["blocked"], has["node"], "face" in has["name"],
+       "portrait of you" in has["description"], any("cannot see your face" in x for x in has["limits"])),
+      ("yes", "yes", "", "127.0.0.1", True, True, True))
+check("an entry the list takes whole, in a category of its own", voice.capmod.valid(has, "face")["category"], "presence")
+short = voice.capmod.summary({"capabilities": [voice.capmod.valid(has, "face"), voice.capmod.valid(none | {"id": "face2"}, "face")],
+                              "facts": {}, "ts": time.time(), "since": time.time()})
+check("what he is told in every conversation has a line for how he is seen, apart from what he runs on",
+      ("How you are seen: " + voice.FACE_NAME + " (working); " + voice.FACE_NAME + " (not set up)." in short,
+       "What you run on" in short), (True, False))
+told = voice.system_prompt()
+check("his instructions say that he has a face, that some call it his avatar, and that he has not seen it",
+      ("You have a face." in told, "your avatar" in told, "You have never seen it" in told), (True, True, True))
+check("with the workstation drawing it, a reading of himself says so, asked with this program's own token",
+      ("is drawing it now" in voice.face_said(), FACE["auth"][-1]), (True, "Bearer face-token"))
+FACE["answer"] = {"ok": True, "busy": True}
+check("and that it is drawing a reply, while it is", "drawing a reply at this moment" in voice.face_said(), True)
+FACE["answer"] = {"ok": False}
+check("a service that answers and is not ready is said to be that", "is not ready" in voice.face_said(), True)
+FACE["answer"] = None
+check("one that refuses is no face on any screen just now", "not answering right now" in voice.face_said(), True)
+fs.shutdown()
+fs.server_close()
+check("and so is a workstation that is off: said, and not waited for long",
+      ("not answering right now" in voice.face_said(), "Your face:" in voice.tool_self()), (True, True))
+check("a question about his face is one about himself, and a portrait to draw or a look to have is not",
+      [bool(voice.SIGHT_WORDS.search(q)) for q in (
+          "Do you have an avatar?", "What do you think of your new face?", "what do you look like",
+          "Is your avatar showing right now?", "Draw a portrait of a fox", "Have a look at this for me",
+          "Tell me about the film with the blue people")],
+      [True, True, True, True, False, False, False])
+voice.AVATAR_URL, voice.AVATAR_TOKEN = was_face
 
 hs.shutdown()
 ls.shutdown()

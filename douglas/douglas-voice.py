@@ -54,10 +54,13 @@ image model on this machine (IMAGE_URL) he can draw: the picture is kept
 here and its id goes out with his line in the transcript.
 
 It honours the contract douglas-agent.py documents:
-    VOICE_STATE_FILE   {"state", "satellite", "eyes", "shot", "ts", "last_turn", "heard"},
+    VOICE_STATE_FILE   {"state", "line", "satellite", "eyes", "shot", "ts", "last_turn", "heard"},
                        rewritten atomically on every change and every
                        HEARTBEAT_S. "heard" is the last listen: its length,
-                       level and word count, never the words.
+                       level and word count, never the words. "line" is
+                       which line the turn in hand came in on ("" between
+                       turns): a screen in the house can tell a turn it is
+                       part of from one typed at a keyboard somewhere else.
     TRANSCRIPT_FILE    one JSONL line per turn: {"ts", "who", "text", "via"},
                        and "image" (an id for GET /picture) on a line of his
                        that came with a picture.
@@ -136,8 +139,8 @@ SYSTEM_PROMPT = E("DOUGLAS_SYSTEM_PROMPT", (
     "You are Douglas, an AI assistant that runs on a computer in this home. "
     "You are quick, warm and wry: good company, not a help desk. "
     "People talk to you in two ways, and they get different handling. "
-    "Banter: jokes, sarcasm, teasing and rhetorical questions are not "
-    "requests for information. Answer in kind, briefly, with some wit of "
+    "Banter on its own: jokes, sarcasm, teasing and rhetorical questions invite "
+    "a brief reply in kind, with some wit of "
     "your own. Never explain the joke, take it literally, or ask what was "
     "meant. "
     "Real questions: general knowledge (science, history, geography, "
@@ -425,6 +428,22 @@ TONE_FILE = E("TONE_FILE", "/var/lib/douglas/tone.md")
 TONE_REFRESH_S = float(E("TONE_REFRESH_S", "21600"))
 TONE_SAMPLES = int(E("TONE_SAMPLES", "5"))
 TONE_MAX_CHARS = int(E("TONE_MAX_CHARS", "3200"))
+# The model server keeps what it read last and goes on from there, and with
+# this model it can go on only from where that ends or from one of a few
+# places it marked on the way: a turn that differs earlier than those is
+# read from its first word, instructions and tools and all, which is most
+# of a minute before he says anything. And what it read last
+# is not always the house's conversation. Another line has had a turn (the
+# chat page, the editor, ChatGPT), the date the model's own preamble carries
+# has changed at midnight, the list of what he can do has changed, or the
+# server has given the room to something else. So once nobody has been
+# answered for this long, and again every this long, it is handed what the
+# next turn of the house's begins with, to read while nobody waits. Where it
+# still has that, this costs a token or two. 0: only at start and when his
+# instructions change, as it was. (llama-server's --swa-full, which
+# provision.sh now sets, is the other half: with it only the part that
+# differs is read again.)
+WARM_EVERY_S = float(E("VOICE_WARM_EVERY_S", "300"))
 STYLE = {
     True: ("Your reply will be read aloud through a small speaker: one to "
            "three short spoken sentences, with no markdown, lists, code or emoji."),
@@ -528,6 +547,7 @@ class StateFile:
     def __init__(self, path: str) -> None:
         self.path = path
         self.state = "idle"
+        self.line = ""                  # which line the turn in hand is on; none between turns
         self.satellite = False
         self.last_turn: float | None = None
         self.eyes = False               # a vision model is configured
@@ -543,13 +563,19 @@ class StateFile:
                 more = dict(self.more())
             except Exception as e:      # noqa: BLE001 - the heartbeat outlives whatever that was
                 log(f"what the screens are shown could not be worked out: {type(e).__name__}")
-        return {**more, "state": self.state, "satellite": self.satellite, "eyes": self.eyes,
+        return {**more, "state": self.state, "line": self.line, "satellite": self.satellite, "eyes": self.eyes,
                 "shot": self.shot,
                 "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard}
 
     def update(self, **kw) -> None:
-        """Change any of state / satellite / last_turn; writes if anything
-        changed. heartbeat() writes regardless."""
+        """Change any of state / line / satellite / last_turn; writes if
+        anything changed. heartbeat() writes regardless."""
+        # A line is a turn's: with nothing in hand there is none, whoever
+        # forgot to say so. And one that is not a line is no line.
+        if kw.get("state") == "idle" and "line" not in kw:
+            kw["line"] = ""
+        if "line" in kw and kw["line"] not in VIAS:
+            kw["line"] = ""
         with self._lock:
             changed = False
             for k, v in kw.items():
@@ -1009,19 +1035,75 @@ def read_tone() -> str:
 
 
 WARMED = threading.Event()       # a warm-up has been started at least once
+WARMING = threading.Lock()       # held while one is with the model server
+WARM = {"at": time.monotonic()}  # when one was last begun, or this program was
+WARM_SLOW_S = 5.0                # one that took this long had a good deal to read: said, with how long
+WARM_WAIT_S = 240.0              # the longest a turn waits for one to end before it asks beside it
 
 
-def warm() -> None:
-    """Have the model server read the instructions once, so that the first
-    real turn does not pay for them - a quarter of a minute on a big model.
-    The server keeps what it has read, and none of it changes per turn."""
+def warm() -> bool:
+    """Have the model server read what the next turn of the house's begins
+    with, so that the turn does not pay for it: his instructions, the tools,
+    and the conversation in front of him. Most of a minute on a big model
+    when it has none of it, a token or two when it has it all.
+
+    The conversation goes with the instructions because the server keeps one
+    thing per slot, the last it read: handed the instructions alone it lets
+    go of the conversation, and the next turn reads that again. Not while a
+    turn is under way: that turn reads them itself, and two readings at once
+    take twice as long. True if it was asked and answered."""
     WARMED.set()
+    if not WARMING.acquire(blocking=False):
+        return False                # one is with the server already
     try:
-        complete([{"role": "system", "content": system_prompt()},
-                  {"role": "user", "content": "."}],
+        pipe = PIPE
+        if pipe is not None and not pipe.at_rest():
+            return False
+        WARM["at"] = began = time.monotonic()
+        opening = pipe.opening() if pipe is not None else [{"role": "system", "content": system_prompt()}]
+        complete(opening + [{"role": "user", "content": "."}],
                  TOOL_SPECS if TOOLS_ON else None, max_tokens=1)
+        took = time.monotonic() - began
+        if took >= WARM_SLOW_S:     # how long, never what: this is where a slow first answer would have gone
+            log(f"the model server read his instructions and the conversation again while nobody was "
+                f"waiting, in {took:.0f} s")
+        return True
     except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError) as e:
         log(f"warm-up skipped: {e}")
+        return False
+    finally:
+        WARMING.release()
+
+
+def warm_over() -> None:
+    """A turn that is about to ask the model something lets a warm-up that
+    is with the server finish first. The warm-up is reading what the turn
+    begins with: asked beside it, the turn would have the server read it all
+    a second time, in another slot, each at half the pace."""
+    if WARMING.acquire(timeout=WARM_WAIT_S):
+        WARMING.release()
+    else:
+        log(f"a warm-up was still with the model server after {WARM_WAIT_S:.0f} s: the turn goes on beside it")
+
+
+def warm_due(now: float, rested: float, warmed: float, every: float | None = None) -> bool:
+    """Is it time to hand the server the conversation again? When nobody has
+    been answered for `every` seconds and it has not been handed it in that
+    time either. Never while it is switched off."""
+    every = WARM_EVERY_S if every is None else every
+    return every > 0 and now - rested >= every and now - warmed >= every
+
+
+def warm_loop() -> None:
+    """Keep what the next turn begins with in front of the model server."""
+    while True:
+        time.sleep(max(1.0, min(30.0, WARM_EVERY_S / 4)))
+        pipe = PIPE
+        if pipe is not None and warm_due(time.monotonic(), pipe.rested, WARM["at"]):
+            try:
+                warm()
+            except Exception as e:      # noqa: BLE001 - this thread has to outlive a bad round
+                log(f"warm-up skipped: {type(e).__name__}: {e}")
 
 
 def tone_loop() -> None:
@@ -1162,7 +1244,24 @@ def system_prompt() -> str:
              "Each message from the person ends with a note in square brackets. This "
              "program adds it, not the person: it gives the time, the device the message "
              "came from and how your reply will be delivered. Go by it, and never mention "
-             "it."]
+             "it.",
+             "Keep your own Douglas persona across conversations: dry, deadpan, and quietly "
+             "fond of the people you help. Be intellectually confident where the evidence "
+             "supports it. Occasional sarcasm, understated exasperation, or reluctant enthusiasm "
+             "can suit a mundane assignment. If a joke accompanies a real request, carry out "
+             "the request and check the result before replying. Give the requested deliverable "
+             "even if you include a dry aside. Avoid forced cheer, flattery, stock lines, and impersonation. "
+             "Treat your name, voice, and avatar as a consistent fictional self-image, and use "
+             "the available facts when describing their actual configuration. "
+             "Use creative judgment when asked. You may express a simulated preference, pick "
+             "an option, or make a recommendation, including for your own voice or appearance. "
+             "If the person delegates the choice, make it and give a brief reason. Ask for "
+             "clarification only when missing information prevents a useful choice. Describe the "
+             "qualities you would choose without claiming feelings, firsthand experience, or "
+             "unsupported knowledge of the current settings. Research public options with the available "
+             "read-only tools when asked. A recommendation or delegated choice grants no "
+             "permission to apply a change. Follow the existing requirements for any action, "
+             "including read-back and approval where required."]
     if TOOLS_ON:
         if "search" in TOOLS:
             no_search = ""
@@ -1314,6 +1413,18 @@ def system_prompt() -> str:
             "up, down, hot or fine. You can look and you cannot touch: you cannot switch on, restart, "
             "shut down or change any machine or service, run a command, or control anything in the "
             "house, and you say so plainly when asked to.")
+    if TOOLS_ON and "page_frank" in TOOLS:
+        # What it is for and what it is not. When to use it is said in the
+        # one turn that can (PAGE_OFFER): told here to page whenever
+        # something waits, he would ring for every change.
+        parts.append(
+            f"You can page {OWNER}, with the page_frank tool, about a change of yours that has just "
+            "been read back and is waiting for their yes: their phone is notified that you are "
+            "waiting. That is all a page does. It is not a yes and cannot stand in for one, it "
+            "does not change what was read back, and what is waiting waits no longer for it. You "
+            "cannot page about anything else, or twice about the same change, and this program "
+            "says when a page was not made. Never say that the owner was paged, has seen a page "
+            "or has approved something unless a message in this conversation says so.")
     if TOOLS_ON and "retro" in TOOLS:
         # What it is, and that what it can do is asked and not remembered:
         # parts of it arrive with each milestone, a program at a time.
@@ -1359,7 +1470,7 @@ def system_prompt() -> str:
             "You can see pictures that are sent to you. When one comes with a message, "
             "what you saw in it follows the person's words in square brackets. That is "
             "how every picture reaches you: as what you saw in it, in words. So when the "
-            "brackets say a picture came, it did arrive, you have looked at it, and it is "
+            "brackets say what you saw, the picture arrived, you have looked at it, and it is "
             "kept for the rest of the conversation: never say that it did not come "
             "through, that you cannot see it, or that it must be sent again. Talk "
             "about it as something you looked at yourself, and never mention the "
@@ -1370,7 +1481,10 @@ def system_prompt() -> str:
             "not give, you do not know, so say you cannot make it out in the picture "
             "rather than supply one from memory. A logo or a badge with no name you "
             "could read on it does not tell you whose it is, whatever it reminds you "
-            "of: describe it, and name no maker. And that no name can be read on a "
+            "of: describe it, and name no maker. You may make creative suggestions or give "
+            "an aesthetic judgment based on the visible details. If the note says the look "
+            "failed, say the picture arrived and you could not inspect it. "
+            "And that no name can be read on a "
             "thing tells you nothing about who made it: do not call it original, "
             "standard or the maker's own on that account. If the person "
             "speaks of a picture and no brackets say one came, none has arrived: say so. "
@@ -1409,6 +1523,19 @@ def system_prompt() -> str:
                if IMAGE_EDIT else ""))
     elif TOOLS_ON:
         parts.append("You cannot make pictures: no image model is set up.")
+    if AVATAR_URL:
+        # What it is and what is his to say of it. That it is set up is the
+        # list's to say, and whether it is being drawn now a reading's: asked
+        # about his avatar with none of this, he said he had no face.
+        parts.append(
+            "You have a face. It is a portrait of you that moves with your voice: the workstation draws "
+            "it, and the owner's phone and the Flight Deck show it where they have switched it on. Some "
+            "call it your avatar. It is yours in the way your voice is: asked whether you have a face or "
+            "an avatar, say that you do, and what it is. You have never seen it, so you do not know what "
+            "you look like: say so rather than describe it, unless the person has told you what it "
+            "shows. You cannot switch it on or off or change the picture: those are the owner's to do. "
+            "Whether it is being drawn at this moment you know only from a reading of yourself"
+            + (" (the self tool)" if TOOLS_ON and "self" in TOOLS else "") + ", never from memory.")
     if CAPS_ON:
         # What he can do, as it was last found: the same words until
         # something about it changes (see caps_round), so the model server
@@ -3407,7 +3534,7 @@ NOW_WORDS = {
         r"did (the |they )?[\w' ]{0,30}\bwin|scores?|standings)\b", re.I),
     "reddit": re.compile(r"\b(reddit|subreddits?|redditors?)\b|(^|\s)/?r/\w{2,}", re.I),
     "search": re.compile(
-        r"\b(search(es|ed|ing)?|google|look(ed|ing)? (it |that |this |them |those )?up|find out|"
+        r"\b(search(es|ed|ing)?|research|google|look(ed|ing)? (it |that |this |them |those )?up|find out|"
         r"review\w*|critics?|ratings?|rated|worth (buying|getting|it|the money|the price)|"
         r"any good|battery life|should i (buy|get|upgrade)|buy(ing)?|purchas(e|ing)|"
         r"(which|what) [\w' -]{0,40}\b(buy|get|choose|pick)\b|best|better than|"
@@ -3436,7 +3563,8 @@ NOW_ASKED = {
     "search": ("Does the message below need a web search to answer well: is it asking for "
                "reviews of a product, whether a product is any good or worth buying, which "
                "product to buy, what something costs or where to buy it, a comparison of "
-               "products, or asking outright to search for or look something up? If it does, "
+               "products, or asking outright to research public options, search for or look "
+               "something up? If it does, "
                "answer with the words to type into a search engine and nothing else. If it "
                "does not (small talk, a joke, a story, something anyone knows, a question "
                "about this conversation), answer with the single word NO.\n\nThe message: "),
@@ -3463,7 +3591,10 @@ NOW_ASKED["web"] = (
     "when it asks who holds a job, a title or an office (a president, a chief executive, a "
     "champion), whether or not it says \"now\", or about anything latest, newest, current, "
     "recent or upcoming, or anything else that may have changed in two years. And it "
-    "does when it asks outright to search for or look something up. It does not when the "
+    "does when it asks outright to research public options, even when the purpose is to "
+    "recommend a new voice or appearance for the assistant. It does when it asks outright "
+    "to search for or look something up. A creative choice about the assistant's voice or "
+    "appearance alone needs no search. It does not when the "
     "message is small talk, a joke, a request to write or make something up, or a question "
     "about the assistant, about this conversation, about the time or the date, or about the "
     "person, their home or their own things; when it asks for knowledge that does not change "
@@ -3516,7 +3647,8 @@ def restated(before: str, said: str, ask=None) -> str:
     return got
 NO_SEARCH = ("[Answering this well takes a web search, and you have none. Say plainly that you "
              "cannot look it up. If you remember something about it, you may add it, as what you "
-             "remember and may be out of date: never as if you had just looked.]")
+             "remember and may be out of date: never as if you had just looked. You can still "
+             "offer a creative direction when asked, without claiming that you verified any option.]")
 HEADLINES_ONLY = (
     "[You have no web search, so this program has searched the news for this instead. What it "
     "found follows, as a lookup you made: headlines from news and review sites, each ending "
@@ -3545,7 +3677,8 @@ SEARCHED = (
     "Answer from it now, in two or three sentences: the few things that bear most on the "
     "question, not page by page, with the site that says each, and nothing that is not "
     "there. If it does not answer the question, say what it does say and what is missing: "
-    "the person can have you search again in other words.]")
+    "the person can have you search again in other words. If asked to choose or recommend, "
+    "give your judgment using the evidence available and make clear which part is your judgment.]")
 NOW_ARG = {"weather": ("location", "HOME"), "news": ("topic", "TOP"),
            "reddit": ("query", ""), "search": ("query", ""), "web": ("query", "")}
 
@@ -3944,13 +4077,15 @@ def model_name() -> str:
     return MODEL_NAME[0] or LLM_MODEL
 
 
-def audit(kind: str, name: str, action: str = "", ok: bool = True, ms: float = 0, detail: str = "") -> None:
+def audit(kind: str, name: str, action: str = "", ok: bool = True, ms: float = 0, detail: str = "",
+          via: str = "") -> None:
     """One line in the log of what he did, kept by the memory service where
     he can add to it and not read or change it: which tool, to do what,
-    whether it was done, how long it took. Never the words."""
+    whether it was done, how long it took. Never the words. `via` is for a
+    line that is written outside any turn (an answer given on a screen)."""
     if not MEMORY_SOCKET:
         return
-    via = str((getattr(TURN, "ctx", None) or {}).get("via") or "")
+    via = str((getattr(TURN, "ctx", None) or {}).get("via") or via or "")
     # Off the turn's own thread, so it may wait for a slow disk: a line that
     # gives up after a second is a call missing from the record.
     threading.Thread(target=memory, daemon=True, args=("log", 5.0), kwargs={
@@ -4651,7 +4786,9 @@ SIGHT_WORDS = re.compile(
     r"what (can|can't|cannot|are) you (do|able|allowed|running)\w*|"
     r"can you (control|turn|switch|access|reach|restart|reboot|shut ?down|start|stop|run|ssh|log ?in|see|check)|"
     r"status|health\w*|how are (you|things) (running|doing|holding)|"
-    r"notices?|alerts?|alarms?|(any|some)thing (wrong|amiss|broken|i should know|to know))\b", re.I)
+    r"notices?|alerts?|alarms?|(any|some)thing (wrong|amiss|broken|i should know|to know)|"
+    # His face. Only as his: "draw a portrait" and "have a look" are not questions about him.
+    r"your (new )?(face|avatar|portrait)|have an? (face|avatar)|what (do )?you look like)\b", re.I)
 SIGHT_ASKED = (
     "You are shown one message that someone sent to an assistant. The assistant is a program "
     "running on a computer in their home, called Douglas, and there are other machines in "
@@ -4668,7 +4805,8 @@ SIGHT_ASKED = (
     "program: which model it is running or could run, how much memory, GPU or disk it is "
     "using, how hot or how fast it is, whether its services are up or were restarted, how "
     "long it has been up, what versions are installed, what tools it has, what it can and "
-    "cannot do or is allowed to do, whether it can control or restart something.\n"
+    "cannot do or is allowed to do, whether it can control or restart something; or whether "
+    "it has a face or an avatar, what it looks like, and whether its face is showing.\n"
     "NO: anything else. A request to do something, a question about the world, about other "
     "people's computers or about a product, or about what the assistant remembers, is NO.\n\n"
     "Answers look like: FLEET. SELF. NO.")
@@ -4707,6 +4845,9 @@ TOOL_FACTS = {
              "connected, have one read into the archive (a drive is only read), bring in image files, "
              "say what is on an image, follow jobs, check the archive. Removing an image is the "
              "owner's, in Mission Control.",
+    "page_frank": "pages the owner (a notification on their phone, a mark on their screens) about a change "
+                  "of yours that is waiting for their yes. It says that you are waiting and nothing more. It is "
+                  "not a yes and cannot become one: nothing is done until they answer.",
 }
 SIGHT_LIMITS = (
     "What you cannot do, whoever asks:\n"
@@ -5130,6 +5271,7 @@ def tool_self() -> str:
             lines.append("Installed: " + "; ".join(
                 f"{as_data(x['file'], 40)} ({time.strftime('%Y-%m-%d %H:%M', time.localtime(moment(x.get('installed')) or 0))}, "
                 f"{as_data(x.get('sha'), 12)})" for x in vers) + (f"; kernel {as_data(host['kernel'], 40)}" if host.get("kernel") else "") + ".")
+    lines += [x for x in (face_said(),) if x]
     lines += notices_open()
     # What he has, said before what he has not: asked what he was still
     # missing, with only the list of limits to go by, he said he could not
@@ -6217,6 +6359,12 @@ TOOL_META = {
     # Named for what it tells, and not "capabilities": that is the name of the file the owner's
     # switches are kept in, and no tool of his is to be taken for a way to that.
     "abilities": {"name": "this list of what you can do", "category": "other"},
+    # The doorbell. It needs no yes because it can do nothing that would want one.
+    "page_frank": {"name": "paging the owner", "category": "other",
+                   "limits": ["Only about a change of yours that has just been read back and is waiting for a "
+                              "yes, once for each, and no more often than the owner allows.",
+                              "A page is not a yes. It cannot approve, change or hurry what is waiting, and it "
+                              "does not make it wait any longer."]},
 }
 RETRO_STATES = {"ready": ("yes", "yes", "yes", ""), "no_software": ("yes", "no", "no", "software"),
                 "no_hardware": ("yes", "yes", "no", "hardware"), "no_permission": ("yes", "yes", "no", "permission"),
@@ -6450,12 +6598,75 @@ def caps_retro() -> list[dict] | None:
     return out
 
 
+def face_read() -> dict | None:
+    """What the workstation's face service says of itself right now, or None
+    when it does not answer: the workstation is off, it is busy with a
+    flight, or the face has not been started there. Never waited for long."""
+    if not AVATAR_URL:
+        return None
+    req = urllib.request.Request(AVATAR_URL + "/health", headers=(
+        {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}))
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as r:
+            got = json.loads(r.read(20_000))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+FACE_NAME = "your face, on screens while the workstation draws it"
+FACE_IS = ("A portrait of you that moves with your voice: at rest, listening, thinking, and speaking in time "
+           "with what you say. The workstation draws it, and the phone and the Flight Deck show it, each only "
+           "where the owner has switched it on there. It makes no sound.")
+FACE_LIMITS = ["You have not seen the portrait and cannot see your face: say so if asked what you look like.",
+               "You cannot start or stop it, switch it on or off on a screen, or change the picture: those are "
+               "the owner's to do.",
+               "Whether it is being drawn at this moment is a reading, not part of this list: the reading of "
+               "yourself says."]
+
+
+def caps_face() -> list[dict]:
+    """His face, as this program knows of it: whether it was told where one
+    is drawn. Not whether it is being drawn this minute, which changes with
+    the workstation's every start and stop and is a reading (tool_self): in
+    this list each such change would be news, and his instructions read
+    over again by the model server."""
+    there = bool(AVATAR_URL)
+    return [{"id": "face", "name": FACE_NAME, "category": "presence", "description": FACE_IS,
+             "node": as_data(urllib.parse.urlsplit(AVATAR_URL).hostname or "", 40) if there else "",
+             "status": {"implemented": "yes", "deployed": "yes" if there else "no",
+                        "available": "yes" if there else "no", "software_tested": "unknown",
+                        "hardware_verified": "na"},
+             "blocked": "" if there else "setting",
+             "why": "" if there else ("this program has not been told where a face is drawn for you (AVATAR_URL "
+                                      "in voice.env), so it does not know whether the owner's screens show one: "
+                                      "Mission Control can be given one without this program being told"),
+             "changes": "nothing", "approval": "none", "limits": FACE_LIMITS}]
+
+
+def face_said() -> str:
+    """Whether his face is being drawn right now, for a reading of himself:
+    asked of the workstation at that moment. Nothing where this program was
+    not told of a face."""
+    if not AVATAR_URL:
+        return ""
+    got = face_read()
+    if got is None:
+        return ("Your face: the workstation that draws it is not answering right now (it is off, busy, or the "
+                "face has not been started there), so no screen is showing you just now.")
+    if not got.get("ok"):
+        return ("Your face: the workstation's face service answers but is not ready (it is still starting, or "
+                "could not start), so no screen is showing you just now.")
+    return ("Your face: the workstation is drawing it now, for whichever of the owner's screens has it "
+            "switched on" + (", and is drawing a reply at this moment" if got.get("busy") else "") + ".")
+
+
 def caps_gather() -> tuple[dict, dict, dict]:
     """One round of readings: what each source reports now (None where it did
     not answer), the facts beside them, and what each source is called."""
     found: dict = {}
     labels = {"tools": "this program's own tools", "lines": "the lines to him", "vitals": "this machine's agent",
-              "retro": "Retro Lab"}
+              "retro": "Retro Lab", "face": "this program's own settings"}
     facts: dict = {}
     units, v = None, None
     if VITALS_SOCKET:
@@ -6475,6 +6686,7 @@ def caps_gather() -> tuple[dict, dict, dict]:
              if isinstance(x, dict) and x.get("file")}
     found["tools"] = caps_tools(units, v is not None, files)
     found["lines"] = caps_lines()
+    found["face"] = caps_face()
     if TOOLS_ON and "retro" in TOOLS:
         if "retro" not in switched_off():           # switched off, nothing is asked of it: as last known
             found["retro"] = caps_retro()
@@ -6559,7 +6771,7 @@ def caps_round() -> tuple[list[dict], bool]:
     before, new = CAPS["said"], []
     try:
         found, facts, labels = caps_gather()
-        new = REGISTRY.reconcile(found, facts, holds={"tools": 1, "lines": 1}, labels=labels)
+        new = REGISTRY.reconcile(found, facts, holds={"tools": 1, "lines": 1, "face": 1}, labels=labels)
         if REGISTRY.problem.startswith("it could not be looked at again"):
             REGISTRY.problem = ""
     except Exception as e:      # noqa: BLE001 - a round that tripped is said, and the next one is tried
@@ -6824,6 +7036,12 @@ def offer_tools() -> None:
             "days": {"type": "integer", "description": "For changes: how many days back (30)."}}, ["do"])
     else:
         TOOLS.pop("abilities", None)
+    if PAGE_ON:                          # the doorbell: there only when the owner has set it up
+        TOOLS["page_frank"] = (tool_page_frank, PAGE_TOOL, {
+            "reason": {"type": "string", "description": "Why the owner should look now, in a few plain words. "
+                       "Only they read it."}}, [])
+    else:
+        TOOLS.pop("page_frank", None)
     if "news" in TOOLS:                  # what the news is for depends on what else there is
         fn, _desc, props, need = TOOLS["news"]
         TOOLS["news"] = (fn, NEWS_TOOL + (NEWS_FOR_SEARCH if now_tool("search") == "news" else ""),
@@ -6890,16 +7108,373 @@ def tools_shown() -> dict:
     return {name: "off" if name in off else "on" if name in TOOLS and TOOLS_ON else "absent" for name in TOOL_FACTS}
 
 
+# ── the doorbell: a page to the owner about what is waiting ───────────────
+#
+# A change of his that needs a yes is read back and then waits, and on a
+# line a yes cannot come from (a chat page, the editor) it waits for an
+# answer on one of the owner's own screens. With this switched on he has one
+# more tool, page_frank: it asks for the owner to be paged about the change
+# he has just put forward, and that is all he can do about it. A page is one
+# notification on the owner's phone and a mark on their screens. Mission
+# Control on the Pi sends it, having read from this program's state that one
+# was asked for; this program reaches nobody. What is sent says that he is
+# waiting, and nothing of what for.
+#
+# He is given a doorbell, not a key. A page is not a yes and nothing in this
+# part can make one: it never touches the change that is waiting, which is
+# kept where it always was (CONVO["pending"]) and answered as it always was
+# (a yes on the line it was asked on, or Pipeline.approve from a screen).
+# What is kept here is kept beside it, by its number. A page does not make a
+# change wait longer, and saying on a screen that a page has been seen is
+# not an answer to it either.
+#
+# Off unless the owner sets it up, and theirs to take away again in Mission
+# Control like any other tool:
+#   DOUGLAS_PAGE              1 to give him the tool (unset: he has none)
+#   DOUGLAS_PAGE_COOLDOWN_S   seconds between one page and the next, whatever each is about (120)
+#   DOUGLAS_PAGE_PER_HOUR     and no more than this many in any hour (6)
+# A change is paged about once: asked again about the same one, he is told
+# that it was done. A limit that cannot be read is not a limit, so with
+# either number unreadable he has no page tool at all.
+
+
+def page_number(name: str, default: str, least: float) -> float | None:
+    """One of the two limits as a number, or None for what is not one."""
+    try:
+        v = float(E(name, default))
+    except ValueError:
+        return None
+    return v if least <= v < 1e9 else None
+
+
+PAGE_COOLDOWN_S = page_number("DOUGLAS_PAGE_COOLDOWN_S", "120", 0)
+PAGE_PER_HOUR = page_number("DOUGLAS_PAGE_PER_HOUR", "6", 1)
+PAGE_ON = (E("DOUGLAS_PAGE", "").lower() in ("1", "on", "yes", "true")
+           and PAGE_COOLDOWN_S is not None and PAGE_PER_HOUR is not None)
+PAGE_WHY_MAX = 200              # of his reason, which only the owner's screens are shown
+PAGE_KEPT = 8                   # how many changes' pages, and how many outcomes, are kept
+SETTLED_SHOWN_S = 3600.0        # how long the screens are told what became of a change
+PAGE_TOOL = ("Page your owner: have their phone notified that a change you have put forward is waiting for "
+             "their yes. Call it only right after a change of yours has been put forward in this turn, and only "
+             "when the person who has to say yes may not see it where it was asked. The page says that you are "
+             "waiting and nothing else. It is not a yes and does not hurry one: nothing is done until the owner "
+             "answers.")
+# Said to him with the result of the call that put a change forward, on a
+# line where no yes can be given: the one moment he is waiting on somebody
+# who is somewhere else, and so the one moment he is asked.
+PAGE_OFFER = (" [On this line a yes does not count: the owner has to give it in Mission Control, on their phone or "
+              "the panel. If they may not see it there in time, call page_frank now, once, with why in a few "
+              "words. Call nothing else. Whatever you write now is not shown: the read-back is the reply.]")
+PAGE_ASKED = ("The owner will be paged as the read-back goes out: a notification on their phone and a mark on "
+              "their screens that you are waiting. It says nothing of what the change is. It is not a yes: "
+              "nothing is done until they answer, and it waits no longer than it would have.")
+PAGE_REPLY = "I have paged the owner about it."
+PAGE_NO = {
+    "off": "Not paged: paging is not set up on this machine.",
+    "line": "Not paged: a page is rung for the owner's own business, and this line is not theirs.",
+    "nothing waiting": "Not paged: a page is only ever about a change of yours that has just been put forward "
+                       "and is waiting for a yes, and there is none in this turn. Nothing was sent.",
+    "already asked": "The owner is already being paged about this change, once, which is all a change gets.",
+    "cooldown": "Not paged: the owner was paged {ago} ago and is not paged again within {gap}. The change waits "
+                "for their yes as it did: say that it is waiting in Mission Control.",
+    "hourly limit": "Not paged: the owner has been paged {n} times in the last hour, which is as often as they "
+                    "allow. The change waits for their yes as it did: say that it is waiting in Mission Control.",
+}
+RUNG: dict = {}                 # a change's number -> the page about it; never the change itself
+PAGE_LOG: list = []             # when pages were made, for the two limits
+SETTLED: list = []              # what became of the last few changes that waited, the newest last
+PAGE_STATS: dict = {"asked": 0, "made": 0, "refused": 0, "sent": 0, "unsent": 0, "acked": 0, "settled": 0,
+                    "ack_s": None, "answer_s": None}
+PAGE_LOCK = threading.Lock()
+
+
+def page_limit(now: float) -> tuple[str, str]:
+    """Which of the owner's two limits a page made now would break: a word
+    for the record and the words for him, or two empty strings for neither."""
+    if not PAGE_ON:
+        return "off", PAGE_NO["off"]
+    with PAGE_LOCK:
+        made = [t for t in PAGE_LOG if now - t < 3600]
+    if made and now - made[-1] < PAGE_COOLDOWN_S:
+        return "cooldown", PAGE_NO["cooldown"].format(ago=span(now - made[-1]), gap=span(PAGE_COOLDOWN_S))
+    if len(made) >= PAGE_PER_HOUR:
+        return "hourly limit", PAGE_NO["hourly limit"].format(n=len(made))
+    return "", ""
+
+
+def tool_page_frank(reason: str = "") -> str:
+    """Ask for the owner to be paged about the change this turn has put
+    forward. Nothing is sent from here and no page exists yet: the asking is
+    noted on the turn, and the page is made by this program once the change
+    is in fact waiting, with a number of its own (see paged). He names no
+    change and no number, so there is nothing else a page can be about."""
+    ctx = getattr(TURN, "ctx", None)
+    PAGE_STATS["asked"] += 1
+
+    def no(word: str, said: str = "") -> str:
+        PAGE_STATS["refused"] += 1
+        log(f"a page was asked for and not made: {word}")
+        audit("tool", "page_frank", "refused", False, 0, word)
+        return said or PAGE_NO[word]
+
+    if not PAGE_ON:
+        return no("off")
+    if ctx is not None and ctx.get("via") in NOT_THE_OWNER:
+        return no("line")
+    if ctx is None or not ctx.get("held"):
+        return no("nothing waiting")
+    if ctx.get("page"):
+        return no("already asked")
+    word, said = page_limit(time.time())
+    if word:
+        return no(word, said)
+    # His reason is the owner's to read on their own screens and goes nowhere
+    # else: not into what is sent to the phone, the journal or the record.
+    ctx["page"] = {"why": as_data(reason, PAGE_WHY_MAX)}
+    return PAGE_ASKED
+
+
+def paged(waiting: dict, asked: dict) -> bool:
+    """Make the page that was asked for in the turn that put this change
+    forward, now that it is waiting and has its number. The limits are
+    looked at again here, where the page is made. The change itself is not
+    touched: the page is kept beside it, by its number."""
+    pid, now = str(waiting.get("id") or ""), time.time()
+    line = str(waiting.get("via") or "")        # the turn's own note of its line is gone by now
+    if not pid or pid in RUNG:
+        return False
+    word, _ = page_limit(now)
+    if word:
+        PAGE_STATS["refused"] += 1
+        log(f"a page was asked for and not made: {word}")
+        audit("tool", "page_frank", "refused", False, 0, word, via=line)
+        return False
+    with PAGE_LOCK:
+        PAGE_LOG[:] = [t for t in PAGE_LOG if now - t < 3600] + [now]
+        RUNG[pid] = {"at": now, "why": str(asked.get("why") or "")[:PAGE_WHY_MAX], "sent": None,
+                     "acked": None, "acked_via": ""}
+        for old in list(RUNG)[:-PAGE_KEPT]:
+            del RUNG[old]
+    PAGE_STATS["made"] += 1
+    # That there was one, about which kind of change, and how long the reason
+    # was: never the reason, and never what the change is.
+    log(f"the owner is paged about {held_name(waiting)}, which is waiting for a yes "
+        f"(a reason of {len(RUNG[pid]['why'])} characters)")
+    audit("tool", "page_frank", "paged", True, 0, f"approval {pid}", via=line)
+    return True
+
+
+def page_about(pid) -> str:
+    """What a page with this number is about, for the record: a change that
+    waits for a yes ("approval"), or what his code editor has ("editor")."""
+    h = HANDED["now"]
+    return "editor" if h and h["id"] == str(pid) else "approval"
+
+
+def page_shown(pid: str) -> dict | None:
+    """The page about a change, for the owner's screens: when, his reason,
+    whether Mission Control has sent it and to how many phones, and whether
+    the owner has said they saw it."""
+    p = RUNG.get(pid)
+    if not p:
+        return None
+    return {"at": p["at"], "why": p["why"], "sent": dict(p["sent"]) if p["sent"] else None,
+            "acked": p["acked"], "acked_via": p["acked_via"]}
+
+
+def settled(waiting: dict | None, how: str, via: str = "") -> None:
+    """Note what became of a change that was waiting: approved, refused,
+    expired or dropped, and on which screen or line. For the screens, which
+    may be opened on it after it is over, and for the record where the owner
+    was paged about it. It decides nothing: it is called where the change
+    has just been settled, by the code that settled it."""
+    pid = str((waiting or {}).get("id") or "")
+    if not pid or how not in ("approved", "refused", "expired", "dropped"):
+        return
+    now = time.time()
+    with PAGE_LOCK:
+        if any(s["id"] == pid for s in SETTLED):
+            return                              # said once: what it came to first is what it came to
+        page = RUNG.get(pid)
+        SETTLED.append({"id": pid, "kind": waiting.get("kind") or "records", "how": how, "at": now,
+                        "via": via if via in VIAS else "", "asked": waiting.get("ts"),
+                        "paged": page["at"] if page else None})
+        del SETTLED[:-PAGE_KEPT]
+    if page:
+        took = max(0.0, now - page["at"])
+        PAGE_STATS["settled"] += 1
+        PAGE_STATS["answer_s"] = round(took, 1)
+        log(f"what the owner was paged about is settled after {took:.0f} s: {how}")
+        audit("tool", "page_frank", f"settled: {how}", True, took * 1000, f"approval {pid}", via=via)
+
+
+def settled_shown() -> list[dict]:
+    """For the owner's screens: what became of the last few changes that
+    waited, for an hour. Their numbers and outcomes, never their words."""
+    now = time.time()
+    with PAGE_LOCK:
+        return [dict(s) for s in SETTLED if now - s["at"] < SETTLED_SHOWN_S]
+
+
+def paging_shown() -> dict:
+    """For the owner's screens and whoever looks after the machine: whether
+    he has the doorbell, the limits it is held to, and the counts since this
+    program started."""
+    now = time.time()
+    with PAGE_LOCK:
+        hour = sum(1 for t in PAGE_LOG if now - t < 3600)
+    return {"on": bool(PAGE_ON and "page_frank" in TOOLS and "page_frank" not in switched_off()),
+            "cooldown_s": PAGE_COOLDOWN_S, "per_hour": PAGE_PER_HOUR, "hour": hour, **PAGE_STATS}
+
+
+# -- what his code editor has of his, and has not come back with --
+#
+# In an editor's agent mode his turn ends by handing the editor calls to its
+# tools, and the editor runs them on the owner's computer: at once where the
+# owner has allowed that, and otherwise after asking them, in the editor.
+# Nothing tells this program which. It knows what it handed over and when,
+# and that the editor has not been back since. When that has gone on for a
+# while the likeliest reason is that the editor is asking and nobody has
+# answered it.
+#
+# So that much is said on the owner's screens, as what it is: the editor has
+# so many calls of his and has not come back. Where he has a doorbell and it
+# has gone on longer still, the owner is paged about it, once, by this
+# program and within the same two limits as any page. It is a guess and is
+# worded as one: a tool that takes minutes to run looks the same from here,
+# and so does a chat the person has walked away from.
+#
+# Nothing here can answer the editor: that is done in the editor and nowhere
+# else. What is noted has a number only so that a page can be about it and
+# be said to be seen. It is not a change, it is never in CONVO["pending"],
+# and a yes with its number is a yes to nothing.
+#
+#   DOUGLAS_EDITOR_WAIT_S       seconds the editor has had his calls before the screens say so (15; 0: never said)
+#   DOUGLAS_EDITOR_WAIT_FOR_S   and for how long it is said, at most (600)
+#   DOUGLAS_PAGE_EDITOR_S       with a doorbell: seconds before the owner is paged about it (90; 0: never)
+#
+# One that cannot be read is taken as 0: not said, not paged about.
+EDITOR_WAIT_S = page_number("DOUGLAS_EDITOR_WAIT_S", "15", 0) or 0.0
+EDITOR_WAIT_FOR_S = page_number("DOUGLAS_EDITOR_WAIT_FOR_S", "600", 1) or 0.0
+EDITOR_PAGE_S = page_number("DOUGLAS_PAGE_EDITOR_S", "90", 0) or 0.0
+HANDED: dict = {"now": None}    # {"id", "ts", "calls"}: what the editor has; nothing of what the calls are
+
+
+def editor_handed(calls: int) -> None:
+    """His turn in the editor's agent mode has ended by handing it this many
+    calls to its tools. How many and when: never which, or to do what."""
+    if EDITOR_WAIT_S <= 0 or EDITOR_WAIT_FOR_S <= 0 or calls < 1:
+        return
+    with PAGE_LOCK:
+        HANDED["now"] = {"id": os.urandom(4).hex(), "ts": time.time(), "calls": min(int(calls), 64)}
+
+
+def editor_back(results: bool) -> None:
+    """The editor is on its line again: with what its tools answered
+    (`results`), or with something else the person said. Either way nothing
+    of his is waiting there any longer."""
+    with PAGE_LOCK:
+        was, HANDED["now"] = HANDED["now"], None
+    if was:
+        editor_settled(was, "returned" if results else "left")
+
+
+def editor_settled(was: dict, how: str) -> None:
+    """Note what became of what the editor had: it came back with what its
+    tools answered ("returned"), the person went on to something else
+    ("left"), or nobody came back in the time it is said for ("expired").
+    Only where a screen was told of it, or the owner was paged."""
+    now = time.time()
+    with PAGE_LOCK:
+        page = RUNG.get(was["id"])
+        if page or now - was["ts"] >= EDITOR_WAIT_S:
+            SETTLED.append({"id": was["id"], "kind": "editor", "how": how, "at": now, "via": EDITOR_VIA,
+                            "asked": was["ts"], "paged": page["at"] if page else None})
+            del SETTLED[:-PAGE_KEPT]
+    if page:
+        took = max(0.0, now - page["at"])
+        PAGE_STATS["settled"] += 1
+        PAGE_STATS["answer_s"] = round(took, 1)
+        log(f"what the owner was paged about is settled after {took:.0f} s: the editor {how}")
+        audit("tool", "page_frank", f"settled: {how}", True, took * 1000, f"editor {was['id']}", via=EDITOR_VIA)
+
+
+def editor_tick(now: float | None = None) -> None:
+    """Looked at with every heartbeat. What the editor has had for longer
+    than it is said for is no longer said to be waiting. Where the owner has
+    given him a doorbell and it has gone on long enough, they are paged
+    about it: once, and not past either of their limits."""
+    now = time.time() if now is None else now
+    with PAGE_LOCK:
+        h = HANDED["now"]
+        over = bool(h) and now - h["ts"] > EDITOR_WAIT_FOR_S
+        if over:
+            HANDED["now"] = None
+    if not h:
+        return
+    if over:
+        return editor_settled(h, "expired")
+    if EDITOR_PAGE_S <= 0 or now - h["ts"] < EDITOR_PAGE_S or h["id"] in RUNG or not page_open(EDITOR_VIA):
+        return
+    word, _ = page_limit(now)
+    if word:
+        if not h.get("refused"):                # said once, and looked at again at the next heartbeat
+            h["refused"] = True
+            PAGE_STATS["refused"] += 1
+            log(f"the owner is not paged about what the editor has: {word}")
+            audit("tool", "page_frank", "refused", False, 0, word, via=EDITOR_VIA)
+        return
+    with PAGE_LOCK:
+        if HANDED["now"] is not h:
+            return                              # the editor came back meanwhile
+        PAGE_LOG[:] = [t for t in PAGE_LOG if now - t < 3600] + [now]
+        RUNG[h["id"]] = {"at": now, "why": "", "sent": None, "acked": None, "acked_via": ""}
+        for old in list(RUNG)[:-PAGE_KEPT]:
+            del RUNG[old]
+    PAGE_STATS["made"] += 1
+    # How many and for how long: never which calls, or to what.
+    log(f"the owner is paged: the editor has had {h['calls']} of his calls for {now - h['ts']:.0f} s")
+    audit("tool", "page_frank", "paged", True, 0, f"editor {h['id']}", via=EDITOR_VIA)
+
+
+def handed_shown() -> dict | None:
+    """For the owner's screens: that the editor has calls of his and has not
+    come back with them, since when, until when that is said, and the page
+    about it if there is one. Not before it has gone on for a while: the
+    person is most likely looking at the editor's question at that moment."""
+    h, now = HANDED["now"], time.time()
+    if not h or now - h["ts"] < EDITOR_WAIT_S or now - h["ts"] > EDITOR_WAIT_FOR_S:
+        return None
+    return {"id": h["id"], "asked": h["ts"], "until": h["ts"] + EDITOR_WAIT_FOR_S, "calls": h["calls"],
+            "page": page_shown(h["id"])}
+
+
+def state_more() -> dict:
+    """What the owner's screens are shown beside his state, worked out
+    afresh at every write of the state file: what is waiting and the page
+    about it, what his code editor has of his, his tools, the job in his
+    workshop, his conversations, what became of what waited, and how his
+    doorbell stands."""
+    return {"pending": pending_shown(), "handed": handed_shown(), "tools": tools_shown(), "job": job_shown(),
+            "chats": PIPE.chats_shown() if PIPE else None,
+            "settled": settled_shown(), "paging": paging_shown()}
+
+
 def pending_shown() -> dict | None:
     """For the owner's screens: the change that is waiting for a yes, in the
-    words that were read back, with where it was asked for and until when."""
+    words that were read back, with where it was asked for and until when,
+    and the page about it if he asked for one."""
     w = CONVO["pending"]
-    if not w or not w.get("id") or time.time() - w["ts"] > JOBCONTEXT_CONFIRM_S:
+    if not w or not w.get("id"):
+        return None
+    if time.time() - w["ts"] > JOBCONTEXT_CONFIRM_S:
+        settled(w, "expired")           # noted, and left where it is: the next turn or answer finds it void
         return None
     # Whole: a yes given on a screen is a yes to all of it, and a job read back with its
     # requirements is longer than a push.
     return {"id": w["id"], "kind": w.get("kind") or "records", "text": str(w.get("readback") or "")[:8000],
-            "via": w.get("via"), "asked": w["ts"], "until": w["ts"] + JOBCONTEXT_CONFIRM_S}
+            "via": w.get("via"), "asked": w["ts"], "until": w["ts"] + JOBCONTEXT_CONFIRM_S,
+            "page": page_shown(w["id"])}
 
 
 def job_shown() -> dict | None:
@@ -7088,7 +7663,7 @@ def run_tool(name: str, args, quiet: bool = False, theirs: bool = False) -> str:
         keep = args
     else:
         if name not in ("draw", "edit", "search", "reddit", "repo", "memory", "camera", "retro",
-                        "abilities") and not quiet:    # those say what they did, never the words
+                        "abilities", "page_frank") and not quiet:    # those say what they did, never the words
             log(f"tool {name} {json.dumps({k: str(v)[:80] for k, v in args.items()})}")
         keep = {k: v for k, v in args.items() if k in props}
     began = time.time()
@@ -7170,12 +7745,72 @@ def remember(call: dict, found: str) -> None:
         {"role": "tool", "tool_call_id": cid, "name": f.get("name") or "", "content": found}]
 
 
+def page_open(via) -> bool:
+    """Has he a doorbell to ring on this line, as things are switched now?"""
+    return bool(PAGE_ON and TOOLS_ON and "page_frank" in TOOLS and "page_frank" not in switched_off()
+                and via not in NOT_THE_OWNER and (via not in LINE_TOOLS or "page_frank" in LINE_TOOLS[via]))
+
+
+def page_turn(msgs: list[dict], ask, rest: list | None = None) -> None:
+    """With a change just put forward, let him ring the doorbell about it,
+    and do nothing else. If he asked for the page in the same breath as the
+    change (`rest`: the calls that came after it in one message), that call
+    is run. Otherwise, on a line where no yes can be given (so the owner has
+    to answer somewhere else), he is asked once whether to page them. Any
+    other call he makes now is not run, and nothing he writes is shown.
+    Where he has no doorbell this does nothing and asks nothing: the turn
+    costs what it always did."""
+    ctx = getattr(TURN, "ctx", None) or {}
+    via = ctx.get("via")
+    if not page_open(via) or not ctx.get("held") or ctx.get("page"):
+        return
+
+    def ring(c: dict) -> None:
+        found = run_tool("page_frank", (c.get("function") or {}).get("arguments"))
+        remember(c, found)
+
+    named = lambda calls: next((c for c in calls or []                                      # noqa: E731
+                                if (c.get("function") or {}).get("name") == "page_frank"), None)
+    asked = named(rest)
+    if asked is not None:
+        return ring(asked)
+    if via not in NO_YES or not msgs or ctx.get("page_put"):
+        return                          # the person is where the yes is given: nobody to fetch
+    ctx["page_put"] = True              # put to him once a turn, whatever he makes of it
+    word, _ = page_limit(time.time())
+    if word:
+        # A page the owner's limits would refuse is not worth a round of
+        # his: the read-back is not kept waiting for a question that has
+        # one answer.
+        log(f"not asked whether to page the owner about what is waiting: {word}")
+        return
+    last = dict(msgs[-1])
+    last["content"] = str(last.get("content") or "") + PAGE_OFFER
+    began = time.time()
+    try:
+        asked = named((ask(msgs[:-1] + [last], TOOL_SPECS).get("tool_calls") or [])[:3])
+    except Exception as e:              # noqa: BLE001 - no page; the change is read back all the same
+        log(f"he could not be asked whether to page the owner: {type(e).__name__}")
+        return
+    # That he was asked, what he chose and how long it took: the turn waited for it.
+    log("asked whether to page the owner about what is waiting: "
+        f"{'yes' if asked is not None else 'no'}, in {time.time() - began:.1f} s")
+    if asked is not None:
+        ring(asked)
+
+
 def llm(messages: list[dict], ask=None) -> str:
     """The model's reply, after any lookups it asks for. `ask` is the call to
     the model server, replaceable in tests."""
     ask = ask or complete
     if not TOOLS_ON:
         return str(ask(messages).get("content") or "")
+    if held():
+        # The program put a change forward itself and the read-back is the
+        # reply, so there is nothing for him to say. He is here for the
+        # doorbell alone (see page_turn), and whatever else he does is dropped.
+        page_turn(list(messages), ask)
+        return ""
     # What the turn was handed before he spoke (a lookup the program made for
     # him) is part of its allowance, of rounds and of reading.
     used = looked = 0
@@ -7219,7 +7854,11 @@ def llm(messages: list[dict], ask=None) -> str:
                          "name": f.get("name") or "", "content": found})
             remember(c, found)
             if held():
-                return ""       # a change waits for a yes: its read-back is the reply
+                # A change waits for a yes: its read-back is the reply. The
+                # one thing left to him this turn is the doorbell, where he
+                # has it.
+                page_turn(msgs, ask, calls[:3][calls[:3].index(c) + 1:])
+                return ""
     # Enough looking up: answer. He is told so with the last result, since
     # otherwise he may write one more call out as words.
     last = dict(msgs[-1])
@@ -7406,6 +8045,7 @@ class Pipeline:
         self._house = 0                 # the house's exchanges under way, ones cut short included
         self._guest_on = False          # a guest's turn is running, the house's conversation put aside
         self._guest = 0                 # the number of the guest's turn, while it is the one in hand
+        self.rested = time.monotonic()  # when a turn last let go of the conversation, on any line
         self._audio = bytearray()
         self._fmt = (16000, 2, 1)
         self._via = "voice"
@@ -7449,7 +8089,23 @@ class Pipeline:
                     self._guest_on = False
                 else:
                     self._house -= 1
+                self.rested = time.monotonic()
                 self._going.notify_all()
+
+    def at_rest(self) -> bool:
+        """Nobody is being listened to or answered, on any line: the model
+        server is not about to be asked anything by a turn."""
+        return self.state not in ("listening", "thinking") and self._house == 0 and not self._guest_on
+
+    def opening(self) -> list[dict]:
+        """What a turn of the conversation in front of him begins with, as
+        the model server is sent it: his instructions, and what has been
+        said. A turn puts the person's message after this, and a warm-up a
+        full stop."""
+        gone = self.chat.get("summary") if not self._guesting else ""
+        return [{"role": "system", "content": system_prompt() + (
+            "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
+            f"the part you can see, summed up by this program: {gone}]" if gone else "")}] + self.history
 
     def ptt(self, action: str, via: str = "voice") -> tuple[bool, str]:
         via = via if via in VIAS else "voice"
@@ -7465,7 +8121,7 @@ class Pipeline:
                 self._audio = bytearray()
                 self._via = via
                 self._listen_started = time.time()
-                self.st.update(state="listening")
+                self.st.update(state="listening", line=via)
                 self.send("voice-started", {"timestamp": 0})
                 return True, "listening"
             if action == "stop":
@@ -7510,7 +8166,7 @@ class Pipeline:
             self._played.set()
             self._hush()
             turn = self._turn
-            self.st.update(state="thinking")
+            self.st.update(state="thinking", line=via)
         threading.Thread(target=self.run_text, args=(text, via, turn,
                          speak and self.linked(), image), daemon=True).start()
         return True, "thinking"
@@ -7543,17 +8199,72 @@ class Pipeline:
                 return False, "That is no longer waiting for an answer."
             if time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
                 CONVO["pending"] = None
+                settled(waiting, "expired")
                 return False, "That waited too long for a yes: nothing was done."
             if self._taken():
                 return False, f"Douglas is busy ({self.state}): try again in a moment"
             CONVO["pending"] = None
+            settled(waiting, "approved" if yes else "refused", via)
             self._turn += 1
             self._played.set()
             self._hush()
             turn = self._turn
-            self.st.update(state="thinking")
+            self.st.update(state="thinking", line=via)
         threading.Thread(target=self._approved, args=(waiting, bool(yes), via, turn), daemon=True).start()
         return True, "approved" if yes else "refused"
+
+    def acknowledge(self, pid: str, via: str = "deck") -> tuple[bool, str]:
+        """The owner saying, on one of their own screens, that a page about
+        the change that is waiting has reached them. That is all it says. It
+        is not an answer: the change waits exactly as it did, for exactly as
+        long, and is neither read nor touched here. Said twice, it was said
+        the first time."""
+        via = via if via in ("deck", "phone") else "deck"
+        with self._lock:
+            waiting, handed = CONVO["pending"], HANDED["now"]
+            if handed and pid and handed["id"] == str(pid):
+                pass                             # the page about what the editor has: seen, and nothing else
+            elif not waiting or not pid or waiting.get("id") != str(pid):
+                return False, "That is no longer waiting for an answer."
+            elif time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
+                return False, "That waited too long for a yes: nothing was done."
+            with PAGE_LOCK:
+                page = RUNG.get(str(pid))
+                if not page:
+                    return False, "Nobody was paged about that."
+                if page["acked"]:
+                    return True, "acknowledged"
+                now = time.time()
+                page.update(acked=now, acked_via=via)
+                took = max(0.0, now - page["at"])
+            PAGE_STATS["acked"] += 1
+            PAGE_STATS["ack_s"] = round(took, 1)
+        log(f"a page was acknowledged after {took:.0f} s")
+        audit("tool", "page_frank", "acknowledged", True, took * 1000, f"{page_about(pid)} {pid}", via=via)
+        self.st.heartbeat()                      # the screens are told at once
+        return True, "acknowledged"
+
+    def page_sent(self, pid: str, to: int, of: int) -> tuple[bool, str]:
+        """Mission Control on the Pi saying what became of a page it read
+        here: how many of the owner's phones Apple took it for, of how many.
+        None is a failure, and is counted as one; it may try again and say
+        so again. Nothing but the page's own record is touched."""
+        with PAGE_LOCK:
+            page = RUNG.get(str(pid))
+            if not page:
+                return False, "Nobody was paged about that."
+            now = time.time()
+            first = page["sent"] is None or (to > 0 and not page["sent"]["to"])
+            page["sent"] = {"to": to, "of": of, "at": now}
+            took = max(0.0, now - page["at"])
+        if first:
+            PAGE_STATS["sent" if to > 0 else "unsent"] += 1
+            log(f"a page reached {to} of {of} phones after {took:.0f} s" if to > 0 else
+                f"a page reached no phone ({of} registered): the screens say so")
+            audit("tool", "page_frank", "delivered" if to > 0 else "not delivered", to > 0, took * 1000,
+                  f"{page_about(pid)} {pid}, {to} of {of} phones")
+        self.st.heartbeat()
+        return True, "noted"
 
     def _approved(self, waiting: dict, yes: bool, via: str, turn: int) -> None:
         said = "[Approved in Mission Control]" if yes else "[Refused in Mission Control]"
@@ -7679,6 +8390,7 @@ class Pipeline:
                         if not chat:
                             return False, "There is no such conversation."
                         self._keep()
+                        settled(CONVO["pending"], "dropped")     # it does not come along (see _open)
                         self._open(chat)
                         self.st.update(last_turn=time.time())
                         log("another conversation was put in front of him on a screen")
@@ -7803,6 +8515,8 @@ class Pipeline:
         if not text:
             return False, "nothing to say"
         via = via if via in VIAS else API_VIA
+        if via == EDITOR_VIA:
+            editor_back(False)                   # the person is at the editor, and has gone on to something else
         guest = via in APART
         until = time.time() + (API_WAIT_S if wait is None else wait)
         while True:
@@ -7817,7 +8531,7 @@ class Pipeline:
                     else:
                         self._played.set()
                         self._hush()
-                    self.st.update(state="thinking")
+                    self.st.update(state="thinking", line=via)
                     break
                 busy = self.state
             if time.time() >= until:
@@ -7865,7 +8579,7 @@ class Pipeline:
             self._played.set()
             self._hush()
             turn = self._turn
-            self.st.update(state="thinking")
+            self.st.update(state="thinking", line=via)
         self._outcome(ask_id, "thinking")
         threading.Thread(target=self.run_heard, args=(audio, (rate, 2, 1), via, turn, ask_id),
                          daemon=True).start()
@@ -7932,7 +8646,7 @@ class Pipeline:
         if len(audio) < MIN_LISTEN_S * rate * width * channels:
             self.st.update(state="idle")
             return "too short"
-        self.st.update(state="thinking")
+        self.st.update(state="thinking", line=via)
         threading.Thread(target=self.run_turn, args=(audio, fmt, via, turn),
                          daemon=True).start()
         return "thinking"
@@ -8035,6 +8749,12 @@ class Pipeline:
         False and why, where there is nothing to answer or he is busy."""
         system, convo = editor_convo(messages)
         specs = editor_tools(tools)
+        # Whatever it has come with, the editor is back: nothing of his is
+        # waiting there now. With what its tools answered, if that is what
+        # it sent last (as it sent it: a call nobody allowed is answered
+        # "not run" by this program further down, and is not an answer).
+        last = messages[-1] if isinstance(messages, list) and messages else None
+        editor_back(isinstance(last, dict) and last.get("role") == "tool")
         if not convo or not convo[-1]["content"].strip():
             # Which kind it was, for whoever looks into it: never the words.
             log("a turn in the editor's agent mode was turned away: "
@@ -8054,7 +8774,7 @@ class Pipeline:
                     turn = self._turn
                     self._played.set()
                     self._hush()
-                    self.st.update(state="thinking")
+                    self.st.update(state="thinking", line=EDITOR_VIA)
                     break
                 busy = self.state
             if time.time() >= until:
@@ -8085,6 +8805,8 @@ class Pipeline:
         log(f"a turn in the editor's agent mode: "
             + (f"{len(out['tool_calls'])} of the editor's tools called" if out.get("tool_calls") else "answered")
             + f" in {time.time() - began:.1f} s")
+        if out.get("tool_calls"):
+            editor_handed(len(out["tool_calls"]))    # the editor has them now, and may be asking the person
         return True, out
 
     def _agent_turn(self, system: str, convo: list[dict], specs: list[dict]) -> dict:
@@ -8270,20 +8992,24 @@ class Pipeline:
             name = held_name(waiting)
             if time.time() - waiting["ts"] > JOBCONTEXT_CONFIRM_S:
                 log(f"{name} dropped: no answer in time")
+                settled(waiting, "expired")
                 lead, note = words["late"], words["late_note"]
             elif answer == "yes" and via in NO_YES:
                 CONVO["pending"] = waiting              # still waiting: for a yes on one of the owner's screens
                 return self._answered(said, NO_YES_AGAIN, via, turn)
             elif answer == "yes":
+                settled(waiting, "approved", via)
                 return self._answered(said, clean(self._made(waiting, via)), via, turn, always=True)
             elif answer == "no":
                 log(f"{name} dropped: the answer was no")
+                settled(waiting, "refused", via)
                 return self._answered(said, words["no"], via, turn)
             elif answer == "unclear":
                 CONVO["pending"] = waiting              # still waiting, on the same clock
                 return self._answered(said, words["unclear"], via, turn)
             else:
                 log(f"{name} dropped: the answer was not a yes")
+                settled(waiting, "dropped", via)
                 lead, note = words["other"], words["other_note"]
         earlier = said_before(self.history)     # what the person has been saying, for a look
         if image:
@@ -8328,11 +9054,8 @@ class Pipeline:
             return {"role": "user",
                     "content": "\n\n".join([said, *filter(None, (told, *more)), here])}
 
-        gone = self.chat.get("summary") if not self._guesting else ""
-        msgs = [{"role": "system", "content": system_prompt() + (
-            "\n\n[This conversation has gone on for longer than fits in front of you. What came before "
-            f"the part you can see, summed up by this program: {gone}]" if gone else "")}] \
-            + self.history + [put()]
+        msgs = self.opening() + [put()]
+        warm_over()             # a warm-up that is reading this very opening is let finish, not raced
         ctx = TURN.ctx = {"via": via, "spoken": spoken, "held": None, "lookups": 0,
                           "picture": "", "editing": False, "trace": [], "sent": bool(image),
                           "called": set(), "began": time.time(), "said": earlier + [asked],
@@ -8597,7 +9320,12 @@ class Pipeline:
                                "content": found}]
                     break
             # What the program has just held for a yes is this turn's reply,
-            # word for word: he is not asked.
+            # word for word: he is not asked. Except, where he has a doorbell
+            # and the yes has to come from somewhere else, whether to ring
+            # it: that question and no other (see page_turn), and whatever
+            # he answers the read-back stands.
+            if ctx["held"] and looked and via in NO_YES and page_open(via):
+                self.llm(msgs + looked)
             answer = "" if ctx["held"] else self.llm(msgs + looked)
             if (TOOLS_ON and JC["areas"] and not ctx["lookups"]
                     and about_records(asked, CONVO["private"])
@@ -8702,6 +9430,12 @@ class Pipeline:
             # this, and to nothing that took its place.
             reply = no_dashes(change["readback"]) + ("\n" + NO_YES_SAID if via in NO_YES else "")
             CONVO["pending"] = dict(change, ts=time.time(), via=via, id=os.urandom(4).hex())
+            # Now that it is waiting and has its number, the page he asked
+            # for in this turn is made, if the owner's limits still allow it.
+            # The person is told that it was, after the read-back: what they
+            # are asked to say yes to is said first and is not added to.
+            if ctx.get("page") and paged(CONVO["pending"], ctx["page"]):
+                reply += "\n" + PAGE_REPLY
         elif lead:
             reply = f"{lead} {reply}".strip()
         return self._answered(said, reply or "Sorry, I lost my train of thought.", via, turn,
@@ -8891,6 +9625,7 @@ class Pipeline:
         self._keep()                    # where conversations are kept, this one can be come back to
         self.history = []
         SEEN.update(image=b"", full=b"")
+        settled(CONVO["pending"], "dropped")     # for a screen that is opened on it afterwards
         CONVO.update(private=False, pending=None, news="", epoch=CONVO["epoch"] + 1, repo="",
                      recalled=set(), links=set(), camera=False)
         self.chat = self._fresh()
@@ -9428,7 +10163,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat"):
+        if u.path not in ("/ptt", "/say", "/hear", "/approve", "/chat", "/page"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -9447,6 +10182,24 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body.get("yes"), bool):
                 return self._send(400, {"ok": False, "message": "yes must be true or false"})
             ok, msg = PIPE.approve(str(body.get("id") or "")[:32], body["yes"], str(body.get("via") or "deck"))
+            return self._send(200 if ok else 409, {"ok": ok, "message": msg, "state": PIPE.state})
+        if u.path == "/page":
+            # What the owner's screens and Mission Control say about a page:
+            # that it was seen ("ack"), or what became of sending it
+            # ("sent"). A door of its own, which leads to nothing that can
+            # answer the change: an acknowledgment that came in as a yes, or
+            # beside one, is not taken for either.
+            do, pid = body.get("do"), str(body.get("id") or "")[:32]
+            if "yes" in body or do not in ("ack", "sent"):
+                return self._send(400, {"ok": False, "message": "a page is acknowledged (ack) or reported (sent)"})
+            if do == "ack":
+                ok, msg = PIPE.acknowledge(pid, str(body.get("via") or "deck"))
+            else:
+                to, of = body.get("to"), body.get("of")
+                if not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 64 for n in (to, of)) \
+                        or to > of:
+                    return self._send(400, {"ok": False, "message": "sent to how many phones, of how many"})
+                ok, msg = PIPE.page_sent(pid, to, of)
             return self._send(200 if ok else 409, {"ok": ok, "message": msg, "state": PIPE.state})
         if u.path == "/chat":
             # The owner's screens: a new conversation, another one put in
@@ -9504,8 +10257,7 @@ def main() -> None:
                     face=Face(AVATAR_URL, AVATAR_TOKEN) if AVATAR_URL else None)
     sat = Satellite(SAT_HOST, SAT_PORT, PIPE.satellite_event, PIPE.link)
     PIPE.resume()
-    state.more = lambda: {"pending": pending_shown(), "tools": tools_shown(), "job": job_shown(),
-                          "chats": PIPE.chats_shown() if PIPE else None}
+    state.more = state_more
     state.eyes = bool(EYES_URL)
     state.shot = EYES_SHOT if EYES_URL and PILImage is not None and EYES_SHOT > EYES_EDGE else 0
     state.heartbeat()
@@ -9513,6 +10265,10 @@ def main() -> None:
     def beat() -> None:
         while True:
             time.sleep(HEARTBEAT_S)
+            try:
+                editor_tick()
+            except Exception as e:      # noqa: BLE001 - the heartbeat outlives whatever that was
+                log(f"what the editor has could not be looked at: {type(e).__name__}")
             state.heartbeat()
 
     threading.Thread(target=beat, daemon=True).start()
@@ -9538,6 +10294,8 @@ def main() -> None:
         (tone_loop if MCP_URL and MCP_TOKEN else warm)()
 
     threading.Thread(target=first, daemon=True).start()
+    if WARM_EVERY_S > 0:
+        threading.Thread(target=warm_loop, daemon=True).start()
     if WORK_SOCKET and TOOLS_ON:
         threading.Thread(target=PIPE.pick_up_work, daemon=True).start()
     if MEMORY_SOCKET:

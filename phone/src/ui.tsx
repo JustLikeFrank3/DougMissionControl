@@ -2,9 +2,10 @@
    the same rule as the panel: colour means state (green up, amber busy, red
    fault) and nothing else. One column, thumb-sized targets. */
 
-import { ReactNode, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import {
-  Animated, Easing, PanResponder, Platform, Pressable, StyleProp, StyleSheet, Text, TextProps, View, ViewStyle,
+  AccessibilityInfo, Animated, Easing, PanResponder, Platform, Pressable, StyleProp, StyleSheet, Text, TextProps, View,
+  ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 
@@ -138,6 +139,32 @@ export function Hold({ onFire, disabled, tone, style, children, aria }:
       {children}
     </View>
   );
+}
+
+/**
+ * A slow pulse, for the one thing here that asks to be looked at: a page of
+ * Douglas's that nobody has said they saw. `v` runs between 0 and 1 while
+ * `on`, and rests at 0 otherwise. Where the phone is set to reduce motion
+ * it does not move at all, and `still` says so, for the caller to mark the
+ * thing some other way.
+ */
+export function usePulse(on: boolean): { v: Animated.Value; still: boolean } {
+  const v = useRef(new Animated.Value(0)).current;
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setStill, () => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setStill);
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!on || still) { v.setValue(0); return; }
+    const half = (to: number) => Animated.timing(v, { toValue: to, duration: 600, easing: Easing.inOut(Easing.quad),
+                                                       useNativeDriver: false });
+    const loop = Animated.loop(Animated.sequence([half(1), half(0)]));
+    loop.start();
+    return () => { loop.stop(); v.setValue(0); };
+  }, [on, still, v]);
+  return { v, still };
 }
 
 /** A chip: one of a row of switches. */

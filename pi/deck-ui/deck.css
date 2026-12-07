@@ -84,6 +84,7 @@ html, body {
 .status .dead { color: var(--rd); }
 .status .cockpit-cue { margin-left: 0; flex: none; }
 .status .atc-cue { margin-left: 0; flex: none; }
+.status .dgl-cue { flex: none; }
 
 .home {
   width: 150px; border: 0; border-left: 1px solid var(--ln); background: transparent;
@@ -552,6 +553,15 @@ html, body {
                background: #2b1115; color: var(--rd); font-size: 13px;
                letter-spacing: .12em; animation: cockpit-pulse 1s steps(2, end) infinite; }
 @keyframes cockpit-pulse { 50% { background: #48161d; color: #fff; } }
+/* A change of Douglas's waiting for a yes. Amber and steady while it waits
+   and once his page was seen; pulsing while a page has not been. Never red:
+   red in this bar is the aircraft. */
+.dgl-cue { padding: 8px 12px; border: 1px solid var(--am); background: #241d0c; color: var(--am);
+           font-family: inherit; font-size: 13px; letter-spacing: .12em; cursor: pointer;
+           font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dgl-cue[hidden] { display: none; }
+.dgl-cue[data-state="paged"] { animation: dgl-page 1.2s ease-in-out infinite; }
+@keyframes dgl-page { 50% { background: var(--am); color: #14100a; } }
 .cx-open { flex: none; margin-left: 18px; }
 .comms { position: absolute; top: 0; right: 0; bottom: 0; width: 560px;
          z-index: 4; background: var(--pan2); border-left: 1px solid var(--ln);
@@ -1119,6 +1129,10 @@ html, body {
 .deckface .av .av-loop, .deckface .av .av-speak { opacity: 0; }
 .deckface-s { position: absolute; left: 40px; bottom: 32px; font-size: 18px; letter-spacing: .22em;
               color: var(--mut); }
+.deckface-out { position: absolute; right: 40px; bottom: 28px; display: flex; align-items: center; gap: 22px;
+                font-size: 14px; letter-spacing: .18em; color: var(--mut); }
+.deckface-out button { padding: 12px 16px; background: none; border: 1px solid var(--ln); border-radius: 8px;
+                       color: var(--cy); font: inherit; letter-spacing: .12em; }
 .dgl-face-mode { margin-top: 14px; padding: 12px 14px; background: none; border: 1px solid var(--ln);
                  border-radius: 8px; color: var(--cy); font: inherit; font-size: 14px; letter-spacing: .12em; }
 .dgl-face-mode[hidden] { display: none; }
@@ -1130,14 +1144,27 @@ html, body {
 .dgl-tabs button.on { color: var(--fg); border-bottom-color: var(--acc); }
 .dgl-tabs small { font-size: 12px; letter-spacing: .1em; color: var(--mut); margin-left: 6px; }
 
-/* A change of his that is waiting for a yes, and the switches for what he may use. */
+/* A change of his that is waiting for a yes, and the switches for what he may use.
+   Waiting is amber, here as in the top bar: steady, pulsing at the edge while
+   a page of his has not been seen, steady again once it has. */
 .apv { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; padding: 14px 16px;
-  border: 1px solid var(--acc); background: #17141d; }
-.apv[hidden] { display: none; }
-.apv-h { font-size: 13px; letter-spacing: .14em; color: var(--acc); }
-.apv-u { font-size: 13px; color: var(--mut); }
+  border: 1px solid var(--am); border-left-width: 6px; background: #1b160c; }
+.apv[hidden], .apv [hidden] { display: none; }
+.apv.paged { animation: apv-page 1.2s ease-in-out infinite; }
+@keyframes apv-page { 50% { border-color: #5c4217; background: #241d0c; } }
+.apv-h { font-size: 13px; letter-spacing: .14em; color: var(--am); }
+.apv-u { font-size: 13px; color: var(--mut); font-variant-numeric: tabular-nums; }
+.apv-p { font-size: 13px; letter-spacing: .1em; color: var(--am); font-variant-numeric: tabular-nums; }
+.apv-w { font-size: 14px; color: var(--mut); overflow-wrap: anywhere; }
+.apv .mem-acts .apv-seen { min-width: 120px; color: var(--am); border-color: var(--am); }
+/* What became of it, for a short while after: no longer amber, since nothing waits. */
+.apv.done { border-color: var(--ln); background: transparent; animation: none; }
+.apv-o { font-size: 13px; letter-spacing: .14em; color: var(--mut); }
+.apv-o.approved { color: var(--gr); }
 .apv-t { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; line-height: 1.35; max-height: 180px;
   overflow-y: auto; }
+/* What his code editor has: the words under it explain, they are not a read-back. */
+.apv.editor .apv-t { font-size: 14px; color: var(--mut); }
 .apv .mem-acts .go { color: var(--acc); border-color: var(--acc); touch-action: none; }
 .apv .mem-acts .go .hold { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--acc); opacity: .35; }
 .jobl { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; padding: 8px 14px;
@@ -1296,6 +1323,11 @@ html, body {
   border-color: var(--acc); }
 .kbd-send:disabled { opacity: .35; border-color: var(--ln); }
 @media (prefers-reduced-motion: reduce) { .kbd-text::after { animation: none; } }
+/* With motion off a page is told apart by a heavier edge, not by pulsing. */
+@media (prefers-reduced-motion: reduce) {
+  .dgl-cue[data-state="paged"] { animation: none; box-shadow: inset 0 0 0 2px var(--am); }
+  .apv.paged { animation: none; border-width: 3px; border-left-width: 6px; }
+}
 
 .dgl-meters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 /* The services row can run long: it wraps, and goes red when one is down. */

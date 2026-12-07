@@ -41,6 +41,10 @@
       <div class="status" id="status">
         <div class="cockpit-cue" id="cockpit-cue" role="status" hidden></div>
         <button class="atc-cue" id="atc-cue" hidden>ATC → —</button>
+        <!-- A change of Douglas's is waiting for a yes: here because this
+             bar is on every surface, and over his face when that is up.
+             A touch opens DOUGLAS; it answers nothing. -->
+        <button class="dgl-cue" id="dgl-cue" data-surface="douglas" data-state="none" hidden></button>
         <span id="st-os">—</span>
         <span id="st-gpu"></span>
         <span id="st-conn">connecting…</span>
@@ -854,6 +858,12 @@
       <div class="deckface" id="deckface" hidden>
         <div id="deckface-av"></div>
         <div class="deckface-s" id="deckface-s"></div>
+        <!-- The way out is on the layer itself: it covers the button that
+             turned it on. -->
+        <div class="deckface-out">
+          <span>TOUCH TO PUT AWAY</span>
+          <button id="deckface-mode">FACE · AUTO</button>
+        </div>
       </div>
 
     </main>

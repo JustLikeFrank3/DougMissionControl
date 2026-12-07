@@ -110,6 +110,109 @@ off` takes the key and its settings away again.
 
 A Simulator has no token from Apple, so this part is tested on the phone.
 
+### A page from Douglas
+
+Where Douglas is set up to page (`DOUGLAS_PAGE=1` on Douglas; the main
+README has the whole of it under "A page: a doorbell, not a key"), node1
+sends one more kind of notification: "Douglas is paging you. He is waiting
+for your yes. Open the app to read it and answer." It says nothing of what
+the change is, where it was asked or why he rang, because a locked screen
+shows it to whoever picks the phone up. Beside the words it carries the
+change's number.
+
+- **A tap opens the change.** WAITING FOR YOUR YES, a page of its own: who
+  asks and on which line, what kind of change, when and how long it still
+  waits, how his page stands, his reason (headed as his own words), and the
+  read-back word for word. The plain "waiting for a yes" notice opens the
+  same page. So does a link, `dougdeck://approval/<number>`.
+- **Tapping a page says it was seen.** The app tells node1 so for the
+  number the notification carried, and every screen then shows SEEN. That
+  is not an answer. SEEN on the card does the same for a page that arrived
+  with the app already open.
+- **APPROVE is a hold and then a question.** The hold arms it; an alert
+  then names what is being approved, and "Approve" there is the yes.
+  REFUSE is a tap.
+- **Too late is said, not guessed.** A change that was answered on another
+  screen, ran out of time or was set aside before the phone got there:
+  the page says which, and where and how long ago where node1 still knows,
+  and there is nothing to press. An answer sent for a change that has
+  since gone is refused by node1 and the refusal is shown.
+- **The number on the icon** is how many changes are waiting (he holds one
+  at a time, so 1 or none). node1 sets it with each notification and takes
+  it off when the change is settled; the app sets it from the live frame
+  while it is open.
+- **With the app in front** a page still shows as a banner, and sounds. The
+  mark under the top bar (`DOUGLAS PAGING · 0:42`) is on every page of the
+  app while a change waits, and leads to it.
+- **What his code editor has is shown, and not answered.** When Douglas has
+  handed calls to the code editor's agent mode and the editor has not come
+  back (most likely it is asking, in the editor, whether to run them), the
+  mark reads `DOUGLAS WAITING · EDITOR · 0:42` and the same page says how
+  many calls and since when. The notification about it says only
+  "Something of his is waiting on you. Open the app to see what." There is
+  SEEN and no APPROVE or REFUSE: the answer is given in the editor. It is
+  not counted on the icon.
+
+The notification is marked time-sensitive. iOS honours that, and lets it
+through a Focus, only if the app has the Time Sensitive Notifications
+capability: in Xcode, the Doug target > Signing & Capabilities > + Capability
+> Time Sensitive Notifications (or `"entitlements":
+{"com.apple.developer.usernotifications.time-sensitive": true}` under `ios`
+in `app.json`, then `npx expo prebuild`). Without it a page is an ordinary
+notification. It is left out of `app.json` on purpose: it changes what the
+provisioning profile must carry, and that is the owner's to decide.
+
+### Checking a page on a real phone
+
+None of this has been run on a phone: it was written on a machine that
+cannot build the app. Before relying on it, with the app rebuilt and
+installed, NOTICES ON THIS PHONE on, and `DOUGLAS_PAGE=1` on Douglas:
+
+To make him page: on the chat page (Open WebUI, "douglas"), ask for
+something that needs a yes ("note that the kettle is descaled", then
+"forget that"). He reads it back and says it waits in Mission Control. If
+he does not page by himself, `journalctl -u douglas-voice -o cat | grep -i
+page` on Douglas says whether he was asked and what he answered.
+
+1. **Locked.** Lock the phone, make him page. Within about ten seconds:
+   one notification, with a sound, reading exactly "Douglas is paging you /
+   He is waiting for your yes. Open the app to read it and answer." Nothing
+   of the change on the locked screen, with previews on. Open it from the
+   locked screen: after Face ID the app opens on WAITING FOR YOUR YES with
+   that change, the pill reads SEEN within a few seconds, and the panel's
+   top bar goes from pulsing `DOUGLAS PAGING` to steady `DOUGLAS WAITING ·
+   SEEN`.
+2. **In the background.** App open, then home screen. Make him page: a
+   banner, the icon shows 1. Tap the banner: the same page, the same SEEN.
+3. **Closed.** Swipe the app away. Make him page, tap the notification: the
+   app starts and lands on the change, not on the page it was last left on.
+4. **In front.** App open on any other page. Make him page: a banner with a
+   sound, and the amber mark under the top bar pulsing. Touch the mark: the
+   change. Touch SEEN: the mark goes steady.
+5. **Approve.** HOLD TO APPROVE, then the alert: "Not yet" changes nothing
+   and the change still waits; "Approve" does it. The panel shows APPROVED
+   ON THE PHONE for half a minute, its top bar clears, the icon's number
+   goes.
+6. **Refuse**, on another change: REFUSED ON THE PHONE on the panel.
+7. **Answered elsewhere.** Make him page, answer on the panel, then tap
+   the notification on the phone: "The change you came for was approved on
+   the panel…", and no buttons.
+8. **Too late.** Make him page and wait out the three minutes before
+   tapping: "…was not answered in time. Nothing was changed."
+9. **Twice.** Ask for two changes inside two minutes: the second is not
+   paged (the cooldown), still gets the plain notice, and the journal on
+   Douglas says why.
+10. **Do Not Disturb or a Focus.** With one on: without the Time Sensitive
+    capability the page is held like any notification; with it, it comes
+    through.
+11. **No network on the phone**, then back: the notification arrives late
+    or not at all (Apple keeps the newest one); the app, opened, shows what
+    is true now.
+
+What each step should leave behind: a line for every page, "seen",
+delivery and outcome in WHAT HE DID, by the change's number; `pages` in
+`/api/push` on node1 counting what was sent and what failed.
+
 ## Layout
 
 ```
@@ -118,10 +221,12 @@ src/deck.tsx         the one way the app talks to deck-api: deadlines, the heade
 src/douglas.ts       his state, the question queue, this phone's microphone and speaker
 src/Gate.tsx         the first-run screen: scan or paste the link
 src/ShareSheet.tsx   "Ask Douglas" from another app
-src/push.ts          Apple's device token, handed to node1
+src/push.ts          Apple's device token, handed to node1; how a notification is shown; the icon's number
 src/cards/           one file per card of the deck
+src/cards/Approval.tsx  a change waiting for a yes: among his other things, and on a page of its own
 src/lib/             the pure logic, ported from pi/deck-ui/js: what is said, and when
-src/lib/pages.ts     the pages, and what the menu says beside each
+src/lib/pages.ts     the pages, what the menu says beside each, and where a notification or a link leads
+src/lib/owner.ts     an answer, a page and its four states, the switches: the panel's words
 __tests__/           tests of src/lib
 ```
 
@@ -152,6 +257,11 @@ Push: the key was installed on node1 with `pi/push-setup.sh`, the phone
 registered itself, and SEND A TEST arrived on it. Not yet seen: a
 notification raised by a real notice, by a change waiting for a yes, or by a
 machine that stopped answering.
+
+A page from Douglas, the page a change is answered on, the link, the icon's
+number and the mark under the top bar: typechecked, and their logic tested
+in node (`__tests__/page.test.ts`). Not built and not run, in a Simulator or
+on a phone. "Checking a page on a real phone" above is the list.
 
 A device build from the command line needs Xcode to be allowed to make the
 provisioning profiles the first time, which `expo run:ios` does not ask for:

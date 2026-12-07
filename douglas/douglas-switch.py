@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""douglas-switch: the owner's off-switches for what Douglas may use.
+"""douglas-switch: the owner's tool switches and voice preset.
 
 One file, a line a tool: `search=off`. The voice pipeline reads it when a
 turn begins and offers him nothing that is off; it cannot write it. This
@@ -17,9 +17,12 @@ back.
 A question is one line of JSON:
     {"op": "show"}                               -> {"ok": true, "off": [...]}
     {"op": "set", "tool": "search", "on": false} -> the same, after the change
+    {"op": "voice-show"}                         -> the voice preset and weights
+    {"op": "voice-set", "voice": "douglas_v1", "daniel": 70} -> save the preset
 
 Settings (environment):
     SWITCHES_FILE   /var/lib/douglas-switch/capabilities
+    DOUGLAS_VOICE_PRESET_FILE  /var/lib/douglas-switch/voice-preset.json
 """
 
 from __future__ import annotations
@@ -30,10 +33,11 @@ import socket
 import sys
 
 FILE = os.environ.get("SWITCHES_FILE", "/var/lib/douglas-switch/capabilities")
+VOICE_FILE = os.environ.get("DOUGLAS_VOICE_PRESET_FILE", "/var/lib/douglas-switch/voice-preset.json")
 # What can be switched: the names the pipeline knows its tools by. A name
 # that is not here is not written down, whatever is asked.
 TOOLS = ("weather", "news", "wikipedia", "read_page", "search", "reddit", "look", "draw", "edit",
-         "jobcontext", "repo", "memory", "fleet", "self", "camera", "retro")
+         "jobcontext", "repo", "memory", "fleet", "self", "camera", "retro", "page_frank")
 
 
 def log(msg: str) -> None:
@@ -61,7 +65,11 @@ def write(off: list[str]) -> None:
     body = ("# What the owner has switched off for Douglas, in Mission Control. Written by douglas-switch;\n"
             "# read by the voice pipeline when a turn begins. A line a tool. No line: it is on.\n"
             + "".join(f"{t}=off\n" for t in TOOLS if t in off))
-    tmp = f"{FILE}.{os.getpid()}"
+    write_atomic(FILE, body)
+
+
+def write_atomic(path: str, body: str) -> None:
+    tmp = f"{path}.{os.getpid()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
         os.write(fd, body.encode())
@@ -69,10 +77,29 @@ def write(off: list[str]) -> None:
     finally:
         os.close(fd)
     os.chmod(tmp, 0o644)
-    os.replace(tmp, FILE)
+    os.replace(tmp, path)
+
+
+def voice_preset(req: dict) -> dict:
+    if req["op"] == "voice-set":
+        voice, daniel = req.get("voice"), req.get("daniel")
+        if voice not in ("default", "douglas_v1") or type(daniel) is not int or not 0 <= daniel <= 100:
+            return {"ok": False, "text": "Choose a voice and a whole Daniel percentage from 0 to 100."}
+        write_atomic(VOICE_FILE, json.dumps({"voice": voice, "daniel": daniel}) + "\n")
+    try:
+        with open(VOICE_FILE, encoding="utf-8") as f:
+            saved = json.loads(f.read(1024))
+        voice, daniel = saved["voice"], saved["daniel"]
+        if voice not in ("default", "douglas_v1") or type(daniel) is not int or not 0 <= daniel <= 100:
+            raise ValueError
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        voice, daniel = "default", 70
+    return {"ok": True, "voice": voice, "daniel": daniel, "fable": 100 - daniel}
 
 
 def answer(req) -> dict:
+    if isinstance(req, dict) and req.get("op") in ("voice-show", "voice-set"):
+        return voice_preset(req)
     if not isinstance(req, dict) or req.get("op") not in ("show", "set"):
         return {"ok": False, "text": "A question is one line of JSON: show, or set with a tool and on."}
     if req["op"] == "set":

@@ -16,6 +16,19 @@ douglas/setup.sh as the douglas-agent systemd unit. Stdlib only.
                               "via":"phone","id":"..."}
                              a turn recorded on a phone's own microphone,
                              relayed to the pipeline's /hear
+    POST /approval?token=<t> {"id":"<number>","yes":true|false,"via":"deck|phone"}
+                             the owner's answer, on one of their screens, to
+                             the change that is waiting; relayed to the
+                             pipeline's /approve
+    POST /page?token=<t>     {"id":"<number>","do":"ack","via":"deck|phone"}
+                             the owner saying they have seen a page about it,
+                             or {"id":..,"do":"sent","to":1,"of":2}, Mission
+                             Control saying how many phones it reached. Never
+                             an answer: a body with a yes in it is refused
+    GET  /voice?token=<t>    the conversation in a few words, read from one
+                             file: his state, whether a change is waiting
+                             (its number and its times, never what it is),
+                             and whether a page about it is still to go out
     GET  /picture?token=<t>&id=<id>
                              a picture Douglas drew, by the id its transcript
                              line carries ("image"); relayed from the pipeline
@@ -505,7 +518,27 @@ def voice_brief() -> dict:
     is waiting for a yes. For a screen that only has to follow him (his
     face): /status gathers the whole machine, and this reads one file."""
     v = voice_state()
-    return {"state": v["state"], "pending": bool(v.get("pending"))}
+    # And, for Mission Control on the Pi, whether a page about it is still to
+    # go out to the owner's phone ("due"), has gone ("sent") or was seen
+    # ("acked"): one word, so that it can look often and cheaply. With it,
+    # for the mark every screen shows while something waits: which change
+    # (its number), since when and until when, and how the page stands.
+    # Never what the change is, or why he rang.
+    p = v.get("pending") or None
+    # What his code editor has of his and has not come back with is told of
+    # in the same few words, and marked as what it is ("what": "editor"): it
+    # is not a change and "pending" is not true for it. A change that can be
+    # answered comes first; the other is told of when that is settled.
+    h = None if p else (v.get("handed") or None)
+    w = p or h
+    page = (w or {}).get("page") or {}
+    return {"state": v["state"], "line": v.get("line") or "", "pending": bool(p),
+            "page": "" if not page else "acked" if page.get("acked") else
+                    "sent" if (page.get("sent") or {}).get("to") else "due",
+            "waiting": dict({"id": w["id"], "asked": w["asked"], "until": w["until"],
+                             "page": {k: page[k] for k in ("at", "sent", "acked", "acked_via")} if page else None},
+                            **({"what": "editor"} if h else {}))
+                       if w else None}
 
 
 def voice_state() -> dict:
@@ -520,8 +553,12 @@ def voice_state() -> dict:
         return {"state": "absent", "satellite": False}
     if time.time() - float(v.get("ts") or 0) > VOICE_STALE_S:
         return {"state": "absent", "satellite": False}
-    heard, shot = v.get("heard"), v.get("shot")
+    heard, shot, line = v.get("heard"), v.get("shot"), v.get("line")
     return {"state": str(v.get("state") or "absent"),
+            # Which line the turn in hand came in on, as a short word or
+            # nothing: for a screen in the house to tell a turn it is part
+            # of from one typed somewhere else.
+            "line": line if isinstance(line, str) and re.fullmatch(r"[a-z]{1,16}", line) else "",
             "satellite": bool(v.get("satellite")),
             "eyes": bool(v.get("eyes")),          # he can be sent a picture
             # The long side of a photo he can make use of, where that is more
@@ -536,6 +573,14 @@ def voice_state() -> dict:
             # were read back, and which of his tools are on, off or not set
             # up. Passed on only in the shape they are known to have.
             "pending": _pending(v.get("pending")),
+            # Calls of his that his code editor has and has not come back
+            # with: how many and since when, never which.
+            "handed": _handed(v.get("handed")),
+            # What became of the last few changes that waited (a number and
+            # an outcome each, never their words), and how his doorbell
+            # stands: whether he has it, its limits and its counts.
+            "settled": _settled(v.get("settled")),
+            "paging": _paging(v.get("paging")),
             "job": _job(v.get("job")),
             # The conversation in front of him and the ones that are kept,
             # where they are: a number, a name and when, for each.
@@ -549,7 +594,61 @@ def _pending(p) -> dict | None:
         return None
     num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
     return {"id": p["id"][:32], "kind": str(p.get("kind") or "")[:24], "text": str(p.get("text") or "")[:8000],
-            "via": str(p.get("via") or "")[:12], "asked": num(p.get("asked")), "until": num(p.get("until"))}
+            "via": str(p.get("via") or "")[:12], "asked": num(p.get("asked")), "until": num(p.get("until")),
+            "page": _page(p.get("page"))}
+
+
+def _page(g) -> dict | None:
+    """The page about a change that is waiting, as the pipeline says there
+    is one: passed on only in the shape it is known to have. When it was
+    made, his reason, how many phones it reached, and whether the owner has
+    said they saw it. Nothing in it is an answer to the change."""
+    if not isinstance(g, dict):
+        return None
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    count = lambda x: x if isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 64 else 0   # noqa: E731
+    sent = g.get("sent") if isinstance(g.get("sent"), dict) else None
+    return {"at": num(g.get("at")), "why": str(g.get("why") or "")[:200],
+            "sent": {"to": count(sent.get("to")), "of": count(sent.get("of")), "at": num(sent.get("at"))} if sent else None,
+            "acked": num(g.get("acked")),
+            "acked_via": g.get("acked_via") if g.get("acked_via") in ("deck", "phone") else ""}
+
+
+def _handed(h) -> dict | None:
+    """What his code editor has of his and has not come back with, as the
+    pipeline says: a number, since when and until when it is said, how many
+    calls, and the page about it. Passed on only in that shape. It is not a
+    change and nothing answers it here."""
+    if not isinstance(h, dict) or not isinstance(h.get("id"), str) or not h["id"]:
+        return None
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    calls = h.get("calls")
+    return {"id": h["id"][:32], "asked": num(h.get("asked")), "until": num(h.get("until")),
+            "calls": calls if isinstance(calls, int) and not isinstance(calls, bool) and 0 < calls <= 64 else 0,
+            "page": _page(h.get("page"))}
+
+
+def _settled(rows) -> list[dict]:
+    """What became of the last few changes that waited, and of what his
+    code editor had: passed on only in the shape it is known to have."""
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    return [{"id": r["id"][:32], "kind": str(r.get("kind") or "")[:24],
+             "how": r["how"], "at": num(r.get("at")), "via": str(r.get("via") or "")[:12],
+             "asked": num(r.get("asked")), "paged": num(r.get("paged"))}
+            for r in (rows if isinstance(rows, list) else [])[-8:]
+            if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]
+            and r.get("how") in ("approved", "refused", "expired", "dropped", "returned", "left")]
+
+
+def _paging(g) -> dict | None:
+    """How his doorbell stands, as the pipeline says: numbers and a yes or
+    no, and nothing else."""
+    if not isinstance(g, dict):
+        return None
+    num = lambda x: x if isinstance(x, (int, float)) and not isinstance(x, bool) else None      # noqa: E731
+    return {"on": g.get("on") is True,
+            **{k: num(g.get(k)) for k in ("cooldown_s", "per_hour", "hour", "asked", "made", "refused", "sent",
+                                          "unsent", "acked", "settled", "ack_s", "answer_s")}}
 
 
 CHAT_ID = re.compile(r"[0-9a-f]{12}")
@@ -640,6 +739,28 @@ def relay_approval(body: dict) -> tuple[int, dict]:
                   "approved" if yes else "refused", timeout=5)
 
 
+def relay_page(body: dict) -> tuple[int, dict]:
+    """What is said about a page, passed to the pipeline: the owner, on one
+    of their screens, that they have seen it ("ack"), or Mission Control on
+    the Pi, how many phones it reached ("sent"). It goes to a door of the
+    pipeline's that answers no change, and nothing that looks like an answer
+    to one is passed on: a body with a yes in it is refused here."""
+    pid, do = body.get("id"), body.get("do")
+    if not isinstance(pid, str) or not pid or do not in ("ack", "sent") or "yes" in body:
+        return 400, {"ok": False, "message": "a page is acknowledged (ack) or reported (sent), by the number "
+                                             "of what is waiting"}
+    ask = {"id": pid[:32], "do": do}
+    if do == "ack":
+        ask["via"] = "phone" if body.get("via") == "phone" else "deck"
+    else:
+        to, of = body.get("to"), body.get("of")
+        if not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 64 for n in (to, of)) or to > of:
+            return 400, {"ok": False, "message": "sent to how many phones, of how many"}
+        ask.update(to=to, of=of)
+    url = VOICE_PTT_URL.replace("/ptt", "/page", 1) if VOICE_PTT_URL else ""
+    return _relay(url, ask, "acknowledged" if do == "ack" else "noted", timeout=5)
+
+
 def relay_switch(body: dict) -> tuple[int, dict]:
     """The owner switching something of Douglas's on or off: passed to
     douglas-switch, the one program that writes that down. This one has the
@@ -647,23 +768,39 @@ def relay_switch(body: dict) -> tuple[int, dict]:
     tool, on = body.get("tool"), body.get("on")
     if not isinstance(tool, str) or not re.fullmatch(r"[a-z_]{1,24}", tool) or not isinstance(on, bool):
         return 400, {"ok": False, "message": "a switch is a tool, and on: true or false"}
+    out = switch_request({"op": "set", "tool": tool, "on": on})
+    if "message" in out:
+        return 200, out
+    print(f"douglas-agent: {tool} switched {'on' if on else 'off'} from a screen"
+          + ("" if out.get("ok") else ", refused"), flush=True)
+    return 200, {"ok": bool(out.get("ok")), "message": str(out.get("text") or ("on" if on else "off"))[:200],
+                 "off": [str(x)[:24] for x in out.get("off") or []][:40] if isinstance(out.get("off"), list) else None}
+
+
+def switch_request(req: dict) -> dict:
     if not SWITCH_SOCKET:
-        return 200, {"ok": False, "message": "the switches are not installed on Douglas"}
+        return {"ok": False, "message": "the switches are not installed on Douglas"}
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(5)
             s.connect(SWITCH_SOCKET)
-            s.sendall(json.dumps({"op": "set", "tool": tool[:24], "on": on}).encode() + b"\n")
+            s.sendall(json.dumps(req).encode() + b"\n")
             with s.makefile("rb") as f:
                 out = json.loads(f.readline(8192) or b"null")
         if not isinstance(out, dict):
             raise ValueError
     except (OSError, ValueError):
-        return 200, {"ok": False, "message": "the switches did not answer"}
-    print(f"douglas-agent: {tool[:24]} switched {'on' if on else 'off'} from a screen"
-          + ("" if out.get("ok") else ", refused"), flush=True)
-    return 200, {"ok": bool(out.get("ok")), "message": str(out.get("text") or ("on" if on else "off"))[:200],
-                 "off": [str(x)[:24] for x in out.get("off") or []][:40] if isinstance(out.get("off"), list) else None}
+        return {"ok": False, "message": "the switches did not answer"}
+    return out
+
+
+def relay_voice_preset(body: dict) -> tuple[int, dict]:
+    if body.get("op") == "show":
+        return 200, switch_request({"op": "voice-show"})
+    if (body.get("op") != "set" or body.get("voice") not in ("default", "douglas_v1")
+            or type(body.get("daniel")) is not int or not 0 <= body["daniel"] <= 100):
+        return 400, {"ok": False, "message": "invalid voice preset or blend"}
+    return 200, switch_request({"op": "voice-set", "voice": body["voice"], "daniel": body["daniel"]})
 
 
 def transcript(chat: str = "") -> list[dict]:
@@ -1545,7 +1682,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/switch", "/chat", "/retro"):
+        if path not in ("/ptt", "/say", "/hear", "/memory", "/approval", "/page", "/switch", "/chat", "/retro", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
@@ -1564,8 +1701,8 @@ class Handler(BaseHTTPRequestHandler):
             body = body if isinstance(body, dict) else {}
             code, out = retro(body.get("op"), body, RETRO_CHANGES)
             return self._send(code, out)
-        relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval,
-                 "/switch": relay_switch, "/chat": relay_chat}.get(path, relay_ptt)
+        relay = {"/say": relay_say, "/hear": relay_hear, "/approval": relay_approval, "/page": relay_page,
+                 "/switch": relay_switch, "/chat": relay_chat, "/voice-preset": relay_voice_preset}.get(path, relay_ptt)
         code, out = relay(body if isinstance(body, dict) else {})
         return self._send(code, out)
 

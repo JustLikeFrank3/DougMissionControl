@@ -6,15 +6,18 @@
    beyond the live frame and Douglas's state. */
 
 import { douglasHead } from './ask';
+import { pageState } from './owner';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
+export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
 export type Tone = '' | 'ok' | 'busy' | 'bad';
 export type Page = { id: PageId; title: string; says: string };
 
 export const PAGES: Page[] = [
   { id: 'workstation', title: 'WORKSTATION', says: 'start it, stop it, what is playing' },
-  { id: 'douglas', title: 'DOUGLAS', says: 'talk to him, see what he said' },
+  { id: 'douglas', title: 'DOUGLAS', says: 'write to him, see what he said' },
+  { id: 'approval', title: 'WAITING FOR YOUR YES', says: 'a change of his to read, and to answer' },
+  { id: 'voice', title: 'TALK TO DOUGLAS', says: 'hold to talk, and his face' },
   { id: 'notices', title: 'NOTICES', says: 'what the watch on Douglas has raised' },
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
   { id: 'chats', title: 'CONVERSATIONS', says: 'the one in front of him, and the ones kept' },
@@ -38,19 +41,113 @@ export function titleOf(id: PageId): string {
 
 /** Where a notification that was tapped leads. */
 export function pageForPush(kind: unknown): PageId {
-  return kind === 'approval' ? 'douglas' : kind === 'probe' ? 'fleet' : 'notices';
+  return kind === 'approval' || kind === 'page' ? 'approval' : kind === 'probe' ? 'fleet' : 'notices';
+}
+
+/* ── a page from Douglas, and the way to the change it is about ─────────── */
+
+/** Where to go, which change it is about ('' when it does not say), and
+    whether going there says his page was seen. */
+export type Target = { page: PageId; approval: string; ack: boolean };
+
+// The number of a change, as the pipeline makes them. What does not read as
+// one is not passed on as one.
+const APPROVAL_ID = /^[0-9a-f]{8,32}$/;
+
+/** Where a tapped notification leads, from what it carries beside its
+    words (never from the words). A page, and the plainer notice that a yes
+    is waiting, lead to the screen the change is answered on, with its
+    number where they carry one. A page that was tapped has been seen, and
+    the app says so for the owner; that is not an answer, and nothing here
+    can be one. A notification that only sets the badge leads nowhere. */
+export function pushTarget(data: unknown): Target | null {
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  if (d.kind === 'badge') return null;
+  if (d.kind === 'page' || d.kind === 'approval') {
+    const id = typeof d.approval === 'string' && APPROVAL_ID.test(d.approval) ? d.approval : '';
+    return { page: 'approval', approval: id, ack: d.kind === 'page' && !!id };
+  }
+  return { page: pageForPush(d.kind), approval: '', ack: false };
+}
+
+/** Where a link into the app leads: dougdeck://approval, with the number of
+    a change after it or without. Anything else is not this one's to open
+    (the share sheet has links of its own on the same scheme) and leads
+    nowhere. A link never says a page was seen: it may have been followed
+    by anything. */
+export function linkTarget(url: unknown): Target | null {
+  const m = /^dougdeck:\/\/approval(?:[/?#](.*))?$/i.exec(typeof url === 'string' ? url.trim() : '');
+  if (!m) return null;
+  const id = /^(?:id=)?([0-9a-f]{8,32})$/.exec(m[1] || '');
+  return { page: 'approval', approval: id ? id[1] : '', ack: false };
+}
+
+/** How a notification that arrives with the app in front is shown. A page
+    is a doorbell: it sounds. One that only sets the badge shows nothing.
+    The rest are shown without a sound, as they always were. */
+export function presentation(kind: unknown):
+  { shouldShowBanner: boolean; shouldShowList: boolean; shouldPlaySound: boolean; shouldSetBadge: boolean } {
+  const quiet = kind === 'badge';
+  return { shouldShowBanner: !quiet, shouldShowList: !quiet, shouldPlaySound: kind === 'page',
+           shouldSetBadge: quiet || kind === 'page' || kind === 'approval' };
+}
+
+/** The change that is waiting, as far as this app has heard: from his own
+    state where that has been read, and otherwise from the short of it that
+    every frame carries (its number and its times, none of its words). Null
+    for none. One whose time has run out is none: it can no longer be
+    answered. */
+export function waitingOf(state: any, d: any, now: number): any {
+  const w = d && d.agent && d.voice ? d.voice.pending
+    : state && state.douglas && state.douglas.up ? state.douglas.waiting : null;
+  // What his code editor has is not a change: nothing here answers it.
+  return w && w.id && w.what !== 'editor' && !(w.until <= now) ? w : null;
+}
+
+/** What his code editor has of his and has not come back with, as far as
+    this app has heard, marked as what it is (`what: 'editor'`); null for
+    none, and null while a change waits, which comes first because it can
+    be answered here. It is shown and can be said seen. It is not counted
+    on the app's icon, and nothing here answers it. */
+export function handedOf(state: any, d: any, now: number): any {
+  if (waitingOf(state, d, now)) return null;
+  const read = !!(d && d.agent && d.voice);
+  const h = read ? d.voice.handed : state && state.douglas && state.douglas.up ? state.douglas.waiting : null;
+  if (!h || !h.id || h.until <= now || (!read && h.what !== 'editor')) return null;
+  return { ...h, what: 'editor' };
+}
+
+/** What the mark under the top bar is about: the change that is waiting,
+    or, with none, what his code editor has. */
+export function markOf(state: any, d: any, now: number): any {
+  return waitingOf(state, d, now) || handedOf(state, d, now);
+}
+
+/** The number on the app's icon: the changes waiting for a yes. He holds
+    one at a time, so it is one or none. What his code editor has is not
+    one: the app cannot answer it, and it puts no number there. */
+export function badgeCount(state: any, d: any, now: number): number {
+  return waitingOf(state, d, now) ? 1 : 0;
 }
 
 /** What the menu says beside a page, from the live frame and Douglas's
     state: only where there is something to say, and never a guess. */
-export function badge(id: PageId, state: any, d: any): { text: string; tone: Tone } | null {
+export function badge(id: PageId, state: any, d: any, now: number = Date.now() / 1000): { text: string; tone: Tone } | null {
   const s = state || {};
+  const waiting = state ? waitingOf(state, d, now) : null;
+  if (id === 'approval') {
+    const st = pageState(waiting);
+    if (st !== 'none') return { text: st === 'paged' ? 'PAGING YOU' : st === 'seen' ? 'WAITING · SEEN' : 'WAITING', tone: 'busy' };
+    const at = state ? pageState(handedOf(state, d, now)) : 'none';
+    return at === 'none' ? null
+      : { text: at === 'paged' ? 'PAGING · EDITOR' : at === 'seen' ? 'EDITOR · SEEN' : 'AT THE EDITOR', tone: 'busy' };
+  }
   if (id === 'workstation' && state) {
     const v = wsView(s);
     return { text: v.pill, tone: v.cls };
   }
   if (id === 'douglas' && state) {
-    if (d && d.agent && d.voice && d.voice.pending && d.voice.pending.id) return { text: 'WAITING FOR A YES', tone: 'busy' };
+    if (waiting) return { text: 'WAITING FOR A YES', tone: 'busy' };
     const h = douglasHead(s.douglas);
     return { text: h.pill, tone: h.cls };
   }
@@ -75,9 +172,9 @@ export function badge(id: PageId, state: any, d: any): { text: string; tone: Ton
 
 /** Does anything in the menu want looking at? The colour of the mark on the
     menu button, or '' for none. */
-export function menuMark(state: any, d: any): Tone {
+export function menuMark(state: any, d: any, now: number = Date.now() / 1000): Tone {
   const n = state && state.douglas && state.douglas.notices;
   if (n && n.new > 0 && n.worst === 'critical') return 'bad';
-  if (d && d.agent && d.voice && d.voice.pending && d.voice.pending.id) return 'busy';
+  if (markOf(state, d, now)) return 'busy';
   return n && n.new > 0 ? 'busy' : '';
 }

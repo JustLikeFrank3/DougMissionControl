@@ -377,6 +377,31 @@ record is shown on a screen up to 20,000 characters where it was cut at
 2,000. What a screen is handed at once is the newest of the record that
 fits what the deck reads; the earlier lines come as it scrolls up.
 
+**Why a first answer could take a minute.** Asked the date, he took 45 seconds to a minute to
+answer, and the next question a few seconds. The time went before he had a word to say: the model
+server was reading his instructions, his tools and the conversation over again from the first
+word, some thousands of tokens of them. It keeps what it read last, and gpt-oss attends through a
+sliding window, of which llama-server by default keeps only the last few hundred tokens: so it can
+go on from where it stopped, or from one of the few places it marked on the way (near the end,
+and where a message began; which, depends on how new the build is), and from nowhere else. A turn
+that differs from the last thing it read before any such place is read whole. That is what the
+house's first turn could be after another line had had one (the chat page, the editor, ChatGPT),
+after midnight (the model's own preamble carries the date), after the list of what he can do or
+an instruction file changed, and after the server gave the slot to something else. Two things are
+done about it. `llama-server` is started with
+`--swa-full`, which keeps all of what was read, so that only the part that differs is read again:
+`provision.sh` sets it on a new machine, and on one set up before, it is added to `LLAMA_ARGS` in
+`/etc/douglas/llama.env` by hand, followed by `sudo systemctl restart llama-server` (about a
+gigabyte more memory at `-c 32768`). And the pipeline hands the server what the next turn of the
+house's begins with, the conversation included, once nobody has been answered for five minutes and
+every five minutes after (`VOICE_WARM_EVERY_S`; `0`: only at start and on a change, as before): where the server still has it that
+is a token or two, and where it has not, the reading is done while nobody waits. A turn that
+arrives while such a reading is under way waits for it and goes on from it, where before it began a
+second reading beside the first. When one took more than five seconds the journal says how long
+(`journalctl -u douglas-voice | grep 'read his instructions'`), and what the server itself read for
+any request is in its own: `journalctl -u llama-server | grep 'prompt eval time'`, where a first
+answer that was slow shows as thousands of tokens and one that was not as a few dozen.
+
 **In a code editor** — Continue in VS Code, on the owner's own computer,
 talking to Douglas himself and not the bare model. The pipeline has always
 answered `/v1/chat/completions` in the OpenAI wire format, for the chat
@@ -492,9 +517,11 @@ It is a second client of the same routes, with the token in the Keychain and
 sent in an `Authorization` header. It talks through the phone's own
 microphone and speaker with no HTTPS page in between, takes a photo, a link
 or text from any other app's share sheet ("Ask Douglas"), and is told about a
-notice or a waiting yes when it is closed: deck-api sends those through
-Apple's push service once `sudo ./pi/push-setup.sh` has given it a key. `/m`
-stays as the fallback from any browser.
+notice, a waiting yes or a page from Douglas when it is closed: deck-api
+sends those through Apple's push service once `sudo ./pi/push-setup.sh` has
+given it a key. A tap on one about a change opens that change, on a page of
+its own where it is read and answered; the number on the app's icon is how
+many are waiting. `/m` stays as the fallback from any browser.
 
 **IDLE** — the resting state, and the default surface: a clock, the boot
 tiles, and the fleet's status cards. The panel spends most of its life with nothing
@@ -735,7 +762,7 @@ Everything else lives in `/etc/douglas/*.env`, read by the units; edit and
 
 | File | Knobs |
 |---|---|
-| `llama.env` | `LLAMA_MODEL` (the GGUF), `LLAMA_ARGS` (default `-ngl 999 --load-mode none --jinja -c 32768 --parallel 2 --alias douglas`), `LLAMA_HOST`/`LLAMA_PORT`. `--metrics` is always on — the deck's tok/s meters need it |
+| `llama.env` | `LLAMA_MODEL` (the GGUF), `LLAMA_ARGS` (default `-ngl 999 --load-mode none --jinja --swa-full -c 32768 --parallel 2 --alias douglas`; `provision.sh` writes this file once and never again, so on a machine set up before `--swa-full` was in it, add the flag by hand and restart `llama-server`: see *Why a first answer could take a minute* below), `LLAMA_HOST`/`LLAMA_PORT`. `--metrics` is always on — the deck's tok/s meters need it |
 | `eyes.env` | `llama-eyes`, the vision model on `:8082` (loopback): `EYES_MODEL_FILE`, `EYES_MMPROJ` (its projector), `EYES_ARGS` (default `-ngl 999 --load-mode none --jinja -c 8192 --parallel 1 --image-min-tokens 1024 --image-max-tokens 2048 --alias eyes`), `EYES_HOST`/`EYES_PORT`. The unit is enabled by `provision.sh` only once the model file exists and `voice.env`'s `EYES_URL` points at it: a model that sees for itself needs no second one |
 | `draw.env` | `douglas-draw`, the image server on `:8083` (loopback): `DRAW_MODEL_DIR` (default `/srv/models/draw`, holding `diffusion_models/`, `text_encoders/` and `vae/`: the files themselves, since the server refuses links that lead out of the directory), `DRAW_ARGS` (empty by default), `DRAW_HOST`/`DRAW_PORT`. It starts with no model in memory: the pipeline tells it which to hold before each picture. `provision.sh` builds stable-diffusion.cpp and enables the unit only once a model is in `diffusion_models/` |
 | `chatgpt.env` | `douglas-chatgpt`, ChatGPT's chat-only line to Douglas: `CHATGPT_SECRET` (required, at least 24 URL-safe characters: it is the path of the connector's address, and changing it revokes the connector), `CHATGPT_PORT` (default `9120`, loopback), `CHATGPT_PER_HOUR` (default `60`), `LLM_URL`. Not created by `provision.sh`: the connector is set up by hand, see `douglas-chatgpt.py`. `DOUGLAS_LINE_URL` and `DOUGLAS_LINE_TOKEN` (the pipeline's line for other programs and this connector's token for it: with both, ChatGPT talks to Douglas himself; `chatgpt-line.sh` sets them and `off` takes them out), `CHATGPT_BARE` (default `1`; `0`: with no line to Douglas himself, ChatGPT is told he is not connected instead of being answered by the bare model) |
@@ -744,7 +771,7 @@ Everything else lives in `/etc/douglas/*.env`, read by the units; edit and
 | `mcp.env` | `douglas-mcp`, what he remembers and sees for the owner's other programs: `DOUGLAS_MCP_TOKEN` (made by `mcp-setup.sh`; `show` prints it, and whoever holds it reads what he remembers), `DOUGLAS_MCP_PORT` (9112), `MEMORY_READER_SOCKET`, `VITALS_SOCKET`, `FLEET_URL` and `FLEET_TOKEN` (copied from the pipeline's), `CAPABILITIES_FILE` (where the pipeline writes what he can do for readers, `/run/douglas/capabilities.json`), `TZ`. Root's alone |
 | `tts.env` | `douglas-tts`, his speaking voice on `:10210` (loopback): `KOKORO_MODEL` and `KOKORO_VOICES` (the two model files, in `/srv/models/kokoro`), `KOKORO_VOICE` (default `bm_lewis`), `KOKORO_SPEED` (default `1.0`), `TTS_BIND`/`TTS_LISTEN_PORT`. The unit is enabled by `provision.sh` only once the model files exist |
 | `speech.env` | `WHISPER_MODEL` (default `small`, on the CPU), `WHISPER_LANGUAGE`, `WHISPER_COMPUTE`, `WHISPER_ARGS`; `PIPER_VOICE` (default `en_GB-alan-medium`, fetched on first use), `PIPER_ARGS` |
-| `voice.env` | `VOICE_SAT_HOST`/`VOICE_SAT_PORT` (DougVoice's satellite, `dougvoice:10700`), `VOICE_PTT_PORT`/`VOICE_PTT_TOKEN`, `STT_*`/`TTS_*`/`LLM_URL`, `TTS_VOICE` (unset by default: the voice is chosen in `tts.env`, and a name here overrides it for this pipeline only), `TTS_FALLBACK_PORT` (a second voice, Piper on `10200`, used when the first does not answer; `0` for none), `LLM_MAX_TOKENS`, `DOUGLAS_SYSTEM_PROMPT` (who he is and what he must not invent), `DOUGLAS_FACTS` (one line of true things about the household - the only local knowledge he has), `DOUGLAS_INSTRUCTIONS_DIR` (default `/etc/douglas/instructions.d`: every `.md`/`.txt` there is read in name order on every turn, so who the owner is, their rules and notes live in files on Douglas, not in this repo), `DOUGLAS_OWNER`, `SPEAKER_URL` (a machine with real speakers, e.g. the workstation's media agent at `http://<host>:9110/speak?token=...`: each reply plays there when that machine is up and unmuted, and through DougVoice otherwise; a new press or a cancel cuts it short there too), `MCP_URL`/`MCP_TOKEN` (the owner's MCP server: the pipeline reads the `stories` tone profile from it at start and every `TONE_REFRESH_S`, caches a few samples in `/var/lib/douglas/tone.md` and gives them to the model as the owner's writing voice; it makes no other call), `JOBCONTEXT_URL`/`JOBCONTEXT_TOKEN` (the owner's records on their jobContext server, read when asked and changed only after a read-back and a yes; `https` only), `JOBCONTEXT_AREAS` (the parts of it he may reach, e.g. `stories` for stories and writing samples alone; unset, all of it), `JOBCONTEXT_VIA` (where they may be asked about from, e.g. `phone`; unset, anywhere), `JOBCONTEXT_CONFIRM_S` (how long a change waits for its yes, default `180`), `SEARCH_KEY` (a Brave Search API key: with it he can search the web; `SEARCH_URL` if the service is somewhere else), `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET`/`REDDIT_USER` (an app registered with Reddit and the Reddit name it is registered to: with them he can search Reddit; `REDDIT_USER_AGENT` to say who he is in other words), `DOUGLAS_TURN_LOOKUP_S` (how long one turn may go on looking things up before he must answer, default `20`), `TZ` (so the time he is given is local), `VOICE_MAX_LISTEN_S` (a held button stops itself after this), `VOICE_QUIET_DB` (default `-45`: Whisper turns a quiet room into "you" or "thank you", so a transcript that is only such a stock word, from audio quieter than this, counts as nothing heard), `VOICE_HISTORY_CHARS`/`VOICE_HISTORY_IDLE_S` (how much of a conversation Douglas keeps in front of him, in characters, sized to what the model can hold; and whether one ends for having gone quiet: `0`, the default, never, and a number of seconds brings the old way back), `VOICE_CHATS_DIR` (where his conversations are kept, one file each; beside the transcript unless set, `-` to keep none), `LLM_MAX_TOKENS` (the most one reply may run to, 1500: at 400 a long answer stopped in mid-sentence), `DOUGLAS_TOOLS` (`0` turns his lookups off), `DOUGLAS_HOME` (the place "the weather" means when none is named, e.g. `Springfield, Illinois`), `DOUGLAS_UNITS` (`us` for °F and mph), `DOUGLAS_NEWS_FEEDS` (RSS/Atom feeds for the top stories), `DOUGLAS_NEWS_SEARCH` (a news search feed, `{q}` replaced by the topic), `EYES_URL` (what he sees with: his own model at `http://127.0.0.1:8081` if it can see, else `llama-eyes` at `:8082`; unset, he cannot be shown a picture and says so), `IMAGE_URL` (the image server, `http://127.0.0.1:8083`; unset, he cannot draw and says so), `IMAGE_DRAW` and `IMAGE_EDIT` (the model that draws and the model that edits, each a name and a file under `DRAW_MODEL_DIR`: `flux1-schnell diffusion_models/flux1-schnell-q8_0.gguf` for drawing by default and nothing for editing, so without `IMAGE_EDIT` he draws and does not edit), `IMAGE_PARTS` (the text encoders and VAE the two share), `IMAGE_EDIT_STEPS` (default `8`: an edit's time is its steps, about 13 seconds each at a megapixel), `IMAGE_EDIT_SIDE` (default `1024`, the long side an edit comes out at), `PICTURES_DIR`/`PICTURES_KEEP` (where the pictures he makes are kept, and how many: `/var/lib/douglas/pictures`, the newest 60), `EYES_MAX_TOKENS`, `EYES_EDGE` (the long side of what his eyes are shown at once, 1280) and `EYES_SHOT` (the long side he asks a phone to send when Pillow is there to cut a closer look from it, 3072), `VOICE_MAX_IMAGE_BYTES`, `DOUGLAS_USER_AGENT` (how lookups introduce themselves; generic by default, and some sites, Wikimedia's image servers among them, turn an anonymous client away until it carries a contact), `MEMORY_SOCKET` (his door to his memory; `memory-setup.sh` adds it), `MEMORY_BUDGET` (characters of notes put with one message, 900), `MEMORY_EVERY_S` and `MEMORY_QUIET_S` (how often finished conversations are looked for, 60, and how long past the idle time one is left before it is gone through, 45), `FLEET_URL` and `FLEET_TOKEN` (Mission Control's fleet view on the Pi and the read token for it), `VITALS_SOCKET` (his own machine's vitals; `setup.sh` adds it), `SIGHT_OLD_S` (the age past which a reading is said to be old, 90), `NOTICES_EVERY_S` (how often it is asked whether a notice is to be said aloud, 30), `DOUGLAS_API_TOKEN` (the token of his line for other programs, `/v1` on the pipeline's port; `webui-setup.sh` makes it, and without it the line is not there), `DOUGLAS_API_MODEL` (the name he goes by there, `douglas`), `DOUGLAS_API_WAIT_S` (how long a message waits for him to finish another turn before it is told he is busy, 30), `DOUGLAS_SWITCHES` (the file of the owner's off-switches, `/var/lib/douglas-switch/capabilities`: read here, never written). `JOBCONTEXT_CONFIRM_S` is also how long anything that waits for a yes waits, on a screen as in a conversation. `DOUGLAS_CHATGPT_TOKEN` (the token that marks what comes in on the line as ChatGPT's; `chatgpt-line.sh` makes it); `RETRO_SOCKET` (douglas-retro's door for him, set by `retro-setup.sh`) and `RETRO_ROUTE` (`on`: what a message needs looked up in Retro Lab is settled before he answers; off until `tools/retro-eval.py`, run on Douglas, says to switch it on); `DOUGLAS_CAPABILITIES` (default `1`; `0`: no list of what he can do, no tool for it, and his instructions as they were before there was one), `DOUGLAS_CAPABILITIES_EVERY_S` (how often what is installed, running and connected is looked at again, 60) and `DOUGLAS_CAPABILITIES_HOLD` (how many looks running a change has to hold for before it is believed, 2); the list and its history are kept beside the transcript, and a copy for the programs that only read is written to `/run/douglas/capabilities.json` |
+| `voice.env` | `VOICE_SAT_HOST`/`VOICE_SAT_PORT` (DougVoice's satellite, `dougvoice:10700`), `VOICE_PTT_PORT`/`VOICE_PTT_TOKEN`, `STT_*`/`TTS_*`/`LLM_URL`, `TTS_VOICE` (unset by default: the voice is chosen in `tts.env`, and a name here overrides it for this pipeline only), `TTS_FALLBACK_PORT` (a second voice, Piper on `10200`, used when the first does not answer; `0` for none), `LLM_MAX_TOKENS`, `DOUGLAS_SYSTEM_PROMPT` (who he is and what he must not invent), `DOUGLAS_FACTS` (one line of true things about the household - the only local knowledge he has), `DOUGLAS_INSTRUCTIONS_DIR` (default `/etc/douglas/instructions.d`: every `.md`/`.txt` there is read in name order on every turn, so who the owner is, their rules and notes live in files on Douglas, not in this repo), `DOUGLAS_OWNER`, `SPEAKER_URL` (a machine with real speakers, e.g. the workstation's media agent at `http://<host>:9110/speak?token=...`: each reply plays there when that machine is up and unmuted, and through DougVoice otherwise; a new press or a cancel cuts it short there too), `MCP_URL`/`MCP_TOKEN` (the owner's MCP server: the pipeline reads the `stories` tone profile from it at start and every `TONE_REFRESH_S`, caches a few samples in `/var/lib/douglas/tone.md` and gives them to the model as the owner's writing voice; it makes no other call), `JOBCONTEXT_URL`/`JOBCONTEXT_TOKEN` (the owner's records on their jobContext server, read when asked and changed only after a read-back and a yes; `https` only), `JOBCONTEXT_AREAS` (the parts of it he may reach, e.g. `stories` for stories and writing samples alone; unset, all of it), `JOBCONTEXT_VIA` (where they may be asked about from, e.g. `phone`; unset, anywhere), `JOBCONTEXT_CONFIRM_S` (how long a change waits for its yes, default `180`), `SEARCH_KEY` (a Brave Search API key: with it he can search the web; `SEARCH_URL` if the service is somewhere else), `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET`/`REDDIT_USER` (an app registered with Reddit and the Reddit name it is registered to: with them he can search Reddit; `REDDIT_USER_AGENT` to say who he is in other words), `DOUGLAS_TURN_LOOKUP_S` (how long one turn may go on looking things up before he must answer, default `20`), `TZ` (so the time he is given is local), `VOICE_MAX_LISTEN_S` (a held button stops itself after this), `VOICE_QUIET_DB` (default `-45`: Whisper turns a quiet room into "you" or "thank you", so a transcript that is only such a stock word, from audio quieter than this, counts as nothing heard), `VOICE_HISTORY_CHARS`/`VOICE_HISTORY_IDLE_S` (how much of a conversation Douglas keeps in front of him, in characters, sized to what the model can hold; and whether one ends for having gone quiet: `0`, the default, never, and a number of seconds brings the old way back), `VOICE_CHATS_DIR` (where his conversations are kept, one file each; beside the transcript unless set, `-` to keep none), `VOICE_WARM_EVERY_S` (how long after the last turn, and how often from then on, the model server is handed the conversation to keep it read, 300; `0` for only at start and when his instructions change), `LLM_MAX_TOKENS` (the most one reply may run to, 1500: at 400 a long answer stopped in mid-sentence), `DOUGLAS_TOOLS` (`0` turns his lookups off), `DOUGLAS_HOME` (the place "the weather" means when none is named, e.g. `Springfield, Illinois`), `DOUGLAS_UNITS` (`us` for °F and mph), `DOUGLAS_NEWS_FEEDS` (RSS/Atom feeds for the top stories), `DOUGLAS_NEWS_SEARCH` (a news search feed, `{q}` replaced by the topic), `EYES_URL` (what he sees with: his own model at `http://127.0.0.1:8081` if it can see, else `llama-eyes` at `:8082`; unset, he cannot be shown a picture and says so), `IMAGE_URL` (the image server, `http://127.0.0.1:8083`; unset, he cannot draw and says so), `IMAGE_DRAW` and `IMAGE_EDIT` (the model that draws and the model that edits, each a name and a file under `DRAW_MODEL_DIR`: `flux1-schnell diffusion_models/flux1-schnell-q8_0.gguf` for drawing by default and nothing for editing, so without `IMAGE_EDIT` he draws and does not edit), `IMAGE_PARTS` (the text encoders and VAE the two share), `IMAGE_EDIT_STEPS` (default `8`: an edit's time is its steps, about 13 seconds each at a megapixel), `IMAGE_EDIT_SIDE` (default `1024`, the long side an edit comes out at), `PICTURES_DIR`/`PICTURES_KEEP` (where the pictures he makes are kept, and how many: `/var/lib/douglas/pictures`, the newest 60), `EYES_MAX_TOKENS`, `EYES_EDGE` (the long side of what his eyes are shown at once, 1280) and `EYES_SHOT` (the long side he asks a phone to send when Pillow is there to cut a closer look from it, 3072), `VOICE_MAX_IMAGE_BYTES`, `DOUGLAS_USER_AGENT` (how lookups introduce themselves; generic by default, and some sites, Wikimedia's image servers among them, turn an anonymous client away until it carries a contact), `MEMORY_SOCKET` (his door to his memory; `memory-setup.sh` adds it), `MEMORY_BUDGET` (characters of notes put with one message, 900), `MEMORY_EVERY_S` and `MEMORY_QUIET_S` (how often finished conversations are looked for, 60, and how long past the idle time one is left before it is gone through, 45), `FLEET_URL` and `FLEET_TOKEN` (Mission Control's fleet view on the Pi and the read token for it), `VITALS_SOCKET` (his own machine's vitals; `setup.sh` adds it), `SIGHT_OLD_S` (the age past which a reading is said to be old, 90), `NOTICES_EVERY_S` (how often it is asked whether a notice is to be said aloud, 30), `DOUGLAS_API_TOKEN` (the token of his line for other programs, `/v1` on the pipeline's port; `webui-setup.sh` makes it, and without it the line is not there), `DOUGLAS_API_MODEL` (the name he goes by there, `douglas`), `DOUGLAS_API_WAIT_S` (how long a message waits for him to finish another turn before it is told he is busy, 30), `DOUGLAS_SWITCHES` (the file of the owner's off-switches, `/var/lib/douglas-switch/capabilities`: read here, never written). `JOBCONTEXT_CONFIRM_S` is also how long anything that waits for a yes waits, on a screen as in a conversation. `DOUGLAS_CHATGPT_TOKEN` (the token that marks what comes in on the line as ChatGPT's; `chatgpt-line.sh` makes it); `RETRO_SOCKET` (douglas-retro's door for him, set by `retro-setup.sh`) and `RETRO_ROUTE` (`on`: what a message needs looked up in Retro Lab is settled before he answers; off until `tools/retro-eval.py`, run on Douglas, says to switch it on); `DOUGLAS_CAPABILITIES` (default `1`; `0`: no list of what he can do, no tool for it, and his instructions as they were before there was one), `DOUGLAS_CAPABILITIES_EVERY_S` (how often what is installed, running and connected is looked at again, 60) and `DOUGLAS_CAPABILITIES_HOLD` (how many looks running a change has to hold for before it is believed, 2); the list and its history are kept beside the transcript, and a copy for the programs that only read is written to `/run/douglas/capabilities.json` |
 | `agent.env` | `douglas-agent`'s; `provision.sh` fills in `VOICE_PTT_URL` with the pipeline's token. `MEMORY_OWNER_SOCKET` (the owner's door to his memory; `memory-setup.sh` adds it), `AGENT_UNITS` (the services whose health it reports), `AGENT_DISKS` (the file systems, default `/ /srv/models`), `MODELS_DIR` (where the model files are). For the watch: `WATCH` (`0` switches it off), `WATCH_EVERY_S` (20), `FLEET_URL` and `FLEET_TOKEN` (the fleet view and its read token, the same two lines as the pipeline's; `setup.sh` copies them over, and without them the watch looks at this machine alone), `WATCH_ALWAYS_ON` (machines that should always answer, `dougvoice`), `WATCH_HOT` (`douglas=92/100 node1=75/82 workstation=85/92`: warning / critical, in °C), `WATCH_DISK` (`10/5`: per cent free), `WATCH_CRITICAL` (the services whose being down is critical), `WATCH_TASK_DAYS` (7). `SWITCH_SOCKET` (the door of `douglas-switch`; `switch-setup.sh` adds it) |
 | `retro.env` | `douglas-retro`, Retro Lab (see below): `RETRO_RESERVE_GB` (room always left free on the archive's disk, 20), `RETRO_QUOTA_GB` (the most the archive may hold; 0 for no limit), `RETRO_VERIFY_DAYS` (a master is checked again after this many days, 30), `RETRO_VERIFY_SOURCE` (a drive imaged without an error is read a second time and compared; 0 spares an old drive the pass), `RETRO_BACKUP_DIR` (where `backup` keeps a copy that restores by itself), `RETRO_PROTECT` (drives never to be imaged, besides the system's, the archive's and the backup's), `RETRO_YIELD` (0: a job does not stand aside while someone talks to him), `RETRO_CONVERT_S` and `RETRO_CONVERT_MB` (how long one document may take, 120 s, and the largest a converter is handed, 64), `RETRO_EMBED_SOCKET` (douglas-embed's socket, for search by sense), `RETRO_EMULATORS` and `RETRO_EMU_MB` (machines that may run at once, 1, and the most memory one is given, 512), `RETRO_MBPS`, `RETRO_WORKERS`, `RETRO_DDRESCUE_ARGS`, `RETRO_STAGE_FPS` (pictures a second of a live machine's screen, 20), `RETRO_PYTHON` (the interpreter that loads libfsapfs and libfvde in the helper, where it is not the service's own). To the installer, written after `sudo` and before its name (`sudo RETRO_WITH_EMULATORS=1 ./douglas/retro-setup.sh`): `RETRO_WITH_EMULATORS=1` (QEMU, FS-UAE, RetroArch and its cores, Basilisk II, and Xvfb, xdotool and PulseAudio for the screen they run on), `RETRO_NO_OFFICE=1` and `RETRO_NO_MEDIA=1` (leave out LibreOffice; ImageMagick, FFmpeg and Tesseract) |
 | `memory.env` | `douglas-memory`, what he remembers (see below): `MEMORY_MAX` (memories kept in use, 5000; past that the least sure and longest unused are marked deleted), `MEMORY_EVENTS` (lines kept of the record of what he did, 5000), `MEMORY_RELATED_MIN` and `MEMORY_CONFLICT_NEAR` (how close in sense two memories have to be to go together, 0.55, and to be shown as maybe at odds, 0.80), `MEMORY_READER_NOTES` (`1`: a program at the readers' door, which is `douglas-mcp`, may leave a note, kept as worked out and never as said; off unless the owner sets it) |
@@ -2062,11 +2089,176 @@ and for an hour after it ended, with what it was asked to do and since when
 memory are in the MEMORY view with their count still to do.
 
 *What is not there.* The job in the workshop is a line, not a history: one
-job, the latest, and no list of earlier ones. Nothing in the panel's top bar
-says that
-something is waiting for a yes: it is on his card and his surface, and he
-says where to give it. There is no switch for a whole line: taking him out
-of Open WebUI is `webui-setup.sh off`.
+job, the latest, and no list of earlier ones. There is no switch for a whole
+line: taking him out of Open WebUI is `webui-setup.sh off`.
+
+**A page: a doorbell, not a key.** A change that waits for a yes waits three
+minutes. The panel said nothing of it unless DOUGLAS was the surface that
+was up, and a phone was told by the Pi's own look, every twenty seconds,
+with nothing to say whether that arrived or was seen. Now the panel's top
+bar says that something is waiting, on every surface, and where the owner
+sets it up Douglas has one more tool, `page_frank`: it has the owner's phone
+rung about a change he has just put forward. A page goes out sooner than
+the plain notice (the Pi looks for one every five seconds), is marked for
+the phone as time-sensitive, is tried again when Apple is not reached, and
+is followed: every screen says whether it reached a phone and whether it has
+been seen. That is all it does. It is off until `DOUGLAS_PAGE=1` is in
+`/etc/douglas/voice.env`; it has a switch of its own under WHAT HE MAY USE,
+like any other tool; and on a line that is not the owner's (ChatGPT's) it is
+refused.
+
+*What it cannot do.* A page is about the change that is waiting, and which
+change that is, the program says, not the model: the tool takes a reason
+and nothing else, and called in a turn that put no change forward it is
+refused. The page is kept beside the change, by its number, and never in
+it, so the words that were read back, the moment it runs out and the way it
+is answered are what they would be with no page. Saying on a screen that a
+page was seen is not an answer either. It travels a route of its own
+(`POST /page` on the agent and on the pipeline) that has no way to approve
+anything, and deck-api, the agent and the pipeline each refuse a message
+that carries a "seen" together with a yes. A page does not make a change
+wait longer: three minutes is still three minutes (`JOBCONTEXT_CONFIRM_S`,
+which is the owner's to raise for every approval if a phone in a pocket
+needs longer).
+
+*When he is asked.* On the chat page and in the code editor a yes cannot be
+given, so whoever has to give it is somewhere else by definition. There,
+as the read-back goes out, the program asks him once whether to page, and
+he answers with the tool or without it. On a line where a yes can be given
+he is not asked and the turn costs what it always did; he may still call
+the tool in the same breath as a change of his own. Where a limit would
+refuse the page anyway he is not asked at all.
+
+*Limits, on Douglas and again on the Pi.* A change is paged about once,
+however often he asks. Between one page and the next, whatever each is
+about, `DOUGLAS_PAGE_COOLDOWN_S` (120), and no more than
+`DOUGLAS_PAGE_PER_HOUR` (6) in any hour. A limit that cannot be read is not
+a limit: with either one unreadable he has no page tool. The Pi counts what
+it sends for itself, `DECK_PAGE_COOLDOWN` (60) and `DECK_PAGE_PER_HOUR`
+(12; 0 sends none) in `/etc/flightsim/boot.env`, so a pipeline that asked
+too often would still ring no oftener than that. All of it is enforced
+where it is kept, never on a screen.
+
+*How it travels.* The pipeline reaches nobody. It writes into its state
+that a page was asked for. `douglas-agent` says so in its `/voice` reading,
+which costs one file read: the change's number, since when and until when,
+how the page stands, and none of the words. deck-api on the Pi asks for that
+every five seconds (`DECK_PAGE_EVERY`) on a thread of its own, sends the
+notification through the push service it already had, and tells the
+pipeline how many phones it reached. Where Apple does not answer it tries
+again, four times in all and further apart each time, and then says on the
+screens that the page reached no phone. Where what Douglas says is waiting
+cannot be verified (no number, past its time, not readable) nothing is
+sent. None of this is on the path of a turn: his reply does not wait for a
+page, and his memory has no part in one.
+
+*What a locked phone shows.* "Douglas is paging you. He is waiting for your
+yes. Open the app to read it and answer." Not what the change is, not where
+it was asked for, not his reason: a locked screen shows a notification to
+whoever picks the phone up. Beside the words it carries the change's
+number, which is how the app opens the right one. The plain notice that
+every waiting change gets still says its kind and the line it was asked on,
+as it did ("A push, asked on the chat page"); a page takes its place in the
+phone's list and says less.
+
+*On the screens.* The state is kept in one place, on Douglas, beside the
+change, and the panel, the phone page and the app say it in the same words:
+
+| | means | shown as |
+|---|---|---|
+| waiting | a change waits, and he has not rung | amber, steady: `DOUGLAS WAITING · 0:42` |
+| paged | he has rung, and nobody has said they saw it | amber, pulsing: `DOUGLAS PAGING · 0:42` |
+| seen | the owner touched SEEN, or tapped the notification | amber, steady: `DOUGLAS WAITING · SEEN · 0:42` |
+| resolved | answered, out of time, or set aside | the mark is gone, and the screen that showed the change says what became of it for half a minute: `APPROVED ON THE PHONE` |
+
+The count is how long ago the change was asked for. On the panel the mark
+is in the top bar, which every surface has and which stays above his face
+when that has the screen; a touch on it opens DOUGLAS and answers nothing.
+The card under it has the read-back, when he rang, how many phones it
+reached, his reason (headed as his own words), SEEN, and the two answers
+it always had. With motion switched off in the system, pulsing is a heavier
+edge instead. In the app, a tapped page opens the change on a page of its
+own and says it was seen; APPROVE there is a hold and then a question that
+names what is being approved. A change that was answered elsewhere, or ran
+out, before the phone got there is said to be so, with what became of it
+where that is still known, and there is nothing to press.
+
+*What is written down.* Each page, each one refused and why, each "seen",
+each delivery and what became of the change is in the record of what he did
+(WHAT HE DID), by the change's number. The journals have sizes and timings:
+how long until it was seen, how long until it was answered, how many phones.
+Neither has a word of the change or of his reason. The counts are on the
+screens' own routes: `voice.paging` in `/api/douglas` (asked, made, refused,
+sent, not sent, seen, settled, and the two latencies) and `pages` in
+`/api/push` (sent, failed, held back, the last failure's reason).
+
+*What was measured, and what was not.* The pipeline, the agent and deck-api
+were run against stand-ins for the model, the phones and Apple
+(`douglas/test_douglas_page.py`, `pi/deck-api/test_page.py`): a page with no
+change is refused; a paged change is answered exactly as an unpaged one; a
+"seen" approves nothing however it is worded; each limit holds; the bytes
+for Apple are exactly the ones above. The panel and the phone page were
+drawn in a browser against the real deck-api and a stand-in Douglas, through
+waiting, paged, seen and approved-on-another-screen. Not run: the real
+model deciding whether to page, and what the extra question costs a turn on
+the chat page; a real notification on a real phone, locked or not
+([phone/README.md](phone/README.md) has the list to go through); and
+nothing is installed on Douglas or node1.
+
+*Turning it on.* On Douglas, after a `git pull`: `sudo ./douglas/update.sh`,
+then add `DOUGLAS_PAGE=1` to `/etc/douglas/voice.env` and
+`sudo systemctl restart douglas-voice`. On the Pi: `sudo ./pi/setup-deck.sh`;
+it needs the push key it may already have (`pi/push-setup.sh`), and without
+one a page is made, reaches no phone, and the screens say so. On the phone:
+the app rebuilt from `phone/`, with NOTICES ON THIS PHONE on. Taking it away
+again is the switch under WHAT HE MAY USE, or the line out of `voice.env`.
+The mark in the top bar and the "seen" button need none of this: they are
+there for every change that waits.
+
+**What his code editor has.** In an editor's agent mode (Continue in VS
+Code) Douglas does not run the editor's tools. His turn ends by handing the
+editor the calls he wants made, and the editor runs them on the owner's
+computer: at once where the owner has allowed that tool, and otherwise
+after asking, in the editor, with a prompt of its own. That prompt is the
+editor's. Nothing tells Douglas it is up, no change of his is waiting, and
+so the mark above said nothing while he sat there for a quarter of an hour.
+
+What the pipeline does know is what it handed over and when, and that the
+editor has not been back on its line since. So that much is now said, as
+what it is. Once the editor has had his calls for
+`DOUGLAS_EDITOR_WAIT_S` (15 seconds) the top bar says
+`DOUGLAS WAITING · EDITOR · 0:42` and the card under it
+`YOUR CODE EDITOR HAS 2 CALLS OF HIS · IT HAS NOT COME BACK`: how many and
+since when, never which calls or what was asked. Where he has a doorbell
+(`DOUGLAS_PAGE=1`, and its switch on) and it has gone on for
+`DOUGLAS_PAGE_EDITOR_S` (90 seconds; 0 never), the program pages the owner
+about it, once, within the same two limits as any page. He is not asked
+whether to: his turn is over, and asking would cost a turn nobody is
+waiting for. It stops being said when the editor comes back with what its
+tools answered (`THE EDITOR CAME BACK`), when anything else arrives on the
+editor's line (`THE EDITOR WENT ON TO SOMETHING ELSE`), or after
+`DOUGLAS_EDITOR_WAIT_FOR_S` (600 seconds) with neither. A setting of 0, or
+one that cannot be read, means it is never said and never paged about. All
+three are in `/etc/douglas/voice.env`.
+
+*It is a guess, and it cannot be answered here.* A tool that takes minutes
+to run looks the same from Douglas as a prompt nobody has answered, and so
+does a chat the person has walked away from; the card says so. It has SEEN
+and nothing else: the answer is given in the editor, and no screen of the
+deck's has a way to give it. What is noted is not a change. It is never
+what waits for a yes, a yes or a no sent with its number is refused like
+one for any number that is not waiting, and it puts no number on the app's
+icon. The notification says "Something of his is waiting on you. Open the
+app to see what.", with no word of an editor on a locked screen, and a tap
+opens a page that says where the answer is. A change that does wait for a
+yes comes first on every screen, because that one can be answered there.
+With no doorbell the mark and the card are there all the same; only the
+page needs one.
+
+*Not run.* This was held to in the suites above and drawn in a browser
+against a stand-in Douglas. It has not been run against Continue itself,
+and what Continue sends when its prompt is refused or dismissed is not
+known here: if it sends nothing, the mark stays until its time is up.
 
 **How he sounds.** Piper, the voice he started with, is quick and clear and
 sounds like a machine reading. He speaks with Kokoro instead: a small neural
@@ -2080,6 +2272,26 @@ model has dozens, British and American among them) and `KOKORO_SPEED` the
 pace. Piper stays installed: if `douglas-tts` is down or fails, the pipeline
 says so in its journal and speaks the reply with Piper (`TTS_FALLBACK_PORT`).
 Kokoro reads naturally but does not act: it will not sigh or lean on a word.
+
+`douglas_v1` blends the local Kokoro speaker embeddings for `bm_daniel`
+(70%) and `bm_fable` (30%) and uses British English phonemes. To audition it
+without changing the running service, run on Douglas with the existing
+Kokoro model and voices installed:
+
+```sh
+/opt/kokoro/bin/python tools/douglas-voice-audition.py /tmp/douglas-audition --reference am_puck
+```
+
+The audition explicitly uses the CPU and writes paired WAV files and
+`timings.json`. First audio is the first PCM chunk received over a local
+Wyoming connection, measured from the start of the request. It excludes
+model reply generation, network delivery to a screen, and playback.
+After audition and deployment, the **Douglas voice** control in Mission
+Control's switches panel selects the preset and shows both weights. Set
+Daniel's percentage and Fable receives the rest. Save applies to the next
+spoken reply across Douglas's playback paths. **Configured default**
+restores the existing voice selection, including a pipeline `TTS_VOICE`
+override if configured. Piper remains the configurable fallback.
 
 **From a phone's own microphone.** `POST /hear` takes a turn recorded
 somewhere else (base64 16-bit mono PCM, with an id) and treats it as a spoken
@@ -2633,6 +2845,7 @@ python3 pi/deck-api/test_douglas_routes.py   # deck-api's Douglas routes, with s
 python3 pi/deck-api/test_avatar.py      # his face is optional: the routes with a stand-in workstation, and with none
 python3 avatar/test_douglas_avatar.py   # the render service with a stand-in renderer; skips without numpy and OpenCV (see avatar/README.md)
 python3 pi/deck-api/test_push.py        # push to the phone app: which notices are news, the token for Apple, what stays out of the journal
+python3 pi/deck-api/test_page.py        # his pages, as the Pi sends them: when, how often, what a locked screen gets, and that "seen" is not a yes
 python3 pi/deck-api/test_mobile.py      # the laptop's card: a name that is slow to look up is not a laptop that is away
 python3 pi/deck-api/test_fleet.py       # the fleet as a reading, the token that opens it and nothing else, who is gone
 python3 pi/deck-api/test_linux_route.py # where the Linux boot is dialled: its LAN address, or the direct link when only that answers
@@ -2643,6 +2856,7 @@ python3 douglas/test_douglas_memory_ask.py   # his memory asked closer: one note
 python3 douglas/test_douglas_capabilities.py # what he knows of what he can do, on every line: the list, what changes it, what a line may run, and when it fails
 python3 douglas/test_webui_connect.py   # Douglas among Open WebUI's connections: a throwaway database and settings
 python3 douglas/test_douglas_switch.py  # the owner's off-switches: what is written, what is refused, what the pipeline reads
+python3 douglas/test_douglas_page.py    # page_frank: off unless set up, only about a change that waits, the limits, and that a page is never an answer; and what his code editor has, which is told of and paged about and cannot be answered
 python3 douglas/test_douglas_voice.py   # fake satellite, STT, llama.cpp and TTS
 python3 douglas/test_douglas_tts.py     # the Kokoro voice service, with a stand-in model
 python3 douglas/test_douglas_chatgpt.py # ChatGPT's line to Douglas: the secret path, the exchange, the persona, and Douglas himself
@@ -2675,6 +2889,8 @@ by hand: `RETRO_TEST_REAL=1 python3 douglas/test_douglas_retro.py`.
 | `tests/test_sim_agent.sh` | which sim event each Flight Deck command resolves to and with what parameter, and that every autopilot bug publishes the mode that reads it |
 | `tests/test_pin_fleet.sh` | `pi/pin-fleet.sh` against throwaway files and a stand-in `tailscale`: both names pinned once, at the address Tailscale gives; a second run and `off` leaving the files as they should be, to the byte; cloud-init's template written only where it is in use; and nothing changed when a machine is unknown, its address is not a tailnet one, or half a pin is already there |
 | `pi/deck-api/test_phases.py` | phase mapping against the orchestrator's real log lines |
+| `douglas/test_douglas_page.py` | the real pipeline, loaded several times with the doorbell set up differently, a stand-in model and memory, and `douglas-agent`'s own readers: no tool unless `DOUGLAS_PAGE` is set and both limits can be read; a page refused with nothing waiting and on a line that is not the owner's; the question put once on the chat page and never where a yes can be given; a paged change the same as an unpaged one in every field, and answered the same; "seen" idempotent and never an answer, over the wire too; the cooldown, the one page a change gets and the hourly count; expiry, refusal and a new conversation each settling it; and that neither the journal nor the record has a word of the change or of his reason. And what his code editor has: noted when an agent-mode turn hands calls over, said on the screens only after a while, paged about by the program once and inside both limits, seen but never answered (a yes with its number is a yes to nothing), gone when the editor comes back, goes on to something else or stays away, off when its settings are 0 or unreadable, and with none of what was asked or called in the journal or the record |
+| `pi/deck-api/test_page.py` | deck-api against a stand-in agent and a stand-in for the call to Apple: nothing rung for what cannot be verified; one page a change, tried again with longer gaps when Apple is not reached and given up on the fourth; the Pi's own cooldown and hourly count, and its settings; the exact notification a locked screen gets, with a list of words that must not be in it; the report to the pipeline going to `/page` and never to `/approval`; a "seen" from a screen refused when it carries a yes; the mark in every frame, in the shape it is known to have; the page about what his code editor has, in words that name no editor and with no number for the icon, and the frame marking it as the editor's; and the watch thread outliving a look that fails |
 | `douglas/test_douglas_voice.py` | the voice pipeline's state file and transcript, read back through `douglas-agent`'s own readers; a whole turn, cancel, barge-in, failures returning to idle; the Wyoming framing and clients against fake servers; the PTT endpoint as the agent relays to it; the owner's records against a stand-in server: which areas he may reach, what counts as a read, that a change is read back and sent only on a yes (and what counts as one), that deletes and redirects go nowhere, that a long answer is marked as partial or searched, that an answer given without looking is asked for again, and that the journal holds no values; drawing against a stand-in image server: the picture kept and fetched by its id, one a turn, and nothing of the request in the journal; editing against the same stand-in: the reply at once and the picture later as its own line, one picture at a time, a failed edit owned up to, a photo sent with the request going to `edit` and not `draw`, the tool calls kept in the conversation, a picture promised without a call asked for again, and a change to a photo that he turns down put to the one-word question, asked for again, and at last started by the program; the weather and the news looked up by the program before he answers, for the place or the topic asked about, and left alone when the message only uses the word; the web search and the Reddit search against stand-in services: offered only with a key, what is sent and what comes back, a refused or spent key said to be so, each standing in for the other, the news standing in for both when there is neither (its headlines handed over as headlines and no more, a question about Reddit or in the words of the owner's records left out of it, and nothing handed over when the news has nothing), a second asking that keeps what the program looked up, and neither the words nor the keys in the journal; the web search's answers in the shape the real service gives them (Markdown passages, a video as data, a forum's names, titles and addresses as long as real ones, the ordinary results' two dates and repeated description) and its refusals in its own words (an unknown key, a plan that leaves an address out, a request it cannot read); with a web search to make, a question with no searching word in it put to the wider question and searched for, what asks nothing left alone, a question that points back said again so that it stands alone, the note that goes with a search the program made and that search being the turn's only lookup, and a search of his own refused once the records have been read; what his eyes are asked (a name is read, never recognised; the picture by itself and then the question, so that a second look reads only the question; what the person said before, where a picture is sent again or the message says little more than "again"), the one-word question whether a message takes another look at the picture, that look taken by the program before he answers and handed to him as his own, and of any look only its size and time in the journal; the closer look (where the thing asked about is, as a box in thousandths; the part cut from the photo as it was sent and enlarged; a tighter part around a small mark, a name or a badge, where that is what would answer; the whole and the part both looked at on a first look and the part alone on a later one; none of it for a picture that cannot be opened or a message about the whole; skipped where Pillow is not installed), a second look by the program handed over as counting for more only when it was a closer one, and the size of photo he asks a phone for; a turn's allowance of lookups; the workshop: the one tool and what each thing he may ask of it is sent as, a message put to the question of what it asks and that done before he answers (a clone, a lookup, a job started with the person's own words and what they said before), a private repository closing the web for the rest of the conversation, a job, a clone or a push he thinks of himself refused, a push read back word for word with the model not asked and made only on a yes (not on a no, on anything else, or on a yes that comes too late), a job watched to its end and the line the person is then shown (with nothing in it that could pass for a note of the program's), a workshop that is not answering or still at it, and none of the names or words in the journal; and the tracker through his eyes: issues and checks read before he says a word and handed over as something read, a job on an issue started with its number and the person's words, one that would be made of somebody else's words read back and started only on a yes (not on a no, on anything else, or late), a job on an issue or on a pull request never begun on his own idea, and a change asked for just after a job asked about once more, whether it is more of that job's work; a question that takes reading through the code started as a job that only reads, its report told whole with the workshop's verdict on what it cites, never begun on his own idea; a job that points back at the conversation: written out by him from the conversation as he had it and the last look's report, each change with what counts as done, started at once in the owner's own repository and shown on the screens as it starts, nothing of a turn that read the owner's records shown to him or handed over, read back and started only on a yes where the workshop says the repository is not the owner's own, he asks where he cannot tell what is meant, a job that ended with requirements left told as that and shown so on the screens, and a long request reaching the job whole; the conversation kept whole for as long as it fits what the model can hold, with what a lookup returned kept as he was shown it; the editor's agent mode: a call to the editor's tool handed back in the wire format, whole or as a stream, and nothing run here; his own instructions first and the editor's as the editor's; of his own tools only those that read, a job or a push refused, and a tool he does not have there not run; which tools he asked for on the record by name; tools sent on another line not his to call; and of a long session the newest that fits, never an answer without its call; the editor's line: a token of its own, answered from the tailnet and this machine and from nowhere else, no other line's token opening anything from there, a message taken whole with its code and line breaks and nothing of the person's left looking like a note of the program's, what is asked about being the words without the code, a long one taken and one past the limit not, a conversation of its own kept beside the others, and a yes typed there counting for nothing; conversations: one not forgotten for having gone quiet, kept on disk as the owner's alone, a new one begun with nothing of the last in front of him and what belonged to that one staying with it, another opened as it was, named, deleted, none of it in the middle of a turn, the last one back in front of him after a restart, what no longer fits summed up and the summary shown from then on, each chat-page chat a conversation of its own known again by how it began, a job's news left with the conversation it was asked in, a guest's conversation never kept, and a name the person gives a branch sent with the job; and, asked what he can do with a repository, the program's own account of it handed to him. His memory, against a stand-in and against the real service: what bears on a message put with it as notes and once a conversation, noting down and forgetting only on the person's own asking and never on an operator's turn, forgetting read back and done on a yes whatever a note says, a finished conversation gone through with only the person's words as evidence. And the two readings, against the Pi's real program and the real agent: each machine in a line with how old its figures are, what is not reported said so, the read token refused on the deck's other routes, neither tool taking an argument, and no name in the pipeline defined twice |
 | `douglas/test_douglas_agent.py` | `douglas-agent` against a fake `/proc`, `/sys`, llama.cpp and systemd: the meters; disks, each file system once; services up, restarting, failed or switched off, and systemd refusing to say read as not known; model files and what is installed; the vitals socket giving the machine without the conversation and reading nothing sent to it. And the memory relay against the real `douglas-memory`: no token, nothing; a GET cannot change anything; only the allowed questions and their fields reach the door |
 | `douglas/test_douglas_memory.py` | `douglas-memory` on a database in a temp folder, through both doors and over real sockets: kept, said again, replaced, refused (a changed date, a "not", one more detail are not the same thing said again; a guess does not replace what was said, nor what was said the owner's correction); secrets refused; what is stored cannot close a note from inside; recall ranked and kept to its budget; forgotten out of reach and out of the index; corrected in place with its history; purged out of the file itself; a conversation gone through once; the cursor; the record of what he did, capped; each door refusing the other's questions; nothing lost across a reopen or a schema step; a backup taken while it runs, and whether the database is sound. And the notices: one for a thing for as long as it holds, made worse and told afresh, seen by the owner, where each kind goes, what Douglas's door may do with one (read it and mark it as told, and no more), old ones let go and never an open one, and a purged task taking its notice out of the file |
@@ -2848,6 +3064,17 @@ See [Which OS a cold boot lands in](#which-os-a-cold-boot-lands-in).
   effect at his next turn, and that turn is slow; `journalctl -u
   douglas-switch -u douglas-voice -o cat | grep switch` has each change and
   when he took it up.
+- **Douglas waited and the phone stayed quiet.** In order: is he set up to
+  page (`DOUGLAS_PAGE=1` in `/etc/douglas/voice.env`, and "paging you" ON
+  under WHAT HE MAY USE)? Was he asked on the chat page or in the code
+  editor? Elsewhere he pages only if he thinks of it himself. `journalctl -u
+  douglas-voice -o cat | grep -i page` says whether he was asked, what he
+  said, and whether a limit refused it. Then the Pi: the card on the screens
+  says "IT REACHED NO PHONE" or "NOT DELIVERED TO A PHONE YET", `/api/push`
+  has `pages.why`, and `journalctl -u deck-api -o cat | grep -i page` has
+  each sending. No phone registered, no push key, and Apple not reached are
+  the three there are. A change still waits only three minutes: a page
+  that arrives after that opens on "not answered in time".
 - **A program cannot reach `douglas-mcp`.** It answers on the tailnet and on
   Douglas itself, not on the home network: use the machine's tailnet name. 401
   is the token (`sudo ./douglas/mcp-setup.sh show`), 403 is a request that
@@ -2999,6 +3226,24 @@ See [Which OS a cold boot lands in](#which-os-a-cold-boot-lands-in).
   unit alone, and the pipeline, which reads the file, can neither write it
   nor reach the door. So what was taken away from him stays away until the
   owner gives it back, whatever he is told or reads.
+- What his code editor has of his (calls handed to it in agent mode, not
+  yet come back) is told of on the screens and, with a doorbell, paged
+  about by the program. It is a count and two times. It is not a change:
+  it is kept apart from what waits for a yes, nothing sent with its number
+  is an answer to anything, and the editor's own prompt is the only place
+  its calls are allowed or refused.
+- A page (`page_frank`) is a notification and a mark on the screens, and
+  cannot be more. The tool takes a reason and nothing else: which change it
+  is about is the program's to say, and with none waiting there is no page.
+  It is kept beside the change and never in it. "Seen" goes by a route of
+  its own that can approve nothing, behind the same three tokens as a yes,
+  and a message carrying both is refused at each of them. What leaves for
+  Apple is the same sentence every time and the change's number, which
+  opens nothing by itself; his reason and the words of the change stay
+  behind the deck's token. He pages no oftener than two limits on Douglas
+  allow and two more on the Pi, a limit that cannot be read means no pages,
+  and what cannot be verified as still waiting is not rung for. The journals
+  and the record have numbers and timings, never the words.
 - `douglas-mcp` reads and does not write: the door it has to the memory
   answers no question that changes anything, and the service has no other
   door, no token of the pipeline's or the deck's, and nothing it can run.

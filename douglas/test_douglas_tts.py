@@ -3,11 +3,13 @@
 neither kokoro-onnx nor the model files, only the protocol around them."""
 import importlib.util
 import io
+import json
 import pathlib
 import socket
 import sys
 import threading
 import time
+import tempfile
 
 here = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("tts", here / "douglas-tts.py")
@@ -26,12 +28,12 @@ def check(label, got, want):
 
 class Model:
     """What Kokoro looks like from the server's side."""
-    names = ["am_michael", "bm_lewis"]
+    names = ["am_michael", "bm_lewis", "douglas_v1"]
 
     def __init__(self):
         self.said, self.busy, self.most, self.slow = [], 0, 0, 0.0
 
-    def say(self, text, voice, speed):
+    def say(self, text, voice, speed, weights=None):
         self.busy += 1
         self.most = max(self.most, self.busy)
         time.sleep(self.slow)
@@ -39,6 +41,7 @@ class Model:
         if text == "break":
             raise RuntimeError("the model fell over")
         self.said.append((text, voice, speed))
+        self.weights = weights
         return (voice[:2].encode() * (10000 if text == "long" else len(text))), 24000
 
 
@@ -89,6 +92,20 @@ check("British voices are read as British", tts.language_of("bm_lewis"), "en-gb"
 check("American as American", tts.language_of("am_michael"), "en-us")
 check("anything unknown as American", tts.language_of("xx_nobody"), "en-us")
 
+with tempfile.TemporaryDirectory() as directory:
+    settings = pathlib.Path(directory) / "voice-preset.json"
+    tts.PRESET_FILE = str(settings)
+    ask("synthesize", {"text": "hello", "voice": {"name": "douglas_v1"}})
+    check("auditioning the preset uses a 70/30 blend and British phonemes",
+          (model.weights, tts.language_of("douglas_v1")), ((70, 30), "en-gb"))
+    settings.write_text(json.dumps({"voice": "douglas_v1", "daniel": 65}), encoding="utf-8")
+    ask("synthesize", {"text": "hello", "voice": {"name": "am_michael"}})
+    check("the owner's selection applies even to clients with a configured voice",
+          (model.said[-1][1], model.weights), ("douglas_v1", (65, 35)))
+    settings.write_text('{"voice":"douglas_v1","daniel":true}', encoding="utf-8")
+    ask("synthesize", {"text": "hello"})
+    check("invalid settings leave the configured voice available", model.said[-1][1], "bm_lewis")
+
 print("-- the shape of what is sent --")
 ev = ask("synthesize", {"text": "long"})
 chunks = [p for t, _, p in ev if t == "audio-chunk"]
@@ -125,7 +142,7 @@ print("-- describe --")
 ev = ask("describe")
 voices = ev[0][1]["tts"][0]["voices"]
 check("it names its voices and their languages", [(v["name"], v["languages"]) for v in voices],
-      [("am_michael", ["en-us"]), ("bm_lewis", ["en-gb"])])
+      [("am_michael", ["en-us"]), ("bm_lewis", ["en-gb"]), ("douglas_v1", ["en-gb"])])
 
 sys.stderr = real
 log = journal.getvalue()

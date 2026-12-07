@@ -117,6 +117,7 @@ it: a turn reads only the words the last round put together.
 | `lines` | the chat page's, the editor's and ChatGPT's lines | whether each has a token |
 | `vitals` | the model server and the graphics processor | `douglas-agent`'s vitals socket |
 | `retro` | Retro Lab's parts: what is ready, what wants a program or a drive, what is not built, how far each is proven | its own `capabilities` answer ([ADR 0005](adr/0005-capabilities-are-probed.md), [ADR 0009](adr/0009-what-is-proven.md)) |
+| `face` | his face: that he has one, where this program was told of it | `AVATAR_URL` in the pipeline's own settings |
 | facts | the build installed, the model loaded, the machines in the fleet | `/opt/douglas/BUILD`, vitals, Mission Control's fleet view |
 
 A change is believed only once it has held for two rounds
@@ -210,6 +211,18 @@ the records tool was not there at the first look and there at the second,
 and he was told "the owner's records is installed and set up now": on the
 first day, and it would have been after every restart.
 
+His face is in the list, and was not: asked about his avatar the evening it
+was first drawn, he said he had none, because nothing he was told said that he
+had a face. It is a capability with no tool, in a line of its own ("How you
+are seen"), and where the pipeline was told of one (`AVATAR_URL`) his
+instructions say what it is, that some call it his avatar, that he has never
+seen it, and that the picture and the switches are the owner's. Whether it is
+being drawn *now* is not in the list. The workstation is switched on and off
+every day, and in the list each time would be a change: news in every
+conversation, and his instructions read over again by the model server. It is
+a reading, taken when he is asked about himself (`self`), like how warm his
+machine is; a question about his face or avatar is sent that way.
+
 A conversation that was going on when the list changed is told so once, in
 the note under its next message. One that begins afterwards has it in the
 instructions. A service that was down for a minute is in the history and is
@@ -242,6 +255,26 @@ in one shape for the list and keeps no second copy.
 What the model is *offered* is the same on every line, so that the model
 server does not read his instructions again. What is *run* is decided in
 `run_tool()`, by the line, whatever the model asks for.
+
+**Paging the owner** (`page_frank`, in the list as "paging the owner") is
+registered like any tool and found the same way, but only where the owner
+has set it up: `DOUGLAS_PAGE=1` in `voice.env`, and both of its limits
+readable. Its `approval` is none, because it can do nothing that would want
+one: it asks for the owner's phone to be notified that a change he has just
+put forward is waiting, and its limits in the list say that a page is not a
+yes and does not hurry one. It is run on the owner's lines and refused on
+ChatGPT's. On the two lines where a yes does not count (`webui`, `editor`)
+the program asks him once, as the read-back goes out, whether to page; on
+the others he is not asked. The owner's switch for it is with the rest. The
+whole of it is under "A page: a doorbell, not a key" in the
+[README](../README.md).
+
+One page is not his to ask for. When a turn of his in an editor's agent
+mode has handed the editor calls and the editor has not come back, the
+program itself pages the owner after a while, where he has this tool and it
+is switched on, within the same limits. It is counted and recorded with
+his pages (`editor <number>` where a change's would say `approval
+<number>`), and he is told nothing of it: the turn it follows is over.
 
 Still not the pipeline, on purpose or not yet:
 
