@@ -1011,13 +1011,16 @@ try:
     check("in it: its name, the summary, a note with its time, and what was said",
           ["Kitchen planning" in words, "Executive summary" in words,
            "Ben will ring them on Friday to confirm. - Ben - by Friday" in words,
-           "00:00 | " + SAID[0] in words, "not checked by a person" in words], [True] * 5)
+           "00:00 | " + SAID[0] in words, "not checked by a person" in words,
+           "Appendix - Full timestamped transcript" in words], [True] * 6)
     check("and nothing of what is proposed for his memory, which is his and not the meeting's",
           ["Harlow quoted 14000 pounds for the kitchen." in words, "memory" in words.lower()], [False, False])
     r = ask("d", {"op": "export", "id": "kitchen-01", "what": "notes"}, timeout=60)
     words = pdf_words(base64.b64decode(r["pdf"]))
-    check("the notes alone have nothing that was said", (r["what"], "Ben will ring" in words, "What was said" in words),
-          ("notes", True, False))
+    # This meeting has a report, so a transcript added to the notes would be headed as an appendix.
+    check("the notes alone have nothing that was said",
+          (r["what"], "Ben will ring" in words, "What was said" in words, "Appendix" in words,
+           "Full timestamped transcript" in words, SAID[3] in words), ("notes", True, False, False, False, False))
     r = ask("d", {"op": "export", "id": "kitchen-01", "what": "transcript"}, timeout=60)
     words = pdf_words(base64.b64decode(r["pdf"]))
     check("what was said alone has no notes", (r["what"], "Summary" in words, SAID[3] in words), ("transcript", False, True))

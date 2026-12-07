@@ -645,7 +645,8 @@ def compose(doc, m: dict, what: str = "all") -> None:
                         claim.get("owner"), "by " + claim["due"] if claim.get("due") else "") if value)
                     if claim["text"] and claim["times"]:
                         citations = ", ".join(dict.fromkeys(stamp(t) for t in claim["times"]))
-                        doc.para(claim["text"] + extra + "  [" + citations + "]")
+                        doc.para(claim["text"] + extra, after=1)
+                        doc.para("Source  " + citations, size=8, grey=0.38, after=6)
         elif sm and sm.get("state") in ("done", "partial"):
             doc.heading("Executive summary" if sm.get("by") == "extractive" else "Summary")
             if sm.get("why"):

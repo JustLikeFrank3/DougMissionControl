@@ -1115,6 +1115,13 @@ class Secretary:
                     if prior["by"] != "synthesis" or not published.get("sections"):
                         return {"ok":False,"why":"state","text":"A verified report is required for this edit."}
                     checkpoint["verified"] = published.get("inventory") or [c for group in published["sections"] for c in group["claims"]]
+                    if a.get("review_publication") is True:
+                        # Replay only the final reader review from this meeting's persisted, approved prose.
+                        checkpoint["published"] = [c for group in published["sections"] for c in group["claims"]]
+                        checkpoint["practical_reviewed"] = published.get("practical_reviewed", False)
+                        checkpoint["copyedited"] = published.get("copyedited", False)
+                        previously_reviewed = any(c.get("stage")=="reconcile" for c in plan.get("synthesis",{}).get("calls",[]))
+                        checkpoint["reconciled"] = published.get("reconciled",previously_reviewed)
                 plan.update(report_only=True, started_at=self.now())
                 self.ledger.x("UPDATE summaries SET generation=?,state='working',counts=?,report=?,tries=0,retry=0 "
                               "WHERE session=?", uuid.uuid4().hex, json.dumps(plan), json.dumps(checkpoint), s["id"])
@@ -1131,7 +1138,7 @@ class Secretary:
         u = urllib.parse.urlsplit(LLM_URL)
         payload = {"model": LLM_MODEL, "messages": messages, "max_tokens": self.inference.get("output_budget", LLM_TOKENS), "temperature": 0,
                    "stream": True, "cache_prompt": True, "stream_options": {"include_usage": True},
-                   "chat_template_kwargs": {"enable_thinking": False}, "response_format": {"type": "json_object"}}
+                   "chat_template_kwargs": {"enable_thinking": False}, "response_format": R.response_format(self.inference.get("stage"))}
         if LLM_SLOT.isdigit():
             payload["id_slot"] = int(LLM_SLOT)
         conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=600)
@@ -1153,6 +1160,16 @@ class Secretary:
             link.append(conn.sock)
             threading.Thread(target=watch, daemon=True).start()
             r = conn.getresponse()
+            if r.status in (400,422) and payload["response_format"]["type"] == "json_schema":
+                # Older compatible inference servers may implement JSON objects only.
+                r.close()
+                conn.close()
+                conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=600)
+                payload["response_format"] = {"type":"json_object"}
+                conn.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+                             {"Content-Type":"application/json"})
+                link[0] = conn.sock
+                r = conn.getresponse()
             if r.status != 200:
                 raise ModelDown(f"it answered {r.status}")
             for raw in r:
@@ -1399,21 +1416,36 @@ class Secretary:
             return cache[key][0]
 
         limit = max(500,min(6300,self.context-LLM_TOKENS-1500))
+        source_budget = max(500, min(48000, self.context - LLM_TOKENS - 1500))
         if "verified" in work:
             # Only a previously completed owner report can seed this checkpoint.
             inventory = work["verified"]
             available = {n for it in items for n in it["lines"]}
             if any(not c["lines"] or not set(c["lines"]).issubset(available)
-                   or c["times"] != [lines[n]["t0"] for n in c["lines"]] for c in inventory):
+                   or c["times"] != [lines[n]["t0"] for n in c["lines"]] for c in inventory + work.get("published", [])):
                 report = {"claims":[], "warnings":["prior report references changed"],
                           "proposed":0, "rejected":0, "duplicates":0}
             else:
                 warnings = []
                 totals = {"proposed":0, "rejected":0, "duplicates":0}
-                claims = R.publish(inventory, items, lines, ask, limit, warnings, totals)
+                claims = work.get("published") or R.publish(inventory, items, lines, ask, limit, warnings, totals, source_budget=source_budget)
                 report = dict(inventory=inventory, claims=claims, warnings=sorted(set(warnings)), **totals)
         else:
-            report = R.build(items, lines, ask, limit=limit)
+            report = R.build(items, lines, ask, limit=limit, source_budget=source_budget)
+        if report.get("claims") and len(items) >= 70:
+            if not work.get("reconciled"):
+                report["claims"] = R.complete_brief(report["claims"],report.get("inventory",[]),items,lines,
+                                                    ask,limit,report["warnings"],report)
+            if not work.get("copyedited"):
+                report["claims"] = R.usage_inquiry(report["claims"],items,lines,ask,limit,report["warnings"],report)
+                report["claims"] = R.edit_front_page(report["claims"], items, lines, ask, limit,
+                                                     report["warnings"], report)
+            if not work.get("practical_reviewed"):
+                report["claims"] = R.practical_review(report["claims"], report.get("inventory", []),
+                                                      items, lines, ask, limit, report["warnings"], report)
+            report["practical_reviewed"] = True
+            report["copyedited"] = True
+            report["reconciled"] = True
         calls = [v[1] for v in cache.values()]
         metrics = dict(calls=calls, inference_calls=len(calls), input_tokens=sum(c["input_tokens"] for c in calls),
                        output_tokens=sum(c["output_tokens"] for c in calls),
@@ -1452,7 +1484,8 @@ class Secretary:
         warnings.extend(report["warnings"])
         by = "synthesis"
         groups = [{"kind":key,"title":title,"claims":claims} for key,title,claims in R.grouped(report)]
-        report = {"version":1,"sections":groups,"inventory":report.get("inventory",[])}
+        report = {"version":1,"sections":groups,"inventory":report.get("inventory",[]),"reconciled":report.get("reconciled",False),
+                  "copyedited":report.get("copyedited",False), "practical_reviewed":report.get("practical_reviewed",False)}
         text = " ".join(f"{c['text']} [{', '.join(P.stamp(t) for t in c['times'])}]" for group in groups
                         if group["kind"]=="executive" for c in group["claims"])
         if not text:
