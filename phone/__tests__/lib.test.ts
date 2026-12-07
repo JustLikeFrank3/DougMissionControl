@@ -93,9 +93,9 @@ describe('a question on its way', () => {
   test('with a photo the box asks about it', () => {
     expect(askView({ ...base, hasShot: true }).placeholder).toBe('Ask about the photo…');
   });
-  test('one in flight counts its seconds and offers STOP', () => {
+  test('a retried request counts from the original send and offers STOP', () => {
     const v = askView({ ...base, ask: { kind: 'photo', since: 90000, flying: true, last: 95000 } });
-    expect([v.go, v.locked, v.note, v.placeholder]).toEqual(['STOP', true, 'Waiting for Douglas’s reply · 5 s', 'Sending the photo…']);
+    expect([v.go, v.locked, v.note, v.placeholder]).toEqual(['STOP', true, 'Waiting for Douglas’s reply · 10 s', 'Sending the photo…']);
   });
   test('one waiting on a lost link says it will go by itself', () => {
     const v = askView({ ...base, d: null, misses: 3, ask: { kind: 'text', since: 35000, flying: false, last: 0 } });
