@@ -185,6 +185,14 @@ export function memoryView(host, opts) {
         }
         auth.value=''; location.reload();
       }};
+    // A history navigation can restore the old DOM before an asynchronous auth check.
+    // Hide it before the browser takes that snapshot; a restored page starts with fresh credentials.
+    window.addEventListener('pagehide', () => {
+      if (owner.active()) document.documentElement.style.visibility = 'hidden';
+    });
+    window.addEventListener('pageshow', e => {
+      if (e.persisted && document.documentElement.style.visibility === 'hidden') location.reload();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { first=digits=''; paintPin(); }
       if (document.hidden && auth.value && !trusted) {auth.value=''; location.reload();}
