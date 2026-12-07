@@ -74,7 +74,7 @@ class PrivateChat:
 class OwnerConversation:
     """The normal Douglas pipeline, isolated from household output and authenticated by its caller."""
 
-    def __init__(self, voice=None, *, directory=None, keep_history=False):
+    def __init__(self, voice=None, *, directory=None, keep_history=False, turn_state=None):
         self.v = voice if voice is not None else load_runtime()
         v = self.v
         self.keep_history = keep_history
@@ -151,9 +151,24 @@ class OwnerConversation:
             return run_tool(name,args,quiet,theirs)
         v.run_tool = scoped_tool
         v.offer_tools()
+        # The Secretary gives the model up to anyone talking to Douglas, and it learns that from the voice
+        # pipeline's state file. An owner turn never shows there, by design, so this is what tells it: one
+        # file of its own, with only whether the model is in use and when. Not the line, what was heard or
+        # anything of the question. Without a path (a run by hand, a test) nothing is written.
+        beacon = os.environ.get("DOUGLAS_OWNER_TURN_STATE", "") if turn_state is None else str(turn_state)
         class State(v.StateFile):
             def _write(self):
-                pass  # the shared status feed must never contain an owner turn
+                # The shared status feed must never contain an owner turn.
+                if not beacon:
+                    return
+                tmp = os.path.join(os.path.dirname(beacon), f".{os.path.basename(beacon)}.{os.getpid()}")
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump({"state": self.state, "ts": time.time()}, f)
+                    os.chmod(tmp, 0o644)
+                    os.replace(tmp, beacon)
+                except OSError:
+                    pass  # the Secretary takes a file it cannot read as nobody talking
         class Output:
             chat = ""
             last = ""
@@ -226,6 +241,16 @@ class OwnerConversation:
                 # An asynchronous summarizer could persist a transient career reply after a reset.
                 return
         self.pipe = Pipeline(State(""), self.output, send=lambda *a: False, chats=self.chats)
+        if beacon:
+            def keep_telling():
+                # The Secretary takes a state older than half a minute for a program that died. A turn can
+                # take longer than that, so it is said again while it lasts, as the voice pipeline's is.
+                while True:
+                    time.sleep(v.HEARTBEAT_S)
+                    if self.pipe.st.state != "idle":
+                        self.pipe.st.heartbeat()
+            self.pipe.st.heartbeat()          # whatever a program before this one left there is gone
+            threading.Thread(target=keep_telling, daemon=True, name="owner-turn-state").start()
         self.pipe.no_archive = lambda:self.volatile
         v.PIPE = self.pipe
         self.pipe.resume()

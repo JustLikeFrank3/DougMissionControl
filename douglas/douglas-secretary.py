@@ -122,6 +122,10 @@ Environment (/etc/douglas/secretary.env):
   SECRETARY_PART_CHARS       optional smaller cap on transcript bytes per part;
                              default caps are 3200 bytes, 32 lines and 180 seconds
   SECRETARY_VOICE_STATE      the pipeline's state file  (/run/douglas/voice.json)
+  SECRETARY_OWNER_STATE      the same, for a question the owner asks from
+                             a phone or Flight Deck, which is answered by
+                             douglas-agent and never shows in the pipeline's
+                             file                (/run/douglas-agent-state/owner-turn.json)
   SECRETARY_KEEP_AUDIO_D, SECRETARY_KEEP_D, SECRETARY_DROP_AUDIO   (7, 90, 0)
   SECRETARY_OWNERS, SECRETARY_CAPTURERS   who may open each door when it is
                              run by hand (systemd's groups say so otherwise)
@@ -202,6 +206,7 @@ LLM_TRIES = int(E("SECRETARY_LLM_TRIES", "5"))
 LLM_RETRY_S = float(E("SECRETARY_LLM_RETRY_S", "60"))
 PART_CHARS = int(E("SECRETARY_PART_CHARS", "0"))
 VOICE_STATE = E("SECRETARY_VOICE_STATE", "/run/douglas/voice.json")
+OWNER_STATE = E("SECRETARY_OWNER_STATE", "/run/douglas-agent-state/owner-turn.json")
 KEEPS = {"keep_audio_d": float(E("SECRETARY_KEEP_AUDIO_D", "7")), "keep_d": float(E("SECRETARY_KEEP_D", "90")),
          "drop_audio": E("SECRETARY_DROP_AUDIO", "0") == "1"}
 TEND_S = float(E("SECRETARY_TEND_S", "2"))
@@ -1061,16 +1066,21 @@ class Secretary:
 
     def talking(self) -> bool:
         """Is someone talking to Douglas right now? From the pipeline's own
-        state file, at most four times a second. Not known is no."""
+        state file, and from the one douglas-agent keeps for the owner's
+        questions from a phone or Flight Deck (those are answered there, not
+        in the pipeline, and its file never shows them), at most four times
+        a second. Either one fresh and busy is yes. Not known is no."""
         now = self.now()
         if now - self.voice[0] >= 0.25:
             busy = False
-            try:
-                with open(VOICE_STATE, encoding="utf-8") as f:
-                    v = json.loads(f.read(8192))
-                busy = v.get("state") in ("listening", "thinking", "speaking") and now - float(v.get("ts") or 0) < 30
-            except (OSError, ValueError, TypeError):
-                pass
+            for path in (VOICE_STATE, OWNER_STATE):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        v = json.loads(f.read(8192))
+                    busy = busy or (v.get("state") in ("listening", "thinking", "speaking")
+                                    and now - float(v.get("ts") or 0) < 30)
+                except (OSError, ValueError, TypeError, AttributeError):
+                    pass
             self.voice = (now, busy)
         return self.voice[1]
 

@@ -908,6 +908,15 @@ try:
             json.dump({"state": state, "ts": time.time()}, f)
         os.replace(voice + ".new", voice)
 
+    # What douglas-agent says of a question the owner asks from a phone or Flight Deck, which the pipeline's
+    # file above never shows: the same two words, in a file of its own.
+    owner = os.path.join(scratch, "owner-turn.json")
+
+    def owner_is(state: str) -> None:
+        with open(owner + ".new", "w") as f:
+            json.dump({"state": state, "ts": time.time()}, f)
+        os.replace(owner + ".new", owner)
+
     def meeting(ident: str, said: list, **more) -> None:
         Stand.words[f"sec.{ident}.0"] = said
         ask("d", dict({"op": "start", "id": ident, "consent": True}, **more))
@@ -921,9 +930,10 @@ try:
                               and r["session"]["stage"] == "ready" else None)(ask("d", {"op": "summary", "id": ident})))
 
     voice_is("idle")
+    owner_is("idle")
     secretary("d", SECRETARY_COMPUTE=os.path.join(scratch, "stand.sock"), SECRETARY_SETTLE_S="0.2",
               SECRETARY_LLM_URL=f"http://127.0.0.1:{llm.server_address[1]}", SECRETARY_SLOT="1",
-              SECRETARY_PART_CHARS="150", SECRETARY_VOICE_STATE=voice, SECRETARY_LLM_TRIES="2",
+              SECRETARY_PART_CHARS="150", SECRETARY_VOICE_STATE=voice, SECRETARY_OWNER_STATE=owner, SECRETARY_LLM_TRIES="2",
               SECRETARY_LLM_RETRY_S="0.3")
 
     print("the summary: nothing while someone is talking to him")
@@ -941,8 +951,17 @@ try:
     n = len(Model.asked)
     time.sleep(0.8)
     check("and none is made while they do", len(Model.asked), n)
-    Model.delay = 0.0
     voice_is("idle")
+    print("the summary: nor while the owner is asking from a phone or Flight Deck, which the pipeline's file does not show")
+    Model.delay = 0.3
+    until(lambda: len(Model.asked) == n + 1)
+    owner_is("thinking")
+    check("a request under way is dropped the moment the owner asks", bool(until(lambda: Model.dropped == 2)), True)
+    n = len(Model.asked)
+    time.sleep(0.8)
+    check("and none is made while that is answered", len(Model.asked), n)
+    Model.delay = 0.0
+    owner_is("idle")
     r = summary("kitchen-01")
     check("then it goes on where it was, a part at a time", (r["summary"]["parts"], r["summary"]["parts_done"]), (3, 3))
     check("the model is asked for by its alias, at temperature 0, on the slot it is given",
