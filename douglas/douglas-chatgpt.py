@@ -132,13 +132,9 @@ TOOL = {
 }
 
 
-HIMSELF = ("Say something to Douglas, an AI assistant that runs on a home server, and get his reply. "
-           "He answers as himself, with what he knows and remembers about his owner and their household: "
-           "his memory is read on this line, and he can look in it himself. He can also say what he is able "
-           "to do at home and how each part of it stands (what is installed, what is connected, what is only "
-           "tested and what is not built yet), from a list his own system keeps. He remembers earlier "
-           "messages in this session. What he cannot do on this line is act: he cannot look anything up on "
-           "the web, run any of his tools or note anything down. Replies can take up to a minute.")
+HIMSELF = ("Talk with Douglas, a local assistant with persistent memory. On this restricted line he can "
+           "recall approved information about his own development and carry on this conversation. Private "
+           "records and household tools are unavailable. He cannot save or change memories here.")
 # Without the line to Douglas himself this answers with the bare model and a
 # persona, which is all it did before there was such a line. That is said to
 # ChatGPT in the tool's own description and to the model in its persona, so

@@ -478,7 +478,11 @@ class Store:
         # Every existing read path, including traversal and FTS joins, uses
         # the same audience projection. A caller cannot supply its own role.
         self.rd.create_function("read_audience", 0, READ_AUDIENCE.get)
-        self.rd.execute("""CREATE TEMP VIEW memories AS SELECT * FROM main.memories
+        private_fields = {"source_entity","conversation","model","last_used","uses","evidence","narrative","provenance"}
+        projection = ", ".join(
+            f"CASE WHEN read_audience()='owner' THEN {col} ELSE NULL END AS {col}"
+            if col in private_fields else col for _,col,*_ in self.rd.execute("PRAGMA main.table_info(memories)"))
+        self.rd.execute(f"""CREATE TEMP VIEW memories AS SELECT {projection} FROM main.memories
             WHERE read_audience()='owner' OR (
                 sensitivity='ordinary' AND (
                     audience='external' OR
@@ -500,6 +504,40 @@ class Store:
         self.vcache: tuple = (None, None, [])
         self.wake = threading.Event()
         self.review = imports.Review()
+
+    def install_identity(self):
+        """Install reviewed release facts once. An owner's later edits and removals take precedence."""
+        facts = (
+            ("persona", "Douglas's conversational identity",
+             "Douglas speaks with dry wit, understated exasperation and quiet affection. He can exercise delegated judgment.",
+             "Approved conversational identity"),
+            ("memory", "Douglas's memory development",
+             "Douglas gained persistent memory across conversations. He can now investigate related records and their sources, and distinguish a correction from an earlier account.",
+             "Persistent memory release and retrieval checks"),
+            ("voice", "Douglas's speaking voice",
+             "Douglas started with a Piper speaking voice. A later voice implementation added Kokoro speech synthesis.",
+             "Speaking voice release history"),
+            ("avatar", "Douglas's portrait avatar",
+             "Douglas gained a portrait avatar animated by his speaking voice. Later he gained the ability to describe that capability when asked.",
+             "Portrait and capability release history"),
+        )
+        with self.tx():
+            if self.db.execute("SELECT 1 FROM state WHERE name='approved-identity-v1'").fetchone():
+                return 0
+            now = time.time()
+            for predicate, subject, text, source in facts:
+                # A separate release assertion cannot deduplicate with or publish an owner's private source.
+                mid = self.db.execute(
+                    "INSERT INTO memories(kind,subject,subject_key,text,source,confidence,via,created,updated,"
+                    "subject_entity,predicate,source_entity,evidence,temporal,provenance,durable,audience,sensitivity,verified)"
+                    " VALUES('fact',?,?,?,'observed',1,'release',?,?,'douglas',?,'douglas',?,'historical',?,1,"
+                    "'external','ordinary','release-reviewed')",
+                    (subject,key_of(subject),text,now,now,predicate,text,json.dumps({"source_title":source}))).lastrowid
+                self.index(mid,subject,text)
+                self.note(mid,"release","installed approved biography")
+            self.db.execute("INSERT INTO state(name,value) VALUES('approved-identity-v1','1')")
+        self.wake.set()
+        return len(facts)
 
     def migrate(self) -> None:
         """The schema, brought up to date one step at a time: each step runs
@@ -1002,7 +1040,7 @@ class Store:
         if r["kind"] == "observation":
             extra = {"observed": r["created"], "current": False,
                      "stale_hours": round((((now or time.time()) - r["created"]) / 3600), 1)}
-        return {**extra, "id": r["id"], "kind": r["kind"], "category": CATEGORY.get(r["kind"], ""),
+        result = {**extra, "id": r["id"], "kind": r["kind"], "category": CATEGORY.get(r["kind"], ""),
                 "subject": r["subject"], "text": r["text"], "expires": r["expires"],
                 "subject_entity": r["subject_entity"], "source_entity": r["source_entity"],
                 "predicate": r["predicate"], "temporal": r["temporal"], "verified":r["verified"],
@@ -1010,6 +1048,10 @@ class Store:
                 "created": r["created"], "updated": r["updated"], "last_used": r["last_used"],
                 "uses": r["uses"], "status": r["status"], "superseded_by": r["superseded_by"],
                 "due": r["due"], "done": r["done"], "conversation": r["conversation"], "model": r["model"]}
+        if READ_AUDIENCE.get() != "owner":
+            for field in ("last_used","uses","conversation","model","superseded_by","source_entity"):
+                result.pop(field,None)
+        return result
 
     def known(self, limit: int = 12, budget: int = 1500) -> list[dict]:
         """What he is surest of, for "what do you remember about me?": the
@@ -1082,6 +1124,10 @@ class Store:
                 newer = at
             past = self.rd.execute("SELECT at, who, action FROM history WHERE memory = ? ORDER BY id DESC LIMIT 20",
                                    (r["id"],)).fetchall()
+            if READ_AUDIENCE.get() != "owner":
+                return {"memory":self.shown(r),"replaced":[self.shown(x) for x in older[:6]],
+                        "current":self.shown(newer) if newer is not None else None,
+                        "history":[], "gone":False}
             return {"memory": self.shown(r), "replaced": [self.shown(x) for x in older[:6]],
                     "current": self.shown(newer) if newer is not None else None,
                     "gone": bool(r["superseded_by"]) and newer is None,
@@ -2138,7 +2184,12 @@ class Desk:
                 if audience == "external" and op not in (*LOOKS, "recall", "known", "tasks", "stats","investigate"):
                     raise Problem("Only approved shared memories are available here.")
                 if op == "investigate":
-                    out=knowledge.query(self.store,req.get("tool"),req.get("arguments"),audience)
+                    args=req.get("arguments")
+                    out=knowledge.query(self.store,req.get("tool"),args,audience)
+                    out["scope"]=audience
+                    if "items" in out:
+                        out["result"]="matches" if out["items"] or out.get("record_mentions") else "no_matches"
+
                 elif op in ("knowledge_preview","knowledge_apply") and role=="owner":
                     args=req.get("arguments")
                     if not isinstance(args,dict) or SECRET.search(str(args)):raise Problem("Invalid change.")
@@ -2291,6 +2342,8 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "serve":
         serve()
+    elif what == "install-identity":
+        print("Approved biographical records added:", Store(DB).install_identity())
     elif what == "backup" and len(sys.argv) == 3:
         try:
             print(backup(sys.argv[2]))
@@ -2304,4 +2357,4 @@ if __name__ == "__main__":
         print(said)
         sys.exit(0 if fine else 1)
     else:
-        sys.exit("usage: douglas-memory.py serve | backup FILE | check")
+        sys.exit("usage: douglas-memory.py serve | install-identity | backup FILE | check")

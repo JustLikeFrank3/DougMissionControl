@@ -84,6 +84,7 @@ function syncConversation() {
   ownerButton.textContent = unlocked ? 'Lock owner conversation' : 'Unlock owner conversation';
   ownerChat.root.hidden = !active || !unlocked;
   $('dgl-log').hidden = !active || unlocked;
+  ownerChat.observe(active && unlocked && memory.owner.paired());
 }
 export function douglasPoll(on) {
   if (!on && keyboardOpen()) closeKeyboard();     // leaving the surface

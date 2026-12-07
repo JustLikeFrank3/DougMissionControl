@@ -329,6 +329,19 @@ class OwnerConversation:
                 value = m["content"].split("\n\n[", 1)[0]
                 if value:
                     rows.append({"role":m["role"], "text":value[:8000]})
+        # Associate timestamps with the actual message, including when old dialogue is trimmed.
+        # Ephemeral exchanges stay in RAM and never acquire a timestamp from an unrelated chat.
+        position = len(rows) - 1
+        for exchange in reversed(self.pipe.chat.get("dialogue", [])):
+            if position < 1:
+                break
+            if (rows[position]["role"] == "assistant" and rows[position-1]["role"] == "user"
+                    and rows[position]["text"] == exchange.get("answer","")[:8000]
+                    and rows[position-1]["text"] == exchange.get("question","")[:8000]):
+                if isinstance(exchange.get("at"),(int,float)):
+                    rows[position]["at"] = exchange["at"]
+                    rows[position-1]["at"] = exchange.get("started",exchange["at"])
+                position -= 2
         return rows
 
     def call(self, body):

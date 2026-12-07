@@ -145,7 +145,8 @@ def query(store,name,args,audience):
             subjects=[{"entity":r[0],"count":r[1]} for r in data.execute(
                 "SELECT subject_entity,count(*) FROM memories WHERE "+visible+
                 " AND subject_entity IS NOT NULL GROUP BY subject_entity ORDER BY count(*) DESC,subject_entity LIMIT 12")]
-            return {"count":total,"by_kind":stats,"subject_count":subject_count,"top_subjects":subjects,"earliest_created":dates[0],"latest_updated":dates[1]}
+            return {"scope":audience,"persistent_memory":True,"inventory":"populated" if total else "empty",
+                    "count":total,"by_kind":stats,"subject_count":subject_count,"top_subjects":subjects,"earliest_created":dates[0],"latest_updated":dates[1]}
     q=args.get("query","").strip()
     if name=="memory_entities":
         return entities(store,args,audience)
@@ -161,6 +162,15 @@ def query(store,name,args,audience):
                     if row["verified"]=="owner-corrected":
                         result["correction"]={"approved_by":"authenticated owner","subject_entity":row["subject_entity"],
                                               "asserted_by":row["source_entity"]}
+        elif action=="provenance" and result.get("memory",{}).get("verified") == "release-reviewed":
+            # Only the release-published source title is part of the approved biography.
+            with store.rlock:
+                row = data.execute(
+                    "SELECT json_extract(origin.provenance,'$.source_title') FROM memories visible "
+                    "JOIN main.memories origin ON origin.id=visible.id WHERE visible.id=? "
+                    "AND visible.via='release' AND visible.verified='release-reviewed'", (mid,)).fetchone()
+                if row:
+                    result["evidence"] = {"source_title":row[0],"confidence":1.0}
         return result
     if action=="related":
         rows=store.related(mid,limit)

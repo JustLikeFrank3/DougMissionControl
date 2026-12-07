@@ -174,7 +174,7 @@ export function memoryView(host, opts) {
       trusted = info.trusted === true; eligible = info.eligible === true; checked = info.ok === true;
     }).catch(()=>{}).finally(controls);
     opts = {...opts,get:path=>request(path),post:request};
-    owner = {active:() => trusted || Boolean(auth.value.trim()), ready, checked:()=>checked,
+    owner = {active:() => trusted || Boolean(auth.value.trim()), paired:()=>trusted, ready, checked:()=>checked,
       request, focus:(onUnlock) => {
         afterUnlock=onUnlock;
         if (paired) { pad.scrollIntoView({block:'nearest'}); keys.querySelector('button')?.focus(); }

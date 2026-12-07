@@ -3452,6 +3452,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "forbidden"})
             return self._json(200, DECK.snapshot())
 
+        if path == "/api/douglas/external-events":
+            if not (self._paired_panel() or self._owner_bearer()):
+                return self._json(403, {"ok":False})
+            return self._external_stream()
         if path == "/api/events":
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
@@ -3754,7 +3758,10 @@ class Handler(BaseHTTPRequestHandler):
                           ("career_chat", "career_confirm", "career_close", "career_status"))
             if body.get("op") not in operations:
                 return self._json(400, {"ok": False, "text": "Unknown private chat operation."})
+            panel = not self._owner_bearer()
             code, result = relay_owner_chat(body,"conversation" if conversation else "jobcontext")
+            if panel and not self._paired_panel():
+                return self._json(403, {"ok":False,"text":"Owner session locked."})
             return self._json(code,result)
 
         if url.path == "/api/douglas/member-recall":
@@ -4055,6 +4062,36 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
     # -- SSE ----------------------------------------------------------------
+
+    def _external_stream(self):
+        """An owner-only observer. A locked PIN revokes even an already-open subscription."""
+        url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/external-events?token={DOUGLAS_AGENT_TOKEN}"
+        headers = {"X-Memory-Owner":hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()}
+        cursor = self.headers.get("Last-Event-ID", "")
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Connection","close")
+        self.close_connection = True
+        self.end_headers()
+        try:
+            while self._paired_panel() or self._owner_bearer():
+                result = _ws_json(url, timeout=3, most=2_000_000, headers=headers)
+                if not (self._paired_panel() or self._owner_bearer()):
+                    break
+                for event in (result or {}).get("events",[]):
+                    key = f"{event['at']:022.6f}-{event['phase']}"
+                    if key <= cursor:
+                        continue
+                    self.wfile.write(f"id: {key}\nevent: turn\ndata: {json.dumps(event)}\n\n".encode())
+                    cursor = key
+                self.wfile.write(b": heartbeat\n\n")
+                self.wfile.flush()
+                time.sleep(1)
+            self.wfile.write(b"event: locked\ndata: {}\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError,ConnectionResetError,OSError):
+            pass
 
     def _sse(self) -> None:
         self.send_response(200)

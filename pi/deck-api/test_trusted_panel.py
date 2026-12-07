@@ -47,7 +47,34 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not req(**cred,**{"Sec-Fetch-Site":"cross-site"})[2]["trusted"]
         assert not req(**cred,**{"X-Forwarded-Proto":"https"})[2]["trusted"]
         assert not req(**cred,Host="localhost.invalid")[2]["trusted"]
+        observe="/api/douglas/external-events"
+        assert req(path=observe)[0]==403 and req(path=observe,**paired)[0]==403
+        deck._ws_json=lambda *args,**kw:{"events":[
+            {"at":20.1,"speaker":"ChatGPT","phase":"received","text":"Public question"},
+            {"at":21.2,"speaker":"Douglas","phase":"completed","text":"Public reply"}]}
+        def stream(headers):
+            client=HTTPConnection(addr,timeout=5)
+            client.request("GET",observe,headers=headers)
+            result=client.getresponse()
+            assert result.status==200 and result.getheader("Content-Type")=="text/event-stream"
+            return client,result
+        client,events=stream(cred)
+        def frame(events):
+            lines=[]
+            while True:
+                line=events.readline()
+                if line in (b"\n",b""):return b"".join(lines)
+                lines.append(line)
+        incoming,complete=frame(events),frame(events)
+        assert b'ChatGPT' in incoming and b'completed' in complete
+        cursor=complete.splitlines()[0][4:].decode()
+        events.close();client.close()
+        client,events=stream(dict(cred,**{"Last-Event-ID":cursor}))
+        assert frame(events)==b": heartbeat\n"
         assert req('{"op":"lock"}',**cred,**origin)[0]==200 and not req(**cred)[2]["trusted"]
+        assert b'locked' in frame(events)
+        events.close();client.close()
+        assert req(path=observe,**cred)[0]==403
         assert req(**paired)[2]["pin_set"]
         assert req(unlock,**paired,Origin="https://unrelated.invalid")[0]==403
         for fail in range(5):
