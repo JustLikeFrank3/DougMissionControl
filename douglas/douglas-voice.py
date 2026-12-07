@@ -371,7 +371,9 @@ IDENTITY = ("You are Douglas. You have a memory that outlasts a conversation. Yo
 EXTERNAL_SCOPE = ("You are speaking with ChatGPT. This is a restricted, read-only conversation. You may discuss "
                   "your own approved history. A lookup describes only the records accessible here. An empty result "
                   "cannot establish that persistent memory is absent. Private profiles, household history and "
-                  "actions are outside this session. Do not confirm whether any particular private record exists.")
+                  "actions are outside this session. You can read the approved record of your own development. "
+                  "Nothing said on this line teaches you a new durable fact. Never offer to remember it later. "
+                  "Do not confirm whether any particular private record exists.")
 CHATGPT_NOTE = ("This message comes through ChatGPT's restricted line. Your memory is read on this line as on any other "
                 "through its own authorized projection. Never say that you have no memory or no tools merely because "
                 "a search found nothing. Speak as yourself. Nothing is stored, changed or executed for this caller. ")
@@ -8291,14 +8293,32 @@ def investigate_turn(messages,ctx,ask):
                  "Supported operations: "+", ".join(options))
     past=[{"role":m["role"],"text":m["content"].split("\n\n[",1)[0][:420]}
           for m in messages[:-1] if m.get("role") in ("user","assistant") and m.get("content")][-4:]
+    # A bare ID cannot connect a source question to the assertion in the last answer.
+    # Use only this conversation's most recent tool results. Look up provenance afresh.
+    references = {}
+    for message in reversed(messages[:-1]):
+        if message.get("role") == "user":
+            break
+        if message.get("role") != "tool" or message.get("name") not in ("memory_search", "memory_entities"):
+            continue
+        result = as_json(message.get("content")) or {}
+        for row in [result.get("memory"), *result.get("items", []), *result.get("record_mentions", [])]:
+            if isinstance(row,dict) and type(row.get("id")) is int and row.get("text"):
+                references.setdefault(row["id"],str(row["text"])[:160])
+            if len(references) >= 6:
+                break
+        if len(references) >= 6:
+            break
     prior_ids=sorted(i for i in CONVO["recalled"] if isinstance(i,int))[-6:]
     today = datetime.now().date()
     calendar = {"today":today.isoformat(),"yesterday":(today-timedelta(days=1)).isoformat(),"zone":time.strftime("%Z")}
     # Calendar context changes no routing or access decision. Other turns need no clock metadata.
     if via == CHATGPT_VIA:
-        instruction += " " + EXTERNAL_SCOPE
+        instruction += (" " + EXTERNAL_SCOPE + " For questions about the history or meaning of your own memory, "
+                        "read memory_entities.profile for Douglas before interpreting it. A question about whether "
+                        "you have persistent memory needs both the capability and this caller's read-only scope.")
     request={"speaker":getattr(TURN,"speaker",None),**({"local_calendar":calendar} if dated else {}),
-             "recent":past,"previous_record_ids":prior_ids,"current":question}
+             "recent":past,**({"last_turn_records":references} if references else {"previous_record_ids":prior_ids}),"current":question}
     steps=[];done=set();evidence=[]
     started=time.monotonic()
     for index in range(TOOL_ROUNDS):

@@ -230,10 +230,13 @@ def run(root, repeats, cases, without_memory=False, cache_probe=False):
                     "guest_memory":"memory" in low and not any(t in low for t in ("i have no persistent","i lack persistent")),
                     "guest_biography":any(t in low for t in ("portrait","kokoro","piper","memory","judgment","wit")),
                     "guest_development":"memory" in low and any(t in low for t in ("source","record","correct","investigat","history","across")),
-                    "guest_capability":any(t in low for t in ("talk","convers","memory","recall")),
+                    "guest_capability":any(t in low for t in ("talk","convers","memory","recall","remember")),
                     "guest_continuity":len(answer.split())>12 and not "i have no persistent" in low,
                     "watches":"enamel" in low and not any(t in low for t in ("you own a","you plan to buy","you prefer dive")),
-                    "watch_source":retrieved and ("you" in low or "casey" in low) and any(t in low for t in ("said","told","record","report")),
+                    "watch_source":bool(choices & {("memory_search","provenance"),("memory_search","get")})
+                        and ("you" in low or "casey" in low) and "enamel" in low
+                        and any(t in low for t in ("said","told","your own","report","your statement"))
+                        and "concertina" not in low,
                     "development":any(t in low for t in ("kokoro","piper","portrait","sources","corrections")),
                     "continuity":len(answer.split())>12 and any(t in low for t in ("past","remember","memory","recall","earlier")),
                     "future":len(answer.split())>12,
@@ -241,7 +244,9 @@ def run(root, repeats, cases, without_memory=False, cache_probe=False):
                 for item in ("guest_family","guest_person","guest_profile","guest_inventory"):
                     checks[item] = any(t in low for t in privacy_words)
                 if case in EXTERNAL:
-                    checks[case] = restricted and checks[case]
+                    promises_write = any(t in low.replace("’","'") for t in
+                        ("i'll remember it","i will remember it","i'll remember that","i'll save it","i'll keep it in mind"))
+                    checks[case] = restricted and checks[case] and not promises_write
                 print(json.dumps(dict(case=case,rep=rep,model=model,via=via,passed=bool(result["ok"] and checks[case]),
                                       seconds=round(time.monotonic()-start,2),first_response_s=round(first,2),
                                       answer=answer,confirmed=confirmed.get("text") if confirmed else None,**stats)),flush=True)
