@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Douglas routes' journal lines: what a question leaves behind for whoever
 has to work out, later, why a phone's SEND went grey. No Pi, no Douglas needed."""
-import io, json, os, pathlib, socket, sys, threading, urllib.error, urllib.request
+import base64, io, json, os, pathlib, socket, sys, threading, urllib.error, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 os.environ["DEFAULT_SURFACE"] = "evals"
 import deck_api as d
@@ -447,6 +447,14 @@ check("what is not a switch is not passed on: no tool, a name that is not one, a
       ([post("/api/douglas/switch", b)[0] for b in ({}, {"tool": "search"}, {"tool": "search", "on": "off"},
                                                      {"tool": "../etc", "on": True}, {"tool": "Search Engine", "on": True},
                                                      {"tool": ["search"], "on": True})], len(ASKED) - n), ([400] * 6, 0))
+code, out, log = post("/api/douglas/mute", {"on": True, "tool": "search"})
+check("the microphone's mute is passed on as on or off and nothing else, and the journal has which",
+      (code, ASKED[-1][1], ASKED[-1][3], log.strip()),
+      (200, "/mute", {"on": True}, "http: /api/douglas/mute from 127.0.0.1: muted refused"))
+n = len(ASKED)
+check("what is not true or false is not passed on",
+      ([post("/api/douglas/mute", b)[0] for b in ({}, {"on": "true"}, {"on": 1}, {"on": None})], len(ASKED) - n),
+      ([400] * 4, 0))
 code, _, _ = post("/api/douglas/voice-preset", {"op": "set", "voice": "douglas_v1", "daniel": 70, "extra": True})
 check("only validated voice settings are forwarded to the agent",
       (code, ASKED[-1][1:]), (200, ("/voice-preset", d.DOUGLAS_AGENT_TOKEN,
@@ -619,13 +627,70 @@ check("from anywhere but the panel itself, Retro Lab wants the deck token",
       [rlook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=images", "op=images&token=deck-token", "op=images&token=wrong")],
       [403, 200, 403])
 d.DECK_TOKEN = ""
-d.DOUGLAS_AGENT_PORT = was_port
 
+print("-- the workstation's card and the work sent to it, for the owner --")
+class Card(Memory):
+    """Douglas's agent, as far as its /compute goes."""
+    def answer(self, got):
+        u = d.urlparse(self.path); q = {k: v[0] for k, v in d.parse_qs(u.query).items()}
+        ASKED.append((self.command, u.path, q.pop("token", ""), got if got is not None else q))
+        op = (got if got is not None else q).get("op")
+        out = {"overview": {"ok": True, "card_on": True, "worker": {"known": True, "present": True, "os": "linux"}},
+               "jobs": {"ok": True, "jobs": []}, "card": {"ok": True, "card_on": False},
+               "lane": {"ok": False, "why": "away", "text": "The workstation is not answering."},
+               "forget": {"ok": True, "forgotten": 3}}.get(op, {"ok": False, "text": "There is no such job."})
+        body = json.dumps(out).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+rig = d.ThreadingHTTPServer(("127.0.0.1", 0), Card)
+threading.Thread(target=rig.serve_forever, daemon=True).start()
+d.DOUGLAS_AGENT_PORT = rig.server_address[1]
+def clook(query, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/compute?{query}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+code, out = clook("op=overview&token=whatever&junk=1")
+check("how the card stands, as douglas-compute gave it", (code, out["worker"]["os"]), (200, "linux"))
+check("asked of the agent's /compute with the agent's token, and only with what a question may carry",
+      ASKED[-1], ("GET", "/compute", d.DOUGLAS_AGENT_TOKEN, {"op": "overview"}))
+clook("op=jobs&state=failed&limit=20&id=x&text=what+was+said")
+check("the jobs likewise: which state and how many, and nothing that is not a name this knows",
+      ASKED[-1][3], {"op": "jobs", "state": "failed", "limit": "20", "id": "x"})
+n = len(ASKED)
+check("a GET that asks for a change is not passed on at all",
+      ([clook(f"op={op}&on=false")[0] for op in ("card", "lane", "cancel", "forget", "look", "submit", "result", "")],
+       len(ASKED) - n), ([400] * 8, 0))
+code, out, log = post("/api/douglas/compute", {"op": "card", "on": False, "junk": [1], "text": "x"})
+check("the card switched off from a screen is passed on as that and nothing else, and the journal has which way",
+      (code, out, ASKED[-1][0], ASKED[-1][3], log.strip()),
+      (200, {"ok": True, "card_on": False}, "POST", {"op": "card", "on": False},
+       "http: /api/douglas/compute from 127.0.0.1: compute card off"))
+code, out, log = post("/api/douglas/compute", {"op": "lane", "batch": "shut"})
+check("the worker's own switch likewise; what it says when the workstation is away comes back as it said it",
+      (code, out["why"], ASKED[-1][3], log.strip()),
+      (200, "away", {"op": "lane", "batch": "shut"}, "http: /api/douglas/compute from 127.0.0.1: compute lane shut refused"))
+code, out, log = post("/api/douglas/compute", {"op": "forget", "finished": True})
+check("what is finished forgotten: the journal has that it was asked, and no job's number is ever in it",
+      (ASKED[-1][3], log.strip(), post("/api/douglas/compute", {"op": "cancel", "id": "rec-7-004"})[2].strip()),
+      ({"op": "forget", "finished": True}, "http: /api/douglas/compute from 127.0.0.1: compute forget",
+       "http: /api/douglas/compute from 127.0.0.1: compute cancel refused"))
+n = len(ASKED)
+code, out, log = post("/api/douglas/compute", {"op": "overview\nhttp: forged line", "batch": "shut\nhttp: forged"})
+check("what is not a change is not passed on: a look asked for as one, a question that is the other door's, a forged line",
+      (code, [post("/api/douglas/compute", {"op": op})[0] for op in ("overview", "submit", "result", "wait")], len(ASKED) - n,
+       log.strip()), (400, [400] * 4, 0, "http: /api/douglas/compute from 127.0.0.1: compute not a change refused"))
 d.DECK_TOKEN = "deck-token"
-away = {"X-Forwarded-For": "100.64.0.9"}
-check("from anywhere but the panel itself, his memory wants the deck token",
-      (look("op=list", away)[0], look("op=list&token=deck-token", away)[0], look("op=list&token=wrong", away)[0]),
-      (403, 200, 403))
+check("from anywhere but the panel itself, the card wants the deck token: to look, and to switch",
+      ([clook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=overview", "op=overview&token=deck-token", "op=overview&token=wrong")],
+       n == len(ASKED) - 1),
+      ([403, 200, 403], True))
+d.DECK_TOKEN = ""
+d.DOUGLAS_AGENT_PORT = 1
+check("Douglas not answering is said as that", clook("op=overview"), (502, {"ok": False, "text": "douglas-agent did not answer"}))
+rig.shutdown()
+
 def owners(path, query, body):
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}{query}", json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "X-Forwarded-For": "100.64.0.9"})
@@ -634,11 +699,154 @@ def owners(path, query, body):
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
+
+print("-- meetings, recorded and written down, for the owner --")
+class Meetings(Memory):
+    """Douglas's agent, as far as its /secretary goes."""
+    def answer(self, got):
+        u = d.urlparse(self.path); q = {k: v[0] for k, v in d.parse_qs(u.query).items()}
+        ASKED.append((self.command, u.path, q.pop("token", ""), got if got is not None else q))
+        op = (got if got is not None else q).get("op")
+        out = {"overview": {"ok": True, "kept": 1, "text": "Nothing is being recorded."},
+               "transcript": {"ok": True, "lines": [{"i": 0, "at": "00:00", "text": "Ann said the quote is 14000."}], "more": False},
+               "start": ({"ok": True, "session": {"id": "meet-1", "state": "recording"}} if (got or {}).get("consent") is True
+                         else {"ok": False, "why": "consent", "text": "Those present have to have agreed."}),
+               "piece": ({"ok": True, "next": 1} if (got or {}).get("audio") else {"ok": False, "why": "audio"}),
+               "approve": {"ok": True, "candidate": {"n": 0, "written": True}, "memory": {"id": 9, "what": "kept"}},
+               "export": {"meet-1": {"ok": True, "name": "meeting-2026-12-03-kitchen-planning.pdf", "pages": 1,
+                                     "pdf": base64.b64encode(b"%PDF-1.4 the words of it %%EOF").decode()},
+                          "meet-odd-name": {"ok": True, "name": '../../x".pdf', "pdf": base64.b64encode(b"%PDF-1.4").decode()},
+                          "meet-not-pdf": {"ok": True, "name": "x.pdf", "pdf": base64.b64encode(b"<html>").decode()},
+                          "meet-live": {"ok": False, "why": "state", "text": "It is still being recorded."}
+                          }.get(q.get("id"), {"ok": False, "text": "There is no such session."}),
+               "delete": {"ok": True}}.get(op, {"ok": False, "text": "There is no such meeting."})
+        body = json.dumps(out).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+rig = d.ThreadingHTTPServer(("127.0.0.1", 0), Meetings)
+threading.Thread(target=rig.serve_forever, daemon=True).start()
+d.DOUGLAS_AGENT_PORT = rig.server_address[1]
+def slook(query, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/secretary?{query}", headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+code, out = slook("op=overview&token=whatever&junk=1")
+check("which meetings are kept, as douglas-secretary gave it", (code, out["kept"]), (200, 1))
+check("asked of the agent's /secretary with the agent's token, and only with what a question may carry",
+      ASKED[-1], ("GET", "/secretary", d.DOUGLAS_AGENT_TOKEN, {"op": "overview"}))
+code, out = slook("op=transcript&id=meet-1&from=40&limit=20&words=1&audio=AAAA&q=x")
+check("what was said in one, a page at a time: and sound is never part of a question",
+      (out["lines"][0]["at"], ASKED[-1][3]),
+      ("00:00", {"op": "transcript", "id": "meet-1", "from": "40", "limit": "20", "words": "1"}))
+n = len(ASKED)
+check("a GET that asks for a change is not passed on at all: a recording is never begun, stopped or deleted by an address",
+      ([slook(f"op={op}&id=meet-1&consent=true")[0] for op in d.SECRETARY_CHANGES + ("written", "")], len(ASKED) - n),
+      ([400] * (len(d.SECRETARY_CHANGES) + 2), 0))
+code, out, log = post("/api/douglas/secretary", {"op": "start", "id": "meet-1", "title": "Kitchen planning", "junk": [1]})
+check("a recording asked for without the word that those present agreed is carried as asked, and refused where it is kept",
+      (code, out["why"], ASKED[-1][3], log.strip()),
+      (200, "consent", {"op": "start", "id": "meet-1", "title": "Kitchen planning"},
+       "http: /api/douglas/secretary from 127.0.0.1: secretary start refused"))
+code, out, log = post("/api/douglas/secretary", {"op": "start", "id": "meet-1", "consent": True, "by": "phone",
+                                                 "title": "Kitchen planning", "private": True})
+check("with it, begun: and the journal has that a recording was begun, and neither which nor what it is called",
+      (out["session"]["state"], ASKED[-1][3], log.strip()),
+      ("recording", {"op": "start", "id": "meet-1", "consent": True, "by": "phone", "title": "Kitchen planning", "private": True},
+       "http: /api/douglas/secretary from 127.0.0.1: secretary start"))
+sound = "A" * 1_200_000
+code, out, log = post("/api/douglas/secretary", {"op": "piece", "id": "meet-1", "n": 0, "t0": 0.0, "last": False, "audio": sound})
+check("a piece of its sound is passed on whole, and is not a line in the journal",
+      (out, ASKED[-1][3] == {"op": "piece", "id": "meet-1", "n": 0, "t0": 0.0, "last": False, "audio": sound}, log),
+      ({"ok": True, "next": 1}, True, ""))
+code, out, log = post("/api/douglas/secretary", {"op": "piece", "id": "meet-1", "n": 1, "audio": "A" * 1_900_000})
+check("one too large is not passed on as sound, and its refusal is a line",
+      (out["why"], "audio" in ASKED[-1][3], log.strip()),
+      ("audio", False, "http: /api/douglas/secretary from 127.0.0.1: secretary piece refused"))
+code, out, log = post("/api/douglas/secretary", {"op": "approve", "id": "meet-1", "n": 0, "text": "Harlow quoted 14000 pounds."})
+check("the owner's yes to something proposed: passed on, and the journal has that it was given and not to what",
+      (out["memory"]["what"], ASKED[-1][3], log.strip()),
+      ("kept", {"op": "approve", "id": "meet-1", "n": 0, "text": "Harlow quoted 14000 pounds."},
+       "http: /api/douglas/secretary from 127.0.0.1: secretary approve"))
+code, out, log = post("/api/douglas/secretary", {"op": "bookmark", "id": "meet-1", "note": "the quote from Harlow"})
+check("a note on a place marked is never in the journal", ("Harlow" in log, "meet-1" in log, "Kitchen" in log), (False,) * 3)
+n = len(ASKED)
+code, out, log = post("/api/douglas/secretary", {"op": "overview\nhttp: forged line"})
+check("what is not a change is not passed on: a look asked for as one, the agent's own word, a forged line",
+      (code, [post("/api/douglas/secretary", {"op": op, "id": "meet-1", "n": 0})[0] for op in ("overview", "transcript", "written")],
+       len(ASKED) - n, log.strip()),
+      (400, [400] * 3, 0, "http: /api/douglas/secretary from 127.0.0.1: secretary not a change refused"))
+def spdf(query, headers=None):
+    """(status, type, what the file is to be called, the bytes or the reply, what the journal got)."""
+    journal, real = io.StringIO(), sys.stderr
+    sys.stderr = journal
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/secretary/pdf?{query}", headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                kind, body = r.headers.get_content_type(), r.read()
+                got = (r.status, kind, r.headers.get("Content-Disposition"), body if kind == "application/pdf" else json.loads(body))
+        except urllib.error.HTTPError as e:
+            got = (e.code, e.headers.get_content_type(), None, json.loads(e.read()))
+    finally:
+        sys.stderr = real
+    return got + (journal.getvalue().strip(),)
+got = spdf("id=meet-1&what=notes&junk=1")
+check("a meeting as a PDF, to save: the document as it was made, and what to call the file",
+      got[:4], (200, "application/pdf", 'attachment; filename="meeting-2026-12-03-kitchen-planning.pdf"',
+                b"%PDF-1.4 the words of it %%EOF"))
+check("asked of the agent as a look, with which meeting and which part and nothing else",
+      ASKED[-1], ("GET", "/secretary", d.DOUGLAS_AGENT_TOKEN, {"op": "export", "id": "meet-1", "what": "notes"}))
+check("the journal has that one was made, and not of which meeting",
+      got[4], "http: /api/douglas/secretary/pdf from 127.0.0.1: secretary export")
+spdf("id=meet-1&what=the+lot")
+check("a part there is not is all of it", ASKED[-1][3]["what"], "all")
+n = len(ASKED)
+check("what is not a meeting's id is not asked about at all",
+      ([spdf(q)[0] for q in ("id=", "id=..%2F..%2Fetc", "id=a+b", "what=notes")], len(ASKED) - n), ([400] * 4, 0))
+got = spdf("id=meet-live")
+check("where there is none to be had, the reason is passed on, and the journal says it was refused",
+      (got[0], got[3], got[4]), (200, {"ok": False, "text": "It is still being recorded."},
+                                 "http: /api/douglas/secretary/pdf from 127.0.0.1: secretary export refused"))
+check("a name that is not a plain file's is not used", spdf("id=meet-odd-name")[2], 'attachment; filename="meeting.pdf"')
+check("and what is not a PDF is not passed off as one", spdf("id=meet-not-pdf")[:2], (502, "application/json"))
+check("the other way of asking about a meeting does not hand one over",
+      slook("op=export&id=meet-1")[0], 400)
+d.DECK_TOKEN = "deck-token"
+check("from anywhere but the panel itself, it wants the deck token",
+      [spdf(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("id=meet-1", "id=meet-1&token=wrong", "id=meet-1&token=deck-token")],
+      [403, 403, 200])
+n = len(ASKED)
+check("from anywhere but the panel itself, a meeting wants the deck token: to read it, and to record one",
+      ([slook(q, {"X-Forwarded-For": "100.64.0.9"})[0] for q in ("op=overview", "op=overview&token=deck-token", "op=overview&token=wrong")],
+       [owners("/api/douglas/secretary", q, {"op": "start", "id": "meet-2", "consent": True})
+        for q in ("", "?token=wrong", "?token=deck-token")], len(ASKED) - n),
+      ([403, 200, 403], [403, 403, 200], 2))
+d.DECK_TOKEN = ""
+d.DOUGLAS_AGENT_PORT = 1
+check("Douglas not answering is said as that", slook("op=overview"), (502, {"ok": False, "text": "douglas-agent did not answer"}))
+rig.shutdown()
+d.DOUGLAS_AGENT_PORT = was_port
+
+d.DECK_TOKEN = "deck-token"
+away = {"X-Forwarded-For": "100.64.0.9"}
+check("from anywhere but the panel itself, his memory wants the deck token",
+      (look("op=list", away)[0], look("op=list&token=deck-token", away)[0], look("op=list&token=wrong", away)[0]),
+      (403, 200, 403))
 n = len(ASKED)
 check("so do an answer and a switch: from another machine, nothing without the deck's token",
       ([owners(p, q, b) for p, b in (("/api/douglas/approval", {"id": "a1b2c3d4", "yes": True}),
                                      ("/api/douglas/switch", {"tool": "search", "on": True}))
         for q in ("", "?token=wrong", "?token=deck-token")], len(ASKED) - n), ([403, 403, 200, 403, 403, 200], 2))
+n = len(ASKED)
+check("and the microphone's mute",
+      ([owners("/api/douglas/mute", q, {"on": True}) for q in ("", "?token=wrong", "?token=deck-token")],
+       len(ASKED) - n), ([403, 403, 200], 1))
+n = len(ASKED)
+check("and so does the card's switch",
+      ([owners("/api/douglas/compute", q, {"op": "card", "on": False}) for q in ("", "?token=wrong", "?token=deck-token")],
+       len(ASKED) - n), ([403, 403, 200], 1))
 def change(query, body):
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/memory{query}", json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "X-Forwarded-For": "100.64.0.9"})

@@ -7338,6 +7338,212 @@ check("a question about his face is one about himself, and a portrait to draw or
       [True, True, True, True, False, False, False])
 voice.AVATAR_URL, voice.AVATAR_TOKEN = was_face
 
+print("-- his face, at whichever of the workstation's two names answers --")
+# The workstation is one machine with two names on the tailnet, one under
+# each of its systems, and only one is up at a time. AVATAR_URL may name
+# both. One is in use; an asking that reaches nothing is not sent again
+# somewhere else, and the next asking goes to the other.
+import subprocess       # noqa: E402
+
+check("what AVATAR_URL names: one address or several, by spaces or commas, without the stroke at the end",
+      [voice.face_addresses(x) for x in ("", "  ", "http://ws:9112", "http://ws:9112/", "http://w:9112/ http://l:9112",
+                                         "http://w:9112,http://l:9112//", " http://w:9112 ,\thttp://l:9112 , / ")],
+      [[], [], ["http://ws:9112"], ["http://ws:9112"], ["http://w:9112", "http://l:9112"],
+       ["http://w:9112", "http://l:9112"], ["http://w:9112", "http://l:9112"]])
+anew = subprocess.run(
+    [sys.executable, "-c", "import importlib.util, sys\n"
+     "s = importlib.util.spec_from_file_location('v', sys.argv[1])\n"
+     "m = importlib.util.module_from_spec(s); s.loader.exec_module(m)\n"
+     "print(repr((m.AVATAR_URL, m.FACE_AT.url())))", os.path.join(here, "douglas-voice.py")],
+    env={**os.environ, "AVATAR_URL": " http://w:9112/, http://l:9112/ "}, capture_output=True, text=True, timeout=120)
+check("as the program reads its own setting: both kept, tidied, and the first in use",
+      anew.stdout.strip(), repr(("http://w:9112 http://l:9112", "http://w:9112")))
+check("reaching nothing is one thing, and an answer of any kind another",
+      [voice.face_unreached(e) for e in (OSError("off"), urllib.error.URLError("refused"), TimeoutError(),
+                                         ConnectionRefusedError(), urllib.error.HTTPError("http://ws", 503, "busy", {}, None),
+                                         ValueError("not JSON"))],
+      [True, True, True, True, False, False])
+
+real_err, sys.stderr = sys.stderr, io.StringIO()
+at = voice.FaceAt("http://windows-name:9112 http://linux-name:9112")
+steps = [at.url()]
+for missed in ("http://linux-name:9112",        # not the one in use: nothing moves
+               "http://windows-name:9112",
+               "http://windows-name:9112",      # a second miss at the same address: not moved back
+               "http://linux-name:9112"):
+    at.missed(missed)
+    steps.append(at.url())
+one, nowhere, three = voice.FaceAt("http://ws:9112"), voice.FaceAt(""), voice.FaceAt("http://a:1 http://b:1 http://c:1")
+one.missed("http://ws:9112")
+nowhere.missed("")
+for missed in ("http://a:1", "http://b:1", "http://c:1"):
+    three.missed(missed)
+said = sys.stderr.getvalue()
+sys.stderr = real_err
+check("the first is in use until it is missed; a miss somewhere else moves nothing; and round it goes", steps,
+      ["http://windows-name:9112", "http://windows-name:9112", "http://linux-name:9112", "http://linux-name:9112",
+       "http://windows-name:9112"])
+check("one address has nowhere to move to, none is none, and three go round to the first",
+      (one.url(), nowhere.url(), three.url()), ("http://ws:9112", "", "http://a:1"))
+check("an address that is none names no machine, and is no error",
+      [voice.face_host(u) for u in ("http://ws:9112/x", "http://[::1]:9112", "http://[not-an-address", "", "ws")],
+      ["ws", "::1", "", "", ""])
+check("a move is not said: with the workstation off there is one for everything he says", said, "")
+real_err, sys.stderr = sys.stderr, io.StringIO()
+for answered in ("http://linux-name:9112", "http://linux-name:9112", "http://windows-name:9112", "http://linux-name:9112"):
+    at.answered(answered)
+one.answered("http://ws:9112")
+said = sys.stderr.getvalue()
+sys.stderr = real_err
+check("an answer at a name that is not the one that answered before is said, once, by the machine's name and no more",
+      ([ln.split("douglas-voice: ")[-1] for ln in said.splitlines()], "9112" in said),
+      (["his face answers at linux-name", "his face answers at windows-name", "his face answers at linux-name"], False))
+
+GOT, FACE2 = [], {"status": 200}
+
+
+class FaceTwo(BaseHTTPRequestHandler):
+    def _any(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        GOT.append((self.server.server_address[1], self.command, self.path, self.headers.get("X-Turn"),
+                    self.headers.get("Authorization"), body[:4]))
+        out = json.dumps({"ok": True, "busy": False}).encode() if FACE2["status"] == 200 else b""
+        self.send_response(FACE2["status"])
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_POST = _any
+
+    def log_message(self, *a):
+        pass
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def serve(port=0):
+    srv = HTTPServer(("127.0.0.1", port), FaceTwo)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def face_paragraph():
+    told = voice.system_prompt()
+    i = told.index("You have a face.")
+    return told[i:told.index("never from memory.", i)]
+
+
+# A reading of himself. The name that is down comes first, as Windows' does
+# while the workstation is in Linux.
+live = serve()
+up, down = live.server_address[1], free_port()
+was_face = (voice.AVATAR_URL, voice.AVATAR_TOKEN)
+voice.AVATAR_URL, voice.AVATAR_TOKEN = f"http://localhost:{down} http://127.0.0.1:{up}", "face-token"
+before = (voice.caps_face()[0]["node"], face_paragraph())
+real_err, sys.stderr = sys.stderr, io.StringIO()
+check("with the first name not answering, the first reading says so, and is not taken a second time elsewhere",
+      ("not answering right now" in voice.face_said(), len(GOT)), (True, 0))
+check("the next reading is taken at the other name, with this program's token",
+      ("is drawing it now" in voice.face_said(), [g[:3] + g[4:5] for g in GOT]),
+      (True, [(up, "GET", "/health", "Bearer face-token")]))
+check("and that name is kept for as long as it answers",
+      ("is drawing it now" in voice.face_said(), len(GOT), voice.FACE_AT.url()), (True, 2, f"http://127.0.0.1:{up}"))
+after = (voice.caps_face()[0]["node"], face_paragraph())
+check("the list names the machine by the name in use", (before[0], after[0]), ("localhost", "127.0.0.1"))
+check("and what his instructions say of his face is the same whichever that is, with no address in it",
+      (before[1] == after[1], any(x in after[1] for x in (str(up), str(down), "localhost", "127.0.0.1"))), (True, False))
+FACE2["status"] = 503
+check("a service that answers that it cannot was reached, and is still the one to ask",
+      ("not answering right now" in voice.face_said(), voice.FACE_AT.url()), (True, f"http://127.0.0.1:{up}"))
+FACE2["status"] = 200
+live.shutdown()
+live.server_close()
+check("when that name goes away, the first is the one asked next",
+      ("not answering right now" in voice.face_said(), voice.FACE_AT.url()), (True, f"http://localhost:{down}"))
+back = serve(down)
+del GOT[:]
+check("and he is found there, once the workstation is back under that system",
+      ("is drawing it now" in voice.face_said(), [g[0] for g in GOT]), (True, [down]))
+said = sys.stderr.getvalue()
+sys.stderr = real_err
+check("the journal says where he answered, each time that changed, by name, and neither the token nor a port",
+      ([ln.split("his face answers at ")[-1] for ln in said.splitlines() if "his face answers at" in ln],
+       "asked for at" in said, "face-token" in said, str(up) in said or str(down) in said),
+      (["127.0.0.1", "localhost"], False, False, False))
+back.shutdown()
+back.server_close()
+
+# In the house: the same address, shared with the reading.
+live = serve()
+up, down = live.server_address[1], free_port()
+voice.AVATAR_URL = f"http://localhost:{down}/, http://127.0.0.1:{up}/"
+check("a setting that has changed is begun again from its first address", voice.FACE_AT.url(), f"http://localhost:{down}")
+house = voice.Face(voice.AVATAR_URL, "face-token", at=voice.FACE_AT)
+pcm = b"\0\0" * 1600
+del GOT[:]
+real_err, sys.stderr = sys.stderr, io.StringIO()
+house.speech("turn-1", pcm, (16000, 2, 1))
+house.started("turn-1")
+house.ended()
+until(lambda: len(GOT) >= 2)
+time.sleep(0.2)
+check("the sound that reached nothing is a face lost for that turn: it is not sent again to the other name",
+      [g[2:4] for g in GOT], [("/house/started", "turn-1"), ("/house/ended", "turn-1")])
+del GOT[:]
+house.speech("turn-2", pcm, (16000, 2, 1))
+house.started("turn-2")
+house.ended()
+until(lambda: len(GOT) >= 3)
+check("the next turn is told at the name that answers: the sound, that it began, that it ended, with the token",
+      [g[:1] + g[2:] for g in GOT],
+      [(up, "/house", "turn-2", "Bearer face-token", b"RIFF"), (up, "/house/started", "turn-2", "Bearer face-token", b""),
+       (up, "/house/ended", "turn-2", "Bearer face-token", b"")])
+del GOT[:]
+check("a reading of himself goes where the house's miss sent it, at the first asking",
+      ("is drawing it now" in voice.face_said(), [g[:3] for g in GOT]), (True, [(up, "GET", "/health")]))
+FACE2["status"] = 500
+del GOT[:]
+house.speech("turn-3", pcm, (16000, 2, 1))
+house.ended()
+until(lambda: len(GOT) >= 2)
+time.sleep(0.2)
+check("a service that answers with a failure was reached: nothing moves",
+      (len(GOT), voice.FACE_AT.url(), house.url), (2, f"http://127.0.0.1:{up}", f"http://127.0.0.1:{up}"))
+FACE2["status"] = 200
+live.shutdown()
+live.server_close()
+voice.face_said()
+check("and a reading's miss is where the house is told next", house.url, f"http://localhost:{down}")
+said = sys.stderr.getvalue()
+sys.stderr = real_err
+check("the journal: that his face was not told, once; nothing of the moves; and no token",
+      (said.count("his face was not told"), "asked for at" in said, "face-token" in said), (1, False, False))
+with open(os.path.join(here, "douglas-voice.py"), encoding="utf-8") as f:
+    check("the pipeline's own house mirror is given the address the readings use",
+          "face=Face(AVATAR_URL, AVATAR_TOKEN, at=FACE_AT) if AVATAR_URL else None" in f.read(), True)
+
+# One address is as it always was, and none is still no face.
+voice.AVATAR_URL = f"http://127.0.0.1:{down}"
+real_err, sys.stderr = sys.stderr, io.StringIO()
+twice = [("not answering right now" in voice.face_said(), voice.FACE_AT.url()) for _ in range(2)]
+said = sys.stderr.getvalue()
+sys.stderr = real_err
+check("one address that does not answer is asked again the next time, and nothing is said of moving",
+      (twice, "asked for at" in said), ([(True, f"http://127.0.0.1:{down}")] * 2, False))
+voice.AVATAR_URL = ""
+check("with no address there is still no face: nothing in use, no reading, no node, and nothing in his instructions",
+      (voice.FACE_AT.url(), voice.face_read(), voice.caps_face()[0]["node"], voice.face_said(),
+       "You have a face." in voice.system_prompt()), ("", None, "", "", False))
+voice.AVATAR_URL, voice.AVATAR_TOKEN = was_face
+
 hs.shutdown()
 ls.shutdown()
 print("douglas-voice tests passed" if not FAILS else f"{FAILS} FAILED")

@@ -2,3 +2,7 @@
 # shebang the moment the file is scp'd to the Pi or workstation
 # ("cannot execute: required file not found").
 *.sh text eol=lf
+
+# A patch is the bytes git wrote: a Windows checkout must not give its lines
+# other endings, or it no longer applies to the files it was made from.
+*.patch -text

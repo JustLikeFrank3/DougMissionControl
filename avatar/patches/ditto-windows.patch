@@ -1,0 +1,48 @@
+diff --git a/core/utils/blend/__init__.py b/core/utils/blend/__init__.py
+index f9e91b0..614cf40 100644
+--- a/core/utils/blend/__init__.py
++++ b/core/utils/blend/__init__.py
+@@ -1,4 +1,10 @@
+-import pyximport
+-pyximport.install()
++# Windows port: upstream compiles blend.pyx with pyximport, which needs a C
++# compiler this workstation does not have. The same blend in numpy/OpenCV.
++import numpy as np
+ 
+-from .blend import blend_images_cy
+\ No newline at end of file
++
++def blend_images_cy(mask_warped, frame_warped, frame_rgb, result):
++    m = mask_warped[..., None]
++    out = m * frame_warped + (1.0 - m) * frame_rgb
++    np.clip(out, 0, 255, out=out)
++    result[...] = out.astype(np.uint8)
+diff --git a/core/utils/tensorrt_utils.py b/core/utils/tensorrt_utils.py
+index ff233b9..94a7ccb 100644
+--- a/core/utils/tensorrt_utils.py
++++ b/core/utils/tensorrt_utils.py
+@@ -1,7 +1,14 @@
+ import ctypes
+ from collections import OrderedDict
+ from typing import Type
+-from cuda import cuda, cudart, nvrtc
++try:
++    from cuda import cuda, cudart, nvrtc
++except ImportError:      # cuda-python 13 and later: the bindings moved
++    from cuda.bindings import driver as cuda, runtime as cudart
++    try:
++        from cuda.bindings import nvrtc
++    except ImportError:  # only used to name an error; Windows may refuse to load it
++        nvrtc = None
+ import numpy as np
+ import torch
+ import ctypes
+@@ -31,7 +38,7 @@ def _cudaGetErrorEnum(error):
+         return name if err == cuda.CUresult.CUDA_SUCCESS else "<unknown>"
+     elif isinstance(error, cudart.cudaError_t):
+         return cudart.cudaGetErrorName(error)[1]
+-    elif isinstance(error, nvrtc.nvrtcResult):
++    elif nvrtc is not None and isinstance(error, nvrtc.nvrtcResult):
+         return nvrtc.nvrtcGetErrorString(error)[1]
+     else:
+         raise RuntimeError("Unknown error type: {}".format(error))

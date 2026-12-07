@@ -31,6 +31,7 @@
 
 import { wireHold } from './ui.js';
 import { fmtAgo } from './format.js';
+import { cardView } from './fleet.js';
 
 var WHERE = { webui: 'the chat page', editor: 'the code editor', phone: 'the phone', deck: 'the panel', voice: 'by voice', chat: 'a chat window' };
 var WHAT = { push: 'A PUSH', job: 'A JOB', forget: 'FORGETTING', records: 'A CHANGE TO YOUR RECORDS' };
@@ -543,6 +544,103 @@ export function chatsView(host, opts) {
         list.appendChild(el('div', 'mem-empty', 'None is kept yet. One is, from the first thing said in it.'));
       }
       rows.forEach(function (r) { list.appendChild(row(r)); });
+    }
+  };
+}
+
+/**
+ * The workstation's card, in `host`: how it stands, as rows, and the
+ * owner's two switches for it. What the rows say is fleet.js's cardView;
+ * this only draws them.
+ *   opts.post(path, body), opts.changed()
+ *   opts.title: true puts its name and how it stands in a line of its
+ *   own over the rows, for a screen where nothing else says so
+ * Returns { paint(compute) }, which gives back the view it drew, or null
+ * where douglas-compute is not installed and there is nothing to draw.
+ */
+export function cardPanel(host, opts) {
+  var lastRows = '', lastSw = '', note = el('div', 'mem-note');
+  var rowsEl = el('div', 'card-rows'), list = el('div', 'sw-list');
+  var head = el('div', 'lbl card-lbl'), name = el('span', ''), state = el('span', 'card-state');
+  head.appendChild(name);
+  head.appendChild(state);
+  head.hidden = true;
+  host.classList.add('cardv');
+  host.innerHTML = '';
+  // The switches come first and the readings after: the readings change
+  // every couple of seconds and take more or fewer lines as they do, and a
+  // switch that moved under a thumb in the middle of a hold would be let go.
+  if (opts.title) host.appendChild(head);
+  host.appendChild(list);
+  host.appendChild(note);
+  host.appendChild(rowsEl);
+
+  function set(sw, on) {
+    note.textContent = '';
+    opts.post('/api/douglas/compute', on ? sw.on : sw.off).then(function (a) {
+      note.classList.toggle('bad', !(a && a.ok));
+      note.textContent = a && a.ok ? '' : (a && (a.text || a.message)) || 'node1 did not answer';
+      if (a && a.ok && opts.changed) opts.changed();
+    });
+  }
+
+  function row(sw) {
+    var line = el('div', 'sw ' + sw.state);
+    var words = el('div', 'sw-w');
+    words.appendChild(el('b', '', sw.label));
+    words.appendChild(el('small', '', sw.does));
+    line.appendChild(words);
+    if (sw.state === 'on') {
+      var off = el('button', 'sw-b on', 'ON');
+      off.type = 'button';
+      off.setAttribute('aria-label', 'switch ' + sw.label + ' off');
+      off.addEventListener('click', function () { set(sw, false); });
+      line.appendChild(off);
+    } else if (sw.state === 'off') {
+      // The same rule as his tools: taking away is a touch, giving back a hold.
+      var on = el('button', 'sw-b off hold-btn');
+      on.type = 'button';
+      on.setAttribute('aria-label', 'hold to switch ' + sw.label + ' on');
+      on.appendChild(el('i', 'hold'));
+      on.appendChild(el('span', '', 'OFF · HOLD'));
+      wireHold(on, function () { set(sw, true); });
+      line.appendChild(on);
+    } else {
+      line.appendChild(el('span', 'sw-b none', '—'));
+    }
+    return line;
+  }
+
+  return {
+    paint: function (c) {
+      var v = cardView(c);
+      // The readings change every frame and the switches hardly ever: each
+      // is drawn again only when it differs, so a hold in progress on a
+      // switch is not thrown away by the card's temperature moving a degree.
+      var rk = JSON.stringify(v ? v.rows : null), sk = JSON.stringify(v ? v.switches : null);
+      if (rk !== lastRows) {
+        lastRows = rk;
+        rowsEl.innerHTML = '';
+        (v ? v.rows : []).forEach(function (r) {
+          var d = el('div', 'card-row');
+          d.appendChild(el('span', 'k', r.k));
+          d.appendChild(el('span', 'v' + (r.bad ? ' bad' : ''), r.v));
+          rowsEl.appendChild(d);
+        });
+      }
+      if (sk !== lastSw) {
+        lastSw = sk;
+        list.innerHTML = '';
+        note.textContent = '';
+        (v ? v.switches : []).forEach(function (s) { list.appendChild(row(s)); });
+      }
+      head.hidden = !v;
+      if (v) {
+        name.textContent = v.title + ' · ';
+        state.textContent = v.pill.text;
+        state.className = 'card-state' + (v.pill.cls ? ' ' + v.pill.cls : '');
+      }
+      return v;
     }
   };
 }

@@ -24,18 +24,20 @@ import { $, rows, post, getJSON } from './ui.js';
 import { openKeyboard, closeKeyboard, keyboardOpen } from './keyboard.js';
 import { fmtAgo } from './format.js';
 import { memoryView, didView } from './memory.js';
-import { servicesLine, diskPct } from './fleet.js';
+import { servicesLine, diskPct, cardView } from './fleet.js';
 import { noticesView, navNotices } from './notices.js';
 import { retroView } from './retro.js';
-import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort } from './owner.js';
+import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
+import { meetingsView, recMark, micView } from './secretary.js';
 
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null;
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
-var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null;
+var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
+var meetings = null, rec = { cur: null, at: 0, timer: null };
 
 /* ── DECK status line + nav subtitle (SSE frame) ──────────────────────── */
 
@@ -63,6 +65,13 @@ export function paintDouglasTile(dgl) {
   // the change is read and answered. The touch itself answers nothing.
   if (!cue && $('dgl-cue')) cue = cueView($('dgl-cue'));
   var waiting = cue ? cue.paint(dgl.up ? dgl.waiting : null) : null;
+  // A meeting being recorded is said beside it, on every surface, for as
+  // long as it goes on: counted from his clock, between frames as well.
+  rec.cur = dgl.up ? dgl.recording || null : null;
+  rec.at = Date.now();
+  paintRec();
+  if (rec.cur && !rec.timer) rec.timer = setInterval(paintRec, 1000);
+  if (!rec.cur && rec.timer) { clearInterval(rec.timer); rec.timer = null; }
   var nav = $('nav-douglas');
   if (nav) {
     nav.textContent = !dgl.up ? 'offline' : state === 'loading' ? 'loading'
@@ -71,6 +80,15 @@ export function paintDouglasTile(dgl) {
     nav.parentNode.classList.toggle('alert', state !== 'running' || !!ntc || !!waiting);
     nav.parentNode.classList.toggle('grave', !!ntc && ntc.critical);
   }
+}
+
+function paintRec() {
+  var el = $('rec-cue');
+  if (!el) return;
+  var mark = recMark(rec.cur, rec.at, Date.now());
+  el.hidden = !mark;
+  el.dataset.state = mark ? mark.state : 'none';
+  el.textContent = mark ? mark.text + (mark.scope === 'house' ? ' · THE HOUSE' : mark.scope === 'phone' ? ' · A PHONE' : '') : '';
 }
 
 /* ── surface poll ─────────────────────────────────────────────────────── */
@@ -93,6 +111,7 @@ function tickMemory() {
   else memory.glance();
   if (tab === 'did') did.refresh();
   if (tab === 'cam' && cameras) cameras.refresh();
+  if (tab === 'mt' && meetings) meetings.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
   if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
 }
@@ -110,6 +129,7 @@ function showTab(name) {
   });
   $('dgl-log').hidden = $('dgl-askbar').hidden = name !== 'convo';
   $('dgl-mem').hidden = name !== 'mem';
+  $('dgl-mt').hidden = name !== 'mt';
   $('dgl-ntc').hidden = name !== 'ntc';
   $('dgl-rl').hidden = name !== 'rl';
   $('dgl-sw').hidden = name !== 'sw';
@@ -162,18 +182,31 @@ function paint(d) {
     var off = tools ? Object.keys(tools).filter(function (k) { return tools[k] === 'off'; }).length : 0;
     $('dgl-sw-count').textContent = off ? off + ' OFF' : '';
   }
+  // The workstation's card, whole: with his switches, where its own two are.
+  if (gcard) gcard.paint(agent ? d.compute : null);
+  // Meetings: whether one is being recorded, and how many things wait for a yes.
+  if (meetings && agent) {
+    meetings.frame(d.secretary || null);
+    $('dgl-mt-count').textContent = d.secretary && d.secretary.ok
+      ? (d.secretary.current ? 'REC' : d.secretary.waiting ? String(d.secretary.waiting) : '') : '';
+  }
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
+  // Who has the house's microphone: a press that would be refused says why
+  // on the button, rather than being a press that goes nowhere.
+  var mic = agent ? micView(voice.audio) : null;
+  if (meetings) meetings.mic(agent ? voice.audio : null);
 
   var ptt = $('dgl-ptt');
   ptt.dataset.state = vstate;
   // Usable only when there is a pipeline to hear it; otherwise the button
   // is honestly off rather than a press that goes nowhere.
-  ptt.disabled = vstate === 'absent' && !pressed;
+  ptt.disabled = (vstate === 'absent' || !!(mic && mic.press && vstate === 'idle')) && !pressed;
   $('dgl-ptt-s').textContent = !agent ? 'NO AGENT'
-    : vstate === 'absent' ? 'NO VOICE PIPELINE' : VOICE_SUB[vstate];
+    : vstate === 'absent' ? 'NO VOICE PIPELINE' : mic && mic.press && vstate === 'idle' ? mic.press : VOICE_SUB[vstate];
 
   rows($('dgl-voice-rows'), [
     ['dougvoice', !agent ? '—' : voice.satellite ? 'connected' : 'not connected'],
+    ['microphone', mic ? mic.short : '—'],
     ['last heard', agent && voice.last_turn ? fmtAgo(voice.last_turn) : '—'],
   ]);
   // Asking needs the agent and a pipeline that is not mid-turn.
@@ -291,6 +324,11 @@ function paintSys(d) {
   // tell has no such field, and the row is a dash, not "none".
   var svc = d && 'units' in d ? servicesLine(d.units) : null;
   var disk = d && d.disks && d.disks[0], full = diskPct(disk);
+  // The workstation's card, as douglas-compute keeps it, in a row or two:
+  // which system the workstation is in and whether the card is to be had,
+  // and what is being done with it. The whole of it, and its switches, are
+  // under TOOLS. No such part where that is not installed, and no row.
+  var cv = cardView(d ? d.compute : null);
   rows($('dgl-sys-rows'), [
     ['requests', d ? (llm.processing != null ? llm.processing + ' active' : '—') +
       (llm.deferred ? ' · ' + llm.deferred + ' queued' : '') +
@@ -300,10 +338,12 @@ function paintSys(d) {
     ['services', svc && svc.text ? svc.text : '—'],
     ['disk', full != null ? full + ' % of ' + Math.round(gb(disk.total_bytes)) + ' GB used' : '—'],
     ['up', d && host.uptime_s ? fmtAgo(Date.now() / 1000 - host.uptime_s).replace(/ ago$/, '') : '—'],
-  ]);
-  // Colour is state: a service that should be up and is not is a fault.
+  ].concat(cv ? cv.short.map(function (r) { return [r.k, r.v]; }) : []));
+  // Colour is state: a service that should be up and is not is a fault,
+  // and so is a card that is not meant to be away.
   var srow = $('dgl-sys-rows').children[2];
   if (srow) srow.classList.toggle('bad', !!(svc && svc.bad));
+  if (cv) cv.short.forEach(function (r, i) { $('dgl-sys-rows').children[5 + i].classList.toggle('bad', !!r.bad); });
 }
 
 /* ── push-to-talk ─────────────────────────────────────────────────────── */
@@ -321,6 +361,18 @@ export function wireDouglas() {
   did = didView($('dgl-did'), { get: getJSON, rows: 40 });
   approval = approvalView($('dgl-apv'), { post: post, via: 'deck', changed: tick });
   switches = switchesView($('dgl-sw'), { post: post });
+  // The workstation's card, whole, and its two switches, under his own:
+  // added after, since the view above takes the whole of its element.
+  var gc = document.createElement('div');
+  $('dgl-sw').appendChild(gc);
+  gcard = cardPanel(gc, { post: post, changed: tick, title: true });
+  // Meetings, to read and to answer for. Nothing is recorded from here.
+  meetings = meetingsView($('dgl-mt'), {
+    get: getJSON, post: post, by: 'panel', changed: tick,
+    mute: function (on) { return post('/api/douglas/mute', { on: on }); },
+    type: function (title, text, save) { openKeyboard(title, save, text); },
+    why: 'The panel has no microphone: a meeting is recorded from the phone page, and shows here while it goes on.',
+  });
   chats = chatsView($('dgl-ch'), {
     post: post, changed: tick,
     name: function (title, done) { openKeyboard('NAME THE CONVERSATION', done, title); },

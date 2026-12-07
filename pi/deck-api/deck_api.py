@@ -54,8 +54,31 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/douglas/retro/file ?what=file|pdf|preview|media|master|bundle|save&id=<n>:
                                  a recovered file, its PDF, an image or a zip of
                                  several, for the owner to keep
+    GET  /api/douglas/compute    ?op=overview|jobs: the workstation's card and the
+                                 work sent to it, as douglas-compute keeps it. Where
+                                 it stands is in /api/douglas already ("compute")
+    POST /api/douglas/compute    {"op":"card","on":false} the card not used at all,
+                                 {"op":"lane","batch":"shut|open"} the worker's own
+                                 switch, for the system the workstation is in now,
+                                 {"op":"cancel|forget|look"}
+    GET  /api/douglas/secretary  ?op=overview|session|transcript|summary: meetings
+                                 recorded and written down by douglas-secretary.
+                                 Whether one is being recorded now is in
+                                 /api/douglas already ("secretary")
+    GET  /api/douglas/secretary/pdf ?id=<meeting>[&what=all|notes|transcript]: one
+                                 of them as a PDF, to save: its summary and notes,
+                                 the places marked and what was said
+    POST /api/douglas/secretary  {"op":"start","id":"...","consent":true} a recording
+                                 begun, {"op":"piece","n":0,"audio":"<base64>"} its
+                                 sound, {"op":"pause|resume|bookmark|stop|finish|cancel|
+                                 delete|title|private|again|summarize"}, and
+                                 {"op":"approve|dismiss","n":0} the owner's yes or no
+                                 to something proposed for Douglas's memory
     POST /api/douglas/chat       {"op":"new|switch|rename|delete","id":"...","title":"..."}:
                                  his conversations, where they are kept
+    POST /api/douglas/mute       {"on":true|false}: the house's microphone muted,
+                                 or not. While it is, no press and no wake word
+                                 is heard; it is kept on Douglas across a restart
                                  the owner puts a memory right or takes it away
     GET  /api/cameras            DougRing: switches, cameras, health, journal (owner)
     POST /api/cameras            {"op":"switch|enable|disable|name|forget|refresh", ...}
@@ -240,7 +263,11 @@ DOUGLAS_PICTURE_MAX = 11_000_000      # base64 characters: about 8 MB of picture
 # graphics card. Optional, and off until AVATAR_URL is set: without it the
 # routes say so and every screen keeps the voice it has. The token goes in a
 # header, never in an address, and is nothing of Douglas's own.
-AVATAR_URL = cfg("AVATAR_URL", "").rstrip("/")
+# One address, or several with spaces between: the workstation starts as
+# Windows or as Linux and is a different machine on the tailnet as each, so
+# it has two names and only ever answers to one of them. Which is in use is
+# kept below (avatar_address).
+AVATAR_URL = cfg("AVATAR_URL", "").strip()
 AVATAR_TOKEN = cfg("AVATAR_TOKEN", "")
 AVATAR_WAV_MAX = 16_000_000           # base64 characters: two minutes of his voice
 DOUGLAS_AUDIO_MAX = 4_500_000         # base64 characters: a recording of half a minute
@@ -820,6 +847,7 @@ def fetch_douglas() -> dict:
     what the model server reports. Always-on hardware, so down is a fault
     worth showing — unlike the laptop's AWAY."""
     up = pingable(DOUGLAS_HOST)
+    brief = douglas_brief() if up else None      # asked once, for both marks in the top bar
     return {"up": up,
             "ssh": up and tcp_open(DOUGLAS_HOST, 22),
             "chat": up and tcp_open(DOUGLAS_HOST, DOUGLAS_CHAT_PORT),
@@ -829,7 +857,10 @@ def fetch_douglas() -> dict:
             "notices": douglas_notices() if up else None,
             # A change of his waiting for a yes, and how its page stands: for
             # the mark in the top bar, whichever surface is up.
-            "waiting": douglas_waiting() if up else None,
+            "waiting": douglas_waiting(brief) if up else None,
+            # A meeting being recorded: for the mark beside it, which shows
+            # on every surface for as long as the recording goes on.
+            "recording": douglas_recording(brief),
             "host": DOUGLAS_HOST,
             "last_alive": time.time() if up else
                 DECK.state.get("douglas", {}).get("last_alive")}
@@ -1902,6 +1933,11 @@ def douglas_owner(what: str, body: dict) -> tuple[int, dict]:
             return 400, {"ok": False, "message": "a conversation is asked for by op (new, switch, rename, "
                                                  "delete) and its number"}
         ask = {"op": op, "id": cid, "title": " ".join(title.split())[:80]}
+    elif what == "mute":
+        # The house's microphone, muted or not: kept on Douglas, by his pipeline.
+        if not isinstance(body.get("on"), bool):
+            return 400, {"ok": False, "message": "the microphone is muted with on: true or false"}
+        ask = {"on": body["on"]}
     elif what == "voice-preset":
         op, voice, daniel = body.get("op"), body.get("voice"), body.get("daniel")
         if op == "show":
@@ -1995,24 +2031,91 @@ def douglas_hear(audio: object, rate: object, via: str,
 
 AVATAR_TURN = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 _avatar = {"at": 0.0, "got": None}
+# Which of AVATAR_URL's addresses is in use, and which last answered.
+_avatar_use = {"of": (), "i": 0, "answered": ""}
+_avatar_lock = threading.Lock()
+
+
+def avatar_addresses() -> tuple:
+    """Where his face may be: AVATAR_URL's addresses, in the order given.
+    Spaces between them; a comma is taken for one."""
+    return tuple(a.rstrip("/") for a in AVATAR_URL.replace(",", " ").split() if a.rstrip("/"))
+
+
+def avatar_address() -> str:
+    """The address in use: the first, until it cannot be reached. "" when
+    AVATAR_URL names none."""
+    of = avatar_addresses()
+    with _avatar_lock:
+        if _avatar_use["of"] != of:              # the setting is not what it was: begin at its first
+            _avatar_use.update(of=of, i=0, answered="")
+        return of[_avatar_use["i"]] if of else ""
+
+
+def _avatar_host(address: str) -> str:
+    """An address's host, as something safe to print or pass on: a name or
+    a number, never the rest of the address."""
+    try:
+        host = urlparse(address).hostname or ""
+    except ValueError:
+        host = ""
+    return host if re.fullmatch(r"[A-Za-z0-9.:_-]{1,60}", host) else ""
+
+
+def _avatar_missed(address: str) -> None:
+    """That address could not be reached. The next asking goes to the next
+    one: this asking is not made again, so that a workstation which is off
+    costs one wait, as it always did, and not one for each of its names."""
+    with _avatar_lock:
+        of, i = _avatar_use["of"], _avatar_use["i"]
+        if len(of) > 1 and i < len(of) and of[i] == address:   # not if somebody has moved on already
+            _avatar_use["i"] = (i + 1) % len(of)
+
+
+def _avatar_answered(address: str) -> None:
+    """That address answered. Said once in the journal when it is not the
+    one that answered before, and only where there is more than one: that
+    is the workstation having started as its other system. Not said for
+    every address tried while it is off, which is most of the time."""
+    with _avatar_lock:
+        if _avatar_use["answered"] == address:
+            return
+        _avatar_use["answered"] = address
+        if len(_avatar_use["of"]) < 2:
+            return
+    print(f"avatar: his face answers at {_avatar_host(address) or 'another address'}", file=sys.stderr, flush=True)
 
 
 def avatar_open(method: str, path: str, data: bytes | None = None, turn: str = "",
                 ctype: str = "", timeout: float = 4):
-    """One request to douglas-avatar; the caller reads and closes it."""
+    """One request to douglas-avatar, at the address in use; the caller
+    reads and closes it. What is open stays with the address it was opened
+    at: only a request that never reached the service moves the next one."""
     headers = {"Authorization": f"Bearer {AVATAR_TOKEN}"} if AVATAR_TOKEN else {}
     if ctype:
         headers["Content-Type"] = ctype
     if turn and AVATAR_TURN.fullmatch(turn):
         headers["X-Turn"] = turn
-    req = urllib.request.Request(AVATAR_URL + path, data=data, headers=headers, method=method)
-    return urllib.request.urlopen(req, timeout=timeout)
+    address = avatar_address()
+    req = urllib.request.Request(address + path, data=data, headers=headers, method=method)
+    try:
+        r = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError:
+        _avatar_answered(address)                # it said no, which is an answer: it is there
+        raise
+    except (urllib.error.URLError, OSError):
+        _avatar_missed(address)
+        raise
+    _avatar_answered(address)
+    return r
 
 
 def avatar_status() -> dict:
     """Whether there is a face to show. Asked of the workstation at most
-    every three seconds, and never for long: it is often off, or gaming."""
-    if not AVATAR_URL:
+    every three seconds, and never for long: it is often off, or gaming.
+    With two addresses, each asking is of one of them: the one that does
+    not answer gives way to the other for the asking after."""
+    if not avatar_addresses():
         return {"configured": False, "up": False}
     now = time.monotonic()
     if _avatar["got"] is not None and now - _avatar["at"] < 3:
@@ -2020,8 +2123,10 @@ def avatar_status() -> dict:
     out = {"configured": True, "up": False}
     try:
         with avatar_open("GET", "/health", timeout=1.5) as r:
-            got = json.loads(r.read(20_000))
+            got, answered = json.loads(r.read(20_000)), r.url
         out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
+                   # which of its names answered: under which system it is drawing
+                   node=_avatar_host(answered),
                    loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking")],
                    size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")),
                    # which portrait it is drawing: a screen asks for the still and the
@@ -2069,6 +2174,8 @@ def avatar_state() -> dict:
                        timeout=2, most=2000)
         if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
             out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
+            if douglas_recording(got) or got.get("meeting_working") is True:
+                out["meeting"] = True
     _avatar_state.update(at=now, got=out)
     return out
 
@@ -2207,6 +2314,100 @@ def douglas_retro(op: object, fields: dict, change: bool) -> tuple[int, dict]:
     if not isinstance(got, dict):
         return 502, {"ok": False, "text": "douglas-agent did not answer"}
     return 200, got
+
+
+# The workstation's card and the work sent to it, kept by douglas-compute on
+# Douglas and asked through his agent. Looking and changing are separate
+# lists here as well. Nothing that comes back has words in it: it is which
+# system the workstation is in, whether the card is to be had, how much is
+# waiting and where it is being done.
+COMPUTE_LOOKS = ("overview", "jobs")
+COMPUTE_CHANGES = ("card", "lane", "cancel", "forget", "look")
+COMPUTE_FIELDS = ("id", "group", "state", "limit", "on", "batch", "finished")
+
+
+def douglas_compute(op: object, fields: dict, change: bool) -> tuple[int, dict]:
+    """One question about the card, from the owner's screen: to read how it
+    stands (change=False) or to have something done (change=True)."""
+    if not isinstance(op, str) or op not in (COMPUTE_CHANGES if change else COMPUTE_LOOKS):
+        return 400, {"ok": False, "text": "That is not something to ask about the card this way."}
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
+    ask = {k: fields[k] for k in COMPUTE_FIELDS if isinstance(fields.get(k), (str, int))
+           and (not isinstance(fields[k], str) or len(fields[k]) <= 200)}
+    ask["op"] = op
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/compute?token={DOUGLAS_AGENT_TOKEN}"
+    got = (_ws_json(url, ask, timeout=25, most=500_000) if change
+           else _ws_json(url + "&" + urlencode(ask), timeout=8, most=500_000))
+    if not isinstance(got, dict):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}
+    return 200, got
+
+
+# Meetings, recorded and written down by douglas-secretary on Douglas and
+# asked through his agent. Looking and changing are separate lists here as
+# well. A recording is begun by the screen that holds the microphone, with
+# the word that those present have agreed: that word is the service's to
+# insist on, and is only carried here. A piece of sound is the one large
+# thing passed on, as base64, the way a piece of an upload is.
+SECRETARY_LOOKS = ("overview", "session", "transcript", "summary")
+SECRETARY_CHANGES = ("start", "piece", "pause", "resume", "bookmark", "stop", "finish", "cancel", "delete", "title",
+                     "private", "again", "summarize", "approve", "dismiss")
+SECRETARY_FIELDS = ("id", "scope", "consent", "by", "title", "private", "n", "t0", "last", "at", "note", "pieces",
+                    "on", "text", "from", "limit", "words", "audio")
+SECRETARY_PIECE_MAX = 1_800_000           # forty seconds of sound, as base64
+
+
+def douglas_secretary(op: object, fields: dict, change: bool) -> tuple[int, dict]:
+    """One question about a meeting, from the owner's screen: to read it
+    (change=False) or to have something done (change=True)."""
+    if not isinstance(op, str) or op not in (SECRETARY_CHANGES if change else SECRETARY_LOOKS):
+        return 400, {"ok": False, "text": "That is not something to ask about a meeting this way."}
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}
+    ask = {k: fields[k] for k in SECRETARY_FIELDS if isinstance(fields.get(k), (str, int, float))
+           and (not isinstance(fields[k], str) or len(fields[k]) <= (SECRETARY_PIECE_MAX if k == "audio" else 300))}
+    if not change:
+        ask.pop("audio", None)                # sound is given, never asked for: and never in an address
+    ask["op"] = op
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/secretary?token={DOUGLAS_AGENT_TOKEN}"
+    got = (_ws_json(url, ask, timeout=30, most=1_000_000) if change
+           else _ws_json(url + "&" + urlencode(ask), timeout=25, most=1_000_000))
+    if not isinstance(got, dict):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}
+    return 200, got
+
+
+SECRETARY_EXPORTS = ("all", "notes", "transcript")
+PDF_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,90}\.pdf")
+
+
+def douglas_meeting_pdf(ident: object, what: object) -> tuple[int, bytes | dict, str]:
+    """A meeting as a PDF, for the owner's screen to save: the document
+    douglas-secretary made of it, and a name for the file. It is made when
+    asked for, handed on, and kept nowhere on the way."""
+    if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{5,39}", ident):
+        return 400, {"ok": False, "text": "That is not a meeting."}, ""
+    if not DOUGLAS_AGENT_TOKEN:
+        return 502, {"ok": False, "text": "DOUGLAS_AGENT_TOKEN unset in boot.env"}, ""
+    ask = {"op": "export", "id": ident, "what": what if what in SECRETARY_EXPORTS else "all"}
+    url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/secretary?token={DOUGLAS_AGENT_TOKEN}&{urlencode(ask)}"
+    try:
+        with urllib.request.urlopen(url, timeout=75) as r:
+            got = json.loads(r.read(6_000_000).decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return 502, {"ok": False, "text": "douglas-agent did not answer"}, ""
+    if not isinstance(got, dict) or not got.get("ok"):
+        text = str(got.get("text") or "") if isinstance(got, dict) else ""
+        return 200, {"ok": False, "text": text[:300] or "There is no document of that."}, ""
+    try:
+        data = base64.b64decode(str(got.get("pdf") or ""), validate=True)
+    except ValueError:
+        data = b""
+    if not data.startswith(b"%PDF-"):
+        return 502, {"ok": False, "text": "What came back is not a PDF."}, ""
+    name = str(got.get("name") or "")
+    return 200, data, name if PDF_NAME.fullmatch(name) else "meeting.pdf"
 
 
 def douglas_transcript(before: object, limit: object, chat: object = "") -> tuple[int, dict]:
@@ -2941,14 +3142,29 @@ def douglas_brief() -> dict | None:
     return got if isinstance(got, dict) else None
 
 
-def douglas_waiting() -> dict | None:
+def douglas_recording(brief: dict | None) -> dict | None:
+    """For the frame every screen is sent: that a meeting is being recorded
+    on Douglas, by what, how it stands and for how long by his own clock,
+    so that the mark for it shows wherever the panel is, for as long as it
+    goes on. Passed on only in the shape it is known to have. Never which
+    meeting, its title, or a word of it."""
+    r = brief.get("recording") if isinstance(brief, dict) else None
+    if not isinstance(r, dict) or r.get("state") not in ("recording", "paused"):
+        return None
+    t = r.get("elapsed_s")
+    return {"state": r["state"], "scope": r.get("scope") if r.get("scope") in ("phone", "house") else "",
+            "elapsed_s": float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= t < 1e7 else 0.0,
+            "interrupted": r.get("interrupted") is True, "asked": r.get("asked") is True}
+
+
+def douglas_waiting(brief: object = ...) -> dict | None:
     """For the frame every screen is sent: that a change of Douglas's is
     waiting for a yes, since when and until when, and how the page about it
     stands, so that the mark for it can show wherever the panel is. Passed
     on only in the shape it is known to have, and only while it can still
     be answered. Never what the change is: that is read where it is
     answered, behind the deck's token."""
-    brief = douglas_brief()
+    brief = douglas_brief() if brief is ... else brief
     w = waiting_now({"agent": True, "voice": {"pending": brief.get("waiting")}}) if brief else None
     if not w:
         return None
@@ -3105,12 +3321,14 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
 
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, more: dict | None = None) -> None:
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in (more or {}).items():
+                self.send_header(k, v)
             if self.close_connection:
                 self.send_header("Connection", "close")
             self.end_headers()
@@ -3292,7 +3510,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/avatar/portrait", "/api/avatar/loop", "/api/avatar/house"):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
-            if not AVATAR_URL:
+            if not avatar_addresses():
                 return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
             if path.endswith("loop"):
                 state = (query.get("state") or [""])[0]
@@ -3348,6 +3566,34 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "forbidden"})
             fields = {k: v[0] for k, v in query.items()}
             code, out = douglas_retro(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
+        # The workstation's card and the work sent to it, for the owner to read.
+        if path == "/api/douglas/compute":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            fields = {k: v[0] for k, v in query.items()}
+            code, out = douglas_compute(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
+        # Meetings: which are kept, what was said in one, and what is
+        # proposed from it, for the owner to read.
+        if path == "/api/douglas/secretary":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            fields = {k: v[0] for k, v in query.items()}
+            code, out = douglas_secretary(fields.get("op"), fields, change=False)
+            return self._json(code, out)
+
+        # A meeting as a PDF, to save: asked for by the owner, on the owner's
+        # screen. That one was made is noted; which meeting is not.
+        if path == "/api/douglas/secretary/pdf":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            code, out, name = douglas_meeting_pdf((query.get("id") or [""])[0], (query.get("what") or [""])[0])
+            self._note("secretary export" + ("" if isinstance(out, bytes) else " refused"))
+            if isinstance(out, bytes):
+                return self._send(200, out, "application/pdf", {"Content-Disposition": f'attachment; filename="{name}"'})
             return self._json(code, out)
 
         # A running machine's screen or sound, passed on as it comes, for as
@@ -3608,6 +3854,30 @@ class Handler(BaseHTTPRequestHandler):
                            + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
+        if path == "/api/douglas/compute":
+            op = body.get("op")
+            code, out = douglas_compute(op, body, change=True)
+            # Which switch and which way, or which thing was done, and
+            # whether it took. A job's number is the caller's own and is
+            # not written down.
+            known = isinstance(op, str) and op in COMPUTE_CHANGES
+            self._note("compute " + (op if known else "not a change")
+                       + (f" {'on' if body.get('on') else 'off'}" if op == "card" and isinstance(body.get("on"), bool) else "")
+                       + (f" {body.get('batch')}" if op == "lane" and body.get("batch") in ("open", "shut") else "")
+                       + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/secretary":
+            op = body.get("op")
+            code, out = douglas_secretary(op, body, change=True)
+            # Which thing was done and whether it took. Never which meeting,
+            # its title, a note or what was approved: and the pieces of a
+            # recording are not a line each.
+            if op != "piece" or not out.get("ok"):
+                known = isinstance(op, str) and op in SECRETARY_CHANGES
+                self._note("secretary " + (op if known else "not a change") + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
         if path == "/api/douglas/approval":
             code, out = douglas_owner("approval", body)
             # That an answer was given and which way, or that a page was
@@ -3623,6 +3893,12 @@ class Handler(BaseHTTPRequestHandler):
             op = body.get("op")
             self._note((op if op in ("new", "switch", "rename", "delete") else "not a thing to do")
                        + ("" if out.get("ok") else " refused"))
+            return self._json(code, out)
+
+        if path == "/api/douglas/mute":
+            code, out = douglas_owner("mute", body)
+            self._note(("muted" if body.get("on") is True else "not muted" if body.get("on") is False
+                        else "not a switch") + ("" if out.get("ok") else " refused"))
             return self._json(code, out)
 
         if path == "/api/douglas/voice-preset":
@@ -3642,7 +3918,7 @@ class Handler(BaseHTTPRequestHandler):
         # come back as they are drawn. No words pass through here, only
         # sound; nothing is asked of Douglas and nothing is said again.
         if path == "/api/avatar/render":
-            if not AVATAR_URL:
+            if not avatar_addresses():
                 return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
             audio, turn = body.get("audio"), str(body.get("turn") or "")
             if not isinstance(audio, str) or not audio or len(audio) > AVATAR_WAV_MAX:
@@ -3671,7 +3947,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"ok": False, "message": "the avatar did not answer"})
 
         if path == "/api/avatar/cancel":
-            if not AVATAR_URL:
+            if not avatar_addresses():
                 return self._json(404, {"ok": False})
             try:
                 with avatar_open("POST", "/cancel", b"", str(body.get("turn") or ""), timeout=2) as r:

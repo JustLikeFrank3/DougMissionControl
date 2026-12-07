@@ -1,0 +1,302 @@
+{
+ "summary": {
+  "turns": 30,
+  "failed": 0,
+  "first_ms": {
+   "p50": 149,
+   "p95": 166,
+   "max": 211,
+   "min": 142
+  },
+  "onset_ms": {
+   "p50": 149,
+   "p95": 180,
+   "max": 221,
+   "min": 142
+  },
+  "fps": {
+   "p50": 34.9,
+   "p95": 35.6,
+   "max": 35.8,
+   "min": 31.5
+  },
+  "kb_per_frame": {
+   "p50": 23.3,
+   "p95": 23.5,
+   "max": 23.5,
+   "min": 23.3
+  }
+ },
+ "runs": [
+  {
+   "turn": "bench-000-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 166,
+   "onset_ms": 166,
+   "fps": 35.8,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-001-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 148,
+   "onset_ms": 148,
+   "fps": 34.8,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-002-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 152,
+   "onset_ms": 152,
+   "fps": 35.1,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-003-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 151,
+   "onset_ms": 151,
+   "fps": 35.0,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-004-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 144,
+   "onset_ms": 144,
+   "fps": 35.4,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-005-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 158,
+   "onset_ms": 158,
+   "fps": 34.7,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-006-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 147,
+   "onset_ms": 147,
+   "fps": 35.1,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-007-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 149,
+   "onset_ms": 149,
+   "fps": 34.6,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-008-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 154,
+   "onset_ms": 154,
+   "fps": 35.3,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-009-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 157,
+   "onset_ms": 157,
+   "fps": 33.2,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-010-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 146,
+   "onset_ms": 146,
+   "fps": 34.1,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-011-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 150,
+   "onset_ms": 180,
+   "fps": 33.8,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-012-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 158,
+   "onset_ms": 158,
+   "fps": 35.6,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-013-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 158,
+   "onset_ms": 158,
+   "fps": 34.9,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-014-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 145,
+   "onset_ms": 145,
+   "fps": 35.5,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-015-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 147,
+   "onset_ms": 147,
+   "fps": 34.6,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-016-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 149,
+   "onset_ms": 149,
+   "fps": 35.1,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-017-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 165,
+   "onset_ms": 165,
+   "fps": 31.5,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-018-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 211,
+   "onset_ms": 221,
+   "fps": 35.2,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-019-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 151,
+   "onset_ms": 151,
+   "fps": 34.8,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-020-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 144,
+   "onset_ms": 144,
+   "fps": 35.5,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-021-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 149,
+   "onset_ms": 149,
+   "fps": 34.9,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-022-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 153,
+   "onset_ms": 153,
+   "fps": 35.5,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-023-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 149,
+   "onset_ms": 154,
+   "fps": 34.8,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-024-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 145,
+   "onset_ms": 145,
+   "fps": 35.2,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-025-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 148,
+   "onset_ms": 148,
+   "fps": 34.4,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-026-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 142,
+   "onset_ms": 142,
+   "fps": 34.7,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-027-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 158,
+   "onset_ms": 158,
+   "fps": 34.6,
+   "kb_per_frame": 23.3
+  },
+  {
+   "turn": "bench-028-douglas-short",
+   "seconds": 4.18,
+   "frames": 105,
+   "first_ms": 148,
+   "onset_ms": 148,
+   "fps": 35.4,
+   "kb_per_frame": 23.5
+  },
+  {
+   "turn": "bench-029-douglas-medium",
+   "seconds": 12.91,
+   "frames": 323,
+   "first_ms": 149,
+   "onset_ms": 149,
+   "fps": 34.2,
+   "kb_per_frame": 23.3
+  }
+ ]
+}

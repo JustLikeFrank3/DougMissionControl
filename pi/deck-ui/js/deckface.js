@@ -46,6 +46,7 @@ function stored(key) { try { return localStorage.getItem(key); } catch (e) { ret
 function state() {
   return presentation({
     on: mode !== 'classic' && !!(status && status.up) && !!voice && voice.state !== 'absent',
+    meeting: !!(voice && voice.meeting),
     dropped: !voice,
     server: voice ? voice.state : '',
     quiet: !!(voice && voice.quiet),        // a turn typed somewhere else: not this screen's to show

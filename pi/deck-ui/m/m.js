@@ -17,10 +17,11 @@ import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
 import { retroView } from '../js/retro.js';
-import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView } from '../js/owner.js';
+import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cardPanel } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
+import { meetingsView, createRecorder, openStore, recMark, micView, count as recCount } from '../js/secretary.js';
 
 var $ = function (id) { return document.getElementById(id); };
 var KEY = 'dmc-deck-token';
@@ -378,6 +379,9 @@ function paintAsk() {
   var d = lastDgl || {};
   var agent = !!d.agent, voice = d.voice || {};
   var vstate = agent && VOICE_SUB[voice.state] ? voice.state : 'absent';
+  // Who has the house's microphone. While a meeting is being recorded he
+  // takes no spoken turn from anywhere; muted, he takes none from the house.
+  var mic = agent ? micView(voice.audio) : null;
   var ptt = $('dgl-ptt');
   if (canRecord) {
     // This phone's own microphone: the button is about what the phone is
@@ -386,15 +390,16 @@ function paintAsk() {
     var mine = rec ? (rec.live ? 'listening' : 'idle') : speaking ? 'speaking'
       : (ask && ask.kind === 'voice') || awaiting ? 'thinking' : 'idle';
     ptt.dataset.state = mine;
-    ptt.disabled = false;
+    ptt.disabled = !!(mic && mic.meeting) && mine === 'idle';
     $('dgl-ptt-s').textContent = rec ? (rec.live ? 'LISTENING…' : 'STARTING…')
-      : speaking ? 'SPEAKING…' : mine === 'thinking' ? 'THINKING…' : 'READY';
+      : speaking ? 'SPEAKING…' : mine === 'thinking' ? 'THINKING…' : ptt.disabled ? mic.press : 'READY';
     $('dgl-ptt-where').textContent = 'this phone\'s microphone and speaker';
   } else if (polled) {
+    var refused = !!(mic && mic.press) && vstate === 'idle';
     ptt.dataset.state = vstate;
-    ptt.disabled = vstate === 'absent' && !pressed;
+    ptt.disabled = (vstate === 'absent' || refused) && !pressed;
     $('dgl-ptt-s').textContent = !lastDgl ? 'NO LINK' : !agent ? 'NO AGENT'
-      : vstate === 'absent' ? 'NO VOICE PIPELINE' : VOICE_SUB[vstate];
+      : vstate === 'absent' ? 'NO VOICE PIPELINE' : refused ? mic.press : VOICE_SUB[vstate];
   }
   if (polled) {
     // The camera is offered once he has said he can see, and stays through a
@@ -480,6 +485,18 @@ function paintDouglas(d) {
   var off = tools ? Object.keys(tools).filter(function (k) { return tools[k] === 'off'; }).length : -1;
   $('sw-count').textContent = off < 0 ? '—' : off ? off + ' OFF' : 'ALL ON';
   $('sw-count').className = 'pill' + (off > 0 ? ' busy' : off === 0 ? ' ok' : '');
+  // The workstation's card, from douglas-compute's own account. Where that
+  // is not installed there is no such part, and no card on this page.
+  var cv = gcard.paint(agent ? d.compute : null);
+  $('gc-card').hidden = !cv;
+  if (cv) {
+    $('gc-title').textContent = cv.title;
+    $('gc-pill').textContent = cv.pill.text;
+    $('gc-pill').className = 'pill' + (cv.pill.cls ? ' ' + cv.pill.cls : '');
+  }
+  // Meetings: whether one is being recorded, for the mark at the top; and
+  // no card for them where douglas-secretary is not installed.
+  paintMeetings(agent ? d.secretary : null, agent);
 
   var host = d.host || {}, gpu = d.gpu || {}, llm = d.llm || {};
   var gUsed = (gpu.vram_used_bytes || 0) + (gpu.gtt_used_bytes || 0);
@@ -760,7 +777,7 @@ var FACE_KEY = 'dmc-avatar';
 var faceOn = (function () {
   try { return localStorage.getItem(FACE_KEY) === '1'; } catch (e) { return false; }
 })();
-var face = null, faceStatus = null, faceTimer = 0;
+var face = null, faceStatus = null, faceTimer = 0, meetingHidesFace = false;
 
 function faceCheck() {
   getJSON('/api/avatar').then(function (st) {
@@ -785,6 +802,7 @@ function paintFace() {
   var d = lastDgl || {}, voice = d.voice || {};
   face.setState(presentation({
     on: faceOn && !!(faceStatus && faceStatus.up),
+    meeting: meetingHidesFace,
     dropped: polled && !lastDgl,
     recording: !!(rec && rec.live),
     playing: !!speaking,
@@ -1199,6 +1217,121 @@ $('dgl-cue').addEventListener('click', function () {
   to.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 var switches = switchesView($('sw'), { post: post });
+// The workstation's card: how it stands, and the owner's two switches for it.
+var gcard = cardPanel($('gc'), { post: post, changed: function () { tickDouglas(true); } });
+// Meetings. This page records one where it may have the microphone, which
+// is over HTTPS; anywhere it reads them and shows that one is under way.
+// What a recording left on this phone is read once, here: the sound goes on
+// being sent, and the microphone is not touched until a finger asks.
+var meetings = null, recorder = null, mtOpen = false, recHeard = { cur: null, at: 0 };
+openStore(canRecord ? window.indexedDB : null).then(function (store) {
+  if (canRecord) {
+    recorder = createRecorder({
+      store: store,
+      // A piece is twenty seconds of sound: given longer than a question.
+      post: function (body) { return post('/api/douglas/secretary', body, 45000); },
+      get: function (q) { return getJSON('/api/douglas/secretary?' + q); },
+      changed: function () { if (meetings) meetings.paint(); paintRecCue(); },
+      // Over, and Douglas has all of it: the mark goes now, not at the next
+      // telling, and the meeting is opened to be watched being written down.
+      done: function (id) {
+        if (recHeard.cur && recHeard.cur.id === id) recHeard = { cur: null, at: Date.now() };
+        paintRecCue();
+        if (meetings) meetings.refresh().then(function () { meetings.open(id); });
+      },
+      AudioCtx: AudioCtx, media: navigator.mediaDevices, wake: navigator.wakeLock,
+    });
+  }
+  meetings = meetingsView($('mt'), {
+    get: getJSON, post: post, recorder: recorder, pdf: meetingPdf, by: 'phone',
+    mute: function (on) { return post('/api/douglas/mute', { on: on }); },
+    changed: function () { tickDouglas(true); },
+    why: canRecord ? '' : 'This page can record a meeting only where the phone lets it have the microphone: ' +
+                          'open it over HTTPS (TALK THROUGH THIS PHONE, on his card).',
+  });
+  if (recorder) {
+    recorder.load().then(function () {
+      if (recorder.view().state !== 'idle') { paintMeetings(lastDgl && lastDgl.agent ? lastDgl.secretary : null); openMeetings(true); }
+    });
+  }
+  if (lastDgl) paintMeetings(lastDgl.agent ? lastDgl.secretary : null, !!lastDgl.agent);
+});
+
+// A meeting as a PDF, fetched and then held here for the phone to save. The
+// last one fetched is let go of when another is: a document is not small.
+var pdfHeld = '';
+function meetingPdf(id, what) {
+  var gone = { ok: false, text: 'node1 did not answer' };
+  return fetch(api('/api/douglas/secretary/pdf?id=' + encodeURIComponent(id) + '&what=' + encodeURIComponent(what)))
+    .then(function (r) {
+      if (r.ok && (r.headers.get('Content-Type') || '').indexOf('application/pdf') === 0) {
+        var named = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+        return r.blob().then(function (b) {
+          if (pdfHeld) URL.revokeObjectURL(pdfHeld);
+          pdfHeld = URL.createObjectURL(b);
+          return { ok: true, name: named ? named[1] : 'meeting.pdf', url: pdfHeld };
+        });
+      }
+      return r.json().then(function (j) { return j && j.text ? { ok: false, text: j.text } : gone; },
+                           function () { return gone; });
+    }, function () { return gone; });
+}
+
+function paintMeetings(sec, asked) {
+  var holds = !!recorder && recorder.view().state !== 'idle';
+  // Not installed: no card. What this phone still holds of a recording is
+  // shown whatever Douglas says, or cannot say.
+  $('mt-card').hidden = !sec && !holds;
+  if (asked !== false) recHeard = { cur: sec && sec.ok ? sec.current || null : null, at: Date.now() };
+  if (meetings && (sec || asked)) meetings.frame(sec);
+  if (meetings) meetings.mic(lastDgl && lastDgl.agent && lastDgl.voice ? lastDgl.voice.audio : null);
+  var pill = $('mt-pill');
+  pill.textContent = !sec ? '—' : !sec.ok ? 'NO ANSWER'
+    : sec.current ? (sec.current.state === 'paused' ? 'PAUSED' : 'REC')
+    : sec.waiting ? sec.waiting + ' WAITING' : sec.working ? 'WRITING' : sec.kept ? sec.kept + ' KEPT' : 'NONE';
+  pill.className = 'pill' + (!sec || !sec.ok ? '' : sec.current ? ' rec' : sec.waiting || sec.working ? ' busy' : '');
+  paintRecCue();
+}
+
+// The mark at the top for as long as a recording goes on: counted from
+// Douglas's clock, and from this phone's own only where it is the one
+// recording and he has not been heard from.
+function paintRecCue() {
+  var v = recorder ? recorder.view() : null;
+  var mine = !!v && (v.state === 'recording' || v.state === 'paused');
+  var mark = recMark(recHeard.cur, recHeard.at, Date.now()) ||
+    (mine ? { state: v.state, scope: 'phone', text: (v.state === 'paused' ? 'PAUSED ' : 'REC ') + recCount(v.elapsed) } : null);
+  var hide = !!mark || !!(lastDgl && lastDgl.secretary && lastDgl.secretary.working > 0);
+  if (hide !== meetingHidesFace) { meetingHidesFace = hide; paintFace(); }
+  var cue = $('rec-cue');
+  cue.hidden = !mark;
+  cue.dataset.state = mark ? mark.state : 'none';
+  cue.textContent = !mark ? '' : mark.text + (mark.scope === 'house' ? ' · THE HOUSE\'S MICROPHONES'
+    : mine ? ' · THIS PHONE' : mark.scope === 'phone' ? ' · A PHONE' : '');
+}
+setInterval(paintRecCue, 1000);
+
+function openMeetings(on) {
+  mtOpen = on;
+  $('mt-body').hidden = !on;
+  $('mt-head').setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (on) every('mt', 5000, tickMeetings);
+  else if (timers.mt) { clearInterval(timers.mt.id); delete timers.mt; }
+}
+function tickMeetings() { if (mtOpen && meetings) meetings.refresh(); }
+$('mt-head').addEventListener('click', function () { openMeetings($('mt-body').hidden); });
+$('rec-cue').addEventListener('click', function () {
+  openMeetings(true);
+  $('mt-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+// Back in front, or back on the network: what is still here is sent now.
+document.addEventListener('visibilitychange', function () { if (!document.hidden && recorder) recorder.front(); });
+window.addEventListener('online', function () { if (recorder) recorder.front(); });
+// Leaving the page lets the microphone go. Where the phone will ask, it asks.
+window.addEventListener('beforeunload', function (e) {
+  if (recorder && recorder.view().state === 'recording') { e.preventDefault(); e.returnValue = ''; }
+});
+
 // His conversations: a new one, another opened, a name, one deleted.
 var chats = chatsView($('ch'), {
   post: post,
@@ -1260,6 +1393,11 @@ $('sw-head').addEventListener('click', function () {
   $('sw-body').hidden = !open;
   $('sw-head').setAttribute('aria-expanded', open ? 'true' : 'false');
 });
+$('gc-head').addEventListener('click', function () {
+  var open = $('gc-body').hidden;
+  $('gc-body').hidden = !open;
+  $('gc-head').setAttribute('aria-expanded', open ? 'true' : 'false');
+});
 
 function paintMemOpen() {
   $('mem-body').hidden = !memOpen;
@@ -1299,6 +1437,7 @@ function pollAll(on) {
   every('ntc', 15000, tickNotices);
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
   every('cam', 15000, tickCam);
+  if (mtOpen) every('mt', 5000, tickMeetings);
 }
 
 // ── boot controls ────────────────────────────────────────────────────────
