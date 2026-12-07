@@ -185,6 +185,36 @@ check("a new note that goes with two notes that disagree with each other, and wi
       "not said to be at odds with anything: their quarrel is not its own",
       (r["what"], r["odds"], len(a(op="conflicts", id=r["id"])["pairs"]) >= 1), ("kept", [], True))
 
+print("== what the external line is told of a published memory")
+# A published memory is shared in its words. Where it was said, by which model, how often it has been
+# handed out and when, and what was done to it are the owner's: the external line (a reader, or anyone
+# who says so) must never be given them, whichever way it asks.
+porch = note("fact", "porch light", "The porch light is on a timer.", via="phone", conversation="c-private",
+             model="model-private")
+share_fixture(desk, porch, "external")
+a(op="recall", text="porch light timer")           # handing it out is what counts a use
+seen = o(op="get", id=porch)
+check("the owner still sees where it came from, how often it was used, and what was done to it",
+      (seen["conversation"], seen["model"], seen["uses"] >= 1, seen["last_used"] is not None, len(seen["history"]) >= 1),
+      ("c-private", "model-private", True, True, True))
+porch_too = note("project", "porch light", "He plans to fit a sensor to the porch light.", conversation="c-private-2")
+share_fixture(desk, porch_too, "external")
+SECRET = ("conversation", "model", "uses", "last_used")
+outside = (("a reader", lambda **q: desk.call("reader", q)),
+           ("anyone who asks as the external line", lambda **q: desk.call("assistant", dict(q, external=True))))
+for who, ask in outside:
+    shown_to = ask(op="record", id=porch)
+    check(f"{who} is not told when, by whom or how often a published memory was used, nor what was done to it",
+          (shown_to["ok"], [shown_to["memory"].get(k) for k in SECRET], shown_to["history"]),
+          (True, [None] * 4, []))
+    found = {op: [m for m in ask(op=op, **q)["memories"] if m["id"] == porch]
+             for op, q in (("recall", dict(text="porch light timer")), ("timeline", dict(text="porch")),
+                           ("related", dict(id=porch_too)))}
+    check(f"{who} does find it by recall, on the timeline and as going with another published memory",
+          {op: len(rows) for op, rows in found.items()}, {"recall": 1, "timeline": 1, "related": 1})
+    check(f"and in none of those is the memory given with its conversation, model, uses or last use",
+          [m.get(k) for rows in found.values() for m in rows for k in SECRET if m.get(k) not in (None, "")], [])
+
 print("== a reader, and the one thing it may leave")
 check("a reader may not leave a note unless the owner has switched that on",
       (rd(op="note", kind="fact", subject="x", text="The shed roof leaks.")["ok"], rd(op="stats")["notes"]),
