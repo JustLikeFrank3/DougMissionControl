@@ -102,6 +102,20 @@ with tempfile.TemporaryDirectory() as d:
         assert all(b"temporary" not in f.read_bytes().lower() for f in (root/"owner"/"chats").glob("*.json"))
         app.end_ephemeral()
         assert "Temporary synthetic" not in str(app.view()) and not app.results
+        # Older replies and records can both describe the current listener in third person.
+        replies=iter(["Ari gave Casey a glass compass.","Ari gave you a glass compass."])
+        phases=[]
+        def review(messages, tools, *_):
+            phases.append(v.TURN.phase)
+            assert tools is None
+            return {"content":next(replies)}
+        body={"speaker":"casey","question":"What did Ari give me?","evidence":[]}
+        assert v.memory_answer(body,"",review)=="Ari gave you a glass compass."
+        assert phases==["memory_answer","perspective_review"]
+        def unknown(messages, tools, *_):
+            assert v.TURN.phase=="memory_answer"
+            return {"content":"Ari gave Casey a glass compass."}
+        assert v.memory_answer(dict(body,speaker=None),"",unknown)=="Ari gave Casey a glass compass."
         # A passive memory write may be slow. The owner can read the answer and send another turn meanwhile.
         entered, release = threading.Event(), threading.Event()
         slow = broker.load_runtime()
