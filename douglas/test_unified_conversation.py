@@ -102,6 +102,25 @@ with tempfile.TemporaryDirectory() as d:
         assert all(b"temporary" not in f.read_bytes().lower() for f in (root/"owner"/"chats").glob("*.json"))
         app.end_ephemeral()
         assert "Temporary synthetic" not in str(app.view()) and not app.results
+        # A passive memory write may be slow. The owner can read the answer and send another turn meanwhile.
+        entered, release = threading.Event(), threading.Event()
+        slow = broker.load_runtime()
+        def blocked_write(op, **fields):
+            if op=="conversation_memory" and fields.get("action")=="remember":
+                entered.set()
+                assert release.wait(4)
+            return {"ok":True}
+        slow.memory = blocked_write
+        passive = broker.OwnerConversation(slow)
+        passive.pipe.ask = lambda *args: (True,"Understood.")
+        slow.attributed = lambda *args: ("speaker",[{"source_entity":"casey","predicate":"prefers","text":"synthetic"}])
+        try:
+            assert passive.call(dict(op="turn",text="Please use shorter replies.",via="phone",request_id="passive-slow-01"))["ok"]
+            assert entered.wait(1)
+            assert passive.call(dict(op="turn",text="Ready?",via="deck",request_id="passive-slow-02"))["ok"]
+        finally:
+            release.set()
+            passive.passive.join()
         for role in ("assistant","reader"):
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.connect(str(root/(role+".sock")))

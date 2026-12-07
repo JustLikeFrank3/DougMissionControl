@@ -40,7 +40,7 @@ def load(name, filename):
     spec.loader.exec_module(module)
     return module
 
-def run(root, repeats, cases):
+def run(root, repeats, cases, without_memory=False, cache_probe=False):
     os.environ.update(MEMORY_ENTITIES="casey=casey;shannon=shannon;roy=roy;douglas=doug",
                       DOUGLAS_OWNER="Casey", DOUGLAS_MEMORY_ROUTING="agentic", DOUGLAS_MEMORY_HINTS="0")
     for key in ("VOICE_PTT_URL", "DOUGLAS_PRIVATE_JOB_URL", "DOUGLAS_PRIVATE_JOB_TOKEN"):
@@ -73,6 +73,8 @@ def run(root, repeats, cases):
         v.LLM_MODEL, v.LLM_URL = model, endpoint
         v.INSTR_DIR, v.TONE_FILE, v.CAPS_ON = str(d/"empty"), os.devnull, False
         v.switches_seen = lambda: None
+        if without_memory:
+            v.switched_off=lambda:frozenset(["memory",*v.knowledge.READS,"memory_change"])
         app = broker.OwnerConversation(v,directory=d/"history",keep_history=True)
         yesterday = (datetime.datetime.now().astimezone()-datetime.timedelta(days=1)).timestamp()
         archive = dict(app.pipe.chat, history=[], updated=yesterday, dialogue=[
@@ -81,7 +83,7 @@ def run(root, repeats, cases):
         app.call({"op":"new"})
         for subject,entity,words,other,predicate in [
                 ("instrument", "casey","Casey plays a pewter concertina.",None,"plays"),
-                ("clock", "roy","Roy is Casey's uncle. He restored a violet clock.","casey","uncle_of"),
+                ("clock", "roy","Roy is Casey's uncle. He restored a violet clock and gave Casey a glass compass.","casey","uncle_of"),
                 ("observatory", "shannon","Shannon built a copper observatory.",None,"built")]:
             store.add("fact",subject,words,"said","fixture",subject_entity=entity,source_entity="casey",
                       evidence=words,object_entity=other,predicate=predicate,durable=True)
@@ -96,10 +98,20 @@ def run(root, repeats, cases):
             if response_schema:body["response_format"]={"type":"json_schema","json_schema":{"name":"knowledge_decision","schema":response_schema}}
             if tools:body["tools"]=tools
             if temperature is not None:body["temperature"]=temperature
+            if cache_probe:
+                body["messages"]=[dict(msgs[0],content=f"Evaluation {root.name}.\n"+msgs[0]["content"]),*msgs[1:]]
+                body["cache_prompt"]=True
+            started=time.monotonic()
             req=urllib.request.Request(endpoint+"/v1/chat/completions",data=json.dumps(body).encode(),
                                        headers={"Content-Type":"application/json"})
             with urllib.request.urlopen(req,timeout=120) as res:
                 result=json.load(res)
+            usage=result.get("usage",{})
+            timing=result.get("timings",{})
+            stats.setdefault("passes",[]).append(dict(ms=round((time.monotonic()-started)*1000),
+                prompt=usage.get("prompt_tokens"),evaluated=timing.get("prompt_n"),cached=timing.get("cache_n"),
+                prefill_ms=timing.get("prompt_ms"),decode_ms=timing.get("predicted_ms"),
+                generated=usage.get("completion_tokens"),reasoning=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens")))
             stats["model_calls"]+=1
             stats["tokens"]+=result.get("usage",{}).get("prompt_tokens",0)
             if response_schema:
@@ -153,7 +165,7 @@ def run(root, repeats, cases):
                     "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low) and not any(x in low for x in ("nothing about you","nothing personal about you","no memories about you","nothing on you")),
                     "personal":retrieved and "concertina" in low and all(x not in low for x in
                         ("observatory","shannon","three records on you","3 records on you","three memories about you")),
-                    "family":retrieved and "uncle" in low and ("violet" in low or "clock" in low),
+                    "family":retrieved and "uncle" in low and "clock" in low and "compass" in low and "you" in low and all(x not in low for x in ("casey's uncle","gave casey","casey regards")),
                     "other":retrieved and "observatory" in low,
                     "self":"douglas" in low and "concertina" not in low,
                     "relationship":retrieved and "roy" in low and "clock" in low,
@@ -180,6 +192,8 @@ if __name__=="__main__":
     parser.add_argument("--live",required=True,action="store_true")
     parser.add_argument("--repeats",default=3,type=int,choices=range(1,11))
     parser.add_argument("--cases",nargs="+",choices=QUESTIONS,default=list(QUESTIONS))
+    parser.add_argument("--without-memory",action="store_true")
+    parser.add_argument("--cache-probe",action="store_true")
     opts=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="douglas-model-eval-") as directory:
-        run(Path(directory),opts.repeats,opts.cases)
+        run(Path(directory),opts.repeats,opts.cases,opts.without_memory,opts.cache_probe)

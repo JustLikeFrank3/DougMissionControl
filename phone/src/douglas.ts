@@ -39,6 +39,7 @@ export type Douglas = {
   owner: {thread:string; turns:{role:string; text:string}[]; approval:string; readback:string; room?:{id:string;text:string}; threads:{id:string;title:string}[]} | null;
   conversation: (op:'room_turn'|'resume'|'new'|'delete', target?:string) => Promise<void>;
   confirm: (approve:boolean) => Promise<void>;
+  pendingText: string;
   d: any;                                   // his frame, or null when node1 gave none
   view: AskView;
   bad: boolean;                             // the line under the box is a failure being read
@@ -76,6 +77,8 @@ export function useDouglas(): Douglas {
   const ownerRef = useRef<Douglas['owner']>(null);
   const ownerSequence = useRef(0);
   const ownerBusy = useRef(false);
+  const foreground = useRef(active);
+  foreground.current = active;
   const ownerReading = useRef(false);
   const playOwner = useRef<(id:string, bytes:Uint8Array) => void>(() => {});
   const updateOwner = (r:any) => {
@@ -189,15 +192,16 @@ export function useDouglas(): Douglas {
 
   const trySend = useCallback(() => {
     const mine = ask.current;
-    if (!mine || mine.flying) return;
+    if (!mine) return;
     const now = Date.now();
     if (now - mine.since > ASK_GIVE_UP_MS) {
       endAsk();
+      if (mine.flying) ownerBusy.current = false;
       say('That could not be sent in five minutes. Your words and photo are still here: ' +
           'press SEND to try again.', 12000);
       return;
     }
-    if (!ready(k) || now - mine.last < ASK_RETRY_MS) return;
+    if (mine.flying || ownerBusy.current || !ready(k) || now - mine.last < ASK_RETRY_MS) return;
     mine.flying = true;
     mine.last = now;
     // A photo gets longer: it is a few hundred kilobytes (a few megabytes,
@@ -206,23 +210,22 @@ export function useDouglas(): Douglas {
     // take it.
     ownerSequence.current++;
     ownerBusy.current = true;
-    const sentEpoch=epoch.current;
     deck.post('/api/douglas/conversation', {...mine.body, op:'turn', request_id:mine.body.id,
-      via:'phone', thread:ownerRef.current?.thread}, 160000).then((r) => {
+      via:'phone'}, 160000).catch(() => null).then((r) => {
+      // A foreground transition invalidates status reads, but the turn remains ours.
+      if (ask.current !== mine) return;
       ownerBusy.current = false;
-      if (sentEpoch!==epoch.current) return;
-      if (ask.current !== mine) return;         // stopped while it was out
       mine.flying = false;
       if (r && r.ok) {
         endAsk();
-        updateOwner(r);
+        if (foreground.current) updateOwner(r);
         if (mine.kind === 'voice') {
-          if (r.sound) playOwner.current(String(mine.body.id),Uint8Array.from(atob(r.sound), c=>c.charCodeAt(0)));
+          if (foreground.current && r.sound) playOwner.current(String(mine.body.id),Uint8Array.from(atob(r.sound), c=>c.charCodeAt(0)));
           else say('The answer is in your conversation.', 4000);
         } else if (!mine.apart) {
           setText('');
           setShot(null);
-          Keyboard.dismiss();                   // so the reply is visible
+          if (foreground.current) Keyboard.dismiss();                   // so the reply is visible
         }
       } else if (r && !r.retry) {
         // Douglas or the deck said no, and asking again will not change
@@ -233,7 +236,7 @@ export function useDouglas(): Douglas {
       // Anything else is the link, or Douglas gone for a moment: the
       // question stays where it is and goes again when a poll says it can.
       bump();
-      wake.current.tick(true);                  // shows our line now; 'thinking' speeds the poll
+      if (foreground.current) wake.current.tick(true);                  // shows our line now; 'thinking' speeds the poll
     });
     bump();
   }, [deck, say, bump, k]);
@@ -242,7 +245,7 @@ export function useDouglas(): Douglas {
   const queue = useCallback((body: Record<string, unknown>, kind: AskKind, apart?: boolean): string => {
     if (ask.current) return 'Your last one is still on its way. Press STOP to take it back.';
     sticky.current = null;                      // a new try: the last failure has been read
-    ask.current = { body, kind, since: Date.now(), flying: false, last: 0, apart };
+    ask.current = { body: {...body, thread:ownerRef.current?.thread}, kind, since: Date.now(), flying: false, last: 0, apart };
     trySend();
     bump();
     return '';
@@ -251,6 +254,7 @@ export function useDouglas(): Douglas {
   const send = useCallback(() => {
     if (ask.current) {                          // the button reads STOP
       const out = ask.current.flying;
+      if (out) ownerBusy.current = false;
       endAsk();
       if (out) say('Stopped. If it had already reached Douglas, his answer will still appear.', 6000);
       else bump();
@@ -327,6 +331,12 @@ export function useDouglas(): Douglas {
       }
     } finally { ownerBusy.current=false; }
   };
+  useEffect(() => () => {
+    ask.current = null;
+    ownerBusy.current = false;
+    ownerSequence.current++;
+    ownerRef.current = null;
+  }, [deck]);
   useEffect(() => {
     if (!active) { ownerSequence.current++; ownerRef.current=null; setOwner(null); }
   }, [active, deck]);
@@ -515,7 +525,7 @@ export function useDouglas(): Douglas {
     faceCheck();
   };
 
-  return { owner, confirm, conversation,
+  return { owner, confirm, conversation, pendingText: ask.current ? String(ask.current.body.text || '') : '',
     face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [],
             look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
             label: faceLabel(faceOn, faceSt), toggle: toggleFace },

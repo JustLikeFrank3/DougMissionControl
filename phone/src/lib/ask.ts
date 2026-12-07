@@ -120,7 +120,7 @@ export function askView(c: AskScreen): AskView {
       : 'Starting the microphone…';
   } else if (c.ask && c.ask.flying) {
     const secs = Math.round((c.now - c.ask.last) / 1000);
-    note = sending + (secs >= 3 ? ' ' + secs + ' s' : '');
+    note = secs >= 3 ? 'Waiting for Douglas’s reply · ' + secs + ' s' : sending;
   } else if (c.ask) {
     const waited = clock(c.now - c.ask.since);
     note = vstate === 'thinking' || vstate === 'listening'
@@ -163,7 +163,7 @@ export function meters(d: any): [string, string | null, string][] {
   return [
     ['GPU', fix(gpu.busy_pct, 0), '%'],
     ['MEMORY', tot ? fix(used / G, 0) : null, tot ? '/' + Math.round(tot / G) + 'G' : 'G'],
-    ['TOK/S', fix(llm.gen_tps, 1), ''],
+    ['DECODE TOK/S', fix(llm.gen_tps, 1), ''],
     ['CPU', fix(host.cpu_pct, 0), '%'],
     ['TEMP', fix(host.temp_c, 0), '°C'],
     ['POWER', fix(host.power_w, 0), 'W'],

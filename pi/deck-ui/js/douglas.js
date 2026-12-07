@@ -340,7 +340,7 @@ export function wireDouglas() {
   $('dgl-askbar').before(ownerButton);
   ownerButton.onclick = () => {
     if (memory.owner.active()) { ownerChat.clear(); memory.owner.lock(); }
-    else { showTab('mem'); memory.owner.focus(); }
+    else { showTab('mem'); memory.owner.focus(() => showTab('convo')); }
   };
   syncConversation();
   did = didView($('dgl-did'), { get: getJSON, rows: 40 });

@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import queue
 import secrets
 import threading
 import time
@@ -99,6 +100,20 @@ class OwnerConversation:
         v.SPEAKER_URL = v.AVATAR_URL = ""
         v.MEMORY_SOCKET = os.environ.get("MEMORY_OWNER_SOCKET", "")
         connect = v.memory
+        self.passive = queue.Queue(maxsize=128)
+        def remember_passively():
+            while True:
+                fields = self.passive.get()
+                started = time.monotonic()
+                try:
+                    r = connect("conversation_memory", action="remember", **fields)
+                    ok = bool(r.get("ok"))
+                except Exception:
+                    ok = False
+                finally:
+                    self.passive.task_done()
+                v.knowledge_metric("passive_memory", ok=ok, ms=round((time.monotonic()-started)*1000))
+        threading.Thread(target=remember_passively, daemon=True, name="owner-memory").start()
         def conversation_memory(op, wait=2.0, **fields):
             # The socket's filesystem permissions establish the principal. A model tool
             # can only reach the conversation operations accepted by the memory service.
@@ -317,6 +332,17 @@ class OwnerConversation:
         return rows
 
     def call(self, body):
+        if body.get("op") not in ("turn","confirm"):
+            return self._call(body)
+        start = time.monotonic()
+        self.v.TURN.request_trace = secrets.token_hex(8)
+        try:
+            return self._call(body)
+        finally:
+            self.v.knowledge_metric("broker_complete",ms=round((time.monotonic()-start)*1000))
+            self.v.TURN.request_trace = None
+
+    def _call(self, body):
         with self.lock:
             now = time.monotonic()
             if now - self.touched > 900:
@@ -417,7 +443,10 @@ class OwnerConversation:
                         _, claims = self.v.attributed(text, previous)
                         for claim in claims:
                             if claim.get("predicate") in ("conversation_style","prefers","recounted") and claim.get("source_entity"):
-                                self.v.memory("remember",via=via,conversation=self.pipe.chat["id"],**claim)
+                                try:
+                                    self.passive.put_nowait(dict(claim,via=via,conversation=self.pipe.chat["id"]))
+                                except queue.Full:
+                                    self.v.knowledge_metric("passive_memory",ok=False,queue_full=True)
                 finally:
                     self.v.TURN.speaker = None
             result = dict(self.view(), ok=ok, text=answer)
