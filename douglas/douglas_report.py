@@ -778,7 +778,7 @@ QUESTION_CHECK = """Independently check a proposed report-author follow-up again
 
 def complete_brief(current, inventory, items, lines, ask, limit, warnings, stats):
     """Reconcile approved findings by meaning, then source-check any new lead and follow-up."""
-    if len(items) < 70 or not current:
+    if len(items) < 70 or not any(c["section"]=="executive" for c in current):
         return current
     catalog = list(current)
     known = {c["text"].casefold() for c in current}
@@ -798,7 +798,7 @@ def complete_brief(current, inventory, items, lines, ask, limit, warnings, stats
     # Retain the approved core conclusions. Reconciliation selects complementary
     # detail; the editor cannot erase a previously verified side of the discussion.
     additions = [i for i in main + detail if i >= len(current)]
-    main = list(range(len(current)))
+    main = [i for i,c in enumerate(current) if c["section"]=="executive"]
     detail = []
     # A statement explaining a named mechanism and a manual prerequisite can
     # be vital even if another technical process already made the executive brief.
@@ -862,6 +862,9 @@ def complete_brief(current, inventory, items, lines, ask, limit, warnings, stats
     report=confirmed_lead or [dict(catalog[main[0]],section="executive")]
     for i in main[1:]:
         report.append(dict(catalog[i],section="executive"))
+    # Only an executive claim belongs in the executive summary. Every other
+    # published claim keeps its own section, owner and due date.
+    report.extend(c for i,c in enumerate(current) if i not in main)
     for i in detail:
         claim=catalog[i]
         section=claim["section"] if claim["section"]!="executive" else "finding"
