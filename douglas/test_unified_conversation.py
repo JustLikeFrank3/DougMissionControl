@@ -116,6 +116,16 @@ with tempfile.TemporaryDirectory() as d:
             assert v.TURN.phase=="memory_answer"
             return {"content":"Ari gave Casey a glass compass."}
         assert v.memory_answer(dict(body,speaker=None),"",unknown)=="Ari gave Casey a glass compass."
+        # An old answer is a hint. Re-read only a search still permitted for this scope.
+        question = {"role":"user","content":"Who is Ari?"}
+        lookup = {"name":"memory_search","arguments":'{"action":"search","query":"Ari"}'}
+        mutation = {"name":"memory_change","arguments":'{"action":"forget","id":1}'}
+        old = [question,{"role":"assistant","tool_calls":[{"function":lookup},{"function":mutation}]},
+               {"role":"assistant","content":"Earlier answer"},question]
+        assert v.previous_memory_read(old,"Who is Ari?",{"memory_search":["search"]}) == (
+            "memory_search","search",{"action":"search","query":"Ari"})
+        assert v.previous_memory_read(old,"Who is Ari?",{"memory_change":["forget"]}) is None
+        assert v.previous_memory_read(old,"Who is somebody else?",{"memory_search":["search"]}) is None
         # A passive memory write may be slow. The owner can read the answer and send another turn meanwhile.
         entered, release = threading.Event(), threading.Event()
         slow = broker.load_runtime()
