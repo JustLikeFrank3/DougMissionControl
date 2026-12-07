@@ -539,6 +539,16 @@ class Store:
         self.wake.set()
         return len(facts)
 
+    def withdraw_identity(self):
+        """Withdraw only still-unmodified release assertions; preserve every intervening user change."""
+        with self.tx():
+            rows=self.db.execute(
+                "SELECT id FROM memories WHERE via='release' AND subject_entity='douglas' AND verified='release-reviewed' "
+                "AND audience='external' AND status='active' AND created=updated").fetchall()
+            for row in rows:
+                self.set_status(row["id"],"release","deleted")
+            return len(rows)
+
     def migrate(self) -> None:
         """The schema, brought up to date one step at a time: each step runs
         once, and an older database loses nothing by it."""
@@ -2177,8 +2187,10 @@ class Desk:
             asked = {"owner": self.owner, "assistant": self.assistant, "reader": self.reader}.get(role)
             if asked is None:                    # a door this does not know is no door
                 return {"ok": False, "text": "There is no such door."}
-            audience = "owner" if role == "owner" else (
-                "external" if role == "reader" or req.get("external") is True else "household")
+            audience = ("external" if role == "reader" or req.get("external") is True
+                        else "owner" if role == "owner" else "household")
+            if audience == "external":
+                asked = self.reader
             token = READ_AUDIENCE.set(audience)
             try:
                 if audience == "external" and op not in (*LOOKS, "recall", "known", "tasks", "stats","investigate"):
@@ -2342,6 +2354,8 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "serve":
         serve()
+    elif what == "withdraw-identity":
+        print("Unmodified release records withdrawn:", Store(DB).withdraw_identity())
     elif what == "install-identity":
         print("Approved biographical records added:", Store(DB).install_identity())
     elif what == "backup" and len(sys.argv) == 3:
@@ -2357,4 +2371,4 @@ if __name__ == "__main__":
         print(said)
         sys.exit(0 if fine else 1)
     else:
-        sys.exit("usage: douglas-memory.py serve | install-identity | backup FILE | check")
+        sys.exit("usage: douglas-memory.py serve | install-identity | withdraw-identity | backup FILE | check")

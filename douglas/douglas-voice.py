@@ -818,7 +818,7 @@ class Transcript:
         self.path = path
         self.chat = ""                  # the conversation in front of him, where they are kept
 
-    def append(self, who: str, text: str, via: str, image: str = "", camera: bool = False) -> dict | None:
+    def append(self, who: str, text: str, via: str, image: str = "", camera: bool = False, phase: str = "") -> dict | None:
         if who == "user":
             text = " ".join(str(text).split())   # what was said: one line
         else:
@@ -834,6 +834,8 @@ class Transcript:
             rec["image"] = image                 # a picture he made goes with the line
         if camera:
             rec["camera"] = True                 # what a camera showed: never gone through for memories
+        if via in APART and phase in ("failed","cancelled"):
+            rec["phase"] = phase
         if via not in APART and CHAT_ID.fullmatch(self.chat or ""):
             rec["chat"] = self.chat              # which conversation the line is of
         line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
@@ -9300,7 +9302,10 @@ class Pipeline:
             return False, "Douglas is busy (thinking): try again in a moment"
         except Exception as e:                   # noqa: BLE001 - never wedge
             log(f"a turn from {via} failed: {e}")
-            self.tr.append("douglas", f"(I could not answer: {str(e)[:120]})", via)
+            if guest:
+                self.tr.append("douglas","The external turn could not be completed.",via,phase="failed")
+            else:
+                self.tr.append("douglas", f"(I could not answer: {str(e)[:120]})", via)
             return False, "Douglas could not answer that"
         finally:
             with self._lock:
@@ -9309,6 +9314,8 @@ class Pipeline:
                 if self._current(turn) and self.state != "listening":
                     self.st.update(state="idle")
         if reply is None:
+            if guest:
+                self.tr.append("douglas","The external turn was interrupted.",via,phase="cancelled")
             return False, "that message was overtaken by a newer one"
         log(f"a message from {via} answered in {time.time() - began:.1f} s")      # how long, never what
         return True, reply

@@ -857,6 +857,8 @@ def _turn(line) -> dict | None:
             "who": "user" if t.get("who") == "user" else "douglas",
             "text": str(t["text"])[:LINE_MAX],
             "via": str(t.get("via") or "voice")}
+    if turn["via"]=="chatgpt" and t.get("phase") in ("failed","cancelled"):
+        turn["phase"]=t["phase"]
     if PICTURE_ID.fullmatch(str(t.get("image") or "")):
         turn["image"] = t["image"]       # he drew one: GET /picture?id= has it
     if CHAT_ID.fullmatch(str(t.get("chat") or "")):
@@ -1673,7 +1675,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error":"Owner credential required."})
             # Observation is a projection of the existing record. Never accept a caller's speaker label.
             events = [{"at":r["ts"],"speaker":"ChatGPT" if r["who"]=="user" else "Douglas",
-                       "phase":"received" if r["who"]=="user" else "completed","text":r["text"]}
+                       "phase":"received" if r["who"]=="user" else r.get("phase","completed"),"text":r["text"]}
                       for r in transcript(external=True) if isinstance(r["ts"],(float,int))]
             return self._send(200, {"ok":True,"events":events})
         if path == "/transcript":

@@ -160,6 +160,8 @@ with tempfile.TemporaryDirectory() as root:
     assert inspect("owner","memory_entities",action="profile",entity="douglas")["matching_record_count"]==5
     assert inspect("reader","memory_inspect",action="inventory")["scope"]=="external"
     assert not inspect("reader","memory_search",action="get",id=hidden)["ok"]
+    assert not desk.call("owner",dict(op="record",external=True,id=hidden))["ok"]
+    assert not desk.call("owner",dict(op="forget",external=True,ids=[hidden]))["ok"]
     mid=bio()["items"][0]["id"]
     source=inspect("reader","memory_search",action="provenance",id=mid)
     assert source["evidence"]["source_title"] and "conversation" not in source["memory"]
@@ -169,4 +171,8 @@ with tempfile.TemporaryDirectory() as root:
     assert store.install_identity()==0 and bio()["matching_record_count"]==3
     assert not inspect("reader","memory_search",action="get",id=mid)["ok"]
     assert inspect("owner","memory_search",action="get",id=mid)["memory"]["text"]=="A private revised biography."
+    assert store.withdraw_identity()==3 and store.withdraw_identity()==0 and store.install_identity()==0
+    assert inspect("reader","memory_inspect",action="inventory")["inventory"]=="empty"
+    assert inspect("owner","memory_search",action="get",id=hidden)["ok"]
+    assert inspect("owner","memory_search",action="get",id=mid)["ok"]
     store.db.close(); store.rd.close()

@@ -192,10 +192,11 @@ function paint(d) {
     ['last heard', agent && voice.last_turn ? fmtAgo(voice.last_turn) : '—'],
   ]);
   // Asking needs the agent and a pipeline that is not mid-turn.
-  var canAsk = agent && vstate !== 'absent' && vstate !== 'thinking' && vstate !== 'listening';
+  var ownerLine = memory?.owner?.active();
+  var canAsk = agent && (ownerLine || (vstate !== 'absent' && vstate !== 'thinking' && vstate !== 'listening'));
   $('dgl-askbar').disabled = !canAsk;
   $('dgl-askbar-s').textContent = !agent ? 'Douglas is unreachable'
-    : vstate === 'absent' ? 'no voice pipeline on Douglas'
+    : ownerLine ? 'tap to type' : vstate === 'absent' ? 'no voice pipeline on Douglas'
     : vstate === 'thinking' ? 'Douglas is thinking…' : 'tap to type';
   if (!agent) $('dgl-note').textContent = d.why || 'douglas-agent did not answer';
   else if ($('dgl-note').dataset.sticky !== '1') $('dgl-note').textContent = '';
