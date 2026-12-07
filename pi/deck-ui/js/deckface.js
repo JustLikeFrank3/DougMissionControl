@@ -1,10 +1,12 @@
 /* deckface.js — Douglas's face on the Flight Deck.
 
-   A layer over the surfaces, under the strip at the top: the strip, the
-   numpad and the keyboard stay where they are and on top. It is a mirror
+   Drawn inside the HOLD TO TALK button on the DOUGLAS surface, behind
+   its words and never in the way of a press; on every other surface he is
+   not drawn here at all (DougVoice's own screen shows him). It is a mirror
    and nothing more: it has no microphone and no speaker, plays no sound
    and moves no sound; what the house hears still comes out of whatever
-   speaker it came out of before.
+   speaker it came out of before. The full-screen layer in index.html is
+   no longer shown; it is kept only as the face's first home.
 
    Three ways to use it, kept in this panel's storage:
      classic  owner-selected mode that hides the portrait.
@@ -15,13 +17,8 @@
    panel or on the phone. One typed on a chat page or in a code editor is
    somebody working at a keyboard somewhere else, and the panel is left as
    it was while he thinks about it (deck-api says which, DECK_FACE_LINES).
-   A question of his waiting for a yes, and a critical notice, have the
-   screen first in every mode. A touch on the face always puts it away:
-   for the rest of the turn, or, where it was being kept up with nothing
-   happening, until the next turn begins. The layer covers the surface
-   under it, the talk button included, so it must never be the only thing
-   on the panel that cannot be dismissed. Its own corner says which way it
-   is being used and changes it.
+   A critical notice has the button to itself in every mode. The FACE
+   button under it says which way it is being used and changes it.
 
    While it is on it asks deck-api one small thing, what he is doing, in
    one word: twice a second during a turn, every two seconds otherwise.
@@ -55,15 +52,28 @@ function state() {
   });
 }
 
+function ownSurface() {
+  var s = document.querySelector('.surface[data-name="douglas"]');
+  return !!(s && s.classList.contains('on'));
+}
+
 function paint() {
   var layer = $('deckface');
   var st = state();
   if (dismissed && !stillAway(dismissedIdle, st)) dismissed = false;
   var blocked = dismissed || grave;
-  layer.classList.toggle('docked', !!(voice && (voice.pending || voice.meeting)));
   var signal = voice && (voice.recorder || voice.muted);
-  var shows = deckShows(mode, st, blocked) || (!!signal && mode !== 'classic' && !blocked && st !== 'off');
-  layer.hidden = !shows;
+  // Never over the whole panel: the face is the talk button's, on his own
+  // surface only. Anywhere else he is on DougVoice's screen, not this one.
+  var shows = ownSurface() &&
+    (deckShows(mode, st, blocked) || (!!signal && mode !== 'classic' && !blocked && st !== 'off'));
+  var ptt = $('dgl-ptt');
+  if (face) {
+    var root = $('deckface-av');
+    if (root.parentNode !== ptt) ptt.insertBefore(root, ptt.firstChild);
+  }
+  ptt.classList.toggle('has-face', shows);
+  layer.hidden = true;
   if (!face) return;
   face.setState(shows ? st : 'off');
   face.setSignals(voice);
@@ -142,5 +152,8 @@ export function wireDeckFace() {
     dismissedIdle = st === 'idle' || st === 'off';
     paint();
   });
+  // Changing surface moves the face at once, between the button and the corner.
+  var own = document.querySelector('.surface[data-name="douglas"]');
+  if (own) new MutationObserver(paint).observe(own, { attributes: true, attributeFilter: ['class'] });
   start();
 }
