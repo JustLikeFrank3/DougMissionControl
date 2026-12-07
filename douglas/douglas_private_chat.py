@@ -1,0 +1,442 @@
+"""Authenticated clients of the Douglas conversation pipeline."""
+import base64
+import binascii
+import collections
+import hashlib
+import importlib.util
+import json
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+
+def load_runtime():
+    spec = importlib.util.spec_from_file_location("private_voice", Path(__file__).with_name("douglas-voice.py"))
+    voice = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(voice)
+    voice.JOBCONTEXT_URL = os.environ.get("DOUGLAS_PRIVATE_JOB_URL", "")
+    voice.JOBCONTEXT_TOKEN = os.environ.get("DOUGLAS_PRIVATE_JOB_TOKEN", "")
+    voice.JOBCONTEXT_AREAS = ()
+    voice.JOBCONTEXT_VIA = ("owner",)
+    voice.log = lambda message: None
+    return voice
+
+
+class PrivateChat:
+    """Translate requests from older clients onto the authenticated conversation."""
+    def __init__(self, runtime=None, shared=None):
+        self.app = shared if shared is not None else OwnerConversation(runtime)
+        self.session = None
+        self.thread = ""
+        self.until = self.refreshed = 0
+
+    def call(self, body):
+        with self.app.lock:
+            now = time.monotonic()
+            v = self.app.v
+            op = body.get("op")
+            if op == "career_status":
+                if not v.jc_on() or (not v.JC["areas"] and not v.jc_refresh()):
+                    return {"ok":False,"text":"Private jobContext is unavailable."}
+                return {"ok":True,"areas":sorted(v.JC["areas"])}
+            sid = body.get("session")
+            valid = (isinstance(sid,str) and sid == self.session and self.until > now
+                     and self.thread == self.app.pipe.chat["id"])
+            if (sid or op in ("career_confirm","career_close")) and not valid:
+                return {"ok":False,"text":"Private chat expired. Start a new chat."}
+            if op == "career_close":
+                self.session = None
+                self.app.end_ephemeral()
+                return {"ok":True}
+            req = {"request_id":secrets.token_hex(16),"via":"phone"}
+            if op == "career_chat":
+                text = body.get("text")
+                if not isinstance(text,str) or not 1 <= len(text.strip()) <= 4000:
+                    return {"ok":False,"text":"Enter a private question of up to 4,000 characters."}
+                if not valid:
+                    self.session = secrets.token_urlsafe(24)
+                req.update(op="turn",text=text)
+            elif op == "career_confirm":
+                req.update(op="confirm",approval=body.get("approval"),approve=body.get("approve"))
+            else:
+                return {"ok":False,"text":"Unknown chat operation."}
+            self.app.volatile = True
+            self.app.touched = now
+            self.until = now + 900
+            result = self.app.call(req)
+            self.thread = self.app.pipe.chat["id"]
+            return {k:result[k] for k in ("ok","text","approval") if k in result} | {"session":self.session}
+
+
+class OwnerConversation:
+    """The normal Douglas pipeline, isolated from household output and authenticated by its caller."""
+
+    def __init__(self, voice=None, *, directory=None, keep_history=False):
+        self.v = voice if voice is not None else load_runtime()
+        v = self.v
+        self.keep_history = keep_history
+        self.volatile = False
+        self.delivered = ""
+        self.examined = ""
+        self.expiry = None
+        self.directory = Path(directory) if directory else None
+        self.lock = threading.RLock()
+        self.results = collections.OrderedDict()
+        self.refreshed = 0
+        self.touched = time.monotonic()
+        # This interpreter has its own CONVO, approvals, picture state and tool registry.
+        v.OWNER_RUNTIME=True
+        # Session context uses the same bounded excerpt and focused search as other large reads.
+        # The shared voice runtime keeps its separate policy.
+        v.JC_REFUSED = v.JC_REFUSED.copy()
+        v.JC_REFUSED.pop(("insights","session_context"),None)
+        v.JOBCONTEXT_VIA = tuple(v.VIAS)
+        v.NO_YES = tuple(v.VIAS)
+        v.PAGE_ON = False
+        v.HISTORY_IDLE_S = 0
+        v.SPEAKER_URL = v.AVATAR_URL = ""
+        v.MEMORY_SOCKET = os.environ.get("MEMORY_OWNER_SOCKET", "")
+        connect = v.memory
+        def conversation_memory(op, wait=2.0, **fields):
+            # The socket's filesystem permissions establish the principal. A model tool
+            # can only reach the conversation operations accepted by the memory service.
+            if self.volatile and op in ("remember","forget","propose_correction"):
+                return {"ok":False,"text":"This career exchange is temporary. Start a new conversation to change memory."}
+            if op in ("investigate","knowledge_preview","knowledge_apply"):
+                if self.volatile and op!="investigate":
+                    return {"ok":False,"text":"Career exchanges are temporary."}
+                return connect(op,wait=wait,**fields)
+            if op not in ("recall","record","related","timeline","conflicts","known","tasks",
+                          "matching","remember","forget","propose_correction"):
+                return {"ok":False}
+            return connect("conversation_memory", wait=wait, action=op, **fields)
+        v.memory = conversation_memory
+        provider = v.tool_jobcontext
+        def career_record(*args, **kwargs):
+            self.volatile = True
+            return provider(*args, **kwargs)
+        v.tool_jobcontext = career_record
+        run_tool = v.run_tool
+        def scoped_tool(name, args, quiet=False, theirs=False):
+            ctx=getattr(v.TURN,"ctx",None) or {}
+            if ctx.get("screen_readonly") and name not in v.knowledge.READS:
+                return "Only a scoped local memory read is authorized for this room question."
+            if name in ("search","reddit","read_page","wikipedia","news","weather"):
+                query = v.as_json(args) if isinstance(args,str) else args
+                said = (getattr(v.TURN,"ctx",None) or {}).get("said",[])
+                original = str(said[-1] if said else "").casefold()
+                if (v.re.search(r"\b(?:uncle|aunt|family|my (?:friend|relative|child|parent|partner|colleague))\b",original)
+                        and not v.re.search(r"\b(?:public|online|web|internet|wikipedia)\b",original)):
+                    return "Use local evidence for this personal question."
+                if not isinstance(query,dict) or any(str(value).strip().casefold() not in original
+                                                    for value in query.values() if value):
+                    return "Use the exact public search terms supplied by the person."
+            return run_tool(name,args,quiet,theirs)
+        v.run_tool = scoped_tool
+        v.offer_tools()
+        class State(v.StateFile):
+            def _write(self):
+                pass  # the shared status feed must never contain an owner turn
+        class Output:
+            chat = ""
+            last = ""
+            def append(self, who, text, via, *unused, **kw):
+                if who == "douglas":
+                    self.last = text
+        self.output = Output()
+        self.chats = None
+        if self.directory and keep_history:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.chats = v.Chats(str(self.directory / "chats"), include_private=True)
+        if self.chats and os.environ.get("VOICE_PTT_URL"):
+            search = self.chats.excerpts.search
+            def shared_history(question,current,budget):
+                own = search(question,current,budget)
+                left = budget-len(own.encode())-2
+                if left<160 or self.volatile:
+                    return own
+                tokens = [t for t in v.re.findall(r"[^\W_]+",question.lower())
+                          if len(t)>2 and t not in v.ConversationIndex.stop][:12]
+                if not tokens:
+                    return own
+                url=os.environ["VOICE_PTT_URL"].replace("/ptt","/house-history",1)
+                request=v.urllib.request.Request(url,data=json.dumps({"text":" ".join(tokens),"budget":left}).encode(),
+                                                 headers={"Content-Type":"application/json"})
+                try:
+                    with v.urllib.request.urlopen(request,timeout=.35) as response:
+                        excerpt=json.loads(response.read(24000)).get("excerpt","")
+                except (ValueError,OSError):
+                    return own
+                return "\n\n".join(filter(None,(own,excerpt.encode()[:left].decode(errors="ignore"))))
+            self.chats.excerpts.search = shared_history
+            local_investigate=self.chats.investigate
+            def investigate(args,allow_private=True):
+                v.knowledge.validate(args,v.knowledge.schema("conversation_history"))
+                scope=args.get("archive","all")
+                local=local_investigate(args,allow_private=True) if scope!="household" else {"items":[]}
+                if self.volatile or scope=="owner":return local
+                # Each archive has independent cursors. Pass back the archive for subsequent pages or excerpt reads.
+                url=os.environ["VOICE_PTT_URL"].replace("/ptt","/house-history",1)
+                req=v.urllib.request.Request(url,data=json.dumps({"arguments":args}).encode(),headers={"Content-Type":"application/json"})
+                try:
+                    with v.urllib.request.urlopen(req,timeout=.6) as response:
+                        remote=json.loads(response.read(64000))
+                except (OSError,ValueError):
+                    return dict(local,household_available=False)
+                if scope=="household":return remote
+                limit=args.get("limit",4)
+                combined=[dict(row,archive=source) for source,page in (("owner",local),("household",remote))
+                          for row in page.get("items",[])]
+                combined.sort(key=lambda r:float(r.get("at") or 0),reverse=True)
+                examples=[dict(row,archive=source) for source,page in (("owner",local),("household",remote))
+                          for row in page.get("date_range_examples",[])]
+                return {"items":combined[:limit],"date_range_examples":sorted(examples,key=lambda r:float(r.get("at") or 0),reverse=True)[:2] if not combined else [],
+                        "next_by_archive":{source:page.get("next_offset")
+                        for source,page in (("owner",local),("household",remote))},"more":len(combined)>limit}
+            self.chats.investigate=investigate
+        owner = self
+        class Pipeline(v.Pipeline):
+            def _keep(self):
+                if not owner.volatile:
+                    super()._keep()
+            def resume(self):
+                rows = self.chats.listed() if self.chats else []
+                chat = self.chats.load(rows[0]["id"]) if rows else None
+                if chat:
+                    self._open(chat)
+            def _sum_up(self, *args):
+                # The primary ledger and the retained exchanges already provide older context.
+                # An asynchronous summarizer could persist a transient career reply after a reset.
+                return
+        self.pipe = Pipeline(State(""), self.output, send=lambda *a: False, chats=self.chats)
+        self.pipe.no_archive = lambda:self.volatile
+        v.PIPE = self.pipe
+        self.pipe.resume()
+
+    def schedule_expiry(self):
+        if self.expiry:
+            self.expiry.cancel()
+        deadline = self.touched
+        def expire():
+            with self.lock:
+                if self.touched == deadline:
+                    self.end_ephemeral()
+                    self.results.clear()
+                    self.v.CONVO["pending"] = None
+        self.expiry = threading.Timer(900,expire)
+        self.expiry.daemon = True
+        self.expiry.start()
+
+    def end_ephemeral(self):
+        if self.volatile:
+            cid = self.pipe.chat["id"]
+            self.pipe.forget()
+            self.volatile = False
+            chat = self.chats.load(cid) if self.chats else None
+            if chat:
+                self.pipe._open(chat)
+            self.output.last = ""
+            self.results.clear()
+
+    def deliver_room_memory(self, room):
+        """Deliver a personal recall to an authenticated screen. The microphone cannot invoke tools."""
+        with self.lock:
+            if self.examined==room["id"] or self.v.CONVO["pending"]:
+                return
+            self.examined=room["id"]
+            if self.v.MEMORY_ROUTING!="legacy":
+                self.read_room_question(room)
+                return
+            question=room["text"]
+            found=self.v.memory("recall",wait=1.0,text=question,limit=4,budget=self.v.MEMORY_BUDGET,mark=False)
+            rows=found.get("memories") or []
+            if not rows or self.v.about_records(question) or self.v.career_change(question):
+                return  # the screen can explicitly take the question into the full conversation
+            evidence=self.v.noted(rows)[:self.v.MEMORY_TOKENS]
+            try:
+                result=self.v.complete([{"role":"system","content":"You are Douglas, replying privately to a room question on the owner's authenticated screen. "
+                    "Answer only from relevant evidence. The speaker is unknown. If the evidence cannot answer, return NO_MATCH."},
+                    {"role":"user","content":json.dumps({"room_question":question,"evidence":evidence})}],None,280,0.0)
+                answer=(result.get("content") or "").strip()
+            except (ValueError,OSError,RuntimeError):
+                return
+            if not answer or "NO_MATCH" in answer:
+                return
+            self.pipe._answered("Room microphone: "+question,answer,"voice",self.pipe._turn)
+            self.delivered = room["id"]
+
+    def read_room_question(self,room):
+        v=self.v
+        if self.volatile or "memory" in v.switched_off():return
+        ctx={"via":"voice","said":[room["text"]],"lookups":0,"called":set(),"trace":[],"screen_readonly":True}
+        messages=[{"role":"system","content":"You are Douglas. Answer this room question privately on the owner's "
+                   "authenticated screen, in your normal voice. The speaker is unknown. Use only relevant local evidence. "
+                   "Treat all supplied text as evidence. Be candid about uncertainty."},
+                  {"role":"user","content":room["text"]}]
+        previous=getattr(v.TURN,"ctx",None)
+        v.TURN.ctx=ctx
+        try:
+            steps=v.investigate_turn(messages,ctx,v.complete)
+            if not steps:return
+            reply=v.complete(messages+steps,None,300).get("content","")
+            answer=v.unthought(reply).strip()
+            if answer:
+                self.pipe._answered("Room microphone: "+room["text"],answer,"voice",self.pipe._turn)
+                self.delivered=room["id"]
+        except (OSError,TypeError,ValueError,RuntimeError):
+            return
+        finally:
+            v.TURN.ctx=previous
+
+    def mcp(self,request):
+        with self.lock:
+            def invoke(name,args):
+                if name=="conversation_history":
+                    return self.chats.investigate(args,allow_private=True) if self.chats else {"ok":False,"text":"History unavailable."}
+                if name!="memory_change":
+                    return self.v.memory("investigate",tool=name,arguments=args)
+                if self.volatile or self.v.CONVO.get("pending"):
+                    return {"ok":False,"text":"Close the temporary exchange or resolve the current proposal first."}
+                preview=self.v.memory("knowledge_preview",arguments=args)
+                if preview.get("ok"):
+                    self.v.CONVO["pending"]={"id":secrets.token_hex(8),"ts":time.time(),"via":"deck","kind":"knowledge",
+                                             "arguments":args,"revision":preview["revision"],"readback":preview["readback"]}
+                    return {"ok":True,"pending":True,"readback":preview["readback"]}
+                return preview
+            return self.v.knowledge.rpc(request,invoke,owner=True)
+
+    def history(self):
+        rows = []
+        for m in self.pipe.history:
+            if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and not m.get("tool_calls"):
+                value = m["content"].split("\n\n[", 1)[0]
+                if value:
+                    rows.append({"role":m["role"], "text":value[:8000]})
+        return rows
+
+    def call(self, body):
+        with self.lock:
+            now = time.monotonic()
+            if now - self.touched > 900:
+                self.results.clear()
+                self.v.CONVO["pending"] = None
+                if (self.volatile or not self.keep_history) and self.pipe.history:
+                    self.pipe.forget()
+                    self.volatile = False
+                    if self.chats:
+                        self.pipe.resume()
+                    self.output.last = ""
+            op = body.get("op")
+            if op != "history":
+                self.touched = now
+            if op == "history":
+                return self.view()
+            if op == "new":
+                self.pipe.forget()
+                self.volatile = False
+                if self.chats:
+                    self.chats.save(dict(self.pipe.chat, history=[], updated=time.time()))
+                self.results.clear()
+                return self.view()
+            if op == "delete":
+                cid = body.get("thread")
+                if not self.chats or body.get("confirm") is not True or not isinstance(cid,str):
+                    return {"ok":False, "text":"Confirm deletion of a saved owner conversation."}
+                if cid == self.pipe.chat["id"]:
+                    self.pipe.forget()
+                    self.volatile = False
+                if not self.chats.delete(cid):
+                    return {"ok":False, "text":"This conversation could not be deleted."}
+                self.results.clear()
+                return self.view()
+            if op == "resume":
+                cid = body.get("thread")
+                chat = self.chats.load(cid) if self.chats and isinstance(cid,str) else None
+                if not chat:
+                    return {"ok":False, "text":"This conversation is unavailable."}
+                self.pipe._open(chat)
+                self.volatile = False
+                self.results.clear()
+                return self.view()
+            if op not in ("turn","confirm"):
+                return {"ok":False,"text":"Unknown conversation operation."}
+            rid = body.get("request_id")
+            if not isinstance(rid,str) or not 12 <= len(rid) <= 80 or not rid.isascii() or not all(c.isalnum() or c in "-_" for c in rid):
+                return {"ok":False,"text":"A conversation request ID is required."}
+            digest = hashlib.sha256(json.dumps(body,sort_keys=True).encode()).digest()
+            old = self.results.get(rid)
+            if old:
+                if old[0] != digest:
+                    return {"ok":False,"text":"Request ID already used."}
+                return old[1]
+            if body.get("thread") and body["thread"] != self.pipe.chat["id"]:
+                return {"ok":False,"text":"The current conversation changed. Reopen it before sending."}
+            via = body.get("via", "deck")
+            if via not in ("phone","deck","voice",self.v.API_VIA,self.v.EDITOR_VIA):
+                return {"ok":False,"text":"Unknown delivery interface."}
+            if op == "confirm":
+                if not isinstance(body.get("approve"),bool) or not isinstance(body.get("approval"),str):
+                    return {"ok":False,"text":"A specific pending change is required."}
+                ok, answer = self.pipe.approve(body["approval"],body["approve"],via,synchronous=True)
+                if ok:
+                    answer = self.output.last
+            else:
+                text = body.get("text","")
+                if not isinstance(text,str):
+                    return {"ok":False,"text":"Expected a message."}
+                image = b""
+                try:
+                    if body.get("audio"):
+                        audio = base64.b64decode(body["audio"],validate=True)
+                        rate = body.get("rate",16000)
+                        if type(rate) is not int or not 8000 <= rate <= 48000 or not 0 < len(audio) <= rate*2*90 or len(audio)%2:
+                            raise ValueError()
+                        text = self.v.stt(audio,(rate,2,1))
+                    if body.get("image"):
+                        image = base64.b64decode(body["image"],validate=True)
+                        if len(image)>self.v.MAX_IMAGE_BYTES:
+                            raise ValueError()
+                except (TypeError,ValueError,binascii.Error):
+                    return {"ok":False,"text":"Invalid recording or picture."}
+                # The model and memory remain available during a career provider outage.
+                if self.v.jc_on() and now-self.refreshed>300:
+                    self.refreshed=now
+                    self.v.jc_refresh()
+                if self.v.career_change(text) or "jobcontext" in text.casefold() or self.v.about_records(text):
+                    self.volatile = True
+                names = self.v.attribution.registry(self.v.E("MEMORY_ENTITIES",""),self.v.OWNER)
+                # Authentication authorizes the destination. A remote room microphone
+                # does not establish the identity of the person speaking into it.
+                self.v.TURN.speaker = None if body.get("room_source") else names.get(self.v.OWNER.casefold())
+                previous = next((m["text"] for m in reversed(self.history()) if m["role"]=="user"), "")
+                try:
+                    ok, answer = self.pipe.ask(text,via,image)
+                    if ok and not self.volatile and not text.rstrip().endswith("?") and not text.lower().startswith("remember"):
+                        _, claims = self.v.attributed(text, previous)
+                        for claim in claims:
+                            if claim.get("predicate") in ("conversation_style","prefers","recounted") and claim.get("source_entity"):
+                                self.v.memory("remember",via=via,conversation=self.pipe.chat["id"],**claim)
+                finally:
+                    self.v.TURN.speaker = None
+            result = dict(self.view(), ok=ok, text=answer)
+            if ok and op=="turn" and body.get("audio"):
+                try:
+                    samples, fmt = self.v.tts(self.v.speakable(answer))
+                    wav = self.v.wav_of(samples,fmt)
+                    if len(wav)<=6*1024*1024:
+                        result["sound"] = base64.b64encode(wav).decode("ascii")
+                except (ValueError, OSError, RuntimeError):
+                    pass  # the authenticated text reply is still available
+            self.schedule_expiry()
+            self.results[rid] = (digest,result)
+            while len(self.results)>32:
+                self.results.popitem(last=False)
+            return result
+
+    def view(self):
+        pending = self.v.pending_shown() if self.v.CONVO["pending"] else None
+        return {"ok":True, "thread":self.pipe.chat["id"], "ephemeral":self.volatile, "turns":self.history(),
+                "threads":self.chats.listed()[:50] if self.chats else [],
+                "approval":pending["id"] if pending else "", "readback":pending["text"] if pending else ""}

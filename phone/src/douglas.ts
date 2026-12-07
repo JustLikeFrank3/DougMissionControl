@@ -36,6 +36,9 @@ type Awaiting = { id: string; since: number; flying: boolean };
 type Speaking = { player: AudioPlayer; file: File };
 
 export type Douglas = {
+  owner: {thread:string; turns:{role:string; text:string}[]; approval:string; readback:string; room?:{id:string;text:string}; threads:{id:string;title:string}[]} | null;
+  conversation: (op:'room_turn'|'resume'|'new'|'delete', target?:string) => Promise<void>;
+  confirm: (approve:boolean) => Promise<void>;
   d: any;                                   // his frame, or null when node1 gave none
   view: AskView;
   bad: boolean;                             // the line under the box is a failure being read
@@ -69,6 +72,18 @@ export function useDouglas(): Douglas {
   const { deck, active } = useDeck();
   const [, setTick] = useState(0);
   const bump = useCallback(() => setTick((n) => n + 1), []);
+  const [owner, setOwner] = useState<Douglas['owner']>(null);
+  const ownerRef = useRef<Douglas['owner']>(null);
+  const ownerSequence = useRef(0);
+  const ownerBusy = useRef(false);
+  const ownerReading = useRef(false);
+  const playOwner = useRef<(id:string, bytes:Uint8Array) => void>(() => {});
+  const updateOwner = (r:any) => {
+    if (r?.ok && Array.isArray(r.turns)) {
+      const next = {thread:r.thread, turns:r.turns, approval:r.approval, readback:r.readback, room:r.room, threads:r.threads || []};
+      ownerRef.current = next; setOwner(next);
+    }
+  };
   const [text, setText] = useState('');
   const [shot, setShot] = useState<Shot | null>(null);
 
@@ -152,6 +167,13 @@ export function useDouglas(): Douglas {
       return;
     }
     const mine = epoch.current;
+    if (!ownerBusy.current && !ownerReading.current) {
+      ownerReading.current=true;
+      const seq = ++ownerSequence.current;
+      void deck.post('/api/douglas/conversation',{op:'history'}).then(r => {
+        if (mine===epoch.current && seq===ownerSequence.current) updateOwner(r);
+      }).finally(()=>{ ownerReading.current=false; });
+    }
     flying.current = Date.now();
     deck.get('/api/douglas').then((d) => {
       if (mine !== epoch.current) return;       // the app slept meanwhile: stale
@@ -182,14 +204,21 @@ export function useDouglas(): Douglas {
     // where Douglas has asked for a bigger one) to push through whatever
     // link the phone has, and deck-api then gives Douglas twenty seconds to
     // take it.
-    deck.post(mine.kind === 'voice' ? '/api/douglas/hear' : '/api/douglas/say', mine.body,
-              mine.kind === 'text' ? 12000 : 45000).then((r) => {
+    ownerSequence.current++;
+    ownerBusy.current = true;
+    const sentEpoch=epoch.current;
+    deck.post('/api/douglas/conversation', {...mine.body, op:'turn', request_id:mine.body.id,
+      via:'phone', thread:ownerRef.current?.thread}, 160000).then((r) => {
+      ownerBusy.current = false;
+      if (sentEpoch!==epoch.current) return;
       if (ask.current !== mine) return;         // stopped while it was out
       mine.flying = false;
       if (r && r.ok) {
         endAsk();
+        updateOwner(r);
         if (mine.kind === 'voice') {
-          awaitSpeech(String(mine.body.id));    // his reply comes back as sound
+          if (r.sound) playOwner.current(String(mine.body.id),Uint8Array.from(atob(r.sound), c=>c.charCodeAt(0)));
+          else say('The answer is in your conversation.', 4000);
         } else if (!mine.apart) {
           setText('');
           setShot(null);
@@ -199,7 +228,7 @@ export function useDouglas(): Douglas {
         // Douglas or the deck said no, and asking again will not change
         // that. Nothing is thrown away: the words and the photo stay.
         endAsk();
-        say(r.message || 'Douglas refused', 8000);
+        say(r.text || r.message || 'Douglas refused', 8000);
       }
       // Anything else is the link, or Douglas gone for a moment: the
       // question stays where it is and goes again when a poll says it can.
@@ -245,7 +274,7 @@ export function useDouglas(): Douglas {
     try { was.file.delete(); } catch { /* gone already */ }
   }, [face]);
 
-  const playSpeech = useCallback(async (id: string, bytes: Uint8Array) => {
+  const playSpeech = useCallback(async (id: string, bytes: Uint8Array, privateReply = false) => {
     stopSpeaking();
     await playback();
     try {
@@ -261,7 +290,7 @@ export function useDouglas(): Douglas {
       });
       // With his face on, the voice waits for the first few pictures: 700 ms
       // at most, and not at all if the workstation has none to give.
-      await face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
+      if (!privateReply) await face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
       if (speaking.current !== mine) return;    // cut off while the face was getting ready
       player.play();
     } catch {
@@ -270,6 +299,37 @@ export function useDouglas(): Douglas {
     }
     bump();
   }, [stopSpeaking, face, say, bump]);
+
+  playOwner.current = (id, bytes) => { void playSpeech(id, bytes, true); };
+  const conversation = async (op:'room_turn'|'resume'|'new'|'delete',target?:string) => {
+    if (ownerBusy.current) return;
+    const mine=epoch.current;
+    ownerSequence.current++; ownerBusy.current=true;
+    try {
+      const r=await deck.post('/api/douglas/conversation',{op,via:'phone',
+        thread:op==='resume'?target:ownerRef.current?.thread,
+        room_id:op==='room_turn'?target:undefined,confirm:op==='delete'},160000);
+      if (mine===epoch.current) {
+        if (r?.ok) updateOwner(r); else say(r?.text || 'Douglas could not open the conversation.');
+      }
+    } finally { ownerBusy.current=false; }
+  };
+  const confirm = async (approve:boolean) => {
+    const current = ownerRef.current;
+    if (!current?.approval || ownerBusy.current) return;
+    const mine = epoch.current;
+    ownerBusy.current=true; ownerSequence.current++;
+    try {
+      const r = await deck.post('/api/douglas/conversation', {op:'confirm',approve, approval:current.approval,
+        thread:current.thread,via:'phone',request_id:newId(Crypto.getRandomBytes(12))},160000);
+      if (epoch.current===mine) {
+        if (r?.ok) updateOwner(r); else say(r?.text || 'Check the change before retrying.');
+      }
+    } finally { ownerBusy.current=false; }
+  };
+  useEffect(() => {
+    if (!active) { ownerSequence.current++; ownerRef.current=null; setOwner(null); }
+  }, [active, deck]);
 
   const endAwait = () => { awaiting.current = null; };
 
@@ -455,7 +515,7 @@ export function useDouglas(): Douglas {
     faceCheck();
   };
 
-  return {
+  return { owner, confirm, conversation,
     face: { driver: face, state: faceState, loops: (faceSt && faceSt.loops) || [],
             look: (faceSt && typeof faceSt.look === 'string' && faceSt.look) || '', still,
             label: faceLabel(faceOn, faceSt), toggle: toggleFace },

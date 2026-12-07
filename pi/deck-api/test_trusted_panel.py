@@ -1,0 +1,57 @@
+"""Only the physically enrolled browser may carry the kiosk credential."""
+import importlib.util
+import json
+import threading
+import tempfile
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("deck", Path(__file__).with_name("deck_api.py"))
+deck = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deck)
+with tempfile.TemporaryDirectory() as tmp:
+    deck.PANEL_DEVICE, deck.PANEL_GRANT = (Path(tmp)/x for x in ("device","grant"))
+    deck.DECK_TOKEN = "synthetic-owner"
+    web = ThreadingHTTPServer(("127.0.0.1",0),deck.Handler)
+    threading.Thread(target=web.serve_forever,daemon=True).start()
+    addr = f"127.0.0.1:{web.server_port}"
+    def req(body=None, path="/api/douglas/panel-device", **headers):
+        conn = HTTPConnection(addr)
+        try:
+            conn.request("POST" if body else "GET",path,body,headers)
+            res=conn.getresponse()
+            return res.status,res.getheader("Set-Cookie"),json.loads(res.read())
+        finally: conn.close()
+    origin={"Origin":"http://"+addr}
+    try:
+        assert not req()[2]["trusted"]
+        assert req('{"op":"trust"}',**origin)[0]==403
+        auth={"Authorization":"Bearer "+deck.DECK_TOKEN}
+        assert req('{"op":"trust"}',Origin="https://unrelated.invalid",**auth)[0]==403
+        assert req('{"op":"trust"}',**origin,**auth,**{"X-Forwarded-For":"127.0.0.1"})[0]==403
+        code,cookie,_=req('{"op":"trust"}',**origin,**auth)
+        assert code==200 and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+        cred={"Cookie":cookie.split(";")[0]}
+        assert req(**cred)[2]["trusted"] and not req()[2]["trusted"]
+        assert not req(**cred,**{"Sec-Fetch-Site":"cross-site"})[2]["trusted"]
+        assert not req(**cred,**{"X-Forwarded-Proto":"https"})[2]["trusted"]
+        assert not req(**cred,Host="localhost.invalid")[2]["trusted"]
+        assert req('{"op":"lock"}',**cred,**origin)[0]==200 and not req(**cred)[2]["trusted"]
+        grant=deck.secrets.token_urlsafe(32)
+        deck.write_private(deck.PANEL_GRANT,deck.panel_digest(grant))
+        form={"Origin":"null","Content-Type":"application/x-www-form-urlencoded"}
+        code,cookie,_=req("grant="+grant,**form)
+        assert code==303 and req(Cookie=cookie.split(";")[0])[2]["trusted"]
+        assert req("grant="+grant,**form)[0]==403
+        route="/api/douglas/v1/chat/completions"
+        wire=json.dumps({"messages":[{"role":"user","content":"fixture"}]})
+        for ephemeral in (False,True):
+            deck.relay_owner_chat=lambda body:(200,{"ok":True,"ephemeral":ephemeral,"text":"Synthetic career detail"})
+            code,_,response=req(wire,path=route,**auth)
+            assert code==200
+            assert ("Synthetic career detail" in response["choices"][0]["message"]["content"]) is not ephemeral
+        deck.DECK_TOKEN = "rotated-fixture"
+        assert not req(Cookie=cookie.split(";")[0])[2]["trusted"]
+    finally: web.shutdown(); web.server_close()
+print("Physical enrollment, browser persistence, proxy isolation, revocation and credential rotation passed.")

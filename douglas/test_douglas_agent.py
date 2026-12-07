@@ -820,8 +820,9 @@ threading.Thread(target=web.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{web.server_address[1]}"
 
 
-def call(path, body=None):
-    req = urllib.request.Request(base + path, method="POST" if body is not None else "GET",
+os.environ["DOUGLAS_OWNER_MEMORY_RELAY"] = "synthetic-owner"
+def call(path, body=None, relay=True):
+    req = urllib.request.Request(base + path, headers={"X-Memory-Owner":"synthetic-owner"} if relay else {}, method="POST" if body is not None else "GET",
                                  data=json.dumps(body).encode() if body is not None else None)
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
@@ -837,6 +838,8 @@ check("a word about a page is asked for with the token like everything else, and
        call("/page?token=t", {"id": "a1b2c3d4", "do": "ack", "yes": True})[0],
        call("/page?token=t", {"id": "a1b2c3d4", "do": "ack"})),
       (403, 403, 400, (200, {"ok": False, "message": "no voice pipeline installed on Douglas yet"})))
+check("the agent transport credential alone cannot read private records",
+      call("/memory?token=t&op=list",relay=False)[0],403)
 code, got = call("/memory?token=t&op=list&q=coffee&status=active")
 check("with it, the list", (code, [m["text"] for m in got["memories"]]), (200, ["Sam takes his coffee with milk."]))
 check("a GET cannot change anything", (call(f"/memory?token=t&op=delete&id={first}")[0],

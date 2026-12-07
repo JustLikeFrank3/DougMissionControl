@@ -16,10 +16,11 @@
    so it takes a hold, like everything else on this deck that cannot be
    taken back. */
 
+import { reviewPanel } from './memory-import.js';
 import { wireHold } from './ui.js';
 import { fmtAgo, fmtClock } from './format.js';
 
-var HOW = { owner: 'you set this', said: 'you said so', observed: 'he saw it happen',
+var HOW = { owner: 'you set this', said: 'speaker unidentified', observed: 'he saw it happen',
             inferred: 'he worked it out' };
 var STATES = [['active', 'KEPT'], ['superseded', 'REPLACED'], ['deleted', 'DELETED']];
 var KINDS = ['preference', 'fact', 'project', 'decision', 'task', 'lesson', 'fleet', 'summary', 'place',
@@ -54,7 +55,10 @@ export function pastLine(h, m, now) {
 
 /** Where a memory came from and how far to trust it, in one line. */
 export function provenance(m, now) {
-  var parts = [HOW[m.source] || m.source || 'unknown'];
+  var origin = HOW[m.source] || m.source || 'unknown';
+  if (m.via === 'import' && m.source === 'inferred') origin = 'reviewed document';
+  else if (m.source === 'said' && m.source_entity) origin = 'reported by ' + m.source_entity;
+  var parts = [origin];
   if (m.via) parts.push(m.via);
   parts.push(fmtAgo(m.updated, now) + ' ago');
   parts.push('sure ' + Math.round((m.confidence || 0) * 100) + '%');
@@ -86,6 +90,85 @@ export function memoryView(host, opts) {
   host.classList.add('memv');
   host.innerHTML = '';
 
+  let owner = null;
+  if (opts.type) {
+    const auth = el('input', 'mem-token');
+    auth.type = 'password'; auth.placeholder = 'Owner deck token'; auth.autocomplete = 'off';
+    host.appendChild(auth);
+    let trusted = false, eligible = false, checked = false;
+    const device = '/api/douglas/panel-device';
+    const trust = button('mem-chip', 'Trust this Flight Deck', async () => {
+      const r = await request(device, {op:'trust'});
+      if (r?.ok) location.reload();
+      else say('Could not trust this panel. Check the owner credential.', true);
+    });
+    const lock = button('mem-chip', 'Require sign-in', () => owner.lock());
+    host.append(trust, lock);
+    function controls() {
+      auth.hidden = trusted;
+      trust.hidden = trusted || !eligible || !auth.value.trim();
+      lock.hidden = !trusted && !auth.value.trim();
+      opts.changed?.();
+    }
+    async function request(path, body) {
+      await ready;
+      if (!auth.value && !trusted) return {ok:false,text:'Owner sign-in required.'};
+      const headers = {'Content-Type':'application/json'};
+      if (auth.value) headers.Authorization = 'Bearer ' + auth.value;
+      return fetch(path, {method:body ? 'POST' : 'GET',cache:'no-store',headers,
+        body:body ? JSON.stringify(body) : undefined}).then(async r => {
+          if (r.status === 403 && trusted) location.reload();
+          return r.json();
+        }).catch(()=>null);
+    }
+    const ready = fetch(device, {cache:'no-store'}).then(r=>r.json()).then(info=>{
+      trusted = info.trusted === true; eligible = info.eligible === true; checked = info.ok === true;
+    }).catch(()=>{}).finally(controls);
+    opts = {...opts,get:path=>request(path),post:request};
+    owner = {active:() => trusted || Boolean(auth.value.trim()), ready, checked:()=>checked,
+      request, focus:() => auth.focus(), lock:async () => {
+        if (trusted && !(await request(device,{op:'lock'}))?.ok) {
+          say('Could not lock this panel. Try again.',true); return;
+        }
+        auth.value=''; location.reload();
+      }};
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && auth.value && !trusted) {auth.value=''; location.reload();}
+    });
+    auth.oninput = controls;
+    auth.onchange = () => refresh(true);
+    controls();
+  }
+  const manage = el('details', 'mem-manage');
+  manage.appendChild(el('summary', '', 'Browse and manage memories'));
+  host.appendChild(manage);
+  const entities = el('select', '');
+  entities.setAttribute('aria-label', 'Filter by entity');
+  entities.appendChild(new Option('All entities', ''));
+  manage.appendChild(entities);
+  manage.ontoggle = async function () {
+    paint();
+    if (!manage.open) return;
+    const result = await ask({op:'entities'});
+    if (result) entities.replaceChildren(new Option('All entities',''), ...result.entities.map(e => new Option(e.display,e.id)));
+    entities.value = st.entity || '';
+  };
+  entities.onchange = () => {st.entity=entities.value; st.open=0; load();};
+  const selected = new Map();
+  manage.appendChild(button('', 'Delete selected', async () => {
+    if (!selected.size || !confirm('Move '+selected.size+' selected records to deleted memories?')) return;
+    const result = await ask({op:'delete_selected', choices:[...selected.values()]});
+    if (result) {selected.clear(); refresh(true);}
+  }));
+  manage.appendChild(button('', 'Export records and history on Douglas', async () => {
+    const result = await ask({op:'export_archive'});
+    if (result) say('Exported '+result.count+' records to private file '+result.filename+' on Douglas.');
+  }));
+  manage.appendChild(button('', 'Back up database on Douglas', async () => {
+    const result = await ask({op:'backup_memory'});
+    if (result) say('Saved private backup '+result.filename+' on Douglas.');
+  }));
+  host.appendChild(reviewPanel((path,body)=>opts.post(path,body),say));
   if (!opts.type) {                       // a screen with a keyboard: a box to search in
     find = el('form', 'mem-find');
     var box = el('input');
@@ -249,6 +332,14 @@ export function memoryView(host, opts) {
   function paintRow(m, now) {
     var open = st.open === m.id;
     var row = el('div', 'mem' + (open ? ' open' : '') + (m.done ? ' done' : ''));
+    if (manage.open && m.status === 'active') {
+      const select = el('input', '');
+      select.type = 'checkbox'; select.checked = selected.has(m.id);
+      select.setAttribute('aria-label','Select memory '+m.id);
+      select.onclick = event => event.stopPropagation();
+      select.onchange = () => select.checked ? selected.set(m.id,{id:m.id,revision:m.updated}) : selected.delete(m.id);
+      row.appendChild(select);
+    }
     row.dataset.id = m.id;
     var top = el('div', 'mem-top');
     top.appendChild(el('b', 'mem-k', (m.kind || '').toUpperCase()));
@@ -262,6 +353,29 @@ export function memoryView(host, opts) {
         if (h.action === 'kept') return;
         row.appendChild(el('div', 'mem-h', pastLine(h, m, now)));
       });
+      if (st.detail) {
+        const d = st.detail;
+        row.appendChild(el('div','mem-p',[d.subject_entity,d.predicate,d.object_entity,d.verified,d.temporal,d.audience].filter(Boolean).join(' · ')));
+        if (d.narrative) row.appendChild(el('div','mem-h',d.narrative));
+        if (d.provenance) row.appendChild(el('div','mem-p',d.provenance));
+        row.appendChild(button('', 'CORRECT ATTRIBUTION', e => {
+          e.stopPropagation();
+          const entity = prompt('Subject entity ID',d.subject_entity || '');
+          if (!entity) return;
+          const text = prompt('Reviewed wording',d.text);
+          if (text) ask({op:'review_attribution',id:d.id,revision:d.updated,subject_entity:entity,text})
+            .then(r=>{ if (r) {st.open=0; st.detail=null; refresh(true);} });
+        }));
+        for (const scope of ['owner','member','household','external']) {
+          if (d.audience === scope) continue;
+          row.appendChild(button('', 'SET ' + scope.toUpperCase(), e => {
+            e.stopPropagation();
+            if (scope !== 'owner' && !confirm('Confirm this wording is non-sensitive and approved for ' + scope + ' retrieval.')) return;
+            ask({op:'publish_memory',id:d.id,revision:d.updated,audience:scope,ordinary:scope!=='owner'})
+              .then(r=>{ if (r) { st.open=0; st.detail=null; refresh(true); } });
+          }));
+        }
+      }
       row.appendChild(acts(m));
     }
     row.addEventListener('click', function () {
@@ -302,7 +416,7 @@ export function memoryView(host, opts) {
     var mine = ++st.seq;
     var path = ROUTE + '?op=list&status=' + st.status + '&limit=' + PAGE +
       '&offset=' + (further ? st.rows.length : 0) + (st.kind ? '&kind=' + st.kind : '') +
-      (st.q ? '&q=' + encodeURIComponent(st.q) : '');
+      (st.q ? '&q=' + encodeURIComponent(st.q) : '') + (st.entity ? '&entity=' + encodeURIComponent(st.entity) : '');
     return opts.get(path).then(function (r) {
       if (mine !== st.seq) return;                  // a newer question is out
       if (!r || !r.ok) {
@@ -337,7 +451,7 @@ export function memoryView(host, opts) {
   }
 
   paint();
-  return { refresh: refresh, glance: glance };
+  return { refresh: refresh, glance: glance, owner };
 }
 
 /**

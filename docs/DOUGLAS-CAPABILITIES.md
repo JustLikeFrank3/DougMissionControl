@@ -1,5 +1,12 @@
 # What Douglas can do, as it is found
 
+## Private jobContext chat
+
+The phone Chat tab and mobile Flight Deck chat have a **Private jobContext chat** control. The owner can ask Douglas to consult the records or draft a change. Douglas shows the exact proposed operation before the owner confirms it. The reply and confirmation live only in the private view and the agent's short-lived session. Closing the view clears it. The shared microphone and external connectors have no owner credential.
+
+For the owner-only deployment, give the agent a root-readable `/etc/douglas/private-jobcontext.env` with `DOUGLAS_PRIVATE_JOB_URL` and `DOUGLAS_PRIVATE_JOB_TOKEN`. Use the owner relay credential configured for memory. Move the old jobContext and tone credentials out of the shared voice service, archive the old transcript and chats privately, and start shared voice with fresh history and public prompt inputs. The private agent discovers all advertised jobContext areas. The existing action rules govern read-backs, confirmations, and operations reserved for the jobContext app.
+
+
 Douglas was asked, through ChatGPT's connector, about Retro Lab, which had
 been merged the same week. He did not know of it until he was briefed by
 hand, and he said he had no memory on that line. This is what was wrong,

@@ -135,6 +135,8 @@ at="$(git -C "$here" log -1 --format='%h %s' 2>/dev/null || true)"
 step "updating to ${at:-this checkout}"
 
 step "douglas-voice"
+install -m 644 "$here/douglas_attribution.py" /opt/douglas/douglas_attribution.py
+install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
 install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
@@ -157,6 +159,9 @@ part() {    # part NAME FILE-THAT-SAYS-IT-IS-INSTALLED SCRIPT
     fi
 }
 part "douglas-work" /opt/douglas/douglas-work.py work-setup.sh
+if [ -f /opt/douglas/douglas-agent.py ]; then
+    install -m 644 "$here/douglas_private_chat.py" /opt/douglas/douglas_private_chat.py
+fi
 part "douglas-agent" /opt/douglas/douglas-agent.py setup.sh
 part "douglas-memory" /opt/douglas/douglas-memory.py memory-setup.sh
 part "douglas-switch" /opt/douglas/douglas-switch.py switch-setup.sh

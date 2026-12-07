@@ -8,6 +8,12 @@ Wants=douglas-agent-vitals.socket
 
 [Service]
 EnvironmentFile=/etc/douglas/agent.env
+EnvironmentFile=-/etc/douglas/private-jobcontext.env
+EnvironmentFile=-/etc/douglas/owner-capabilities.env
+Environment=DOUGLAS_OWNER_CHAT_DIR=/var/lib/douglas-owner-chat
+StateDirectory=douglas-owner-chat
+StateDirectoryMode=0700
+UMask=0077
 ExecStart=/usr/bin/python3 /opt/douglas/douglas-agent.py
 # A user of its own with nothing to its name, made by setup.sh. Not one
 # systemd makes up at each start (DynamicUser): the system bus turns those
@@ -15,8 +21,7 @@ ExecStart=/usr/bin/python3 /opt/douglas/douglas-agent.py
 User=douglas-agent
 Group=douglas-agent
 # Reads /proc, /sys, the model folder, what is installed and the voice
-# pipeline's two files, and asks systemd how the services are; writes
-# nothing, anywhere.
+# pipeline files and systemd status. Owner conversations use the private state directory.
 ReadOnlyPaths=/
 ProtectSystem=strict
 ProtectHome=yes

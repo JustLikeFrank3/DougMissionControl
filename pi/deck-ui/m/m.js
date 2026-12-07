@@ -13,6 +13,7 @@
 
 import { wireHold } from '../js/ui.js';
 import { fmtAgo, fmtClock, fmtDur, fmtTime } from '../js/format.js';
+import { ownerConversation } from '../js/conversation.js';
 import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
@@ -52,7 +53,9 @@ function request(path, opts, ms) {
   var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
   if (ctl) opts.signal = ctl.signal;
   function done(v) { clearTimeout(timer); return v; }
-  return fetch(api(path), opts).then(function (r) {
+  const memoryRequest = ['/api/douglas/memory','/api/douglas/jobcontext','/api/douglas/conversation'].includes(path.split('?')[0]);
+  if (memoryRequest && token) opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + token });
+  return fetch(memoryRequest ? path : api(path), opts).then(function (r) {
     if (r.status === 403) { showGate(); return null; }
     return r.json();
   }).then(done, function () { return done(null); });
@@ -71,7 +74,7 @@ function post(path, body, ms) {
   return request(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {}),
-  }, ms || 30000);
+  }, ms || (body?.op === "import_commit" ? 125000 : 30000));
 }
 
 // Added to the Home Screen, the page runs as an app of its own. On an iPhone
@@ -85,6 +88,7 @@ function inApp() {
 var gateTried = false;           // a token was just saved: a refusal now is about that token
 
 function showGate() {
+  if (ownerChat) ownerChat.clear();
   $('gate').hidden = false;
   $('main').hidden = true;
   $('gate-app').hidden = !inApp();
@@ -516,6 +520,7 @@ function paintDouglas(d) {
   $('ch-count').textContent = kept ? chatsCount(kept) : '—';
   $('ch-now').textContent = kept ? kept.title : '';
   convo.chat(kept ? kept.id : '');           // the lines are those of the conversation in front of him
+  if (ownerChat && token && $('gate').hidden) { ownerChat.root.hidden = false; ownerChat.refresh(); }
   if (convo.paint(agent ? (d.transcript || []) : null)) {
     Object.keys(pics).forEach(function (id) { if (!shown[id]) delete pics[id]; });
   }
@@ -689,14 +694,14 @@ function trySend() {
   // where Douglas has asked for a bigger one) to push through
   // whatever link the phone has, and deck-api then gives Douglas twenty
   // seconds to take it.
-  post(mine.kind === 'voice' ? '/api/douglas/hear' : '/api/douglas/say', mine.body,
-       mine.kind === 'text' ? 12000 : 45000).then(function (r) {
+  ownerChat.send(mine.body).then(function (r) {
     if (ask !== mine) return;                  // stopped while it was out
     mine.flying = false;
     if (r && r.ok) {
       endAsk();
       if (mine.kind === 'voice') {
-        awaitSpeech(mine.body.id);             // his reply comes back as sound
+        if (r.sound) playSpeech(Uint8Array.from(atob(r.sound), c => c.charCodeAt(0)).buffer, mine.body.id, true);
+        else dglNote('The answer is in the conversation.', 4000);
       } else {
         $('dgl-ask-text').value = '';
         clearShot();
@@ -706,7 +711,7 @@ function trySend() {
       // Douglas or the deck said no, and asking again will not change that.
       // Nothing is thrown away: the words and the photo stay in place.
       endAsk();
-      dglNote(r.message || 'Douglas refused', 8000);
+      dglNote(r.text || r.message || 'Douglas refused', 8000);
     }
     // Anything else is the link, or Douglas gone for a moment: the question
     // stays where it is and goes again when a poll says it can.
@@ -1008,7 +1013,7 @@ function fetchSpeech() {
   });
 }
 
-function playSpeech(buf, turn) {
+function playSpeech(buf, turn, privateReply = false) {
   stopSpeaking();
   if (!player) {                               // no press has made one: it cannot be started
     dglNote('His reply is in the log above. Hold the button once and the next one will be spoken.', 8000);
@@ -1033,7 +1038,7 @@ function playSpeech(buf, turn) {
   // With his face on, the voice waits for the first few pictures: 700 ms at
   // most, and not at all if the workstation has none to give. The player is
   // the same one, played the same way; the face reads its clock.
-  if (face && faceOn && face.state !== 'off') {
+  if (!privateReply && face && faceOn && face.state !== 'off') {
     face.speak(buf, turn, function () {
       return speaking === mine ? player.currentTime * 1000 : NaN;
     }).then(start);
@@ -1178,6 +1183,12 @@ var OPEN_KEY = 'dmc-mem-open';
 var memOpen = (function () {
   try { return localStorage.getItem(OPEN_KEY) === '1'; } catch (e) { return false; }
 })();
+var ownerChat = ownerConversation(post, 'phone');
+ownerChat.root.className = 'log';
+$('dgl-log').hidden = true;
+$('dgl-log').after(ownerChat.root);
+document.addEventListener('visibilitychange', () => { if (document.hidden) ownerChat.clear(); });
+
 var memory = memoryView($('mem'), { get: getJSON, post: post, count: $('mem-count') });
 var did = didView($('did'), { get: getJSON, rows: 12 });
 function tickMem() {

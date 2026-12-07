@@ -1,3 +1,4 @@
+import { Alert } from 'react-native';
 /* Douglas.tsx — talk to him, see what he said, see what it costs. */
 
 import { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -213,11 +214,13 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
   const chats = voice ? voice.chats || null : null;
   const v = dgl.view;
   const g = (state && state.douglas) || {};
+  const [threadsOpen,setThreadsOpen] = useState(false);
   const talk = part === 'voice';
   // On the page for talking, the last thing he said stands in for the log:
   // a reply whose sound did not come is still there to read.
   const lines: Turn[] = agent ? d.transcript || [] : [];
-  const last = lines.filter((t) => t.who !== 'user').slice(-1)[0];
+  const privateTurns = dgl.owner?.turns || [];
+  const last = privateTurns.filter(t=>t.role==='assistant').slice(-1)[0];
 
   const camera = () => {
     ActionSheetIOS.showActionSheetWithOptions(
@@ -249,14 +252,30 @@ export function DouglasCard({ dgl, part }: { dgl: Douglas; part: 'chat' | 'voice
           ))}
         </View>
       ) : null}
+
       <Approval pending={voice ? voice.pending : null} settled={voice ? voice.settled : null}
                 handed={voice ? voice.handed : null} refresh={dgl.refresh} />
       {talk ? (last ? (
-        <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><TurnLine t={last} /></ScrollView>
+        <ScrollView style={{ maxHeight: 84 }} nestedScrollEnabled><T selectable>{last.text}</T></ScrollView>
       ) : null) : (
         <>
           <Job job={voice ? voice.job : null} />
-          <Log recent={agent ? d.transcript || [] : null} chat={chats ? chats.id : ''} tall={0.42} />
+          <ScrollView style={{maxHeight:360}} nestedScrollEnabled>
+            {privateTurns.map((turn,i)=><T key={i} selectable>{turn.role==='user'?'You':'Douglas'} · {turn.text}</T>)}
+          </ScrollView>
+          {dgl.owner?.room && <Btn label={'ANSWER HERE · '+dgl.owner.room.text}
+            onPress={()=>void dgl.conversation('room_turn',dgl.owner?.room?.id)} />}
+          {dgl.owner && <Btn label="CONVERSATIONS" onPress={()=>setThreadsOpen(!threadsOpen)} />}
+          {threadsOpen && dgl.owner && <View>
+            <Btn label="NEW CONVERSATION" onPress={()=>void dgl.conversation('new')} />
+            {dgl.owner.threads.filter(t=>t.id!==dgl.owner?.thread).map(t=>
+              <Btn key={t.id} label={t.title || 'Untitled'} onPress={()=>void dgl.conversation('resume',t.id)} />)}
+            <Btn label="DELETE THIS CONVERSATION" onPress={()=>Alert.alert('Delete this saved conversation?',undefined,
+              [{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:()=>void dgl.conversation('delete')}])} />
+          </View>}
+          {!!dgl.owner?.approval && <View><T selectable>{dgl.owner.readback}</T>
+            <Btn label="CONFIRM CHANGE" onPress={()=>void dgl.confirm(true)} />
+            <Btn label="DISCARD CHANGE" onPress={()=>void dgl.confirm(false)} /></View>}
         </>
       )}
       {!talk && dgl.shot ? (

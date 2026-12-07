@@ -131,13 +131,16 @@ Settings (environment; /etc/douglas/memory.env):
 from __future__ import annotations
 
 import array
+import contextvars
 import contextlib
 import hashlib
 import http.client
+import importlib.util
 import json
 import math
 import os
 import re
+import secrets
 import socket
 import socketserver
 import sqlite3
@@ -151,6 +154,14 @@ def E(name: str, default: str = "") -> str:
     return v if v != "" else default
 
 
+_spec = importlib.util.spec_from_file_location("douglas_import", os.path.join(os.path.dirname(__file__), "douglas_import.py"))
+imports = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(imports)
+_kspec = importlib.util.spec_from_file_location("douglas_knowledge", os.path.join(os.path.dirname(__file__), "douglas_knowledge.py"))
+knowledge = importlib.util.module_from_spec(_kspec)
+_kspec.loader.exec_module(knowledge)
+
+READ_AUDIENCE = contextvars.ContextVar("memory_audience", default="owner")
 DB = E("MEMORY_DB", "/var/lib/douglas-memory/memory.db")
 RUN = E("MEMORY_RUN", "/run/douglas-memory")
 MAX_ACTIVE = int(E("MEMORY_MAX", "5000"))
@@ -258,6 +269,15 @@ def clean(text, limit: int) -> str:
 def words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9][a-z0-9'_.-]*[a-z0-9]|[a-z0-9]", str(text).lower())
             if w not in STOP and len(w) > 1]
+
+
+# A request for a particular attribute should not trigger a different anecdote
+# just because the two mention the same person.
+ATTRIBUTE_TERMS = {
+    "nickname": re.compile(r"\b(?:nicknames?|stage name|known as|called)\b", re.I),
+    "birthday": re.compile(r"\b(?:birthdays?|birth date|born)\b", re.I),
+    "salary": re.compile(r"\b(?:salar(?:y|ies)|compensation|earnings)\b", re.I),
+}
 
 
 def key_of(subject: str) -> str:
@@ -429,11 +449,25 @@ class Store:
     def __init__(self, path: str, embedder: Embedder | None = None) -> None:
         self.lock = threading.RLock()
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self.path = path
+        self.semantic_min = EMBED_MIN
+        owner=E("DOUGLAS_OWNER","").strip().casefold()
+        self.owner_entity=next((entity for part in E("MEMORY_ENTITIES").split(";")
+                                for entity,_,aliases in [part.partition("=")]
+                                if owner and owner in [entity,*[a.strip().casefold() for a in aliases.split(",")]]),owner or None)
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         for pragma in ("journal_mode=WAL", "synchronous=FULL", "foreign_keys=ON", "secure_delete=ON"):
             self.db.execute("PRAGMA " + pragma)
         self.migrate()
+        with self.db:
+            for group in E("MEMORY_ENTITIES").split(";"):
+                entity, _, aliases = group.partition("=")
+                if re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",entity):
+                    self.db.execute("INSERT OR IGNORE INTO entities VALUES(?,?)",(entity,entity.title()))
+                    for alias in [entity,*aliases.split(",")]:
+                        if alias.strip():
+                            self.db.execute("INSERT OR IGNORE INTO aliases VALUES(?,?)",(alias.strip(),entity))
         # A second look at the same file, for what is asked on every message.
         # Every change waits for the disk to say it is written, and a disk
         # can take half a second over that. With a write-ahead log a reader
@@ -441,6 +475,18 @@ class Store:
         # by something else being written down.
         self.rd = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.rd.row_factory = sqlite3.Row
+        # Every existing read path, including traversal and FTS joins, uses
+        # the same audience projection. A caller cannot supply its own role.
+        self.rd.create_function("read_audience", 0, READ_AUDIENCE.get)
+        self.rd.execute("""CREATE TEMP VIEW memories AS SELECT * FROM main.memories
+            WHERE read_audience()='owner' OR (
+                sensitivity='ordinary' AND (
+                    audience='external' OR
+                    (audience='household' AND read_audience()!='external') OR
+                    (audience='member' AND kind IN ('lesson','preference')
+                     AND read_audience()=('member/' || subject_entity))
+                )
+            )""")
         self.rd.execute("PRAGMA query_only=ON")
         self.rlock = threading.Lock()
         # Which memories were handed out, and when: written down with the next
@@ -453,6 +499,7 @@ class Store:
         self.embedder = embedder if embedder is not None else (Embedder(EMBED_SOCKET) if EMBED_SOCKET else None)
         self.vcache: tuple = (None, None, [])
         self.wake = threading.Event()
+        self.review = imports.Review()
 
     def migrate(self) -> None:
         """The schema, brought up to date one step at a time: each step runs
@@ -496,9 +543,66 @@ class Store:
                 model TEXT NOT NULL, dim INTEGER NOT NULL, vec BLOB NOT NULL, at REAL NOT NULL);
             CREATE INDEX embeddings_by_model ON embeddings (model);
             ALTER TABLE memories ADD COLUMN expires REAL;
+        """, """
+            ALTER TABLE memories ADD COLUMN subject_entity TEXT;
+            ALTER TABLE memories ADD COLUMN source_entity TEXT;
+            ALTER TABLE memories ADD COLUMN predicate TEXT;
+            CREATE INDEX memories_by_entity ON memories (subject_entity, predicate, status);
+        """, """
+            ALTER TABLE memories ADD COLUMN audience TEXT NOT NULL DEFAULT 'owner'
+                CHECK(audience IN ('owner','member','household','external'));
+            ALTER TABLE memories ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'unreviewed';
+            ALTER TABLE memories ADD COLUMN temporal TEXT NOT NULL DEFAULT 'unspecified';
+            ALTER TABLE memories ADD COLUMN durable INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE memories ADD COLUMN evidence TEXT NOT NULL DEFAULT '';
+            ALTER TABLE memories ADD COLUMN narrative TEXT NOT NULL DEFAULT '';
+            ALTER TABLE memories ADD COLUMN provenance TEXT NOT NULL DEFAULT '';
+            ALTER TABLE memories ADD COLUMN verified TEXT NOT NULL DEFAULT 'unverified';
+            ALTER TABLE memories ADD COLUMN object_entity TEXT;
+            CREATE TABLE entities (
+                id TEXT PRIMARY KEY, display TEXT NOT NULL);
+            CREATE TABLE aliases (
+                name TEXT PRIMARY KEY COLLATE NOCASE,
+                entity TEXT NOT NULL REFERENCES entities(id));
+            INSERT INTO entities VALUES ('douglas','Douglas');
+            INSERT INTO aliases VALUES('douglas','douglas'),('doug','douglas');
+            UPDATE memories SET verified='legacy-review', durable=1;
+            CREATE TABLE preference_evidence (
+                memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                conversation TEXT NOT NULL, PRIMARY KEY(memory,conversation));
+            CREATE TABLE corrections (
+                id INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                revision REAL NOT NULL, reason TEXT NOT NULL, entity TEXT NOT NULL DEFAULT '',
+                UNIQUE(memory,revision,reason,entity));
+            CREATE TABLE member_credentials (
+                digest TEXT PRIMARY KEY, entity TEXT UNIQUE NOT NULL REFERENCES entities(id));
+            CREATE TABLE import_items (
+                item_key TEXT PRIMARY KEY, batch TEXT NOT NULL,
+                memory INTEGER NOT NULL UNIQUE REFERENCES memories(id) ON DELETE CASCADE,
+                revision REAL NOT NULL);
+            CREATE INDEX import_batch ON import_items(batch);
+        """, """
+            CREATE TABLE import_drafts (
+                item_key TEXT PRIMARY KEY, document TEXT NOT NULL, line INTEGER NOT NULL,
+                payload TEXT NOT NULL);
+            CREATE INDEX drafts_by_document ON import_drafts(document,line);
+        """, """
+            CREATE TABLE memory_links (
+                source INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                target INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+                predicate TEXT NOT NULL, PRIMARY KEY(source,target,predicate));
+            CREATE TABLE entity_redirects (source TEXT PRIMARY KEY REFERENCES entities(id), target TEXT NOT NULL REFERENCES entities(id));
+            CREATE TABLE knowledge_receipts (ticket TEXT PRIMARY KEY, action TEXT NOT NULL, revision TEXT NOT NULL, at REAL NOT NULL, audit TEXT NOT NULL);
         """]
         with self.lock:
             have = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if have>len(steps):raise Problem("This database needs a newer Douglas memory service.")
+            parked=self.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'v7_parked_*'").fetchall()
+            if parked:
+                if have!=5 or {r[0] for r in parked}!={"v7_parked_"+t for t in knowledge.EXTENSIONS}:
+                    raise Problem("Incomplete memory rollback state. Inspect the protected backup.")
+                knowledge.switch_extensions(self.db,restore=True)
+                have=7
             for n, step in enumerate(steps[have:], have + 1):
                 self.db.executescript("BEGIN;" + step + f"PRAGMA user_version={n};COMMIT;")
                 log(f"memory: the database is now at version {n}")
@@ -557,7 +661,8 @@ class Store:
                             (row_id, subject, text))
 
     def add(self, kind: str, subject: str, text: str, source: str, who: str, confidence=None,
-            via: str = "", conversation: str = "", model: str = "", due=None) -> tuple[int, str]:
+            via: str = "", conversation: str = "", model: str = "", due=None,
+            subject_entity=None, predicate=None, source_entity=None, object_entity=None, evidence="", durable=False) -> tuple[int, str]:
         """Keep a memory, or find that it is kept already. What became of
         it: 'kept' (new), 'known' (said again: the one there is made a
         little surer), 'replaced' (it takes the place of an older one on the
@@ -581,15 +686,22 @@ class Store:
                 raise Problem("An observation is what was seen, and nothing else.")
             confidence = min(0.6, float(confidence)) if isinstance(confidence, (int, float)) else 0.6
             expires = time.time() + OBS_HOURS * 3600
-        subject, text = clean(subject, SUBJECT_MAX), clean(text, TEXT_MAX)
+        subject, text = clean(subject, SUBJECT_MAX), clean(text, 1200 if durable else TEXT_MAX)
         if len(text) < 3 or not words(text):
             raise Problem("There is nothing in that to remember.")
-        if SECRET.search(text) or SECRET.search(subject):
+        if SECRET.search(text) or SECRET.search(subject) or SECRET.search(str(evidence)):
             raise Problem("That looks like a password, a key or a token, and those are not kept in memory.")
         # A subject made only of small words ("what I like", "about me") names
         # nothing, and every such one would be the same subject as the next.
         if not key_of(subject):
             subject = clean(" ".join(words(text)[:5]), SUBJECT_MAX)
+        # Only the narrow, deterministic direct-address path currently emits
+        # entity metadata. Do not derive a speaker from account authentication.
+        for identifier in (subject_entity, predicate, source_entity, object_entity):
+            if identifier is not None and not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", str(identifier)):
+                raise Problem("Invalid entity or predicate.")
+        # Newly captured material is private pending owner review. Owner-
+        # published statements are never replaced by an unreviewed capture.
         key = key_of(subject)
         try:
             sure = min(1.0, max(0.05, float(confidence))) if confidence is not None else SURE[source]
@@ -604,13 +716,15 @@ class Store:
             # What there is on this subject already. A task that is done is not
             # in the way of a new one, and is not replaced by it.
             same = self.db.execute("SELECT * FROM memories WHERE kind = ? AND subject_key = ? AND "
-                                   "status = 'active' AND (kind != 'task' OR done IS NULL) "
-                                   "ORDER BY updated DESC", (kind, key)).fetchall() if key else []
-            near = same or self.like(text, kind, self.db)
+                                   "status = 'active' AND audience = 'owner' AND (source != 'owner' OR ? = 'owner') AND verified='unverified' AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
+                                   "ORDER BY updated DESC", (kind, key, READ_AUDIENCE.get(), source_entity, subject_entity, predicate)).fetchall() if key else []
+            near = same or [row for row in self.like(text, kind, self.db)
+                            if (row["source"] != "owner" or READ_AUDIENCE.get() == "owner") and row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
             for old in near:
                 if said_again(text, old["text"]):             # the same memory, said twice
                     self.db.execute("UPDATE memories SET updated = ?, confidence = ? WHERE id = ?",
                                     (now, min(1.0, max(old["confidence"], sure) + 0.05), old["id"]))
+                    self.preference_observed(old["id"], conversation, subject_entity, source_entity, predicate)
                     self.note(old["id"], who, "said again")
                     return old["id"], "known"
             firmer = [o for o in same if SOURCES[o["source"]] > SOURCES[source]]
@@ -619,10 +733,18 @@ class Store:
                 return firmer[0]["id"], "refused"
             cur = self.db.execute(
                 "INSERT INTO memories (kind, subject, subject_key, text, source, confidence, via, "
-                "conversation, model, created, updated, due, expires) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "conversation, model, created, updated, due, expires, subject_entity, predicate) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (kind, subject, key, text, source, sure, clean(via, 20), clean(conversation, 40),
-                 clean(model, 80), now, now, due, expires))
+                 clean(model, 80), now, now, due, expires, subject_entity, predicate))
             new = cur.lastrowid
+            self.db.execute("UPDATE memories SET source_entity=?, object_entity=?, evidence=?, durable=? WHERE id=?",
+                            (source_entity, object_entity, clean(evidence, 1200), int(bool(durable)), new))
+            self.preference_observed(new, conversation, subject_entity, source_entity, predicate)
+            if predicate in ("recounted","unresolved_episode"):
+                self.db.execute("UPDATE memories SET temporal='historical',narrative=? WHERE id=?", (clean(evidence,16000),new))
+            elif predicate == "conversation_style":
+                self.db.execute("UPDATE memories SET temporal='preference' WHERE id=?", (new,))
             self.index(new, subject, text)
             self.note(new, who, "kept", after=text)
             for old in same:                                  # the newer word on a subject is the word on it
@@ -632,6 +754,15 @@ class Store:
                 self.note(old["id"], who, "replaced", before=old["text"], after=f"by {new}")
             self.wake.set()
             return new, "replaced" if same else "kept"
+
+    def preference_observed(self, mid, conversation, subject, speaker, predicate):
+        # Only corroborate a person's own statements in distinct finished conversations.
+        if predicate != "conversation_style" or not subject or subject != speaker or not conversation:
+            return
+        self.db.execute("INSERT OR IGNORE INTO preference_evidence VALUES(?,?)", (mid, clean(conversation,40)))
+        observations = self.db.execute("SELECT COUNT(*) FROM preference_evidence WHERE memory=?", (mid,)).fetchone()[0]
+        if observations >= 2:
+            self.db.execute("UPDATE memories SET durable=1 WHERE id=?", (mid,))
 
     def like(self, text: str, kind: str = "", db=None) -> list:
         """Active memories that share words with a text, the nearest first.
@@ -660,7 +791,7 @@ class Store:
     # -- reading, for the assistant ---------------------------------------------
 
     def recall(self, text: str, limit: int = 6, budget: int = 900, kinds=None, mark: bool = True,
-               categories=None, after=None, before=None) -> list[dict]:
+               categories=None, after=None, before=None, strategy="hybrid") -> list[dict]:
         """What is remembered that bears on a message, as many as fit in
         `budget` characters (one that does not fit is passed over for a
         shorter one, not the end of the list). Found two ways: by the
@@ -689,7 +820,9 @@ class Store:
         allowed = sorted(allowed)
         # The question's vector is asked for before anything is held: the
         # embedding service may take its time, and nobody waits behind that.
-        qv = self.embedder.question(text[:2000]) if self.embedder and len(words(text)) else None
+        qv = self.embedder.question(text[:2000]) if strategy!="lexical" and self.embedder and len(words(text)) else None
+        if strategy=="semantic":q=""
+        if strategy=="semantic" and qv is None:raise Problem("The semantic index is unavailable. Try lexical search.")
         tag = self.embedder.known if qv is not None else None     # what made qv: only its like is used
         if not q and qv is None:
             return []
@@ -725,7 +858,15 @@ class Store:
         rows = [r for r in rows if not (r["kind"] == "task" and r["done"])]
         sense = [r for r in sense if not (r["kind"] == "task" and r["done"])]
         prior = lambda r: (0.4 + 0.6 * r["confidence"]) * (1.0 + 0.15 * SOURCES[r["source"]]) \
-            * math.pow(0.5, max(0.0, now - r["updated"]) / 86400 / HALF_LIFE[r["kind"]])   # noqa: E731
+            * math.pow(0.5, max(0.0, now - r["updated"]) / 86400 / (max(730,HALF_LIFE[r["kind"]]) if r["durable"] else HALF_LIFE[r["kind"]]))   # noqa: E731
+        # Apply the same eligibility filter to lexical and vector matches.
+        requested = [ATTRIBUTE_TERMS[w] for w in words(text) if w in ATTRIBUTE_TERMS]
+        if requested:
+            def relevant(row):
+                description = row["subject"] + " " + row["text"]
+                return any(pattern.search(description) for pattern in requested)
+            rows = [row for row in rows if relevant(row)]
+            sense = [row for row in sense if relevant(row)]
         byid = {r["id"]: r for r in [*sense, *rows]}
         if sense or near:
             fused: dict[int, float] = {}
@@ -770,6 +911,8 @@ class Store:
             v = vecs.get(r["id"])
             twin = None if v is None else next(
                 (n for n, k in enumerate(keep) if vecs.get(k["id"]) is not None
+                 and k["subject_entity"] == r["subject_entity"]
+                 and k["predicate"] == r["predicate"]
                  and math.sumprod(v, vecs[k["id"]]) >= EMBED_SAME), None)
             if twin is None:
                 keep.append(r)
@@ -781,7 +924,7 @@ class Store:
         """The vectors of the active memories, made by `tag`'s model: read
         from the database when it has changed since they were last read, and
         otherwise kept as they were. Held in the reader's lock."""
-        ver = self.rd.execute("PRAGMA data_version").fetchone()[0]
+        ver = (self.rd.execute("PRAGMA data_version").fetchone()[0], READ_AUDIENCE.get())
         if self.vcache[0] == ver and self.vcache[1] == tag:
             return self.vcache[2]
         got = [(r[0], unpacked(r[1])) for r in self.rd.execute(
@@ -861,6 +1004,8 @@ class Store:
                      "stale_hours": round((((now or time.time()) - r["created"]) / 3600), 1)}
         return {**extra, "id": r["id"], "kind": r["kind"], "category": CATEGORY.get(r["kind"], ""),
                 "subject": r["subject"], "text": r["text"], "expires": r["expires"],
+                "subject_entity": r["subject_entity"], "source_entity": r["source_entity"],
+                "predicate": r["predicate"], "temporal": r["temporal"], "verified":r["verified"],
                 "source": r["source"], "confidence": round(r["confidence"], 2), "via": r["via"],
                 "created": r["created"], "updated": r["updated"], "last_used": r["last_used"],
                 "uses": r["uses"], "status": r["status"], "superseded_by": r["superseded_by"],
@@ -1090,6 +1235,17 @@ class Store:
         return [p for p in self.conflicts(memory=memory, limit=12)["pairs"]
                 if memory in (p["a"]["id"], p["b"]["id"])][:limit]
 
+    def with_style(self, records, entity, limit):
+        if not entity:
+            return records
+        with self.rlock:
+            styles = self.rd.execute("SELECT * FROM memories WHERE status='active' AND subject_entity=? "
+                                     "AND predicate='conversation_style' AND kind='lesson' AND "
+                                     "(durable=1 OR verified='owner-reviewed') ORDER BY updated DESC LIMIT 2",
+                                     (entity,)).fetchall()
+        ids = {row["id"] for row in styles}
+        return ([self.shown(row) for row in styles] + [row for row in records if row["id"] not in ids])[:limit]
+
     def matching(self, text: str, limit: int = 3) -> tuple[list[dict], int]:
         """The memories a person most likely means by "forget that ...":
         read back to them before anything is forgotten. And how many more
@@ -1109,7 +1265,7 @@ class Store:
                 # Not what the owner wrote down: that is changed where it was
                 # written, and a yes said to Douglas does not reach it.
                 r = self.db.execute("SELECT * FROM memories WHERE id = ? AND status = 'active' AND "
-                                    "source != 'owner'", (i,)).fetchone()
+                                    "source != 'owner' AND audience IN ('household','external') AND sensitivity='ordinary' AND via!='import'", (i,)).fetchone()
                 if r:
                     self.db.execute("UPDATE memories SET status = 'deleted', updated = ? WHERE id = ?",
                                     (time.time(), i))
@@ -1117,6 +1273,80 @@ class Store:
                     self.note(i, who, "deleted", before=r["text"])
                     done.append(i)
         return done
+
+    def review_matches(self, text, entity, vector=None, batch=None):
+        """Compare exact normalized statements, wording and local vectors.
+        Similarity is a review suggestion. Only identical named facts skip."""
+        norm = lambda value: " ".join(value.casefold().split()).strip(".!")
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM memories WHERE status='active' AND "
+                                   "(subject_entity=? OR subject_entity IS NULL) ORDER BY id", (entity,)).fetchall()
+            by_id = {row["id"]:row for row in rows}
+            lexical = {r["id"] for r in self.like(text, db=self.db)}
+            semantic = {}
+            if vector is not None and self.embedder and self.embedder.known:
+                for r in self.db.execute("SELECT memory,vec FROM embeddings WHERE model=?", (self.embedder.known,)):
+                    if r[0] in by_id:
+                        v = unpacked(r[1])
+                        if len(v) == len(vector):
+                            semantic[r[0]] = math.sumprod(v, vector)
+            this_batch = {r[0] for r in self.db.execute("SELECT memory FROM import_items WHERE batch=?", (batch,))}
+            wanted = set(gist(text))
+            hits = []
+            for mid, row in by_id.items():
+                same = norm(text) == norm(row["text"]) and entity == row["subject_entity"]
+                score = semantic.get(mid, 0)
+                other = set(gist(row["text"])) if mid in lexical else set()
+                overlap = len(wanted & other) / max(1, len(wanted | other))
+                if same or (mid not in this_batch and (overlap >= .35 or score >= .78)):
+                    hits.append((same,max(score,overlap),mid,dict(id=mid, text=row["text"], exact=same,
+                        revision=f"{mid}/{row['updated']}", confidence=row["confidence"])))
+            return [m for _,_,_,m in sorted(hits, reverse=True)[:8]]
+
+    def import_reviewed(self, item, choice, text, entity, batch):
+        evidence = item["text"]
+        narrative = item["narrative"] if choice.get("include_narrative") is True else ""
+        if SECRET.search(" ".join((text, evidence, narrative, item["source_title"],item["heading"],item["section"]))):
+            raise Problem("Credential-like material cannot be imported.")
+        sensitivity = "restricted" if item["restricted"] or imports.SENSITIVE.search(text) or choice.get("classify_restricted") is True else ("unreviewed" if choice.get("restricted", True) else "ordinary")
+        audience = choice.get("audience", "owner")
+        if audience not in ("owner", "household", "external") or (audience != "owner" and sensitivity != "ordinary"):
+            raise Problem("Sharing requires an explicit ordinary sensitivity classification.")
+        subject = clean(choice.get("subject") or (entity + " " + item["heading"]).strip(), SUBJECT_MAX)
+        now = time.time()
+        when = choice.get("temporal", item["temporal"])
+        if when not in ("unspecified","historical","reported","intention","inference","uncertain","preference"):
+            raise Problem("Invalid temporal classification.")
+        predicate = clean(choice.get("predicate") or "reported", 64)
+        kind = "summary" if when=="historical" else "preference" if when=="preference" else "fact"
+        provenance = json.dumps({k:item[k] for k in ("document","line","source_title","section","heading","snapshot")})
+        self.db.execute("INSERT OR IGNORE INTO entities VALUES(?,?)",(entity,entity.title()))
+        mid = self.db.execute(
+            "INSERT INTO memories(kind,subject,subject_key,text,source,confidence,via,created,updated,"
+            "subject_entity,predicate,source_entity,evidence,narrative,temporal,provenance,durable,audience,sensitivity,verified) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)",
+            (kind,subject,key_of(subject),text,"inferred",0.55,"import",now,now,entity,predicate,"document",
+             evidence,narrative,when,provenance,audience,sensitivity,"reviewed-secondary")).lastrowid
+        self.index(mid, subject, text)
+        self.note(mid, "owner", "approved secondary source")
+        self.db.execute("INSERT INTO import_items VALUES(?,?,?,?)", (item["key"],batch,mid,now))
+        self.wake.set()
+
+    def rollback_import(self, batch):
+        with self.tx():
+            rows = self.db.execute("SELECT i.memory,i.revision,m.updated FROM import_items i "
+                                   "JOIN memories m ON m.id=i.memory WHERE batch=?", (batch,)).fetchall()
+            if any(r["updated"] != r["revision"] for r in rows):
+                raise Problem("Batch contains later edits. Review those records individually.")
+            for row in rows:
+                mid = row["memory"]
+                self.index(mid,None,None)
+                self.db.execute("DELETE FROM history WHERE memory=?", (mid,))
+                self.db.execute("DELETE FROM memories WHERE id=?", (mid,))
+                self.note(mid,"owner","import rolled back")
+        if rows:
+            self.cut()
+        return {"removed":len(rows)}
 
     def consolidate(self, conv: dict, items, model: str, who: str) -> dict:
         """What a finished conversation came to: its memories kept, each as
@@ -1154,7 +1384,9 @@ class Store:
                                          item.get("source") if item.get("source") in ("said", "inferred")
                                          else "inferred", who, item.get("confidence"),
                                          via=conv.get("via") or "", conversation=cid, model=model,
-                                         due=item.get("due"))
+                                         due=item.get("due"), subject_entity=item.get("subject_entity"),
+                                         predicate=item.get("predicate"), source_entity=item.get("source_entity"), object_entity=item.get("object_entity"),
+                                         evidence=item.get("evidence", ""), durable=item.get("durable") is True)
                     counts[what] += 1
                 except Problem:
                     counts["dropped"] += 1
@@ -1174,7 +1406,7 @@ class Store:
         n = self.db.execute("SELECT COUNT(*) FROM memories WHERE status = 'active'").fetchone()[0]
         if n > MAX_ACTIVE:
             for r in self.db.execute(
-                    "SELECT id, text FROM memories WHERE status = 'active' AND source != 'owner' "
+                    "SELECT id, text FROM memories WHERE status = 'active' AND source != 'owner' AND durable=0 AND via!='import' "
                     "ORDER BY confidence, COALESCE(last_used, created) LIMIT ?", (n - MAX_ACTIVE,)).fetchall():
                 self.db.execute("UPDATE memories SET status = 'deleted', updated = ? WHERE id = ?",
                                 (time.time(), r["id"]))
@@ -1307,7 +1539,8 @@ class Store:
         owner has set for each severity. What the owner has acknowledged is
         neither. Read through the reader: it is asked on every turn."""
         with self.rlock:
-            rows = self.rd.execute("SELECT * FROM notices WHERE cleared IS NULL ORDER BY CASE severity WHEN "
+            rows = self.rd.execute("SELECT * FROM notices WHERE cleared IS NULL AND rule != 'task' "
+                                   "ORDER BY CASE severity WHEN "
                                    "'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, raised DESC LIMIT 20").fetchall()
             p = self.prefs_of(self.rd.execute("SELECT value FROM state WHERE name = 'notice_prefs'").fetchone())
         quiet = [p["quiet_from"], p["quiet_to"]]
@@ -1346,8 +1579,11 @@ class Store:
 
     # -- reading and changing, for the owner -------------------------------------
 
-    def list(self, kind: str = "", status: str = "active", q: str = "", limit=50, offset=0) -> dict:
+    def list(self, kind: str = "", status: str = "active", q: str = "", limit=50, offset=0, entity="") -> dict:
         where, args = [], []
+        if entity:
+            where.append("(m.subject_entity=? OR m.object_entity=?)")
+            args.extend([entity,entity])
         if kind in KINDS:
             where, args = where + ["m.kind = ?"], args + [kind]
         if status in ("active", "superseded", "deleted"):
@@ -1375,7 +1611,9 @@ class Store:
                 raise Problem("There is no such memory.")
             past = self.db.execute("SELECT at, who, action, before, after FROM history WHERE memory = ? "
                                    "ORDER BY id DESC LIMIT 50", (r["id"],)).fetchall()
-            return dict(self.shown(r), history=[dict(h) for h in past])
+            return dict(self.shown(r), history=[dict(h) for h in past], **{
+                field: r[field] for field in ("audience", "sensitivity", "temporal", "durable",
+                    "evidence", "narrative", "provenance", "verified", "object_entity")})
 
     def correct(self, memory, who: str, text=None, subject=None, kind=None, confidence=None, done=None) -> dict:
         """The owner puts a memory right, in place: it is the owner's word
@@ -1385,7 +1623,7 @@ class Store:
             r = self.db.execute("SELECT * FROM memories WHERE id = ?", (int(memory),)).fetchone()
             if not r:
                 raise Problem("There is no such memory.")
-            new_text = clean(text, TEXT_MAX) if text is not None else r["text"]
+            new_text = clean(text, 1200 if r["durable"] else TEXT_MAX) if text is not None else r["text"]
             new_subject = clean(subject, SUBJECT_MAX) if subject is not None else r["subject"]
             new_kind = kind if kind in KINDS else r["kind"]
             if new_kind == "observation" and r["kind"] != "observation":
@@ -1408,6 +1646,9 @@ class Store:
                  r["confidence"] if not reworded else
                  1.0 if confidence is None else min(1.0, max(0.05, float(confidence))), time.time(),
                  (time.time() if done else None) if done is not None else r["done"], r["id"]))
+            if text is not None or subject is not None or kind is not None:
+                self.db.execute("UPDATE memories SET audience='owner', sensitivity='unreviewed', verified='owner-corrected', subject_entity=NULL, source_entity=NULL, predicate=NULL, object_entity=NULL WHERE id=?",
+                                (r["id"],))
             if new_kind != "observation":
                 self.db.execute("UPDATE memories SET expires = NULL WHERE id = ?", (r["id"],))
             if r["status"] == "active":
@@ -1426,8 +1667,8 @@ class Store:
                 # Brought back, it is the memory of its subject again: one that
                 # took its place meanwhile gives way, as any older one would.
                 for other in self.db.execute("SELECT id, text FROM memories WHERE kind = ? AND subject_key = ? "
-                                             "AND status = 'active' AND id != ?",
-                                             (r["kind"], r["subject_key"], r["id"])).fetchall():
+                                             "AND status = 'active' AND id != ? AND subject_entity IS ? AND predicate IS ? AND audience=? AND via!='import' AND source_entity IS ?",
+                                             (r["kind"], r["subject_key"], r["id"], r["subject_entity"], r["predicate"], r["audience"], r["source_entity"])).fetchall():
                     self.db.execute("UPDATE memories SET status = 'superseded', superseded_by = ? WHERE id = ?",
                                     (r["id"], other["id"]))
                     self.index(other["id"], None, None)
@@ -1547,23 +1788,49 @@ class Desk:
         s = self.store
         if op == "recall":
             # Asked for somebody who is not the owner, it is not marked as used.
-            return {"memories": s.recall(str(r.get("text") or "")[:2000], whole(r.get("limit") or 6, 12, 1),
+            records = s.recall(str(r.get("text") or "")[:2000], whole(r.get("limit") or 6, 12, 1),
                                          whole(r.get("budget") or 900, 3000, 100),
                                          r.get("kinds") if isinstance(r.get("kinds"), list) else None,
                                          mark=r.get("mark") is not False,
                                          categories=r.get("categories") if isinstance(r.get("categories"), list)
-                                         else None, after=r.get("after"), before=r.get("before"))}
+                                         else None, after=r.get("after"), before=r.get("before"))
+            return {"memories":s.with_style(records,r.get("speaker"),whole(r.get("limit") or 6,12,1))}
         if op in LOOKS:
             return self.looked(op, r)
         if op == "remember":
             source = r.get("source") if r.get("source") in ("said", "observed", "inferred") else "inferred"
             i, what = s.add(r.get("kind"), r.get("subject"), r.get("text"), source, "douglas",
                             r.get("confidence"), via=r.get("via") or "", conversation=r.get("conversation") or "",
-                            model=r.get("model") or "", due=r.get("due"))
+                            model=r.get("model") or "", due=r.get("due"),
+                            subject_entity=r.get("subject_entity"), predicate=r.get("predicate"), source_entity=r.get("source_entity"), object_entity=r.get("object_entity"),
+                            evidence=r.get("evidence", ""), durable=r.get("durable") is True)
             # What it may be at odds with, said with it: he can tell the person
             # in the same breath, and they can say which is right.
-            return {"id": i, "what": what, "memory": s.get(i)["text"],
-                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
+            odds = []
+            if what in ("kept", "replaced"):
+                # Compare the speaker's own input against visible memories only.
+                with s.rlock:
+                    fresh = {"id":i, "kind":r.get("kind"), "subject_key":key_of(r.get("subject") or ""),
+                             "text":clean(r.get("text"), TEXT_MAX)}
+                    for peer in s.like(fresh["text"]):
+                        why = s.told_apart(fresh, peer, {})
+                        if why:
+                            odds.append({"a":fresh, "b":s.shown(peer), "why":why})
+                        if len(odds) == 3:
+                            break
+            return {"id": i, "what": what, "memory": clean(r.get("text"), TEXT_MAX) if what != "refused" else "",
+                    "odds": odds}
+        if op == "propose_correction":
+            reason, entity = r.get("reason"), r.get("subject_entity") or ""
+            if reason not in ("outdated","attribution") or (reason=="attribution" and
+                    not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",entity)):
+                raise Problem("Choose a correction and subject.")
+            with s.tx():
+                record = s.db.execute("SELECT updated FROM memories WHERE id=? AND status='active'",(int(r["id"]),)).fetchone()
+                if record:
+                    s.db.execute("INSERT OR IGNORE INTO corrections(memory,revision,reason,entity) VALUES(?,?,?,?)",
+                                 (int(r["id"]),record[0],reason,entity))
+            return {"received":True}
         if op == "known":
             return {"memories": s.known()}
         if op == "matching":
@@ -1617,23 +1884,6 @@ class Desk:
             return {"memories": s.known()}
         if op == "tasks":
             return self.assistant("tasks", {})
-        if op == "notices":
-            return {"open": s.notices_for_him()["open"]}
-        if op == "stats":
-            return dict(s.stats(), notes=READER_NOTES)
-        if op == "note":
-            # The one thing a reader may leave, and only where the owner has
-            # switched it on: a note, kept as worked out and not as said, so
-            # that it replaces nothing the person said or the owner wrote,
-            # and written to the log of changes with where it came from.
-            if not READER_NOTES:
-                raise Problem("Nothing is noted down through this door: it is for reading. The owner can "
-                              "switch that on (MEMORY_READER_NOTES=1).")
-            i, what = s.add(r.get("kind"), r.get("subject"), r.get("text"), "inferred", "reader", 0.5,
-                            via=clean(r.get("via"), 20) or "mcp", model=clean(r.get("model"), 80))
-            s.event("change", "memory", "note", True, 0, clean(r.get("via"), 20) or "mcp", f"{what} by a reader")
-            return {"id": i, "what": what, "memory": s.get(i)["text"],
-                    "odds": s.odds(i) if what in ("kept", "replaced") else []}
         raise Problem(f"That is not something the reader's door answers: {op!r}.")
 
     def looked(self, op: str, r: dict):
@@ -1654,9 +1904,186 @@ class Desk:
 
     def owner(self, op: str, r: dict):
         s = self.store
+        # The credentialed conversation runtime uses the same retrieval, learning and
+        # correction operations as the shared runtime, within the owner's projection.
+        if op == "conversation_memory":
+            action = r.get("action")
+            if action not in (*LOOKS, "recall", "known", "matching", "tasks", "remember",
+                              "forget", "propose_correction"):
+                raise Problem("Unsupported conversation memory operation.")
+            return self.assistant(action, dict(r, mark=False))
+        if op == "export_archive":
+            directory = os.path.join(os.path.dirname(s.path), "backups")
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            filename = "memories-" + secrets.token_hex(10) + ".jsonl"
+            dest = os.path.join(directory,filename)
+            temporary = dest + ".partial"
+            try:
+                with os.fdopen(os.open(temporary,os.O_WRONLY | os.O_CREAT | os.O_EXCL,0o600),"w") as out:
+                    with contextlib.closing(sqlite3.connect(s.path)) as reader:
+                        reader.row_factory = sqlite3.Row
+                        reader.execute("BEGIN")
+                        count = 0
+                        for row in reader.execute("SELECT * FROM memories ORDER BY id"):
+                            record = dict(row)
+                            record["history"] = [dict(event) for event in reader.execute(
+                                "SELECT * FROM history WHERE memory=? ORDER BY id",(row["id"],))]
+                            out.write(json.dumps(record) + "\n")
+                            count += 1
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(temporary,dest)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            return {"filename":filename,"count":count}
+        if op == "backup_memory":
+            directory = os.path.join(os.path.dirname(s.path), "backups")
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            filename = "memory-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4) + ".db"
+            backup(os.path.join(directory,filename), s.path)
+            return {"filename":filename}
+        if op == "delete_selected":
+            choices = r.get("choices")
+            if not isinstance(choices,list) or not 1 <= len(choices) <= 200:
+                raise Problem("Select up to 200 active memories.")
+            with s.tx():
+                for item in choices:
+                    if not isinstance(item,dict):
+                        raise Problem("Review the selected memories.")
+                    row = s.get(item.get("id"))
+                    if row["status"] != "active" or row["updated"] != item.get("revision"):
+                        raise Problem("Review the latest version of the selected records.")
+                    s.set_status(row["id"],"owner","deleted")
+            return {"deleted":len(choices)}
+        if op == "operational_notices":
+            # Task notices contain a snapshot of old wording, even after a memory is edited.
+            notices = s.notices(r.get("limit"))
+            return {group:[n for n in rows if n["rule"] != "task"] for group, rows in notices.items()}
+        if op == "pending_corrections":
+            with s.lock:
+                return {"items":[dict(row) for row in s.db.execute(
+                    "SELECT c.*,m.text FROM corrections c JOIN memories m ON c.memory=m.id "
+                    "WHERE m.status='active' AND m.updated=c.revision ORDER BY c.id LIMIT 100")]}
+        if op == "resolve_correction":
+            with s.tx():
+                proposal=s.db.execute("SELECT * FROM corrections WHERE id=?",(int(r["id"]),)).fetchone()
+                if not proposal:
+                    raise Problem("No pending correction with this ID.")
+                if r.get("approve") is True:
+                    current=s.get(proposal["memory"])
+                    if current["updated"]!=proposal["revision"]:
+                        raise Problem("Review the updated record.")
+                    if proposal["reason"]=="outdated":
+                        s.set_status(current["id"],"owner","deleted")
+                    else:
+                        self.owner("review_attribution",dict(id=current["id"],revision=current["updated"],
+                            text=r.get("text"),subject_entity=proposal["entity"]))
+                s.db.execute("DELETE FROM corrections WHERE id=?",(proposal["id"],))
+            return {"resolved":True}
+        if op in ("enroll_member","revoke_member"):
+            entity = str(r.get("subject_entity") or "").lower()
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",entity) or entity=="douglas":
+                raise Problem("A named household member is required.")
+            with s.tx():
+                s.db.execute("DELETE FROM member_credentials WHERE entity=?",(entity,))
+                if op=="revoke_member":
+                    return {"revoked":True}
+                s.db.execute("INSERT OR IGNORE INTO entities VALUES(?,?)",(entity,entity.title()))
+                key=secrets.token_urlsafe(32)
+                s.db.execute("INSERT INTO member_credentials VALUES(?,?)",(hashlib.sha256(key.encode()).hexdigest(),entity))
+                return {"member_key":key}
+        if op == "member_recall":
+            key = str(r.get("member_key") or "")
+            with s.rlock:
+                member = s.rd.execute("SELECT entity FROM member_credentials WHERE digest=?",
+                                  (hashlib.sha256(key.encode()).hexdigest(),)).fetchone()
+            if not member:
+                raise Problem("Member credential required.")
+            token=READ_AUDIENCE.set("member/"+member[0])
+            try:
+                records = s.recall(str(r.get("text") or "")[:1500],mark=False)
+                return {"memories":s.with_style(records,member[0],6)}
+            finally:
+                READ_AUDIENCE.reset(token)
+        if op == "owner_recall":
+            results = self.assistant("recall",dict(r,mark=False))
+            with s.rlock:
+                for row in results["memories"]:
+                    context = s.rd.execute("SELECT narrative FROM memories WHERE id=?",(row["id"],)).fetchone()
+                    if context and context[0]:
+                        row["narrative"] = context[0][:2000]
+            return results
+        if op == "entities":
+            with s.lock:
+                return {"entities":[dict(row) for row in s.db.execute("SELECT * FROM entities ORDER BY display")]}
+        if op == "review_attribution":
+            entity = str(r.get("subject_entity") or "").strip().lower()
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",entity):
+                raise Problem("Enter a stable subject entity ID.")
+            with s.tx():
+                row = s.get(r.get("id"))
+                if row["updated"] != r.get("revision"):
+                    raise Problem("Review the latest version before correcting it.")
+                text = clean(r.get("text"),1200)
+                if not text or SECRET.search(text):
+                    raise Problem("Provide a reviewed statement.")
+                now = time.time()
+                s.db.execute("INSERT OR IGNORE INTO entities VALUES(?,?)",(entity,entity.title()))
+                s.db.execute("UPDATE memories SET text=?,subject_entity=?,subject=?,subject_key=?,verified='owner-confirmed',"
+                             "audience='owner',object_entity=NULL,predicate=NULL,source='owner',confidence=1,updated=? WHERE id=?",
+                             (text,entity,entity,key_of(entity),now,row["id"]))
+                if row["status"]=="active":
+                    s.index(row["id"],entity,text)
+                s.note(row["id"],"owner","corrected attribution",before=row["text"],after=text)
+                s.wake.set()
+            return {"id":row["id"]}
+        if op == "import_preview":
+            with s.rlock:
+                aliases = dict(s.rd.execute("SELECT lower(name),entity FROM aliases UNION SELECT id,id FROM entities"))
+            return s.review.start(r.get("document"),aliases,store=s if r.get("save_review") is True else None)
+        if op == "import_reviews":
+            with s.lock:
+                return {"reviews":[{"session":"saved/"+row[0], "total":row[1], "title":row[2]}
+                    for row in s.db.execute("SELECT document,count(*),json_extract(payload,'$.source_title') "
+                                            "FROM import_drafts GROUP BY document ORDER BY max(rowid) DESC")]}
+        if op == "import_dismiss":
+            with s.tx():
+                removed = s.db.execute("DELETE FROM import_drafts WHERE item_key=? AND 'saved/'||document=?",
+                                       (r.get("key"),r.get("session"))).rowcount
+                return {"removed":removed}
+        if op == "import_page":
+            return s.review.page(r,s)
+        if op == "import_matches":
+            item = next((x for x in s.review.items(r.get("session"),s) if x["key"]==r.get("key")), None)
+            if not item:
+                raise Problem("Unknown preview item.")
+            text = r.get("text",item["text"])
+            vector = s.embedder.question(text[:2000]) if s.embedder else None
+            return {"matches":s.review_matches(text,r.get("subject_entity"),vector)}
+        if op == "import_commit":
+            return s.review.commit(s,r)
+        if op == "import_rollback":
+            return s.rollback_import(r.get("batch"))
+        if op == "publish_memory":
+            audience = r.get("audience")
+            if audience not in ("owner","member","household","external") or (audience!="owner" and r.get("ordinary") is not True):
+                raise Problem("Confirm ordinary sensitivity before sharing.")
+            with s.tx():
+                row = s.get(r.get("id"))
+                if audience=="member" and (not row["subject_entity"] or row["kind"] not in ("lesson","preference")):
+                    raise Problem("Member sharing requires a named subject and a personal preference.")
+                if audience != "owner" and row["sensitivity"] == "restricted":
+                    raise Problem("Restricted material requires a separately reviewed non-sensitive wording.")
+                if row["updated"] != r.get("revision"):
+                    raise Problem("The memory changed. Review its current wording.")
+                s.db.execute("UPDATE memories SET audience=?,sensitivity=?,verified='owner-reviewed',updated=? WHERE id=?",
+                             (audience,"ordinary" if audience!="owner" else "restricted",time.time(),row["id"]))
+                s.note(row["id"],"owner","changed audience")
+            return {"audience":audience}
         if op == "list":
             return s.list(str(r.get("kind") or ""), str(r.get("status") or "active"), str(r.get("q") or ""),
-                          r.get("limit"), r.get("offset"))
+                          r.get("limit"), r.get("offset"), str(r.get("entity") or ""))
         if op == "get":
             return s.get(r.get("id"))
         if op == "correct":
@@ -1704,10 +2131,33 @@ class Desk:
             asked = {"owner": self.owner, "assistant": self.assistant, "reader": self.reader}.get(role)
             if asked is None:                    # a door this does not know is no door
                 return {"ok": False, "text": "There is no such door."}
-            out = asked(op, req)
-        except Problem as e:
+            audience = "owner" if role == "owner" else (
+                "external" if role == "reader" or req.get("external") is True else "household")
+            token = READ_AUDIENCE.set(audience)
+            try:
+                if audience == "external" and op not in (*LOOKS, "recall", "known", "tasks", "stats","investigate"):
+                    raise Problem("Only approved shared memories are available here.")
+                if op == "investigate":
+                    out=knowledge.query(self.store,req.get("tool"),req.get("arguments"),audience)
+                elif op in ("knowledge_preview","knowledge_apply") and role=="owner":
+                    args=req.get("arguments")
+                    if not isinstance(args,dict) or SECRET.search(str(args)):raise Problem("Invalid change.")
+                    if op=="knowledge_apply" and not isinstance(req.get("ticket"),str):raise Problem("Confirmation required.")
+                    out=knowledge.maintenance(self.store,args,ticket=req.get("ticket") if op=="knowledge_apply" else None,
+                                              revision=req.get("revision"))
+                elif audience == "external" and op == "stats":
+                    with self.store.rlock:
+                        count = self.store.rd.execute("SELECT COUNT(*) FROM memories WHERE status='active'").fetchone()[0]
+                    out = {"active": count, "notes": False}
+                else:
+                    out = asked(op, req)
+            finally:
+                READ_AUDIENCE.reset(token)
+        except (Problem, imports.ReviewError) as e:
             return {"ok": False, "text": str(e)}
-        except (TypeError, ValueError, sqlite3.Error) as e:
+        except ValueError as e:
+            return {"ok":False,"text":str(e)[:180]}
+        except (TypeError, sqlite3.Error) as e:
             log(f"memory: {role} {op} failed: {type(e).__name__}")
             return {"ok": False, "text": f"The memory could not do that ({type(e).__name__})."}
         if op not in ("recall", "log", "cursor", "stats", "tasks", "known", "notices"):   # which, and how long: never the words
@@ -1788,7 +2238,7 @@ def serve() -> None:
     servers[0].serve_forever()
 
 
-def backup(to: str) -> str:
+def backup(to: str, source=None) -> str:
     """A copy of the database as it stands, through SQLite's own way of
     copying one that is in use: whole, and never half of a change. To go
     back to it: stop the service, put the copy where the database is (and
@@ -1797,7 +2247,7 @@ def backup(to: str) -> str:
         os.close(os.open(to, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
     except FileExistsError:
         raise Problem(f"{to} is there already: a backup does not write over anything.") from None
-    src = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
+    src = sqlite3.connect(f"file:{source or DB}?mode=ro", uri=True, timeout=30)
     try:
         dst = sqlite3.connect(to)
         with dst:

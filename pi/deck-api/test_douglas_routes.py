@@ -32,7 +32,7 @@ def post(path, body):
     sys.stderr = journal
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
+                                     {"Content-Type": "application/json", **({"Authorization":"Bearer "+d.DECK_TOKEN} if path=="/api/douglas/memory" else {})})
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 code, out = r.status, json.loads(r.read())
@@ -366,14 +366,16 @@ mem = d.ThreadingHTTPServer(("127.0.0.1", 0), Memory)
 threading.Thread(target=mem.serve_forever, daemon=True).start()
 d.DOUGLAS_AGENT_PORT = mem.server_address[1]
 d._ws_json = real_ws                      # the agent is really asked here, over HTTP
+d.DECK_TOKEN = "deck-token"
 def look(query, headers=None):
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/memory?{query}", headers=headers or {})
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/douglas/memory?{query}", headers=headers if headers is not None else {"Authorization":"Bearer "+d.DECK_TOKEN})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read())
-code, out = look("op=list&kind=preference&q=coffee&limit=20&token=whatever&junk=1")
+check("loopback alone cannot read private memories",look("op=list",{})[0],403)
+code, out = look("op=list&kind=preference&q=coffee&limit=20&junk=1")
 check("the list, as his memory gave it", (code, out["memories"][0]["text"]), (200, "Sam takes his coffee black."))
 check("asked of the agent with the agent's token, and only with what a question may carry",
       ASKED[-1], ("GET", "/memory", d.DOUGLAS_AGENT_TOKEN, {"op": "list", "kind": "preference", "q": "coffee", "limit": "20"}))
@@ -650,7 +652,7 @@ def change(query, body):
 n = len(ASKED)
 check("and so does changing it", (change("", {"op": "purge", "id": 7}), len(ASKED) - n,
                                   change("?token=deck-token", {"op": "purge", "id": 7}), len(ASKED) - n), (403, 0, 200, 1))
-d.DECK_TOKEN = ""
+d.DECK_TOKEN = "deck-token"
 mem.shutdown()
 d.DOUGLAS_AGENT_PORT = 1
 check("Douglas not answering", look("op=stats"), (502, {"ok": False, "text": "douglas-agent did not answer"}))
