@@ -1391,6 +1391,85 @@ test('the Flight Deck shows the face for a turn, and gives the surface back', ()
   assert.equal(av.deckShows('classic', 'speaking', false), false);
   assert.equal(av.deckShows('always', 'speaking', true), false, 'a notice or a question waiting for a yes comes first');
   assert.equal(av.deckShows('always', 'off', false), false, 'no renderer: the interface as it was');
+  // The real turn states bring the face up in auto, as they did.
+  for (const st of ['approval', 'error', 'completed']) {
+    assert.equal(av.deckShows('auto', st, false), true, st + ' is a turn');
+    assert.equal(av.deckShows('always', st, false), true);
+  }
+  // Douglas not there is not a turn: auto never covers the dashboard with it, whatever blipped.
+  assert.equal(av.deckShows('auto', 'offline', false), false, 'Douglas down: the wallboard is still the wallboard');
+  assert.equal(av.deckShows('auto', 'absent', false), false, 'no pipeline: nothing to show');
+  assert.equal(av.deckShows('auto', av.presentation({ on: true, dropped: true }), false), false, 'a failed poll');
+  assert.equal(av.deckShows('auto', av.presentation({ on: true, server: 'absent' }), false), false, 'an absent pipeline');
+  // Where it was chosen to be kept up, it is, and says OFFLINE.
+  assert.equal(av.deckShows('always', 'offline', false), true);
+  assert.equal(av.deckShows('always', 'absent', false), true);
+  assert.equal(av.deckShows('always', 'offline', true), false, 'and a notice still comes first');
+  assert.equal(av.deckShows('classic', 'offline', false), false);
+});
+
+/* deckface.js's own decision, whether the Flight Deck has a face over it, run
+   on stand-ins for the page, its storage and deck-api: the layer itself, and
+   a stand-in for anything at all that the avatar underneath touches. */
+await atest('the Flight Deck face is not put up for a Douglas that is not there, unless it was asked to be', async () => {
+  const doc = standIn(), els = {};
+  doc.getElementById = id => els[id] || (els[id] = id === 'deckface-av' ? anything() : doc.createElement('div'));
+  function anything() {
+    const f = () => anything();
+    return new Proxy(f, {
+      get: (t, k) => (k === 'then' ? undefined : k in t ? t[k] : (t[k] = anything())),
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+  }
+  const answers = {}, timers = [];
+  const keep = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+  globalThis.document = doc;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true,
+    value: { getItem: () => null, setItem: () => {} } });
+  globalThis.fetch = path => (answers[path] === 'down' ? Promise.reject(new Error('down'))
+    : Promise.resolve({ json: () => Promise.resolve(answers[path]) }));
+  globalThis.setInterval = f => { timers.push(f); return timers.length; };
+  globalThis.clearInterval = id => { timers[id - 1] = null; };
+  const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
+  const poll = async () => { timers.forEach(f => f && f()); await settle(); };
+  try {
+    const df = await import(pathToFileURL(path.join(UI, 'deckface.js')));
+    const layer = () => els.deckface, says = () => els['deckface-s'].textContent;
+    answers['/api/avatar'] = { configured: true, up: true, animated: false, loops: [] };
+    answers['/api/avatar/state'] = { state: 'absent', pending: false };
+    df.wireDeckFace();
+    await settle();
+    assert.equal(layer().hidden, true, 'new display, auto, Douglas absent: the dashboard is not covered');
+    answers['/api/avatar/state'] = 'down';
+    await poll();
+    assert.equal(layer().hidden, true, 'deck-api not answering: not covered either');
+    answers['/api/avatar/state'] = { state: 'idle', pending: false };
+    await poll();
+    assert.equal(layer().hidden, true, 'idle: the wallboard');
+    answers['/api/avatar/state'] = { state: 'thinking', pending: false };
+    await poll();
+    assert.deepEqual([layer().hidden, says()], [false, 'THINKING'], 'a turn brings the face up');
+    answers['/api/avatar/state'] = 'down';
+    await poll();
+    assert.equal(layer().hidden, true, 'one failed poll is not an OFFLINE face');
+    answers['/api/avatar/state'] = { state: 'thinking', pending: false };
+    await poll();
+    assert.equal(layer().hidden, false, 'and the turn is still there when he answers again');
+    answers['/api/avatar/state'] = { state: 'absent', pending: false };
+    await poll();
+    assert.equal(layer().hidden, true, 'a deck-api restart in the middle of it: put away, not OFFLINE');
+    // The corner button: auto -> always. Kept up on purpose, it may say so.
+    els['dgl-face-mode'].on.click[0]({ stopPropagation() {} });
+    await settle();
+    assert.deepEqual([layer().hidden, says()], [false, 'OFFLINE'], 'always: kept up, and says that he is not there');
+    answers['/api/avatar/state'] = { state: 'idle', pending: false };
+    await poll();
+    assert.deepEqual([layer().hidden, says()], [false, ''], 'always: relaxed face when he is back');
+  } finally {
+    Object.assign(globalThis, keep);
+    delete globalThis.document;
+    delete globalThis.localStorage;
+  }
 });
 
 test('a touch always puts the Flight Deck\'s face away, and it comes back for the next turn', () => {

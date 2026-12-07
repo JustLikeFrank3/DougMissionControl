@@ -144,7 +144,8 @@ export function deckMode(v) {
    waiting for a yes always has the screen first. */
 export function deckShows(mode, state, blocked) {
   if (mode === 'classic' || state === 'off' || blocked) return false;
-  return mode === 'always' || state !== 'idle';
+  // Douglas not being there is not a turn: auto never covers the surface with it.
+  return mode === 'always' || (state !== 'idle' && state !== 'offline' && state !== 'absent');
 }
 
 /* The still and the loops are kept by a browser for an hour. Asked for by
