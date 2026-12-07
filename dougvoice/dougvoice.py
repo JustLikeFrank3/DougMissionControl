@@ -60,6 +60,11 @@ LCD_W, LCD_H = 240, 280            # the Whisplay's 1.69" ST7789, portrait
 # back to idle after this long, so a lost "played" cannot pin the face.
 HINT_TTL_S = {"listening": 30.0, "thinking": 45.0, "speaking": 90.0}
 DOUGLAS_TIMEOUT_S = 10.0           # no good poll for this long = offline
+# A failed LCD draw is retried this many times in a row (waiting this long
+# times the number of failures between them) before the process is left to
+# systemd; a screen that then ran this long without failing starts the count
+# again.
+LCD_RETRIES, LCD_BACKOFF_S, LCD_STABLE_S = 5, 1.0, 30.0
 
 # Satellite → face events (wyoming-satellite --event-uri). streaming-start is
 # deliberately absent: in always-streaming mode it fires once on connect,
@@ -210,10 +215,12 @@ class StateTracker:
         return recorder, self.muted, self.avatar_pending
 
     def visual(self, now: float) -> str:
-        """Indicators and expressions never own the physical button."""
-        if self.current(now) == "offline":
-            return "offline"
-        state = self.activity(now)
+        """Indicators and expressions never own the physical button. What
+        this microphone is doing (and offline) is said as current() says it,
+        over any expression."""
+        state = self.current(now)
+        if state == "offline" or state in MIC_STATES:
+            return state
         if state != "idle" or self.last_ok is None:
             return state
         if now-self.last_ok <= 2.5:
@@ -365,7 +372,7 @@ def render(state: str) -> bytes:
             rows[y][(cx + inner + 1) * 2:(cx + dx + 1) * 2] = disc * (dx - inner)
         else:
             rows[y][(cx - dx) * 2:(cx + dx + 1) * 2] = disc * (2 * dx + 1)
-    if os.environ.get("DOUGVOICE_AVATAR", "robot") != "legacy":
+    if state not in MIC_STATES and os.environ.get("DOUGVOICE_AVATAR", "robot") != "legacy":
         try:
             with open(os.path.join(os.path.dirname(__file__), "douglas-robot.rgb565"), "rb") as f:
                 portrait = f.read()
@@ -664,26 +671,48 @@ class Face:
                     last_lamp = last_flags = None
                     await asyncio.to_thread(self.board.draw_image,0,0,LCD_W,LCD_H,self.frames[state])
                 prior = pose
-            recorder, muted, pending = flags
+            pending = flags[2]
             if flags != last_flags:
                 await asyncio.to_thread(self.board.draw_image,0,262,LCD_W,16,indicator_strip(*flags))
                 last_flags = flags
-            lamp = (4 if self.reduced else round(3+2*math.sin(now*2.7))) if pending else 0
+            lamp = (4 if self.reduced else round(3+2*math.sin(now*2.7))) if pending and state not in MIC_STATES else 0
             if lamp != last_lamp and (lamp or last_lamp):
                 await asyncio.to_thread(self.board.draw_image,0,0,LCD_W,24,antenna_band(top,lamp/6))
             last_lamp = lamp
-            rgb = led_rgb(recorder or ("muted" if muted and state == "idle" else state), now)
+            await asyncio.sleep(1 / 15)
+
+    async def led_loop(self) -> None:
+        """The RGB LED, on its own so that nothing the LCD does can stop it:
+        a recording's light goes on and off with the recording."""
+        while True:
+            now = time.monotonic()
+            state = self.tracker.visual(now)
+            recorder = self.tracker.signals(now)[0]
+            rgb = led_rgb(recorder or state, now)
             if rgb != self.led:                  # the driver's PWM restarts on every set
                 self.board.set_rgb(*rgb)
                 self.led = rgb
             await asyncio.sleep(1 / 15)
 
     async def display(self) -> None:
-        try:
-            await self.draw_loop()
-        except Exception as err:
-            # The input buttons and Wyoming wake-word proxy share this process.
-            print(f"dougvoice-face: LCD unavailable ({type(err).__name__})", flush=True)
+        """The LCD, kept up. The buttons and the wake-word proxy share this
+        process and a missing LCD must not stop them (NullBoard never fails),
+        but a broken one is not left silently stale either: a failed draw is
+        retried from a blank slate after a short, growing back-off, and
+        LCD_RETRIES failures in a row are raised, so systemd restarts it."""
+        failures = 0
+        while True:
+            started = time.monotonic()
+            try:
+                await self.draw_loop()
+            except Exception as err:
+                failures = 1 if time.monotonic() - started > LCD_STABLE_S else failures + 1
+                print(f"dougvoice-face: LCD error ({type(err).__name__}), "
+                      f"attempt {failures} of {LCD_RETRIES}", flush=True)
+                if failures >= LCD_RETRIES:
+                    raise
+                self.shown = None                # what is on the glass is unknown: draw it all again
+                await asyncio.sleep(LCD_BACKOFF_S * failures)
 
     async def run(self) -> None:
         self.loop = asyncio.get_running_loop()
@@ -695,7 +724,7 @@ class Face:
             servers.append(await asyncio.start_server(
                 self.serve_wake, "127.0.0.1", int(_env(self.env, "WAKE_SHIM_PORT", "10400"))))
         print(f"dougvoice-face: up, mode {listen_mode(self.env)}", flush=True)
-        await asyncio.gather(self.display(), self.poll_douglas(),
+        await asyncio.gather(self.display(), self.led_loop(), self.poll_douglas(),
                              *(s.serve_forever() for s in servers))
 
 
