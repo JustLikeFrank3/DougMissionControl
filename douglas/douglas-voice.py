@@ -6404,6 +6404,7 @@ CAPS_NEWS = ("[Since this conversation last heard from you, what you can do has 
              "it: {what} This is the state of the system, not something anybody said. Go by it from now on, "
              "and mention it only if it bears on what is being talked about.]")
 CAPS: dict = {"said": "", "key": None, "rounds": 0}
+CAPS_WAIT_S = 25.0               # how long the first look waits for the records server to say what it offers
 CAPS_READY = threading.Event()
 NODE = socket.gethostname().split(".")[0][:40]
 BUILD: dict = {"stamp": None, "got": {}}
@@ -6464,7 +6465,14 @@ def caps_tools(units: dict | None, vitals_ok: bool, files: dict | None = None) -
         unit = meta.get("unit") or ""
         u = units.get(unit) if units is not None and unit else None
         available, blocked, why = "yes", "", ""
-        if not there:
+        # The owner's records are set up where there is a server and a key for
+        # it (jc_on). Until that server has said what it offers, or when it
+        # does not answer, the tool is not among his: installed, and not
+        # available, which is a service that is down and not a thing removed.
+        waiting = name == "jobcontext" and not there and jc_on()
+        if waiting:
+            available, blocked, why = "no", "service", "the records server has not said what it offers"
+        elif not there:
             available, blocked = "no", "setting"
             if u is not None and u.get("state") == "active":
                 # Installed and running, and not his yet: what a merge and an
@@ -6489,8 +6497,8 @@ def caps_tools(units: dict | None, vitals_ok: bool, files: dict | None = None) -
             "tools": [{"name": name, "do": list(do or []),
                        **({"schema": {"properties": props, "required": list(spec[3])}} if spec else {})}],
             "service": unit, "node": NODE, "version": files.get(unit, ""),
-            "status": {"implemented": "yes", "deployed": "yes" if there else "no", "available": available,
-                       "software_tested": tested, "hardware_verified": "na"},
+            "status": {"implemented": "yes", "deployed": "yes" if there or waiting else "no",
+                       "available": available, "software_tested": tested, "hardware_verified": "na"},
             "blocked": blocked, "why": why, "changes": meta.get("changes"), "approval": meta.get("approval"),
             "yes_for": meta.get("yes_for"), "limits": meta.get("limits") or []})
     return out
@@ -6780,6 +6788,11 @@ def caps_round() -> tuple[list[dict], bool]:
 def caps_loop() -> None:
     """Keep the list current, and have the model read his instructions again
     when what they say of it has changed."""
+    # The records tool is his only once the records server has said what it
+    # offers, which it does a moment after start-up. Looked at before that, it
+    # was "not set up", and a minute later "installed": news, on the first
+    # day and after every restart, of a thing that had not changed.
+    JC_READY.wait(CAPS_WAIT_S)
     while True:
         try:
             _new, changed = caps_round()

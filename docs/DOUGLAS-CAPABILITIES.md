@@ -199,6 +199,18 @@ log, "recovering Macintosh files is now verified on real hardware" stood
 there after Retro Lab had been taken away, and he read it as how things
 are.
 
+Where nothing has changed, that is said too ("nothing since this list was
+begun, on ...", and after a fortnight "nothing in the last fortnight"), with
+what to say when asked what is new. Left unsaid, on Douglas, he was asked
+what he had gained lately and gave what he has, as if it had just come.
+
+The first look after a start waits for the records server to have said what
+it offers (or to have been tried), and a records server that has not
+answered is "installed, not available", never "not set up". Without that,
+the records tool was not there at the first look and there at the second,
+and he was told "the owner's records is installed and set up now": on the
+first day, and it would have been after every restart.
+
 His face is in the list, and was not: asked about his avatar the evening it
 was first drawn, he said he had none, because nothing he was told said that he
 had a face. It is a capability with no tool, in a line of its own ("How you
@@ -445,10 +457,14 @@ had missed were asked again.
 
 ## What this does not show
 
-- **Nothing here was run on Douglas.** The tests ran in CI and the model
-  questions ran from the workstation against Douglas's model server, with
-  the pipeline from this checkout. The deployed pipeline, `douglas-mcp`,
-  ChatGPT's connector and Open WebUI were not touched. `--live` is for that.
+- **On Douglas, once.** It was deployed on 2026-12-01 (`update.sh`; every
+  service up, Retro Lab among them with an empty archive) and
+  `douglas-eval.py --live` was run through his real chat-page, editor and
+  ChatGPT lines: 25 of 30 answers agreed with the list his running pipeline
+  had written. What the five showed is in
+  [`docs/evals/`](evals/README.md), and two of them were faults of this,
+  put right since. `douglas-mcp`, ChatGPT's connector as a program, Open
+  WebUI's own page, the panel and the phone were not asked that day.
 - **No hardware.** No drive, cartridge reader or old machine was connected
   to anything. "Hardware that is connected" was a stand-in saying so. Retro
   Lab's own record stands: nothing has been verified on physical hardware
