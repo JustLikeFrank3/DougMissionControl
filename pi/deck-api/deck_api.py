@@ -2199,7 +2199,7 @@ def avatar_state() -> dict:
             recording = douglas_recording(got)
             if recording:
                 out["recorder"] = recording["state"]
-            if recording or got.get("meeting_working") is True:
+            if recording:
                 out["meeting"] = True
     _avatar_state.update(at=now, got=out)
     return out
