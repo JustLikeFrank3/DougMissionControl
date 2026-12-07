@@ -620,7 +620,7 @@ class Store:
                 entity TEXT NOT NULL REFERENCES entities(id));
             INSERT INTO entities VALUES ('douglas','Douglas');
             INSERT INTO aliases VALUES('douglas','douglas'),('doug','douglas');
-            UPDATE memories SET verified='legacy-review', durable=1;
+            UPDATE memories SET verified='legacy-review';
             CREATE TABLE preference_evidence (
                 memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
                 conversation TEXT NOT NULL, PRIMARY KEY(memory,conversation));
@@ -766,14 +766,16 @@ class Store:
         except (TypeError, ValueError):
             due = None
         now = time.time()
+        # What migrated from before the review marks stays the owner's to replace, as it was; an anonymous capture still cannot.
+        open_to = ("unverified", "legacy-review") if READ_AUDIENCE.get() == "owner" else ("unverified",)
         with self.tx():
             # What there is on this subject already. A task that is done is not
             # in the way of a new one, and is not replaced by it.
             same = self.db.execute("SELECT * FROM memories WHERE kind = ? AND subject_key = ? AND "
-                                   "status = 'active' AND audience = 'owner' AND (source != 'owner' OR ? = 'owner') AND verified='unverified' AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
-                                   "ORDER BY updated DESC", (kind, key, READ_AUDIENCE.get(), source_entity, subject_entity, predicate)).fetchall() if key else []
+                                   "status = 'active' AND audience = 'owner' AND (source != 'owner' OR ? = 'owner') AND (verified='unverified' OR (verified='legacy-review' AND ? = 'owner')) AND sensitivity='unreviewed' AND via != 'import' AND source_entity IS ? AND subject_entity IS ? AND predicate IS ? AND (kind != 'task' OR done IS NULL) "
+                                   "ORDER BY updated DESC", (kind, key, READ_AUDIENCE.get(), READ_AUDIENCE.get(), source_entity, subject_entity, predicate)).fetchall() if key else []
             near = same or [row for row in self.like(text, kind, self.db)
-                            if (row["source"] != "owner" or READ_AUDIENCE.get() == "owner") and row["audience"] == "owner" and row["verified"] == "unverified" and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
+                            if (row["source"] != "owner" or READ_AUDIENCE.get() == "owner") and row["audience"] == "owner" and row["verified"] in open_to and row["sensitivity"] == "unreviewed" and row["via"] != "import" and row["source_entity"] == source_entity and row["subject_entity"] == subject_entity and row["predicate"] == predicate]
             for old in near:
                 if said_again(text, old["text"]):             # the same memory, said twice
                     self.db.execute("UPDATE memories SET updated = ?, confidence = ? WHERE id = ?",
