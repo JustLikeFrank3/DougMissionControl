@@ -2204,9 +2204,10 @@ class Desk:
                 if op == "investigate":
                     args=req.get("arguments")
                     out=knowledge.query(self.store,req.get("tool"),args,audience)
-                    out["scope"]=audience
-                    if "items" in out:
-                        out["result"]="matches" if out["items"] or out.get("record_mentions") else "no_matches"
+                    if audience!="owner" or req.get("tool")=="memory_inspect" or ("items" in out and not out["items"]):
+                        out["scope"]=audience
+                        if "items" in out:
+                            out["result"]="matches" if out["items"] or out.get("record_mentions") else "no_matches"
 
                 elif op in ("knowledge_preview","knowledge_apply") and role=="owner":
                     args=req.get("arguments")
