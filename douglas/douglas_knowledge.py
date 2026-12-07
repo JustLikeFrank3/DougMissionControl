@@ -265,13 +265,16 @@ def entities(store,args,audience):
             words = re.findall(r"[^\W_]+", value, re.UNICODE)
             mentions = []
             if words:
-                phrase = '"' + " ".join(words) + '"'
+                # Titles and names can occur on opposite sides of a relationship:
+                # e.g. "Aunt Lark" and "Lark is Alex's aunt" support the same lookup.
+                terms = " AND ".join('"' + word + '"' for word in words)
                 mentions = [dict(row) for row in db.execute(
                     "SELECT m.id, substr(m.text,1,600) AS text, m.source, m.verified "
                     "FROM memories_fts JOIN memories m ON m.id=memories_fts.rowid "
                     "WHERE memories_fts MATCH ? AND m.status='active' "
                     "AND (m.expires IS NULL OR m.expires>unixepoch()) "
-                    "ORDER BY bm25(memories_fts,3.0,1.0),m.id LIMIT ?", (phrase,min(lim,3)))]
+                    "ORDER BY (instr(lower(m.text),lower(?))>0) DESC, bm25(memories_fts,3.0,1.0),m.id LIMIT ?",
+                    (terms," ".join(words),min(lim,3)))]
             return {**page([],lim,off), "directory_match":False, "record_mentions":mentions,
                     "note":"These are references in accessible records. Use their text as evidence. "
                            "An empty directory result alone cannot establish that the person is unknown."}

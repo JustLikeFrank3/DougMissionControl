@@ -67,7 +67,7 @@ class KnowledgeTests(unittest.TestCase):
             self.assertTrue(finished.wait(1))
         thread.join()
     def test_unregistered_name_can_have_scoped_documentary_evidence(self):
-        memory = self.add("Aunt Lark gave Alex a brass telescope.", "alex")
+        memory = self.add("Lark is Alex's aunt and gave Alex a brass telescope.", "alex")
         for action,key in (("search","query"),("resolve","query"),("profile","entity")):
             args={key:"Aunt_Lark"}
             result=self.read("memory_entities",action,**args)
