@@ -5400,6 +5400,16 @@ mp.st.update(state="speaking")
 check("nothing is begun aloud while he is in a turn, whoever asks for it: nothing said, nothing on the screens",
       (mp.announce("A notice. Something."), SPOKEN, len(mem_lines()) - before), (False, [], 0))
 mp.st.update(state="idle")
+SPOKEN.clear()
+before = len(mem_lines())
+check("an owner answer asked aloud at the panel is said aloud, and only said: nothing of it on the house's screens",
+      (mp.speak_owner("Shannon is somebody you know."), SPOKEN, len(mem_lines()) - before, mp.state),
+      (True, ["Shannon is somebody you know."], 0, "idle"))
+mp.st.update(state="thinking")
+check("and not over somebody else's turn", (mp.speak_owner("Later."), len(SPOKEN)), (False, 1))
+mp.st.update(state="idle")
+check("nothing to say is nothing said", (mp.speak_owner(""), mp.speak_owner(None), len(SPOKEN)), (False, False, 1))
+SPOKEN.clear()
 
 
 class Refuses:                 # a pipeline that will not begin: somebody started talking in between

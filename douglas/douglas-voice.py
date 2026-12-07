@@ -11247,6 +11247,31 @@ class Pipeline:
                     self.st.update(state="idle")
         return True
 
+    def speak_owner(self, text: str) -> bool:
+        """The answer to a question the owner asked aloud at the panel, in
+        owner mode: said in the room it was asked in, and only said. It is
+        the owner's conversation's, so it is not put in the house's
+        transcript or on the screens as a line of his. Anyone speaking or
+        typing cuts it short, as any turn. Whether it was begun."""
+        if not isinstance(text, str) or not text.strip():
+            return False
+        if self.ears is not None and not self.ears.may_voice():
+            return False                # a meeting is being recorded: it stays in words
+        with self._lock:
+            if self.state != "idle":
+                return False            # somebody else's turn has the room now
+            self._turn += 1
+            turn = self._turn
+        try:
+            self._speak(speakable(text[:4000]), turn)
+        except Exception as e:                   # noqa: BLE001 - it is in the owner's conversation all the same
+            log(f"an owner answer could not be said aloud: {type(e).__name__}")
+        finally:
+            with self._lock:
+                if self._current(turn):
+                    self.st.update(state="idle")
+        return True
+
     def _speak(self, reply: str, turn: int) -> None:
         if self.ears is not None and not self.ears.may_voice():
             log("not said aloud: a meeting is being recorded")     # it is on the screens, in words
@@ -11765,7 +11790,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/house-history", "/panel-capture", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
+        if u.path not in ("/house-history", "/panel-capture", "/panel-speak", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -11792,6 +11817,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/panel-capture":
             r = PIPE.panel_capture(body.get("action"),body.get("ticket"))
             return self._send(200,r)
+        if u.path == "/panel-speak":
+            return self._send(200,{"ok":PIPE.speak_owner(body.get("text"))})
         if u.path == "/approve":
             # An answer from one of the owner's screens to the change that is
             # waiting: true or false, and nothing that only looks like one.
