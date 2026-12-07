@@ -700,7 +700,7 @@ function trySend() {
     if (r && r.ok) {
       endAsk();
       if (mine.kind === 'voice') {
-        if (r.sound) playSpeech(Uint8Array.from(atob(r.sound), c => c.charCodeAt(0)).buffer, mine.body.id, true);
+        if (r.sound) playSpeech(Uint8Array.from(atob(r.sound), c => c.charCodeAt(0)).buffer, mine.body.id);
         else dglNote('The answer is in the conversation.', 4000);
       } else {
         $('dgl-ask-text').value = '';
@@ -1013,7 +1013,7 @@ function fetchSpeech() {
   });
 }
 
-function playSpeech(buf, turn, privateReply = false) {
+function playSpeech(buf, turn) {
   stopSpeaking();
   if (!player) {                               // no press has made one: it cannot be started
     dglNote('His reply is in the log above. Hold the button once and the next one will be spoken.', 8000);
@@ -1038,7 +1038,7 @@ function playSpeech(buf, turn, privateReply = false) {
   // With his face on, the voice waits for the first few pictures: 700 ms at
   // most, and not at all if the workstation has none to give. The player is
   // the same one, played the same way; the face reads its clock.
-  if (!privateReply && face && faceOn && face.state !== 'off') {
+  if (face && faceOn && face.state !== 'off') {
     face.speak(buf, turn, function () {
       return speaking === mine ? player.currentTime * 1000 : NaN;
     }).then(start);

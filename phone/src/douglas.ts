@@ -278,7 +278,7 @@ export function useDouglas(): Douglas {
     try { was.file.delete(); } catch { /* gone already */ }
   }, [face]);
 
-  const playSpeech = useCallback(async (id: string, bytes: Uint8Array, privateReply = false) => {
+  const playSpeech = useCallback(async (id: string, bytes: Uint8Array) => {
     stopSpeaking();
     await playback();
     try {
@@ -294,7 +294,7 @@ export function useDouglas(): Douglas {
       });
       // With his face on, the voice waits for the first few pictures: 700 ms
       // at most, and not at all if the workstation has none to give.
-      if (!privateReply) await face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
+      await face.speak(bytes, id, () => (speaking.current === mine ? player.currentTime * 1000 : NaN));
       if (speaking.current !== mine) return;    // cut off while the face was getting ready
       player.play();
     } catch {
@@ -304,7 +304,7 @@ export function useDouglas(): Douglas {
     bump();
   }, [stopSpeaking, face, say, bump]);
 
-  playOwner.current = (id, bytes) => { void playSpeech(id, bytes, true); };
+  playOwner.current = (id, bytes) => { void playSpeech(id, bytes); };
   const conversation = async (op:'room_turn'|'resume'|'new'|'delete',target?:string) => {
     if (ownerBusy.current) return;
     const mine=epoch.current;
