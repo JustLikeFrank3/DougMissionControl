@@ -372,6 +372,7 @@ chown root:root /etc/douglas/open-webui.env && chmod 600 /etc/douglas/open-webui
 step "douglas-voice"
 install -m 644 "$here/douglas_attribution.py" /opt/douglas/douglas_attribution.py
 install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
+install -m 644 "$here/douglas_papers.py" /opt/douglas/douglas_papers.py
 install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 # The list of what he can do: a module the pipeline loads from beside itself.

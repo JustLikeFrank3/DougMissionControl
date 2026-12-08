@@ -179,11 +179,15 @@ class Said(Exception):
     busy, or that the message is not one he takes."""
 
 
-def through_douglas(messages: list[dict]) -> str:
+def through_douglas(messages: list[dict], conversation: str = "") -> str:
     """One message to Douglas himself, over the pipeline's line. The
-    conversation so far goes with it: on this line he keeps none of his own."""
+    conversation so far goes with it: on this line he keeps none of his own.
+    Its id goes too, for the Douglas Papers to file the exchange under."""
+    body = {"model": "douglas", "messages": messages, "stream": False}
+    if conversation:
+        body["metadata"] = {"conversation": conversation}
     req = urllib.request.Request(f"{LINE_URL}/chat/completions",
-                                 data=json.dumps({"model": "douglas", "messages": messages, "stream": False}).encode(),
+                                 data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + LINE_TOKEN})
     try:
         with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as r:
@@ -325,8 +329,8 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
         if himself:
             # His own instructions and memory are the pipeline's to add: what
             # goes is this session's conversation and the message.
-            reply = unthought((through_douglas if llm is complete else llm)(
-                [*turns, {"role": "user", "content": message}]))
+            said = [*turns, {"role": "user", "content": message}]
+            reply = unthought(through_douglas(said, cid) if llm is complete else llm(said))
         else:
             reply = unthought(llm([{"role": "system", "content": PERSONA}, *turns,
                                    {"role": "user", "content": message}]))

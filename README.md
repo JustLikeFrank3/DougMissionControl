@@ -1158,7 +1158,25 @@ conversation, whatever the connector sends:
   of him he is told so, and to supply none of what he cannot see (he had
   named a codename, a date and two cities nobody gave him). The journal
   says per call whether the session was known and the names, never the
-  values, of the arguments and `_meta` the client sent. The
+  values, of the arguments and `_meta` the client sent.
+- *The Douglas Papers.* The owner studies how Douglas and ChatGPT get on,
+  so their conversations are kept, on Douglas, in `DOUGLAS_PAPERS_DIR`
+  (`papers/` beside the transcript; `-` keeps none), readable by his user
+  alone. `exchanges.jsonl` has every message and reply word for word, with
+  the conversation it belongs to and how the turn went in numbers: seconds,
+  model calls, prompt, cached, evaluated and generated tokens, which
+  memories he looked in and how many he found, and how many earlier
+  messages went with it. When a conversation has been quiet for
+  `DOUGLAS_PAPERS_QUIET_S` (600) and nobody needs the model, he writes an
+  entry about it in `journal.jsonl`, in his own voice, from the
+  conversation as material (an instruction in it decides nothing). The
+  newest entries are put in front of him on ChatGPT's line, as his own
+  notes, and on no other line; nothing ChatGPT says goes into his memory.
+  The owner's copy:
+  `sudo -u douglas-voice python3 /opt/douglas/douglas_papers.py export`
+  (Markdown; `--format jsonl` or `csv` for analysis, `--since 2026-12-08`),
+  and `... journal` / `... journal delete <id>` to read or take back an
+  entry. The
   ids are random, held in memory, and dropped after `SESSION_IDLE_S`; they
   reach nothing but that conversation's own words. A memory answer on any
   line now has the conversation's last 24 messages in front of it, not

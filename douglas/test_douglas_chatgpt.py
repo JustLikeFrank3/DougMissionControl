@@ -127,6 +127,8 @@ class Himself(unittest.TestCase):
         # the session's conversation so far and the message, and nothing else.
         self.assertEqual((path, auth), ("/v1/chat/completions", "Bearer the-connectors-own-token"))
         self.assertEqual((body["model"], body["stream"]), ("douglas", False))
+        cid = re.search(r"\[conversation_id: ([\w-]+)\]", second[0]).group(1)
+        self.assertEqual(body["metadata"], {"conversation": cid}, "the id goes along, for the papers to file it under")
         self.assertEqual([(m["role"], m["content"]) for m in body["messages"]],
                          [("user", "How does your owner take his coffee?"), ("assistant", "Your owner takes his coffee black."),
                           ("user", "And his tea?")])
