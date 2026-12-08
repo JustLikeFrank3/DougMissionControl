@@ -30,8 +30,7 @@ var FRAG = [
   'uniform vec2 ant;',
   'uniform vec4 light;',                // glow, plate, flickL, flickR
   'uniform float dim;',
-  'float lift(vec2 q, vec2 c, vec2 r){ vec2 d = (q-c)/r; return pow(max(0., 1.-dot(d,d)), 2.); }',
-  'void main(){',
+    'void main(){',
   '  vec2 q = v;',
   // head: about the neck, the body below it held
   '  vec2 c = vec2(.5, .78);',
@@ -44,14 +43,23 @@ var FRAG = [
   '  if (q.y < .238) {',
   '    float t0 = clamp((q.x-.27)/.16, 0., 1.), t1 = clamp((q.x-.58)/.14, 0., 1.);',
   '    float yt = 1.-q.y/.238; yt *= yt;',
-  '    if (q.x > .27 && q.x < .43) q.x -= ant.x*.004*pow(sin(3.14159*t0),2.)*yt;',
-  '    else if (q.x > .58 && q.x < .72) q.x -= ant.y*.004*pow(sin(3.14159*t1),2.)*yt;',
+  '    if (q.x > .27 && q.x < .43) q.x -= ant.x*.013*pow(sin(3.14159*t0),2.)*yt;',
+  '    else if (q.x > .58 && q.x < .72) q.x -= ant.y*.013*pow(sin(3.14159*t1),2.)*yt;',
   '  }',
   '  vec2 at = q;',                     // where the lights and shutters are measured
   // brows and the mouth's corners: lifted
-  '  q.y += .012*brow.x*lift(q, vec2(.392,.400), vec2(.105,.065));',
-  '  q.y += .012*brow.y*lift(q, vec2(.603,.400), vec2(.105,.065));',
-  '  q.y += .017*smile*(lift(q, vec2(.390,.658), vec2(.060,.055)) + lift(q, vec2(.618,.658), vec2(.060,.055)));',
+  // A brow sits on its eye's ring (brow .37-.445, ring from .435), so it
+  // goes up as one piece and the band from it to the iris (.425-.462) is
+  // stretched: the ring's top widens with it, as a surprised eye does,
+  // instead of being uncovered and copied. Even across the whole ring, so
+  // nothing in the eye is sheared; faded out in the plain face either side.
+  '  float by = smoothstep(.31, .37, q.y)*(1.-smoothstep(.425, .462, q.y));',
+  '  vec2 bw = clamp(brow, -1.2, 1.2);',
+  '  q.y += .016*bw.x*by*smoothstep(.245, .28, q.x)*(1.-smoothstep(.478, .505, q.x));',
+  '  q.y += .016*bw.y*by*smoothstep(.51, .537, q.x)*(1.-smoothstep(.712, .745, q.x));',
+  // The mouth's line bent: corners (.385 / .62, .65) up, the middle held.
+  '  float mu = (q.x-.5)/.125, my = (q.y-.665)/.06;',
+  '  q.y += .022*smile*mu*mu*(1.-smoothstep(1., 1.5, abs(mu)))*pow(max(0., 1.-my*my), 2.);',
   // gaze: the iris moved inside each round glass
   '  for (int i = 0; i < 2; i++) {',
   // The eyeballs themselves, measured on the portrait (the Python's .392 /
@@ -60,9 +68,9 @@ var FRAG = [
   // (|gaze| <= 1) reaches the bezel: the rim is never dragged in.
   '    float cx = i == 0 ? .381 : .616;',
   '    vec2 d = vec2((q.x-cx)/.060, (q.y-.495)/.062);',
-  '    float glass = clamp((1.-length(d))/.42, 0., 1.);',
+  '    float glass = clamp((1.-length(d))/.55, 0., 1.);',
   '    float gx = gaze.x + (i == 0 ? -vg : vg);',
-  '    q += vec2(-.016*gx, .013*gaze.y + .004*abs(gx))*glass;',
+  '    q += vec2(-.022*gx, .017*gaze.y + .004*abs(gx))*glass;',
   '  }',
   // jaw: the plates parted along the smile seam
   '  if (jaw > .01 && q.x > .38 && q.x < .63 && q.y > .638 && q.y < .786) {',

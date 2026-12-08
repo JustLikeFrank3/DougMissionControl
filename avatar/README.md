@@ -550,6 +550,14 @@ still as before.
 - **The eyes**: the eyeballs are at x .381 / .616, y .495 on the portrait (the
   Python renderer's .392 / .605 are the irises, which look slightly inward);
   the gaze warp, shutters and glow are centred there.
+- **The brows and mouth** (8 December 2026, made bigger after the first look
+  on the panel): a brow sits on its eye's ring (brow y .37–.445, ring from
+  .435), so lifting it alone uncovers the ring and copies it. Each brow goes up
+  as one piece, evenly across its whole ring, and the band from it down to the
+  iris (.425–.462) stretches; values past ±1.2 are clipped. The mouth's line
+  (corners .385 / .62 at y .65) is bent as a whole, corners up and the middle
+  held, not lifted at two points. Every warp's gain stays below where its
+  slope reaches 1, the point at which the picture would fold over itself.
 
 Measured 7 December 2026, `pi/deck-ui/avatar-ambient.html?bench=30`, 460 px
 face, headless Chrome 150 on the workstation, against the 34 s idle loop the

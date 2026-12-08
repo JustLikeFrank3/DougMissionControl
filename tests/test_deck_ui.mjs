@@ -1996,7 +1996,7 @@ test('demeanor: the expressions can be told apart, and from his moods', () => {
   assert.ok(Math.abs(poses.curious.tilt) > 2.5 && Math.abs(poses.curious.antL - poses.curious.antR) > 0.4, 'curious: tilt, antennas uneven');
   assert.ok(poses.amused.smile > 0.3 && Math.abs(poses.amused.tilt) > 1.5, 'amused: a tilt and the corners up');
   assert.ok(poses.excited.glow > 0.12 && poses.excited.lidL < 0.05, 'excited: brighter, wide');
-  assert.ok(poses.excited.glow < 0.3 && poses.excited.lean < 0.03, 'excited, but not a mascot');
+  assert.ok(poses.excited.glow < 0.4 && poses.excited.lean < 0.05, 'excited, but not a mascot');
 });
 
 test('demeanor: while he speaks he holds still; a cue in his reply waits for the end of it', () => {

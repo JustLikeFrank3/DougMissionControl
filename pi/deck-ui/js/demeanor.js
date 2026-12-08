@@ -77,24 +77,24 @@ function envelope(t, len, a, b) {
 var MOOD = {
   neutral:   { home: [0, 0], spread: 0.55, operator: 0.5, fix: [0.9, 3.6], blink: [2.4, 6.5], slow: 0.08,
                lid: 0.07, brow: [0, 0], tilt: 0, dy: 0, lean: 0, glow: 0, plate: 0, dim: 0,
-               fidget: [8, 26], still: 0.22, energy: 0.6, micro: 0.5 },
+               fidget: [5, 15], still: 0.15, energy: 0.7, micro: 0.6 },
   attentive: { home: [0, 0], spread: 0.25, operator: 0.88, fix: [1.2, 4.5], blink: [2.6, 6], slow: 0.03,
-               lid: 0, brow: [0.18, 0.18], tilt: 0, dy: -0.002, lean: 0.01, glow: 0.07, plate: 0, dim: 0,
+               lid: 0, brow: [0.35, 0.35], tilt: 0, dy: -0.004, lean: 0.022, glow: 0.12, plate: 0, dim: 0,
                fidget: [22, 45], still: 0.35, energy: 0.35, micro: 0.35 },
   listening: { home: [0, 0], spread: 0.12, operator: 0.97, fix: [1.5, 5], blink: [2.8, 6], slow: 0,
-               lid: 0, brow: [0.25, 0.25], tilt: 0, dy: -0.003, lean: 0.016, glow: 0.14, plate: 0, dim: 0,
+               lid: 0, brow: [0.45, 0.45], tilt: 0, dy: -0.005, lean: 0.03, glow: 0.22, plate: 0, dim: 0,
                fidget: [40, 80], still: 0.6, energy: 0.25, micro: 0.25 },
   thinking:  { home: [0.55, 0.5], spread: 0.35, operator: 0.06, fix: [0.6, 2.2], blink: [1.8, 4.5], slow: 0.05,
-               lid: 0.1, brow: [0.1, 0.9], tilt: 1.5, dy: 0, lean: 0, glow: 0.05, plate: 0.1, dim: 0,
+               lid: 0.12, brow: [0.05, 1.1], tilt: 3.5, dy: 0, lean: 0, glow: 0.05, plate: 0.1, dim: 0,
                fidget: [6, 16], still: 0.1, energy: 0.7, micro: 0.6, pulse: 2.2 },
   working:   { home: [-0.15, -0.5], spread: 0.3, operator: 0.04, fix: [0.25, 0.8], blink: [2.5, 6], slow: 0,
                lid: 0.16, brow: [0.15, 0.15], tilt: -0.8, dy: 0.002, lean: 0.004, glow: 0.04, plate: 0.08, dim: 0,
                fidget: [12, 30], still: 0.15, energy: 0.5, micro: 0.2, pulse: 1.3, read: true },
   bored:     { home: [0, -0.1], spread: 0.95, operator: 0.14, fix: [1.6, 6.5], blink: [3, 8], slow: 0.45,
-               lid: 0.27, brow: [-0.1, -0.1], tilt: 0, dy: 0.006, lean: 0, glow: -0.05, plate: 0, dim: 0,
+               lid: 0.3, brow: [-0.3, -0.3], tilt: 0, dy: 0.01, lean: 0, glow: -0.05, plate: 0, dim: 0,
                fidget: [5, 14], still: 0.3, energy: 0.85, micro: 0.3 },
   resting:   { home: [0, -0.35], spread: 0.2, operator: 0.05, fix: [5, 14], blink: [6, 14], slow: 1,
-               lid: 0.8, brow: [-0.15, -0.15], tilt: -1, dy: 0.012, lean: 0, glow: -0.28, plate: -0.1, dim: 0.28,
+               lid: 0.8, brow: [-0.3, -0.3], tilt: -2.5, dy: 0.016, lean: 0, glow: -0.28, plate: -0.1, dim: 0.28,
                fidget: [45, 120], still: 0.65, energy: 0.2, micro: 0 },
   speaking:  { home: [0, 0], spread: 0.05, operator: 1, fix: [2, 5], blink: [3, 6], slow: 0,
                lid: 0, brow: [0, 0], tilt: 0, dy: 0, lean: 0, glow: 0, plate: 0, dim: 0,
@@ -189,7 +189,7 @@ export function createDemeanor(opts) {
     if (ctx.state === 'speaking') { held = { name: name, at: now }; return true; }
     expr = { name: name, at: now, len: len || { amused: 2.6, exasperated: 2.4, curious: 3.2,
       satisfied: 1.9, excited: 2.6 }[name], side: rnd() < 0.5 ? -1 : 1 };
-    if (name === 'excited') { ant.L.v += 18; ant.R.v -= 18; }
+    if (name === 'excited') { ant.L.v += 30; ant.R.v -= 30; }
     if (name === 'curious') { gazeTo(expr.side * 0.35, 0.1, 1.2); }
     return true;
   }
@@ -257,11 +257,11 @@ export function createDemeanor(opts) {
     var name = names[i];
     fid.used[name] = now; fid.last = name;
     var side = rnd() < 0.5 ? 'L' : 'R';
-    if (name === 'antenna') ant[side].v += (rnd() < 0.5 ? -1 : 1) * between([10, 22]);
-    else if (name === 'antennas') { ant.L.v += between([8, 16]); ant.R.v -= between([8, 16]); }
+    if (name === 'antenna') ant[side].v += (rnd() < 0.5 ? -1 : 1) * between([16, 30]);
+    else if (name === 'antennas') { ant.L.v += between([14, 24]); ant.R.v -= between([14, 24]); }
     else if (name === 'posture') {
-      posture = { tilt: (rnd() - 0.5) * 3.2, dy: (rnd() - 0.3) * 0.006, dx: (rnd() - 0.5) * 0.006 };
-    } else if (name === 'tick') { tick = { at: now, amp: (rnd() < 0.5 ? -1 : 1) * between([0.8, 1.6]) }; }
+      posture = { tilt: (rnd() - 0.5) * 6.5, dy: (rnd() - 0.3) * 0.01, dx: (rnd() - 0.5) * 0.014 };
+    } else if (name === 'tick') { tick = { at: now, amp: (rnd() < 0.5 ? -1 : 1) * between([1.6, 3]) }; }
     else if (name === 'flicker') flick = { at: now, eye: rnd() < 0.5 ? 0 : 1 };
     else if (name === 'glance') {
       var p = PLACES[Math.floor(rnd() * PLACES.length)];
@@ -335,9 +335,11 @@ export function createDemeanor(opts) {
 
     // Spontaneous expression: rare, and only when nothing is going on.
     if (now > spont.next) {
-      spont.next = now + between([120, 360]);
+      spont.next = now + between([55, 170]);
       if (!expr && (mood === 'neutral' || mood === 'bored') && fid.still < now) {
-        express(mood === 'bored' && rnd() < 0.45 ? 'exasperated' : 'curious');
+        var r0 = rnd();
+        express(mood === 'bored' ? (r0 < 0.45 ? 'exasperated' : r0 < 0.7 ? 'amused' : 'curious')
+                                 : (r0 < 0.6 ? 'curious' : 'amused'));
       }
     }
     if (expr && now - expr.at > expr.len) expr = null;
@@ -365,17 +367,17 @@ export function createDemeanor(opts) {
     if (ctx.pending && mood === 'attentive') T.glow += 0.04 * (1 + Math.sin(now * 2));
     if (mood !== 'speaking') {
       // The head goes a little the way the eyes went, and a little later.
-      T.tilt += -gx * 1.6; T.dx += gx * 0.006; T.dy += -gy * 0.004;
+      T.tilt += -gx * 3.2; T.dx += gx * 0.012; T.dy += -gy * 0.007;
     }
     var antRest = 0;
 
     if (expr) {
       var u = now - expr.at, e = envelope(u, expr.len, 0.3, 0.6), s = expr.side;
       if (expr.name === 'amused') {
-        T.tilt += -3.2 * s * e; T.browL += (s > 0 ? 0.75 : 0) * e; T.browR += (s < 0 ? 0.75 : 0) * e;
-        T.lidL += 0.2 * e; T.lidR += 0.2 * e; T.smile += 0.65 * e;
+        T.tilt += -6 * s * e; T.browL += (s > 0 ? 1 : 0.3) * e; T.browR += (s < 0 ? 1 : 0.3) * e;
+        T.lidL += 0.3 * e; T.lidR += 0.3 * e; T.smile += 1 * e;
         var ch = u > 0.35 && u < 1.25 ? Math.sin((u - 0.35) * 2 * Math.PI * 3.3) : 0;   // three small bobs
-        T.dy += 0.0028 * Math.max(0, ch) * e; T.jaw += 0.12 * Math.max(0, ch) * e;
+        T.dy += 0.006 * Math.max(0, ch) * e; T.jaw += 0.4 * Math.max(0, ch) * e;
         if (u < 0.5) { T.gx = gx * (1 - e); T.gy = gy * (1 - e); }                      // a look at the operator first
         else { T.gx = 0.35 * s; T.gy = -0.15; }
       } else if (expr.name === 'exasperated') {
@@ -383,28 +385,30 @@ export function createDemeanor(opts) {
         var close = envelope(u, 1.0, 0.45, 0.35);
         T.lidL = Math.max(T.lidL, 0.95 * close); T.lidR = Math.max(T.lidR, 0.95 * close);
         T.gy = 0.85 * e; T.gx = 0.35 * s * e;
-        T.tilt += 2.2 * s * e; T.dy += 0.005 * envelope(u, 1.6, 0.5, 0.8);
-        T.browL -= 0.25 * e; T.browR -= 0.25 * e; T.glow -= 0.07 * e;
+        T.tilt += 4.5 * s * e; T.dy += 0.012 * envelope(u, 1.6, 0.5, 0.8);
+        T.browL -= 0.5 * e; T.browR -= 0.5 * e; T.glow -= 0.12 * e; T.smile -= 0.35 * e;
+        T.jaw += 0.18 * envelope(u, 1.8, 0.5, 0.7);
       } else if (expr.name === 'curious') {
-        T.tilt += 4.2 * s * e; T.lidL = T.lidR = 0;
-        if (s > 0) T.browL += 0.9 * e; else T.browR += 0.9 * e;
-        antRest = 2.0 * s * e;
-        T.glow += 0.1 * e; T.lean += 0.01 * e;
+        T.tilt += 7.5 * s * e; T.lidL = T.lidR = 0;
+        if (s > 0) { T.browL += 1.2 * e; T.browR -= 0.2 * e; } else { T.browR += 1.2 * e; T.browL -= 0.2 * e; }
+        antRest = 3.0 * s * e;
+        T.glow += 0.25 * e; T.lean += 0.03 * e;
       } else if (expr.name === 'satisfied') {
-        T.dy += 0.008 * envelope(u, 0.75, 0.22, 0.45);   // one nod, small
-        T.smile += 0.45 * e; T.lidL += 0.16 * e; T.lidR += 0.16 * e; T.glow += 0.06 * e;
+        T.dy += 0.016 * envelope(u, 0.75, 0.22, 0.45);   // one nod
+        T.smile += 0.8 * e; T.lidL += 0.25 * e; T.lidR += 0.25 * e; T.glow += 0.14 * e;
+        T.browL += 0.3 * e; T.browR += 0.3 * e;
         T.gx = gx * (1 - e); T.gy = gy * (1 - e);
       } else if (expr.name === 'excited') {
-        T.lidL = T.lidR = 0; T.glow += 0.2 * e; T.plate += 0.1 * e; T.lean += 0.014 * e;
-        T.browL += 0.45 * e; T.browR += 0.45 * e; T.dy += -0.004 * e;
-        T.dy += 0.0015 * Math.sin(u * 2 * Math.PI * 2.2) * e;
+        T.lidL = T.lidR = 0; T.glow += 0.3 * e; T.plate += 0.2 * e; T.lean += 0.025 * e;
+        T.browL += 0.8 * e; T.browR += 0.8 * e; T.dy += -0.008 * e; T.smile += 0.5 * e;
+        T.dy += 0.0035 * Math.sin(u * 2 * Math.PI * 2.2) * e;
       }
     }
 
     if (sigh.at >= 0) {
       var su = now - sigh.at;
       if (su > 2.4) sigh.at = -1;
-      else { T.dy += 0.009 * envelope(su, 2.4, 0.8, 1.2); T.lidL += 0.2 * envelope(su, 2.4, 0.6, 1); T.lidR = T.lidL; }
+      else { T.dy += 0.016 * envelope(su, 2.4, 0.8, 1.2); T.browL -= 0.3 * envelope(su, 2.4, 0.6, 1); T.browR = T.browL; T.lidL += 0.2 * envelope(su, 2.4, 0.6, 1); T.lidR = T.lidL; }
     }
     if (tick.at >= 0) {
       var tu = now - tick.at;
