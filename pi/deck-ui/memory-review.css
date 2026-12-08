@@ -83,3 +83,9 @@
   min-height: 44px; padding: 10px 14px; box-sizing: border-box;
 }
 .conversation-actions summary { cursor: pointer; color: var(--cy); }
+
+.papers .papers-list { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.papers .papers-entry { max-width: none; }
+.papers .papers-entry .txt { white-space: pre-wrap; }
+.papers .papers-entry button { margin-top: 6px; }
+.papers .papers-status { color: var(--mut); margin: 8px 0 0; }

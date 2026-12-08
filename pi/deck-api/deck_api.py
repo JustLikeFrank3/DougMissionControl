@@ -3279,6 +3279,51 @@ def relay_owner_chat(body, name="conversation"):
     return 200,result
 
 
+SAVE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.md")
+
+
+def save_to_workstation(name, text):
+    """A file for the owner, into the Downloads folder of whichever system
+    the workstation is running, through that system's boot agent (POST
+    /save, the file base64 in the body). Returns (ok, where it went or why
+    it did not)."""
+    os_now = DECK.state["workstation"]["os"]
+    if os_now == "windows":
+        token, base = AGENT_TOKEN, f"http://{WS_LAN}:{AGENT_PORT}"
+    elif os_now == "linux":
+        token, base = LINUX_AGENT_TOKEN, f"http://{linux_host()}:{LINUX_AGENT_PORT}"
+    else:
+        return False, f"The workstation is {os_now}, so there is no Downloads folder to send it to."
+    if not token:
+        return False, f"No token for the {os_now} agent in /etc/flightsim/boot.env."
+    if not isinstance(name, str) or not SAVE_NAME.fullmatch(name):
+        name = time.strftime("douglas-papers-%Y-%m-%d.md")
+    req = urllib.request.Request(f"{base}/save?{urlencode({'token': token, 'name': name})}",
+                                 data=base64.b64encode(text.encode("utf-8")), method="POST",
+                                 headers={"Content-Type": "text/plain"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return True, r.read(2000).decode("utf-8", "replace").strip()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False, f"The {os_now} boot agent is older than this: rerun its setup to give it /save."
+        return False, f"The {os_now} boot agent refused it ({e.code})."
+    except OSError:
+        return False, f"The {os_now} boot agent did not answer."
+
+
+def papers_save():
+    """The Douglas Papers' transcript, from Douglas into the workstation's Downloads."""
+    code, result = relay_owner_chat({"op": "papers_export"})
+    if code != 200 or not result.get("ok") or not isinstance(result.get("markdown"), str):
+        return code if code != 200 else 502, {"ok": False, "text": result.get("text") or "Douglas did not answer."}
+    ok, where = save_to_workstation(result.get("filename"), result["markdown"])
+    if ok:
+        DECK.event("deck", "the Douglas Papers were saved to the workstation's Downloads")
+        return 200, {"ok": True, "path": where, "text": "Saved to " + where}
+    return 200, {"ok": False, "text": where}
+
+
 PANEL_DEVICE = Path("/var/lib/flightdeck/owner-panel")
 PANEL_GRANT = RUN_DIR / "panel-enrollment"
 PANEL_COOKIE = "douglas_panel"
@@ -4028,12 +4073,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._json(413, {"ok": False, "text": "Private request too large."})
             body = self._body() or {}
-            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture") if conversation else
+            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture",
+                           "papers_journal", "papers_journal_delete", "papers_export", "papers_save") if conversation else
                           ("career_chat", "career_confirm", "career_close", "career_status"))
             if body.get("op") not in operations:
                 return self._json(400, {"ok": False, "text": "Unknown private chat operation."})
             panel = not self._owner_bearer()
-            code, result = relay_owner_chat(body,"conversation" if conversation else "jobcontext")
+            if body.get("op") == "papers_save":
+                code, result = papers_save()
+            else:
+                code, result = relay_owner_chat(body,"conversation" if conversation else "jobcontext")
             if panel and not self._paired_panel():
                 return self._json(403, {"ok":False,"text":"Owner session locked."})
             return self._json(code,result)

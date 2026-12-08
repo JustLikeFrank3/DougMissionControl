@@ -28,6 +28,24 @@ with tempfile.TemporaryDirectory() as d:
     assert "confirmed a change" in ask("Please remember that my scarf is plum.","missing-save-001")["text"]
     assert "confirmed a change" in ask("Forget what I told you about my scarf.","missing-delete-001")["text"]
     assert "confirmed a change" not in ask("Remember when we talked about the scarf?","recall-check-001")["text"]
+    # A planner's 'reply' only routes the turn: Douglas writes it, with his whole persona.
+    systems=[]
+    def planner_replies(messages,*args,**kwargs):
+        if kwargs.get("response_schema"):
+            return {"content":json.dumps({"operation":"reply","text":"PLANNER WORDS"})}
+        systems.append(messages[0]["content"])
+        return {"content":"Evening. The kettle and I are both ready."}
+    v.complete=planner_replies
+    said=ask("Good evening, Douglas.","persona-reply-001")["text"]
+    assert said=="Evening. The kettle and I are both ready." and "PLANNER WORDS" not in said,said
+    assert systems and all("dry, deadpan, and quietly" in s for s in systems),systems
+    def model_down(messages,*args,**kwargs):
+        if kwargs.get("response_schema"):
+            return {"content":json.dumps({"operation":"reply","text":"PLANNER WORDS"})}
+        raise OSError("model server down")
+    v.complete=model_down
+    assert ask("Good evening again.","persona-reply-002")["text"]=="PLANNER WORDS"
+    v.complete=model
     assert not v.explicit_save("He told me to remember that it was green.")
     assert not v.explicit_save("Do you remember that my scarf is plum?")
     # A count gathered on the way to a personal question can lead to another authorized lookup.

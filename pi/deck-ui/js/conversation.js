@@ -7,7 +7,8 @@ export function ownerConversation(post, via) {
   log.setAttribute('role', 'log');
   const buttons = document.createElement('div');
   buttons.className = 'conversation-actions';
-  root.append(log, buttons);
+  const papers = papersPanel(post, via);
+  root.append(log, buttons, papers.root);
   let thread = '', epoch = 0, version = 0, last = '', busy = false, reading = false;
 
   let snapshot = null, source = null;
@@ -59,6 +60,7 @@ export function ownerConversation(post, via) {
   function clear() {
     observe(false); observed.clear(); snapshot = null;
     epoch++; version++; thread=''; last=''; busy=false; root.hidden=true; log.replaceChildren(); buttons.replaceChildren();
+    papers.clear();
   }
 
   function render(r) {
@@ -136,4 +138,91 @@ export function ownerConversation(post, via) {
     } },
 
   };
+}
+
+// The Douglas Papers: his journal about ChatGPT, read and taken back by the
+// owner, and the whole record downloaded. Owner-only like the rest of this
+// pane: every call goes through the owner's conversation, rechecked by both relays.
+function papersPanel(post, via) {
+  const root = document.createElement('details');
+  root.className = 'conversation-actions papers';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Douglas Papers';
+  const bar = document.createElement('div');
+  bar.className = 'papers-bar';
+  const status = document.createElement('p');
+  status.className = 'papers-status';
+  status.setAttribute('role', 'status');
+  const list = document.createElement('div');
+  list.className = 'papers-list';
+  const exporter = document.createElement('button');
+  exporter.type = 'button'; exporter.className = 'mem-chip'; exporter.textContent = 'Export transcript';
+  // The transcript into the Downloads folder of whichever system the
+  // workstation is running; "Download here" keeps it in this browser.
+  const saver = document.createElement('button');
+  saver.type = 'button'; saver.className = 'mem-chip'; saver.textContent = 'Save to workstation';
+  exporter.textContent = 'Download here';
+  bar.append(saver, exporter);
+  root.append(summary, bar, status, list);
+  let epoch = 0;
+  const ask = (body) => post('/api/douglas/conversation', {...body, via}, 60000);
+
+  async function load() {
+    const mine = ++epoch;
+    status.textContent = 'Reading his journal…';
+    let r;
+    try { r = await ask({op:'papers_journal'}); } catch { r = null; }
+    if (mine !== epoch) return;
+    if (!r?.ok) { status.textContent = r?.text || 'Douglas did not answer.'; list.replaceChildren(); return; }
+    status.textContent = `${r.exchanges} exchanges in ${r.conversations} conversations · ` +
+      (r.entries.length ? `${r.entries.length} journal entries` : 'no journal entries yet');
+    list.replaceChildren(...r.entries.map(entry));
+  }
+  function entry(e) {
+    const row = document.createElement('article');
+    row.className = 'dgl-turn turn douglas papers-entry';
+    const head = document.createElement('div'), when = document.createElement('time');
+    head.className = 'who';
+    const date = new Date(e.at * 1000);
+    when.dateTime = date.toISOString();
+    when.textContent = date.toLocaleString([], {dateStyle:'medium', timeStyle:'short'});
+    head.append(when);
+    const text = document.createElement('div');
+    text.className = 'txt'; text.textContent = e.text;
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'mem-chip'; del.textContent = 'Delete entry';
+    del.onclick = async () => {
+      if (!confirm('Delete this journal entry? Douglas will not see it again.')) return;
+      del.disabled = true;
+      let r;
+      try { r = await ask({op:'papers_journal_delete', id:e.id}); } catch { r = null; }
+      if (r?.ok) row.remove(); else { del.disabled = false; status.textContent = r?.text || 'Not deleted.'; }
+    };
+    row.append(head, text, del);
+    return row;
+  }
+  exporter.onclick = async () => {
+    exporter.disabled = true;
+    status.textContent = 'Preparing the transcript…';
+    let r;
+    try { r = await ask({op:'papers_export'}); } catch { r = null; }
+    exporter.disabled = false;
+    if (!r?.ok || typeof r.markdown !== 'string') { status.textContent = r?.text || 'Douglas did not answer.'; return; }
+    const url = URL.createObjectURL(new Blob([r.markdown], {type:'text/markdown'}));
+    const a = document.createElement('a');
+    a.href = url; a.download = r.filename || 'douglas-papers.md';
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    status.textContent = 'Transcript downloaded.';
+  };
+  saver.onclick = async () => {
+    saver.disabled = true;
+    status.textContent = 'Sending the transcript to the workstation…';
+    let r;
+    try { r = await ask({op:'papers_save'}); } catch { r = null; }
+    saver.disabled = false;
+    status.textContent = r?.text || 'Douglas did not answer.';
+  };
+  root.addEventListener('toggle', () => { if (root.open) load(); });
+  return {root, clear() { epoch++; root.open = false; list.replaceChildren(); status.textContent = ''; }};
 }
