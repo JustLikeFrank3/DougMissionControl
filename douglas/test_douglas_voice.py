@@ -5424,6 +5424,22 @@ mp.st.update(state="thinking")
 check("and not over somebody else's turn", (mp.speak_owner("Later."), len(SPOKEN)), (False, 1))
 mp.st.update(state="idle")
 check("nothing to say is nothing said", (mp.speak_owner(""), mp.speak_owner(None), len(SPOKEN)), (False, False, 1))
+mp._owner_wait = mp._turn
+mp.st.update(state="thinking", line="deck")
+check("an owner press keeps him thinking until its answer is said, then the answer is said over that thinking",
+      (mp.speak_owner("She is your fiancee."), SPOKEN[-1], mp.state, mp._owner_wait), (True, "She is your fiancee.", "idle", None))
+mp._owner_wait = mp._turn
+mp.st.update(state="thinking", line="deck")
+check("no answer back ends the thinking", (mp.speak_owner(""), mp.state, mp._owner_wait), (False, "idle", None))
+mp._owner_wait = mp._turn
+mp.st.update(state="thinking", line="deck")
+mp._owner_release(mp._turn)
+check("and so does the wait running out", (mp.state, mp._owner_wait), ("idle", None))
+mp._owner_wait = mp._turn - 1
+mp.st.update(state="thinking")
+check("an old press's answer is not said over a newer turn", (mp.speak_owner("Late."), mp.state), (False, "thinking"))
+mp._owner_wait = None
+mp.st.update(state="idle")
 SEEN_PROMPTS = []
 voice.memory_answer({"question": "Hey Douglas, what's the date today?", "dialogue": [
     {"role": "user", "text": "Hey Douglas, what's the date today?"},
