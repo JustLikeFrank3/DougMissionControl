@@ -5424,6 +5424,13 @@ mp.st.update(state="thinking")
 check("and not over somebody else's turn", (mp.speak_owner("Later."), len(SPOKEN)), (False, 1))
 mp.st.update(state="idle")
 check("nothing to say is nothing said", (mp.speak_owner(""), mp.speak_owner(None), len(SPOKEN)), (False, False, 1))
+SEEN_PROMPTS = []
+voice.memory_answer({"question": "Hey Douglas, what's the date today?", "dialogue": [
+    {"role": "user", "text": "Hey Douglas, what's the date today?"},
+    {"role": "assistant", "text": "It's Monday 07 December 2026, 18:36 local time."}], "evidence": []}, "",
+    lambda msgs, *a, **k: SEEN_PROMPTS.append(msgs[0]["content"]) or {"content": "ok"})
+check("an answer drawn from the dialogue is given the time now, and told an earlier answer was true when given",
+      (time.strftime("It is %A %d %B %Y, ") in SEEN_PROMPTS[0], "answer from now" in SEEN_PROMPTS[0]), (True, True))
 SPOKEN.clear()
 
 
