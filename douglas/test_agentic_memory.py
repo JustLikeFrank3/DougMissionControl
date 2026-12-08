@@ -104,6 +104,16 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(result["ok"],result)
         self.assertEqual(self.read("memory_entities","profile",entity="Riv")["entity"],"rowan")
         self.assertEqual(self.read("memory_entities","profile",entity="ro",offset=1)["items"],[])
+    def test_profile_offers_records_that_name_the_person(self):
+        about_alex=self.store.add("summary","Rowan is a close household relationship of Alex","alex","said",
+                                  "fixture",subject_entity="alex",source_entity="alex",evidence="x")[0]
+        unfiled=self.store.add("project","Rowan is planning a seated conference","conference","said","fixture")[0]
+        self.store.add("fact","Nothing about anyone here","misc","said","fixture")
+        result=self.read("memory_entities","profile",entity="rowan")
+        self.assertEqual([r["id"] for r in result["items"]],[self.two],"filed under Rowan: only what is")
+        self.assertEqual({r["id"] for r in result["record_mentions"]},{about_alex,unfiled})
+        self.assertIn("record_mentions",result["note"])
+        self.assertNotIn("record_mentions",self.read("memory_entities","profile",entity="rowan",offset=1))
     def test_mcp_coverage_and_errors(self):
         for principal in (False,True):
             names={d["name"] for d in k.descriptors(principal)}
