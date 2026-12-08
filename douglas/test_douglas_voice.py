@@ -5466,6 +5466,21 @@ check("a plain question is answered without sources; asked how he knows, he give
        voice.PROVENANCE_GUIDANCE in voice.memory_guidance("Where is my dog?"),
        "Introduce the source" in voice.system_prompt()),
       (False, True, True, True, True, False, False))
+PROFILE = json.dumps({"entity": "shannon", "items": [
+    {"id": 400, "text": "Shannon is Frank's fiancée.", "confidence": 1.0, "source": "said"},
+    {"id": 93, "text": "Shannon shaped Douglas's voice.", "confidence": 0.55, "source": "inferred"}],
+    "record_mentions": [{"id": 58, "text": "Shannon is an event planner.", "verified": "legacy-review"}]})
+voice.memory_answer({"question": "Who is Shannon to me?", "dialogue": [], "via": "deck", "spoken": False,
+                     "evidence": [{"tool": "memory_entities", "result": PROFILE}]}, "", persona_respond)
+plain = SEEN_ANSWERS[-1][0][-1]["content"]
+check("he is given what he remembers, not its filing: no IDs, confidence or sources, a guess marked as one",
+      ("- Shannon is Frank's fiancée.\n" in plain, "- Shannon shaped Douglas's voice. (not certain)" in plain,
+       "- Shannon is an event planner." in plain, any(w in plain for w in ('"id"', "confidence\"", "legacy-review", '"source"')),
+       "do not mention records" in plain),
+      (True, True, True, False, True))
+voice.memory_answer({"question": "How do you know that?", "dialogue": [], "via": "deck", "spoken": False,
+                     "provenance": True, "evidence": [{"tool": "memory_entities", "result": PROFILE}]}, "", persona_respond)
+check("asked how he knows, he is given the filing too", ('"source": "inferred"' in SEEN_ANSWERS[-1][0][-1]["content"]), True)
 voice.memory_answer({"question": "What's my dog's name?", "dialogue": [], "evidence": DOG_EVIDENCE,
                      "audience": "external"}, "", persona_respond)
 check("ChatGPT's line keeps its fixed scope, its JSON evidence and temperature 0",
