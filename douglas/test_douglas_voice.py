@@ -5442,6 +5442,22 @@ mp._owner_wait = None
 mp.st.update(state="idle")
 # A memory answer is written by Douglas himself: his persona, this turn's style,
 # the question as asked with the records beside it, and no sources unless asked.
+LONG = [{"role": "system", "content": "x" * 7000}, {"role": "user", "content": "hi"}]
+saved = (voice.LLM_SLOTS, voice.OWNER_RUNTIME, getattr(voice.TURN, "phase", None))
+voice.LLM_SLOTS, voice.TURN.phase = (), "conversation"
+unset = voice.model_slot(LONG)
+voice.LLM_SLOTS = (0, 1, 2)
+house_turn = voice.model_slot(LONG)
+planner, short = voice.model_slot(LONG, {"type": "object"}), voice.model_slot(LONG[1:])
+voice.TURN.phase = "memory_answer"
+answer = voice.model_slot(LONG)
+voice.TURN.phase = "perspective_review"
+review = voice.model_slot(LONG)
+voice.TURN.phase, voice.OWNER_RUNTIME = "conversation", True
+owner_turn = voice.model_slot(LONG)
+voice.LLM_SLOTS, voice.OWNER_RUNTIME, voice.TURN.phase = saved
+check("each kind of call keeps its own model-server slot, and none is asked for unless all three are set",
+      (unset, house_turn, planner, short, answer, review, owner_turn), (None, 1, 0, 0, 2, 0, 2))
 SEEN_ANSWERS = []
 def persona_respond(msgs, *a, **k):
     SEEN_ANSWERS.append((msgs, a))

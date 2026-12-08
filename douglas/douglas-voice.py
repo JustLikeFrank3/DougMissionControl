@@ -140,6 +140,15 @@ LLM_MODEL = E("LLM_MODEL", "douglas")
 # message, not enforced by cutting it. The wait is sized to go with it.
 LLM_MAX_TOKENS = int(E("LLM_MAX_TOKENS", "4096"))
 LLM_TIMEOUT_S = float(E("LLM_TIMEOUT_S", "600"))
+# Which of the model server's slots each kind of call is read into, so that
+# each keeps what it has read from one turn to the next: short one-off calls
+# (the memory planner, classifiers, the perspective review) in one, the
+# house's conversation in another, and the owner's conversation and memory
+# answers in a third. Set all three, with llama-server's --parallel 3; unset,
+# the server picks a slot itself.
+LLM_SLOTS = tuple(int(x) for x in E("LLM_SLOTS", "").replace(",", " ").split()[:3]) \
+    if re.fullmatch(r"\s*\d+[ ,]+\d+[ ,]+\d+\s*", E("LLM_SLOTS", "")) else ()
+SHORT_CALL_CHARS = 6000
 # Who Douglas is and, as importantly, what he cannot know. The first version
 # said only "you are the household's assistant" and the model filled the gap
 # with a living room, a sofa and a dog that do not exist: with no sensors and
@@ -8318,6 +8327,17 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
                                    RESULT_MAX + 800 if name == "self" else RESULT_MAX]
 
 
+def model_slot(messages, response_schema=None):
+    """The model server's slot for this call (see LLM_SLOTS), or None."""
+    if len(LLM_SLOTS) != 3:
+        return None
+    scratch, house, owner = LLM_SLOTS
+    phase = getattr(TURN, "phase", "conversation")
+    if response_schema or phase == "perspective_review" or len(json.dumps(messages, default=str)) < SHORT_CALL_CHARS:
+        return scratch
+    return owner if OWNER_RUNTIME or phase == "memory_answer" else house
+
+
 def complete(messages: list[dict], tools: list | None = None,
              max_tokens: int = LLM_MAX_TOKENS, temperature: float | None = None, response_schema=None) -> dict:
     """One call to the model server; the assistant message it returns."""
@@ -8329,6 +8349,9 @@ def complete(messages: list[dict], tools: list | None = None,
         payload["tools"] = tools
     if temperature is not None:
         payload["temperature"] = temperature
+    slot = model_slot(messages, response_schema)
+    if slot is not None:
+        payload["id_slot"] = slot
     req = urllib.request.Request(f"{LLM_URL}/v1/chat/completions",
                                  data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"})
