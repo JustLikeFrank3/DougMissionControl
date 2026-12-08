@@ -1145,7 +1145,7 @@ html, body {
 :is(.deckface, .dgl-ptt) .av { position: relative; height: 100%; aspect-ratio: 1; overflow: hidden; background: #1c2630; }
 :is(.deckface, .dgl-ptt) .av > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
                     transition: opacity .16s linear; }
-:is(.deckface, .dgl-ptt) .av .av-loop, :is(.deckface, .dgl-ptt) .av .av-speak { opacity: 0; }
+:is(.deckface, .dgl-ptt) .av .av-loop, :is(.deckface, .dgl-ptt) .av .av-live, :is(.deckface, .dgl-ptt) .av .av-speak { opacity: 0; }
 /* On his own surface the face is the talk button's: above its words, so
    they never cover his mouth, and never in the way of a press. */
 .dgl-ptt > .av { position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
@@ -1482,4 +1482,4 @@ html, body {
 
 /* Preserve canonical robot proportions; letterbox with its charcoal backdrop. */
 :is(.deckface, .dgl-ptt) .av { background: #373737; }
-.av .av-still, .av .av-loop, .av .av-speak { object-fit: contain; }
+.av .av-still, .av .av-loop, .av .av-live, .av .av-speak { object-fit: contain; }

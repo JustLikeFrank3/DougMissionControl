@@ -2159,6 +2159,7 @@ def robot_static() -> bool:
 
 
 _avatar_state = {"at": 0.0, "got": None}
+FACE_CUES = ("amused", "exasperated", "curious", "satisfied", "excited")
 AVATAR_STATES = ("idle", "listening", "thinking", "speaking", "sleeping", "error")
 
 
@@ -2199,6 +2200,12 @@ def avatar_state() -> dict:
             for flag in ("muted", "completed"):
                 if got.get(flag) is True:
                     out[flag] = True
+            # How his workshop job stands, and a cue for how his face may be
+            # set for a moment: one known word each, or nothing.
+            if got.get("job") in ("running", "done", "failed"):
+                out["job"] = got["job"]
+            if got.get("expression") in FACE_CUES:
+                out["cue"] = got["expression"]
             recording = douglas_recording(got)
             if recording:
                 out["recorder"] = recording["state"]

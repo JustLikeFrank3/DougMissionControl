@@ -29,6 +29,7 @@ const rl = await import(pathToFileURL(path.join(UI, 'retro.js')));
 const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
 const av = await import(pathToFileURL(path.join(UI, 'avatar.js')));
 const sec = await import(pathToFileURL(path.join(UI, 'secretary.js')));
+const dm = await import(pathToFileURL(path.join(UI, 'demeanor.js')));
 
 let passed = 0;
 const failures = [];
@@ -1868,6 +1869,177 @@ test('after a reload the page says what it holds and waits to be told: the micro
   for (const plan of [sec.resumePlan(meta, 3, live), sec.resumePlan(meta, 3, null), sec.resumePlan(meta, 4, live, 'no room')]) {
     assert.ok(!/listening again|recording again/.test(plan.text));
   }
+});
+
+/* ── demeanor: how he carries himself between words ─────────────────── */
+
+/* An idle stretch, stepped at 30 frames a second, recording what he did. */
+function evening(seed, seconds, setup) {
+  const d = dm.createDemeanor({ random: dm.seeded(seed), now: 0 });
+  d.setContext({ state: 'idle' });
+  if (setup) setup(d);
+  const log = { moods: [], fidgets: [], blinks: [], stills: [], poses: [] };
+  let lastF = '', wasBlink = false, lastStill = 0;
+  for (let i = 0; i <= seconds * 30; i++) {
+    const t = i / 30, p = d.step(t);
+    if (i % 30 === 0) log.poses.push(p);
+    if (!log.moods.length || log.moods[log.moods.length - 1].mood !== d.mood) log.moods.push({ t, mood: d.mood });
+    if (d.lastFidget !== lastF || (d.lastFidget && log.fidgets.length && false)) { lastF = d.lastFidget; }
+    if (d.blinking && !wasBlink) log.blinks.push(t);
+    wasBlink = d.blinking;
+    if (d.stillUntil !== lastStill) { lastStill = d.stillUntil; log.stills.push(t); }
+    for (const k of dm.CHANNELS) if (!Number.isFinite(p[k])) throw new Error(`${k} is ${p[k]} at ${t}`);
+  }
+  return { d, log };
+}
+
+test('demeanor: boredom grows through its stages, in order, and he comes to rest', () => {
+  const { log } = evening(7, 20 * 60);
+  const order = log.moods.map(m => m.mood);
+  assert.deepEqual(order, ['attentive', 'neutral', 'bored', 'resting']);
+  const at = Object.fromEntries(log.moods.map(m => [m.mood, m.t]));
+  assert.ok(at.neutral >= dm.PACE.attentive - 0.1 && at.bored >= dm.PACE.bored - 0.1 && at.resting >= dm.PACE.resting - 0.1);
+  const p = log.poses;
+  const mean = (a, b, k) => p.slice(a, b).reduce((s, x) => s + x[k], 0) / (b - a);
+  assert.ok(mean(60, 200, 'lidL') < mean(300, 800, 'lidL'), 'the lids droop as he gets bored');
+  assert.ok(mean(900, 1200, 'lidL') > 0.6 && mean(900, 1200, 'dim') > 0.2, 'resting: eyes nearly shut, dimmer');
+});
+
+test('demeanor: idle movements do not repeat in short cycles, and sometimes he sits still', () => {
+  for (const seed of [1, 2, 3]) {
+    const d = dm.createDemeanor({ random: dm.seeded(seed), now: 0 });
+    d.setContext({ state: 'idle' });
+    const fid = [];
+    let last = '', lastAt = -1;
+    const blinks = [];
+    let was = false;
+    for (let i = 0; i <= 600 * 30; i++) {
+      const t = i / 30;
+      d.step(t);
+      // lastFidget changes on a new one; the same one twice in a row is not allowed to count as nothing
+      if (d.lastFidget && (d.lastFidget !== last || fid.length && fid[fid.length - 1].t !== lastAt)) {
+        if (d.lastFidget !== last) { fid.push({ t, name: d.lastFidget }); last = d.lastFidget; lastAt = t; }
+      }
+      if (d.blinking && !was) blinks.push(t);
+      was = d.blinking;
+    }
+    assert.ok(fid.length >= 12, `seed ${seed}: ${fid.length} fidgets in ten minutes`);
+    assert.ok(fid.some(f => f.name === 'still'), `seed ${seed}: never sat still`);
+    const kinds = new Set(fid.map(f => f.name));
+    assert.ok(kinds.size >= 5, `seed ${seed}: only ${[...kinds]}`);
+    // No period: the sequence of what he did is not the same sequence again a few steps on.
+    const names = fid.map(f => f.name);
+    for (let period = 1; period <= 8; period++) {
+      let same = 0;
+      for (let i = period; i < names.length; i++) same += names[i] === names[i - period];
+      assert.ok(same / (names.length - period) < 0.6, `seed ${seed}: repeats every ${period}`);
+    }
+    const gaps = fid.slice(1).map((f, i) => f.t - fid[i].t);
+    const m = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+    const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - m) ** 2, 0) / gaps.length);
+    assert.ok(sd / m > 0.3, `seed ${seed}: fidgets too regular (cv ${(sd / m).toFixed(2)})`);
+    const bg = blinks.slice(1).map((b, i) => b - blinks[i]);
+    const bm = bg.reduce((a, b) => a + b, 0) / bg.length;
+    const bsd = Math.sqrt(bg.reduce((a, b) => a + (b - bm) ** 2, 0) / bg.length);
+    assert.ok(bsd / bm > 0.3, `seed ${seed}: blinks too regular`);
+    assert.ok(bm > 1.5 && bm < 9, `seed ${seed}: blinks every ${bm.toFixed(1)} s`);
+  }
+});
+
+test('demeanor: addressed, he is attentive at once, whatever he was in the middle of', () => {
+  for (const [what, setup] of [
+    ['resting', null],
+    ['exasperated', d => d.event('exasperated')],
+    ['glancing', d => d.event('notice')],
+  ]) {
+    const d = dm.createDemeanor({ random: dm.seeded(11), now: 0 });
+    d.setContext({ state: 'idle' });
+    let t = 0;
+    const until = what === 'resting' ? 1000 : 60;
+    for (; t < until; t += 1 / 30) d.step(t);
+    if (setup) { setup(d); for (let k = 0; k < 12; k++) { t += 1 / 30; d.step(t); } }
+    d.setContext({ state: 'listening' });
+    const t0 = t;
+    let p, ready = -1;
+    for (; t < t0 + 1.5; t += 1 / 30) {
+      p = d.step(t);
+      if (ready < 0 && p.lidL < 0.15 && p.lidR < 0.15 && Math.hypot(p.gx, p.gy) < 0.15 && p.dim < 0.1) ready = t - t0;
+    }
+    assert.ok(ready >= 0 && ready <= 0.5, `from ${what}: attentive after ${ready.toFixed(3)} s`);
+    assert.equal(d.mood, 'listening');
+    assert.equal(d.expression, '', `from ${what}: the gesture is dropped`);
+  }
+});
+
+test('demeanor: the expressions can be told apart, and from his moods', () => {
+  const peak = (name, at) => {
+    const d = dm.createDemeanor({ random: dm.seeded(5), now: 0 });
+    d.setContext({ state: 'idle' });
+    let t = 0;
+    for (; t < 3; t += 1 / 30) d.step(t);
+    d.event(name);
+    let p;
+    for (const end = t + at; t < end; t += 1 / 30) p = d.step(t);
+    return p;
+  };
+  const poses = { amused: peak('amused', 1.0), exasperated: peak('exasperated', 0.55), curious: peak('curious', 1.4),
+                  satisfied: peak('satisfied', 0.35), excited: peak('excited', 1.2) };
+  const bored = evening(5, 400).log.poses.slice(250, 400);
+  const avg = {}; for (const k of dm.CHANNELS) avg[k] = bored.reduce((s, x) => s + x[k], 0) / bored.length;
+  poses.bored = avg;
+  const names = Object.keys(poses);
+  for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
+    const dd = dm.poseDistance(poses[names[i]], poses[names[j]]);
+    assert.ok(dd > 3, `${names[i]} and ${names[j]} look alike (${dd.toFixed(2)})`);
+  }
+  assert.ok(poses.exasperated.lidL > 0.6 && poses.exasperated.gy > 0.3, 'exasperated: the slow blink, eyes going up');
+  assert.ok(Math.abs(poses.curious.tilt) > 2.5 && Math.abs(poses.curious.antL - poses.curious.antR) > 0.4, 'curious: tilt, antennas uneven');
+  assert.ok(poses.amused.smile > 0.3 && Math.abs(poses.amused.tilt) > 1.5, 'amused: a tilt and the corners up');
+  assert.ok(poses.excited.glow > 0.12 && poses.excited.lidL < 0.05, 'excited: brighter, wide');
+  assert.ok(poses.excited.glow < 0.3 && poses.excited.lean < 0.03, 'excited, but not a mascot');
+});
+
+test('demeanor: while he speaks he holds still; a cue in his reply waits for the end of it', () => {
+  const d = dm.createDemeanor({ random: dm.seeded(3), now: 0 });
+  d.setContext({ state: 'idle' });
+  let t = 0;
+  for (; t < 5; t += 1 / 30) d.step(t);
+  d.setContext({ state: 'speaking', cue: 'amused' });
+  let maxGaze = 0;
+  for (const end = t + 8; t < end; t += 1 / 30) {
+    const p = d.step(t);
+    if (t > 5.6) maxGaze = Math.max(maxGaze, Math.hypot(p.gx, p.gy));
+    assert.equal(d.expression, '', 'nothing played over his speech');
+  }
+  assert.ok(maxGaze < 0.1, `gaze wandered to ${maxGaze.toFixed(2)} while speaking`);
+  d.setContext({ state: 'idle', cue: 'amused' });
+  d.step(t);
+  assert.equal(d.expression, 'amused', 'the held cue plays when he stops');
+  // Bounded: an unknown word is no expression at all, and nothing breaks.
+  assert.equal(d.event('furious'), false);
+  d.setContext({ state: 'idle', cue: '<script>' });
+  for (const end = t + 2; t < end; t += 1 / 30) d.step(t);
+});
+
+test('demeanor: events he is told of come out as the gesture they mean', () => {
+  const d = dm.createDemeanor({ random: dm.seeded(9), now: 0 });
+  let t = 0;
+  const run = s => { for (const end = t + s; t < end; t += 1 / 30) d.step(t); };
+  d.setContext({ state: 'idle' }); run(2);
+  d.setContext({ state: 'thinking', job: 'running' }); run(1);
+  assert.equal(d.mood, 'working');
+  d.setContext({ state: 'thinking' }); run(1);
+  assert.equal(d.mood, 'thinking');
+  d.setContext({ state: 'idle', job: 'done' }); run(0.1);
+  assert.equal(d.expression, 'satisfied');
+  run(3);
+  d.setContext({ state: 'idle', job: 'failed' }); run(0.1);
+  assert.equal(d.expression, 'exasperated');
+  run(3);
+  d.setContext({ state: 'idle', recorder: 'recording' }); run(400);
+  assert.equal(d.mood, 'secretary', 'a meeting being recorded: no boredom, no fuss');
+  d.setContext({ state: 'offline' }); run(1);
+  assert.equal(d.mood, 'away');
 });
 
 if (failures.length) {
