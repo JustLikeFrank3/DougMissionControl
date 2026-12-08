@@ -5501,6 +5501,9 @@ voice.memory_answer({"question": "What's my dog's name?", "dialogue": [], "evide
                      "audience": "external"}, "", persona_respond)
 check("asked to recall what was said earlier, the answer is told the conversation counts as much as the records",
       ("finding no record of it does not undo it" in SEEN_ANSWERS[-1][0][0]["content"]), True)
+check("on ChatGPT's line he is told what was said earlier is only what is in front of him, and when nothing is",
+      (voice.NOT_SEEN in voice.turn_note(voice.CHATGPT_VIA, False),
+       voice.NOT_SEEN_YET in SEEN_ANSWERS[-1][0][0]["content"]), (True, True))
 check("ChatGPT's line keeps its fixed scope, its JSON evidence and temperature 0",
       (voice.EXTERNAL_SCOPE in SEEN_ANSWERS[-1][0][0]["content"],
        "dry, deadpan" in SEEN_ANSWERS[-1][0][0]["content"],

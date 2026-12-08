@@ -1148,7 +1148,17 @@ conversation, whatever the connector sends:
   reply ends with `[conversation_id: …]`, the tool takes it back as
   `conversation_id`, and that finds the conversation whatever the session;
   a session that is sent back still works without it, an id the line no
-  longer has is said to be gone, and `new_conversation` starts afresh. The
+  longer has is said to be gone, and `new_conversation` starts afresh.
+  ChatGPT's own connector sent neither (it read the tool's description
+  before there was a `conversation_id`, and it kept no session), so a
+  message with neither carries on the line's latest conversation, if that
+  was spoken in within `CHATGPT_CARRY_ON_S` (1800; `0` to switch it off):
+  two ChatGPT chats at once that pass no id share it, and a new chat is
+  told to start with `new_conversation`. With no earlier messages in front
+  of him he is told so, and to supply none of what he cannot see (he had
+  named a codename, a date and two cities nobody gave him). The journal
+  says per call whether the session was known and the names, never the
+  values, of the arguments and `_meta` the client sent. The
   ids are random, held in memory, and dropped after `SESSION_IDLE_S`; they
   reach nothing but that conversation's own words. A memory answer on any
   line now has the conversation's last 24 messages in front of it, not

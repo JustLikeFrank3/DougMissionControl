@@ -117,7 +117,7 @@ class Himself(unittest.TestCase):
         sid = dc.SESSIONS.new()
         journal = io.StringIO()
         with contextlib.redirect_stdout(journal):
-            first = dc.ask(sid, {"message": "How does your owner take his coffee?"})
+            first = dc.ask(sid, {"message": "How does your owner take his coffee?", "new_conversation": True})
             second = dc.ask(sid, {"message": "And his tea?"})
         self.assertTrue(first[0].startswith("Your owner takes his coffee black.\n\n[conversation_id: "))
         self.assertFalse(first[1])
@@ -257,9 +257,39 @@ class Continuity(unittest.TestCase):
         self.assertEqual(self.words(msgs), ["Start over."])
         _, again, msgs = self.say("Still there?", conversation_id=a)
         self.assertEqual(again, a, "a reset starts a new conversation and leaves the old one as it was")
-        _, fresh, msgs = self.say("Hello.")
+        _, fresh, msgs = self.say("Hello.", new_conversation=True)
         self.assertNotIn(fresh, (a, b, c))
-        self.assertEqual(self.words(msgs), ["Hello."], "no id and a new session: a new conversation")
+        self.assertEqual(self.words(msgs), ["Hello."], "new_conversation: a new conversation, whatever came before")
+
+    def test_without_id_or_kept_session_the_latest_conversation_goes_on(self):
+        # As ChatGPT does: a new MCP session each call, no conversation_id, new_conversation=false.
+        _, first, _ = self.say("For a fictional exercise, our project is Violet Compass, due in 72 hours.",
+                               new_conversation=True)
+        _, again, _ = self.say("Revise the deadline to 96 hours.", new_conversation=False)
+        _, again2, msgs = self.say("Recall the codename and the deadline.", new_conversation=False)
+        self.assertEqual((again, again2), (first, first))
+        said = " ".join(self.words(msgs))
+        self.assertIn("Violet Compass", said)
+        self.assertLess(said.index("72 hours"), said.index("96 hours"))
+        was, dc.CARRY_ON_S = dc.CARRY_ON_S, 0
+        try:
+            _, alone, msgs = self.say("Recall the codename.")
+        finally:
+            dc.CARRY_ON_S = was
+        self.assertNotEqual(alone, first)
+        self.assertEqual(self.words(msgs), ["Recall the codename."], "switched off: each such message stands alone")
+
+    def test_the_journal_names_what_came_never_its_values(self):
+        import contextlib, io
+        journal = io.StringIO()
+        with contextlib.redirect_stdout(journal):
+            dc.rpc({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {
+                "name": "ask_douglas", "arguments": {"message": "Hush, the parrot is called Quill.",
+                                                     "new_conversation": True},
+                "_meta": {"openai/subject": "subject-value-xyz", "openai/locale": "en-US"}}}, None)
+        out = journal.getvalue()
+        self.assertIn("session absent; arguments message,new_conversation; _meta openai/locale,openai/subject", out)
+        self.assertNotIn("subject-value-xyz", out)
 
     def test_a_gone_or_made_up_id_is_said_to_be_gone(self):
         for made_up in ("x" * 24, "../../etc/passwd", "a" * 200):

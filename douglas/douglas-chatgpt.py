@@ -73,6 +73,13 @@ PER_HOUR = int(E("CHATGPT_PER_HOUR", "60"))
 HISTORY_TURNS = int(E("CHATGPT_HISTORY_TURNS", "12"))
 SESSION_IDLE_S = float(E("CHATGPT_SESSION_IDLE_S", "7200"))
 SESSIONS_MAX = 32
+# With neither a conversation_id nor a session it kept, a message carries on
+# the line's latest conversation if that was spoken in within this long, as
+# ChatGPT does neither (it opens a new MCP session for every call, and with a
+# tool description it read before conversation_id it does not send one).
+# new_conversation=true starts afresh whatever. 0: such a message always
+# starts a new conversation.
+CARRY_ON_S = float(E("CHATGPT_CARRY_ON_S", "1800"))
 BODY_MAX = 64 * 1024
 WAIT_S = 60                    # how long a question waits for the one before it
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -115,7 +122,8 @@ TOOL = {
         "Say something to Douglas, a local AI assistant running on a home server, "
         "and get his reply. Each reply ends with a conversation_id: pass it back with "
         "your next message and he has the earlier messages of that conversation in front "
-        "of him; leave it out, or set new_conversation, to start a new one. This "
+        "of him. Without it a message carries on the latest conversation; set "
+        "new_conversation to true at the start of a new one. This "
         "line reaches the model he runs on and nothing else of him: his memory, "
         "his tools and his own account of what he can do are not connected to "
         "it, so here he has no tools and no internet access, and he will not "
@@ -140,8 +148,9 @@ TOOL = {
 HIMSELF = ("Talk with Douglas, a local assistant with persistent memory. On this restricted line he can "
            "recall approved information about his own development and carry on this conversation. Private "
            "records and household tools are unavailable. He cannot save or change memories here. Each reply "
-           "ends with a conversation_id: pass it back with your next message to carry on the conversation, "
-           "or leave it out to start a new one.")
+           "ends with a conversation_id: pass it back with your next message to carry on the conversation. "
+           "Without it a message carries on the latest conversation; set new_conversation to true at the "
+           "start of a new one.")
 # Without the line to Douglas himself this answers with the bare model and a
 # persona, which is all it did before there was such a line. That is said to
 # ChatGPT in the tool's own description and to the model in its persona, so
@@ -253,6 +262,10 @@ class Sessions:
                     how = "expired"
             elif not fresh and session is not None and session["conversation"] in self.convs:
                 how, cid = "session", session["conversation"]
+            elif not fresh and CARRY_ON_S > 0 and self.convs:
+                latest = max(self.convs, key=lambda k: self.convs[k]["seen"])
+                if now - self.convs[latest]["seen"] <= CARRY_ON_S:
+                    how, cid = "latest", latest
             if cid is None:
                 self._prune()
                 cid = secrets.token_urlsafe(18)
@@ -261,6 +274,10 @@ class Sessions:
             if session is not None:
                 session["seen"], session["conversation"] = now, cid
             return cid, self.convs[cid]["turns"], how
+
+    def known(self, sid: str | None) -> bool:
+        with self.lock:
+            return bool(sid) and sid in self.data
 
     def end(self, sid: str | None) -> None:
         with self.lock:
@@ -370,6 +387,10 @@ def rpc(msg, sid: str | None) -> tuple[dict | None, str | None]:
             return {"jsonrpc": "2.0", "id": mid,
                     "error": {"code": -32602, "message": "Unknown tool"}}, None
         args = params.get("arguments")
+        meta = params.get("_meta")
+        log("tools/call from the client: session " + ("known" if SESSIONS.known(sid) else "unknown" if sid else "absent")
+            + "; arguments " + ",".join(sorted(k for k in (args or {}) if isinstance(k, str))[:8])
+            + "; _meta " + (",".join(sorted(str(k)[:40] for k in meta)[:12]) if isinstance(meta, dict) else "none"))
         text, err = ask(sid, args if isinstance(args, dict) else {})
         return ok({"content": [{"type": "text", "text": text}], "isError": err}), None
     if method in ("resources/list", "prompts/list"):

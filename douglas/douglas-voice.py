@@ -1885,13 +1885,25 @@ def system_prompt() -> str:
     return "\n\n".join(parts)
 
 
+# On a line whose conversation the caller sends, what was said earlier is
+# only what came with the message. Asked about the rest, he once named a
+# codename, a date and two cities nobody had given him.
+NOT_SEEN = ("What was said earlier in this conversation is only what is in front of you. Asked about "
+            "anything else said before, say you cannot see it; never supply its details yourself. ")
+NOT_SEEN_YET = ("No earlier messages of this conversation are in front of you: as far as you can see, this "
+                "is its first. If the message refers to something said before, say you cannot see it and "
+                "supply none of its details. ")
+
+
 def turn_note(via: str, spoken: bool) -> str:
     """What is true of this turn only, in the brackets that close the
     person's message: the time and where the message came from, the only
     facts about the present Douglas has, and how the reply will be
     delivered."""
     if via == CHATGPT_VIA:          # not a person and not a device: who it is, and what it may have
-        return (f"[{time.strftime('It is %A %d %B %Y, %H:%M local time. ')}{CHATGPT_NOTE}{caps_unsure()}"
+        seen = (NOT_SEEN_YET if PIPE is not None and getattr(PIPE, "_guesting", False) and not PIPE.history
+                else NOT_SEEN)
+        return (f"[{time.strftime('It is %A %d %B %Y, %H:%M local time. ')}{CHATGPT_NOTE}{seen}{caps_unsure()}"
                 f"{STYLE[False]}]")
     note = (time.strftime("It is %A %d %B %Y, %H:%M local time. ")
             + "This message was sent from " + SOURCES.get(via, "an unknown device")
@@ -8759,6 +8771,7 @@ def memory_answer(payload, guidance, respond):
     prompt += (time.strftime("It is %A %d %B %Y, %H:%M local time. ")
                + "Earlier answers in the dialogue were true when they were given; for the date, the time "
                  "or anything else that changes, answer from now. If the evidence now says more than an earlier answer did, answer from the evidence. "
+               + ("" if payload.get("dialogue") else NOT_SEEN_YET)
                + "What was said earlier in this conversation is part of what you know for it, as much as your "
                  "memory: a detail given there stands as it was last revised there, and finding no record of "
                  "it does not undo it. ")
