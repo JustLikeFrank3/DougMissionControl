@@ -5415,6 +5415,39 @@ mp.st.update(state="speaking")
 check("nothing is begun aloud while he is in a turn, whoever asks for it: nothing said, nothing on the screens",
       (mp.announce("A notice. Something."), SPOKEN, len(mem_lines()) - before), (False, [], 0))
 mp.st.update(state="idle")
+SPOKEN.clear()
+before = len(mem_lines())
+check("an owner answer asked aloud at the panel is said aloud, and only said: nothing of it on the house's screens",
+      (mp.speak_owner("Shannon is somebody you know."), SPOKEN, len(mem_lines()) - before, mp.state),
+      (True, ["Shannon is somebody you know."], 0, "idle"))
+mp.st.update(state="thinking")
+check("and not over somebody else's turn", (mp.speak_owner("Later."), len(SPOKEN)), (False, 1))
+mp.st.update(state="idle")
+check("nothing to say is nothing said", (mp.speak_owner(""), mp.speak_owner(None), len(SPOKEN)), (False, False, 1))
+mp._owner_wait = mp._turn
+mp.st.update(state="thinking", line="deck")
+check("an owner press keeps him thinking until its answer is said, then the answer is said over that thinking",
+      (mp.speak_owner("She is your fiancee."), SPOKEN[-1], mp.state, mp._owner_wait), (True, "She is your fiancee.", "idle", None))
+mp._owner_wait = mp._turn
+mp.st.update(state="thinking", line="deck")
+check("no answer back ends the thinking", (mp.speak_owner(""), mp.state, mp._owner_wait), (False, "idle", None))
+mp._owner_wait = mp._turn
+mp.st.update(state="thinking", line="deck")
+mp._owner_release(mp._turn)
+check("and so does the wait running out", (mp.state, mp._owner_wait), ("idle", None))
+mp._owner_wait = mp._turn - 1
+mp.st.update(state="thinking")
+check("an old press's answer is not said over a newer turn", (mp.speak_owner("Late."), mp.state), (False, "thinking"))
+mp._owner_wait = None
+mp.st.update(state="idle")
+SEEN_PROMPTS = []
+voice.memory_answer({"question": "Hey Douglas, what's the date today?", "dialogue": [
+    {"role": "user", "text": "Hey Douglas, what's the date today?"},
+    {"role": "assistant", "text": "It's Monday 07 December 2026, 18:36 local time."}], "evidence": []}, "",
+    lambda msgs, *a, **k: SEEN_PROMPTS.append(msgs[0]["content"]) or {"content": "ok"})
+check("an answer drawn from the dialogue is given the time now, and told an earlier answer was true when given",
+      (time.strftime("It is %A %d %B %Y, ") in SEEN_PROMPTS[0], "answer from now" in SEEN_PROMPTS[0]), (True, True))
+SPOKEN.clear()
 
 
 class Refuses:                 # a pipeline that will not begin: somebody started talking in between

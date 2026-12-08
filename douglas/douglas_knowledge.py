@@ -305,7 +305,29 @@ def entities(store,args,audience):
         if args.get("predicate"):sql+=" AND predicate=?";vals.append(args["predicate"])
         result=[dict(r) for r in db.execute(sql+" ORDER BY confidence DESC,id LIMIT ? OFFSET ?",(*vals,lim+1,off))]
         total=db.execute("SELECT count(*) FROM ("+sql+")",vals).fetchone()[0]
-        return {"entity":entity,"matching_record_count":total,**page(result,lim,off)}
+        out={"entity":entity,"matching_record_count":total,**page(result,lim,off)}
+        if action=="profile" and not off:
+            # Most of what is known of a person is often filed under somebody
+            # else ("a close household relationship" is a note about the owner)
+            # or under no person at all. Those records name them: offered too,
+            # as mentions, beside the records that are about them.
+            names={found[0].get("display") or entity, entity}
+            words=sorted({w for n in names for w in re.findall(r"[^\W_]+", n or "", re.UNICODE)})
+            if words:
+                have={r["id"] for r in result}
+                rows=[dict(row) for row in db.execute(
+                    "SELECT m.id, substr(m.text,1,600) AS text, m.source, m.verified "
+                    "FROM memories_fts JOIN memories m ON m.id=memories_fts.rowid "
+                    "WHERE memories_fts MATCH ? AND m.status='active' "
+                    "AND (m.expires IS NULL OR m.expires>unixepoch()) "
+                    "ORDER BY bm25(memories_fts,3.0,1.0),m.id LIMIT ?",
+                    (" OR ".join('"'+w+'"' for w in words),8))]
+                mentions=[r for r in rows if r["id"] not in have][:4]
+                if mentions:
+                    out["record_mentions"]=mentions
+                    out["note"]=("record_mentions name this person without being filed under them. "
+                                 "Use their text as evidence of who they are, with its source.")
+        return out
 
 def maintenance(store, args, *, ticket=None, revision=None):
     """Prepare an exact read-back, or apply the same change after owner confirmation."""

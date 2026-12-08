@@ -162,6 +162,7 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import importlib.util
 import time
@@ -2012,6 +2013,21 @@ def get_owner_conversation():
         return _owner_conversation
 
 
+def speak_at_panel(text):
+    """Have the voice pipeline say an owner answer aloud. Only the words of
+    the answer go, and nothing of them is logged."""
+    try:
+        url = VOICE_PTT_URL.replace("/ptt","/panel-speak",1)
+        req = urllib.request.Request(url,data=json.dumps({"text":text}).encode(),
+                                     headers={"Content-Type":"application/json"})
+        with urllib.request.urlopen(req,timeout=120) as response:
+            said = json.loads(response.read(4096)).get("ok")
+        if not said and text:
+            print("an owner answer was not said aloud: the room was busy", file=sys.stderr, flush=True)
+    except (OSError, ValueError) as error:
+        print("an owner answer was not said aloud: " + type(error).__name__, file=sys.stderr, flush=True)
+
+
 def owner_conversation(body):
     try:
         conversation = get_owner_conversation()
@@ -2039,11 +2055,19 @@ def owner_conversation(body):
         if room and room.get("private_delivery") and body.get("op")=="history":
             conversation.deliver_room_memory(room)
         result = conversation.call(body)
+        if str(body.get("request_id","")).startswith("press-"):
+            # Asked aloud at the panel: the answer is said aloud there too, by
+            # the voice pipeline, which has the house's speaker and his face.
+            # No answer is sent too: it ends the thinking the press began.
+            said = result.get("text") if result.get("ok") and isinstance(result.get("text"),str) else ""
+            threading.Thread(target=speak_at_panel, args=(said,), daemon=True).start()
         if room and body.get("op") == "history" and room["id"] != conversation.delivered:
             result = dict(result,room=room)
         return 200, result
     except Exception as error:
         print("owner conversation failed: " + type(error).__name__, file=sys.stderr, flush=True)
+        if str(body.get("request_id","")).startswith("press-"):
+            threading.Thread(target=speak_at_panel, args=("",), daemon=True).start()
         return 503, {"ok":False, "text":"Douglas could not finish this turn. Check before retrying a change."}
 
 
