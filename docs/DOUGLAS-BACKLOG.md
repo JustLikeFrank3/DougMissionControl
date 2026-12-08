@@ -59,6 +59,11 @@ that blocked, and they are fixed: see "From the review" at the end.
 
 ## ChatGPT's line
 
+- Fixed 2026-12-08: conversations did not carry between tool calls (ChatGPT
+  opens a new MCP session for each); now carried by a returned
+  `conversation_id`. Not measured: CPU, GPU, memory and temperature per line
+  (only prompt sizes and latency, from the journal). The journal now says
+  per message how the conversation was found and how much of it went along.
 - Tools on that line. There are none, on purpose. Readings (the weather, the
   machines) could be let through one at a time; each is something an
   internet-facing line would then be able to set going.

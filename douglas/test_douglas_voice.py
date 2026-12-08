@@ -5499,6 +5499,8 @@ voice.memory_answer({"question": "How do you know that?", "dialogue": [], "via":
 check("asked how he knows, he is given the filing too", ('"source": "inferred"' in SEEN_ANSWERS[-1][0][-1]["content"]), True)
 voice.memory_answer({"question": "What's my dog's name?", "dialogue": [], "evidence": DOG_EVIDENCE,
                      "audience": "external"}, "", persona_respond)
+check("asked to recall what was said earlier, the answer is told the conversation counts as much as the records",
+      ("finding no record of it does not undo it" in SEEN_ANSWERS[-1][0][0]["content"]), True)
 check("ChatGPT's line keeps its fixed scope, its JSON evidence and temperature 0",
       (voice.EXTERNAL_SCOPE in SEEN_ANSWERS[-1][0][0]["content"],
        "dry, deadpan" in SEEN_ANSWERS[-1][0][0]["content"],

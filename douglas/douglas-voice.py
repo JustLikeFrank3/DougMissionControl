@@ -8758,7 +8758,10 @@ def memory_answer(payload, guidance, respond):
     # another time: what depends on now is taken from now, not copied from it.
     prompt += (time.strftime("It is %A %d %B %Y, %H:%M local time. ")
                + "Earlier answers in the dialogue were true when they were given; for the date, the time "
-                 "or anything else that changes, answer from now. If the evidence now says more than an earlier answer did, answer from the evidence. ")
+                 "or anything else that changes, answer from now. If the evidence now says more than an earlier answer did, answer from the evidence. "
+               + "What was said earlier in this conversation is part of what you know for it, as much as your "
+                 "memory: a detail given there stands as it was last revised there, and finding no record of "
+                 "it does not undo it. ")
     if identity_question:
         prompt += ("When asked about yourself, introduce yourself as Douglas. Only records about you describe "
                    "your biography. A record's filing date does not date the event. State the order of milestones "
@@ -11096,7 +11099,7 @@ class Pipeline:
                 speaker=getattr(TURN,"speaker",None)
                 dialogue=[{"role":m["role"],"text":str(m["content"]).split("\n\n[",1)[0][:600]}
                           for m in msgs[1:-1] if m.get("role") in ("user","assistant")
-                          and isinstance(m.get("content"),str) and m["content"] and not m.get("tool_calls")][-4:]
+                          and isinstance(m.get("content"),str) and m["content"] and not m.get("tool_calls")][-2*APART_TURNS:]
                 payload={"speaker":speaker, **({"audience":"external"} if via == CHATGPT_VIA else {}),"dialogue":dialogue,"question":asked,
                          "provenance":asks_provenance(asked, looked),
                          "evidence":[{"tool":m["name"],"result":m["content"]} for m in looked if m["role"]=="tool"]}

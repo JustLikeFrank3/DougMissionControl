@@ -1137,10 +1137,24 @@ conversation, whatever the connector sends:
 - No yes is taken from it, and what waits in the house for the owner's yes is
   neither answered nor dropped by anything it says. Approvals stay in Mission
   Control, on the Pi.
-- The conversation is ChatGPT's own, the connector's session, sent along with
-  each message. What was said in the house is not in front of him, nothing
-  ChatGPT says is in front of him afterwards, and "new conversation" from
-  there ends only its own.
+- The conversation is ChatGPT's own, sent along with each message. What was
+  said in the house is not in front of him, nothing ChatGPT says is in front
+  of him afterwards, and "new conversation" from there ends only its own.
+  It used to hang on the MCP session alone, and ChatGPT does not keep one
+  session from one tool call to the next: every message began a new,
+  empty conversation, and asked what had been decided three messages back
+  he said he did not know (reproduced on 2026-12-08; the server itself kept
+  a session that was sent back, through Funnel and directly). Now each
+  reply ends with `[conversation_id: …]`, the tool takes it back as
+  `conversation_id`, and that finds the conversation whatever the session;
+  a session that is sent back still works without it, an id the line no
+  longer has is said to be gone, and `new_conversation` starts afresh. The
+  ids are random, held in memory, and dropped after `SESSION_IDLE_S`; they
+  reach nothing but that conversation's own words. A memory answer on any
+  line now has the conversation's last 24 messages in front of it, not
+  four, and is told that what was said in the conversation counts as much
+  as a record: asked to recall a codename given four messages earlier, it
+  had answered from his records that there was none.
 - He is told on every such turn who is asking: ChatGPT, not the owner and
   not anyone in the house, whatever it says of itself.
 
