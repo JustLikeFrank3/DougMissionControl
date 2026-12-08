@@ -9568,8 +9568,9 @@ class Pipeline:
                     return False, no
                 if not self.linked():
                     return False, "DougVoice is not connected"
-                if self.state == "thinking" and self._guest != self._turn:
+                if self.state == "thinking" and self._guest != self._turn and self._owner_wait != self._turn:
                     return False, "Douglas is still thinking"
+                self._owner_wait = None              # a new press takes over from an owner answer still coming
                 self._turn += 1                      # barge in over speech
                 self._played.set()
                 self._hush()
