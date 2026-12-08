@@ -3,8 +3,9 @@
    Three layers, bottom to top, as on the page: the still portrait (always
    there), a short loop of him idle, listening or thinking (an MP4, muted,
    played round), and the speaking frames, which are only there while he
-   speaks. When the workstation gives no loop, or the phone has been asked
-   for less motion, the still stands in. */
+   speaks. The robot portrait is not looped: LiveFace moves it here, as the
+   panel does. When the workstation gives no loop, or the phone has been
+   asked for less motion, the still stands in. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
@@ -15,6 +16,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { Deck, useDeck } from './deck';
 import type { Face } from './face';
 import { byLook, FaceState, loopFor } from './lib/avatar';
+import { LiveFace } from './LiveFace';
 
 /* A loop is fetched whole and played from the phone: a player given
    deck-api's address would ask for it in ranges, which deck-api does not
@@ -68,7 +70,11 @@ export function FaceView({ face, state, loops, look, still, identity, pending, m
   { face: Face; state: FaceState; loops: string[]; look: string; still: boolean; identity?: string; pending: boolean; muted: boolean; recorder: string }) {
   const { deck } = useDeck();
   const portrait = useMemo(() => identity === "robot" ? require("../assets/douglas-robot.jpg") : deck.image(byLook('/api/avatar/portrait', look)), [deck, look, identity]);
-  const name = loopFor(state, loops, still);
+  // The robot is drawn here between words, as on the panel; a loop only
+  // where it cannot be (another portrait, less motion asked, no shader).
+  const [liveFailed, setLiveFailed] = useState(false);
+  const live = identity === 'robot' && !still && !liveFailed;
+  const name = live ? '' : loopFor(state, loops, still);
   const [loop, setLoop] = useState({ name: '', look: '', uri: '' });
   useEffect(() => {
     if (!name) return;
@@ -90,6 +96,7 @@ export function FaceView({ face, state, loops, look, still, identity, pending, m
   return (
     <View style={st.face} accessible accessibilityRole="image" accessibilityLabel={['Douglas', state, labels].filter(Boolean).join(', ')}>
       <Image source={portrait} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory-disk" />
+      {live && <LiveFace state={state} pending={pending} muted={muted} recorder={recorder} onFail={() => setLiveFailed(true)} />}
       {name && loop.name === name && loop.look === look && loop.uri ? <Loop key={loop.uri} uri={loop.uri} once={name === 'completed'} /> : null}
       {state === 'speaking' && <Speaking face={face} />}
       {state === 'offline' && <View style={[StyleSheet.absoluteFill, {backgroundColor: '#1117'}]} />}

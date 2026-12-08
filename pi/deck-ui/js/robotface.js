@@ -12,13 +12,13 @@
    has moved. Where WebGL is missing or is lost, create() says so and the
    face keeps the loops it had. */
 
-var VERT = 'attribute vec2 p; varying vec2 v; void main(){ v = vec2(p.x*.5+.5, .5-p.y*.5); gl_Position = vec4(p,0.,1.); }';
+export var VERT = 'attribute vec2 p; varying vec2 v; void main(){ v = vec2(p.x*.5+.5, .5-p.y*.5); gl_Position = vec4(p,0.,1.); }';
 
 /* Coordinates are fractions of the picture (x of its width, y of its height,
    y down), as the Python has them; `px` turns them into pixels where the
    Python works in pixels. Each move is undone in the reverse of the order
    the Python does it in, so a pixel here is the pixel there. */
-var FRAG = [
+export var FRAG = [
   'precision mediump float;',
   'varying vec2 v;',
   'uniform sampler2D tex;',
