@@ -272,6 +272,8 @@ DOUGLAS_PICTURE_MAX = 11_000_000      # base64 characters: about 8 MB of picture
 # kept below (avatar_address).
 AVATAR_URL = cfg("AVATAR_URL", "").strip()
 AVATAR_TOKEN = cfg("AVATAR_TOKEN", "")
+AVATAR_IDENTITY = cfg("AVATAR_IDENTITY", "robot")
+ROBOT_PORTRAIT = UI_DIR / "assets" / "douglas-robot.jpg"
 AVATAR_WAV_MAX = 16_000_000           # base64 characters: two minutes of his voice
 DOUGLAS_AUDIO_MAX = 4_500_000         # base64 characters: a recording of half a minute
 # Which inputs to offer on a monitor that will NOT declare its own. Empty -
@@ -2113,7 +2115,7 @@ def avatar_open(method: str, path: str, data: bytes | None = None, turn: str = "
     return r
 
 
-def avatar_status() -> dict:
+def _workstation_avatar_status() -> dict:
     """Whether there is a face to show. Asked of the workstation at most
     every three seconds, and never for long: it is often off, or gaming.
     With two addresses, each asking is of one of them: the one that does
@@ -2130,7 +2132,7 @@ def avatar_status() -> dict:
         out.update(up=bool(got.get("ok")), renderer=str(got.get("renderer") or "")[:40],
                    # which of its names answered: under which system it is drawing
                    node=_avatar_host(answered),
-                   loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking")],
+                   loops=[x for x in got.get("loops") or [] if x in ("idle", "listening", "thinking", "approval", "error", "sleeping", "completed")],
                    size=got.get("size"), fps=got.get("fps"), busy=bool(got.get("busy")),
                    # which portrait it is drawing: a screen asks for the still and the
                    # loops by it, so that a changed portrait is not hidden by its cache
@@ -2141,8 +2143,23 @@ def avatar_status() -> dict:
     return out
 
 
+
+def avatar_status() -> dict:
+    raw = _workstation_avatar_status()
+    if AVATAR_IDENTITY == "legacy":
+        return raw
+    if raw.get("up") and raw.get("renderer") == "robot":
+        return dict(raw, identity="robot", animated=True)
+    return {"configured": True, "up": True, "identity": "robot",
+            "animated": False, "renderer": "static", "look": "da20261204", "loops": []}
+
+
+def robot_static() -> bool:
+    return AVATAR_IDENTITY != "legacy" and not avatar_status().get("animated")
+
+
 _avatar_state = {"at": 0.0, "got": None}
-AVATAR_STATES = ("idle", "listening", "thinking", "speaking")
+AVATAR_STATES = ("idle", "listening", "thinking", "speaking", "sleeping", "error")
 
 
 # Which lines the face on the panel is for. A turn that came in on any other
@@ -2177,7 +2194,15 @@ def avatar_state() -> dict:
                        timeout=2, most=2000)
         if isinstance(got, dict) and got.get("state") in AVATAR_STATES:
             out = {"state": got["state"], "pending": bool(got.get("pending")), "quiet": face_quiet(got.get("line"))}
-            if douglas_recording(got) or got.get("meeting_working") is True:
+            if got.get("avatar_error") is True:
+                out["error"] = True
+            for flag in ("muted", "completed"):
+                if got.get(flag) is True:
+                    out[flag] = True
+            recording = douglas_recording(got)
+            if recording:
+                out["recorder"] = recording["state"]
+            if recording:
                 out["meeting"] = True
     _avatar_state.update(at=now, got=out)
     return out
@@ -3754,12 +3779,17 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/avatar/portrait", "/api/avatar/loop", "/api/avatar/house"):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
-            if not avatar_addresses():
-                return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
+            if path.endswith("portrait") and AVATAR_IDENTITY != "legacy":
+                try:
+                    return self._send(200, ROBOT_PORTRAIT.read_bytes(), "image/jpeg")
+                except OSError:
+                    return self._json(503, {"ok": False, "message": "canonical portrait missing"})
+            if robot_static() or not avatar_addresses():
+                return self._json(404, {"ok": False, "message": "animation unavailable"})
             if path.endswith("loop"):
                 state = (query.get("state") or [""])[0]
-                if state not in ("idle", "listening", "thinking"):
-                    return self._json(400, {"ok": False, "message": "state must be idle, listening or thinking"})
+                if state not in ("idle", "listening", "thinking", "approval", "error", "sleeping", "completed"):
+                    return self._json(400, {"ok": False, "message": "invalid avatar state"})
                 upstream, cache = f"/loop?state={state}", "private, max-age=3600"
             elif path.endswith("portrait"):
                 upstream, cache = "/portrait", "private, max-age=3600"
@@ -4223,7 +4253,7 @@ class Handler(BaseHTTPRequestHandler):
         # come back as they are drawn. No words pass through here, only
         # sound; nothing is asked of Douglas and nothing is said again.
         if path == "/api/avatar/render":
-            if not avatar_addresses():
+            if robot_static() or not avatar_addresses():
                 return self._json(404, {"ok": False, "message": "AVATAR_URL unset in boot.env"})
             audio, turn = body.get("audio"), str(body.get("turn") or "")
             if not isinstance(audio, str) or not audio or len(audio) > AVATAR_WAV_MAX:
@@ -4252,7 +4282,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"ok": False, "message": "the avatar did not answer"})
 
         if path == "/api/avatar/cancel":
-            if not avatar_addresses():
+            if robot_static() or not avatar_addresses():
                 return self._json(404, {"ok": False})
             try:
                 with avatar_open("POST", "/cancel", b"", str(body.get("turn") or ""), timeout=2) as r:

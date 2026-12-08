@@ -529,3 +529,44 @@ changes.
   the panel is the only output (`selftest.html` reports worst corner offset).
 - Which metric names your `:9105` / `:9106` exporters actually publish —
   `test_telemetry.py` covers two shapes, but yours are the ones that matter.
+
+## Douglas — canonical avatar identity (2026-12-04)
+
+The owner's supplied self-portrait is the immutable visual reference:
+`avatar/assets/douglas-canonical.jpeg` (1206 × 1177, SHA-256
+`25dfb51219b3468f77ea022aad1b66bc11b5b9c2c8e9ec8e3d901158544119d7`).
+Do not recolor, humanize, crop off antennae, or regenerate it. The image
+itself takes precedence over a verbal color description.
+
+| Token | Hex | Role |
+|---|---|---|
+| charcoal | `#373737` | letterbox/background |
+| copper | `#B66C40` | mechanical materials |
+| amber | `#FFB33D` | eye illumination/attention |
+| teal | `#36C9C1` | earpieces and processing accent |
+
+Assets: API fallback `pi/deck-ui/assets/douglas-robot.jpg`, native bundle
+`phone/assets/douglas-robot.jpg`, 240×234 packed RGB565 satellite portrait
+`dougvoice/douglas-robot.rgb565`. All are derivatives of the exact source.
+Retain the original human portrait in its existing workstation configuration
+and select it with legacy mode; it is not included in this repository.
+
+### Expressions and operational signals
+
+| Pose | Source | Motion |
+|---|---|---|
+| Idle | Idle voice pipeline | Small breathing movement, blinks and antenna sway. At 18 and 26 seconds the eyes lead a glance and the head follows. |
+| Listening | Local push-to-talk or pipeline listening | Brighter eyes and a slight forward lean. |
+| Thinking | An outstanding voice reply or pipeline thinking | Upward gaze, one raised brow, head tilt and antenna twitch. |
+| Speaking | The local player or the house playback clock | The lower plate opens along the original smile seam. Energy from each 40 ms of audio sets the aperture. Interruption closes it. |
+| Awaiting approval | Live owner approval queue | Expectant pose when otherwise idle. Amber light pulses on both copper tips during other activity and clears when the queue resolves. |
+| Completed | Recent finished ledger job, state `done`, outcome `complete` | A brief grin. The event expires after four seconds. |
+| Error | Explicit pipeline error or short-lived voice error flag | Asymmetric raised eyebrow and subdued light. |
+| Sleeping | Explicit sleep state | Dim eyes with mechanical shutters. The current voice pipeline has no sleep producer. |
+| Offline | Missing link or stale voice heartbeat | Dim still portrait, inactive antennae and a text cue. |
+
+Secretary Mode contributes a **REC** or **PAUSED** mark. The house microphone contributes **MIC MUTED** independently. Speaking can coincide with these marks and an outstanding approval. Flight Deck docks the portrait while approvals or meetings need the controls. Critical notices keep the display. Recording and microphone permissions remain owned by the voice and Secretary services.
+
+Desktop and mobile web use the same portrait, expression clips, and signal stylesheet. The native app bundles the portrait. On DougVoice the Whisplay uses RGB565 poses from `dougvoice/douglas-poses.zip`. It samples a 12.5 Hz jaw envelope aligned to house playback and writes the mouth region over SPI. Wyoming events and the house playback cue clear the jaw. The app retains button and wake-word service if the LCD fails.
+
+The browser and native app honor platform reduced motion. DougVoice accepts `DOUGVOICE_REDUCED_MOTION=1`. Status text and steady indicators carry the operational information in static mode. Loss of the workstation renderer leaves the local canonical derivative available on each display. A fresh web profile uses Flight Deck auto mode or shows the mobile portrait. Explicit owner preferences take precedence.

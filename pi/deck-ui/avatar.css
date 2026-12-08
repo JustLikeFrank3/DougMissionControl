@@ -1,0 +1,28 @@
+.av > .av-status, .deckface .av > .av-status {
+  position: absolute; inset: auto auto 3% 50%; transform: translateX(-50%);
+  width: max-content; max-width: 96%; height: auto; padding: .3em .6em; border-radius: .35em;
+  color: #fff; background: #222e; font: 600 clamp(10px, 1vw, 16px)/1.25 sans-serif;
+  text-align: center; pointer-events: none;
+}
+.av .av-status:empty { display: none; }
+.av .av-status[data-recording="true"] { border-bottom: 2px solid #f27172; }
+.av .av-lights { pointer-events: none; }
+.av-pending .av-lights::before, .av-pending .av-lights::after {
+  content: ""; position: absolute; top: 6.7%; left: 32%; width: 8%; height: 8%;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(circle, #ffe5a6b8, #ffab3660 35%, transparent 71%);
+  animation: antenna-approval 2.3s ease-in-out infinite alternate;
+}
+.av-pending .av-lights::after { top: 5.3%; left: 65.4%; }
+@keyframes antenna-approval { from { opacity: .32; } to { opacity: 1; } }
+.av[data-state="offline"] .av-still { filter: brightness(.57) saturate(.65); }
+.av[data-state="offline"] .av-lights { visibility: hidden; }
+.av[data-state="offline"] .av-speak, .av[data-state="offline"] .av-loop { visibility: hidden; }
+.av:not([data-state="speaking"]) .av-speak { visibility: hidden; }
+.deckface.docked { inset: 8px 8px auto auto; height: min(18vh,112px); width: auto; pointer-events: none; background: transparent; }
+.deckface.docked .deckface-s, .deckface.docked .deckface-out { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .av-pending .av-lights::before, .av-pending .av-lights::after { animation: none; opacity: .8; }
+}
+
+.av-reduced .av-lights::before, .av-reduced .av-lights::after { animation: none; opacity: .8; }

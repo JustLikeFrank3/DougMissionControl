@@ -414,9 +414,15 @@ class Face:
         return self._got
 
     @property
+    def uses_card(self) -> bool:
+        """Only the explicitly CPU-only robot is exempt from the GPU lease."""
+        return bool(self._got.get("present")) and not (
+            self._got.get("renderer") == "robot" and self._got.get("backend") == "cpu")
+
+    @property
     def busy(self) -> bool:
-        """Drawing, by a reading no older than two seconds."""
-        return bool(self._got.get("busy")) and time.monotonic() - self._at < 2.0
+        """GPU drawing, by a reading no older than two seconds."""
+        return self.uses_card and bool(self._got.get("busy")) and time.monotonic() - self._at < 2.0
 
     def start(self) -> None:
         if not self.url:
@@ -511,7 +517,7 @@ class Worker:
     def _heard(self, card: dict) -> None:
         idle = self.current is None and not self.face.busy
         ours = sum(e.needs_mib or 0 for e in self.engines.values() if e.loaded)
-        if self.face.now().get("present"):
+        if self.face.uses_card:
             ours += self.face_mib or 0
         self.foreign.feed(time.monotonic(), card.get("util_pct"), idle, card.get("mem_used_mib"), ours)
 

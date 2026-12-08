@@ -45,7 +45,7 @@ when no token is set.
 Environment (avatar.env beside this file, or the process's own):
   AVATAR_BIND, AVATAR_PORT     where to listen                    (127.0.0.1, 9112)
   AVATAR_TOKEN                 what a caller must present
-  AVATAR_RENDERER              ditto | fake                       (ditto)
+  AVATAR_RENDERER              robot | ditto | fake               (robot)
   AVATAR_DITTO_ROOT            a checkout of ditto-talkinghead with checkpoints
   AVATAR_DITTO_BACKEND         trt | pytorch                      (trt)
   AVATAR_PORTRAIT              the portrait (PNG/JPEG/WebP)
@@ -71,9 +71,9 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 25
-STATES = ("idle", "listening", "thinking")
-LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6}
-LOOP_VERSION = 3                       # bump to redraw the loops
+STATES = ("idle", "listening", "thinking", "approval", "error", "sleeping", "completed")
+LOOP_SECONDS = {"idle": 8, "listening": 6, "thinking": 6, "approval": 4, "error": 2, "sleeping": 6, "completed": 2}
+LOOP_VERSION = 6                       # bump to redraw the loops
 FRAMES_TYPE = "application/x-douglas-frames"
 MAX_WAV = 12_000_000                   # bytes: two minutes of 48 kHz mono is under this
 HOUSE_KEEP_S = 150                     # a house turn nobody ended is forgotten after this
@@ -96,8 +96,9 @@ load_env()
 E = os.environ.get
 BIND, PORT = E("AVATAR_BIND", "127.0.0.1"), int(E("AVATAR_PORT", "9112"))
 TOKEN = E("AVATAR_TOKEN", "")
-RENDERER = E("AVATAR_RENDERER", "ditto")
-PORTRAIT = E("AVATAR_PORTRAIT", "")
+RENDERER = E("AVATAR_RENDERER", "robot")
+PORTRAIT = (os.path.join(HERE, "assets", "douglas-canonical.jpeg") if RENDERER == "robot"
+            else E("AVATAR_PORTRAIT", ""))
 SIZE = max(128, min(1080, int(E("AVATAR_SIZE", "512"))))
 QUALITY = max(1, min(95, int(E("AVATAR_JPEG_QUALITY", "80"))))
 CACHE = E("AVATAR_CACHE", os.path.join(HERE, "cache"))
@@ -179,6 +180,186 @@ class Fake:
             h = int(min(1.0, loud * 6) * self.size * 0.2)
             if h:
                 img[self.size - h:, self.size // 3: 2 * self.size // 3] = (30, 30, 30)
+            yield img
+
+
+class Robot:
+    """Portrait-space, CPU-only animation; no recognition or human landmarks."""
+    name, backend = "robot", "cpu"
+
+    def __init__(self, portrait, size):
+        import cv2
+        img = cv2.imread(portrait)
+        if img is None:
+            raise RuntimeError("canonical robot portrait missing")
+        h, w = img.shape[:2]
+        # Even dimensions for the existing MP4 encoder.
+        k = size / max(h, w)
+        self.still = cv2.cvtColor(cv2.resize(img, (round(w*k/2)*2, round(h*k/2)*2)), cv2.COLOR_BGR2RGB)
+
+    def open_jaw(self, img, amount):
+        """Separate the metal plates along the photographed smile seam."""
+        import cv2
+        import numpy as np
+        h, w = img.shape[:2]
+        x0, x1, y0, y1 = int(.38*w), int(.63*w), int(.638*h), int(.786*h)
+        patch = img[y0:y1, x0:x1]
+        if not hasattr(self, "_jaw_map"):
+            yy, xx = np.indices(patch.shape[:2], dtype=np.float32)
+            u = np.clip(((xx[0]+x0)/w-.387)/.234, 0, 1)
+            # Find the dark lip line near the traced arc, one column at a time.
+            arc = (.659-.007*u+.033*4*u*(1-u))*h-y0
+            grey = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+            seam = np.where(abs(yy-arc)<.009*h, grey.astype(np.float32), 256.).argmin(axis=0).astype(np.float32)
+            seam = cv2.GaussianBlur(seam[None,:], (5,1), 1)
+            self._jaw_map = xx, yy, seam, np.maximum(0., np.sin(np.pi*u))**.85
+        xx, yy, seam, hinge = self._jaw_map
+        gap = .041*h*amount*hinge
+        distance = yy-seam
+        # Preserve the lower rim and taper displacement into the fixed neck.
+        lower = np.clip((yy.shape[0]-1-yy) / np.maximum(1,yy.shape[0]-1-seam-gap),0,1)
+        source = np.where(distance<0, yy, np.where(distance<gap,seam,yy-gap*lower))
+        patch[:] = cv2.remap(patch, xx, source.astype(np.float32), cv2.INTER_LINEAR)
+        depth = np.clip(np.minimum(distance,gap-distance),0,1)[...,None]
+        patch[:] = (patch*(1-.63*depth)).astype(np.uint8)
+
+    @staticmethod
+    def gesture(t, start, hold):
+        """Ease in, hold the thought, then settle."""
+        import math
+        u = min(1.,max(0.,(t-start)/.55),max(0.,(start+hold+1.1-t)/.55))
+        return .5-.5*math.cos(math.pi*u)
+
+    def frames(self, pcm, cancel, ctrl=None):
+        import cv2
+        import numpy as np
+        import math
+        h, w = self.still.shape[:2]
+        n = math.ceil(len(pcm) / 640)
+        smooth = 0.
+        for i in range(n):
+            if cancel.is_set():
+                return
+            t = i / FPS
+            state = (ctrl or {}).get(i, {}).get("robot_state", "speaking")
+            part = pcm[i*640:(i+1)*640]
+            loud = float(np.sqrt(np.mean(part**2))) if len(part) else 0.
+            target = min(1., max(0., loud-.004)*8)**.75
+            smooth = 0.30*smooth + 0.70*target
+            img = self.still.copy()
+            if smooth > .015:
+                self.open_jaw(img, smooth)
+            # Eyes lead, the neck follows, and both settle independently.
+            sample_t = (ctrl or {}).get(i, {}).get("phase", t)
+            t = sample_t
+            def attention(at):
+                if state == "thinking":
+                    return self.gesture(at,.05,1.0)-.62*self.gesture(at,3.0,.6)
+                if state == "idle":
+                    return -.85*self.gesture(at,18.5,.65)+self.gesture(at,26.,1.35)
+                return 0.
+            gaze = attention(t)
+            pose = attention(t-.22)
+            if gaze:
+                for cx in (.392,.605):
+                    x0,x1 = int(w*(cx-.078)),int(w*(cx+.078))
+                    y0,y1 = int(h*.424),int(h*.575)
+                    eye = img[y0:y1,x0:x1]
+                    yy,xx = np.indices(eye.shape[:2],dtype=np.float32)
+                    radius = ((xx+x0-w*cx)/(.071*w))**2+((yy+y0-.5*h)/(.072*h))**2
+                    glass = np.clip((1-radius)*2,0,1)
+                    eye[:] = cv2.remap(eye,xx-w*.014*gaze*glass,yy+h*.011*abs(gaze)*glass,cv2.INTER_LINEAR)
+            # Raise a brow without stretching the adjoining socket. The smile
+            # corners use the same soft-edged metal displacement as the brow.
+            def lift(cx, cy, rx, ry, distance):
+                if abs(distance)*h < .08:
+                    return
+                x0,x1 = int(w*(cx-rx)),int(w*(cx+rx))
+                y0,y1 = int(h*(cy-ry)),int(h*(cy+ry))
+                patch = img[y0:y1,x0:x1]
+                yy,xx = np.indices(patch.shape[:2],dtype=np.float32)
+                radius = ((xx+x0-cx*w)/(rx*w))**2 + ((yy+y0-cy*h)/(ry*h))**2
+                weight = np.maximum(0,1-radius)**2
+                patch[:] = cv2.remap(patch,xx,yy+h*distance*weight,cv2.INTER_LINEAR)
+            if state in ("thinking", "error"):
+                lift(.603,.400,.105,.065,.011*gaze if state == "thinking" else .022*self.gesture(t,-.25,.55))
+            if state == "completed":
+                smile = self.gesture(t,-.12,.58)
+                self.open_jaw(img, .34*smile)
+                for corner in (.390,.618):
+                    lift(corner,.658,.060,.055,.017*smile)
+            # Mechanical shutter: feather inside the eye sockets instead
+            # of warping the faceplate or exposing a rectangular ROI.
+            blink = max(0., 1.-abs(t%5.7-3.1)/.11)
+            if state == "sleeping":
+                blink = .96
+                img = cv2.convertScaleAbs(img, alpha=.62)
+            def light(cx, cy, rx, ry, gain):
+                x0,x1 = int(w*(cx-rx)),int(w*(cx+rx))
+                y0,y1 = int(h*(cy-ry)),int(h*(cy+ry))
+                roi = img[y0:y1,x0:x1]
+                yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
+                X = (xx - (roi.shape[1]-1)/2) / max(1,roi.shape[1]/2)
+                Y = (yy - (roi.shape[0]-1)/2) / max(1,roi.shape[0]/2)
+                mask = np.maximum(0, 1-X*X-Y*Y)**2
+                img[y0:y1,x0:x1] = np.clip(roi*(1+gain*mask[...,None]),0,255).astype(np.uint8)
+            for j,cx in enumerate((.392,.605)):
+                if blink:
+                    # Dark metal shutter covers only the round glass area,
+                    # leaving the original iris visible through a narrow slit.
+                    cy,rx,ry = .5,.066,.073
+                    x0,x1 = int(w*(cx-rx)),int(w*(cx+rx))
+                    y0,y1 = int(h*(cy-ry)),int(h*(cy+ry))
+                    roi = img[y0:y1,x0:x1]
+                    yy,xx = np.mgrid[:roi.shape[0],:roi.shape[1]].astype(np.float32)
+                    X = (xx-(roi.shape[1]-1)/2)/max(1,roi.shape[1]/2)
+                    Y = (yy-(roi.shape[0]-1)/2)/max(1,roi.shape[0]/2)
+                    edge = np.clip((1-X*X-Y*Y)*5,0,1)
+                    cover = np.clip((np.abs(Y)-(1-blink)*.96)*12,0,1)*edge
+                    metal = (np.array([58.,54.,50.]) + 14*(1-np.abs(Y))[...,None])
+                    if state == "sleeping":
+                        metal *= .7
+                    img[y0:y1,x0:x1] = (roi*(1-cover[...,None])+metal*cover[...,None]).astype(np.uint8)
+                boost = .14 if state == "listening" else (.06*(1+math.sin(t*2.2+j*1.8)) if state == "thinking" else 0)
+                if state == "approval":
+                    boost = .035 + .055*(1+math.sin(t*2))
+                if boost:
+                    light(cx,.5,.071,.075,boost)
+            # The teal forehead plate is already part of the canonical design.
+            if state == "thinking":
+                light(.49,.233,.060,.023,.04+.08*(1+math.sin(t*2.2+2)))
+            elif state == "error":
+                light(.49,.233,.06,.023,-.18*max(0,1-t))
+            # An occasional almost imperceptible antenna sway. Taper to zero
+            # around the base and the edges of the local portrait patch.
+            if state in ("idle", "thinking"):
+                sway = max(0.,1.-abs(t%8-4.2)/.65)*math.sin((t-4.2)*7)
+                if state == "thinking":
+                    sway = self.gesture(t,.35,.12)*math.sin(t*11)*1.45
+                if sway:
+                    for j,(left,right) in enumerate(((.27,.43),(.58,.72))):
+                        x0,x1,y1 = int(w*left),int(w*right),int(h*.238)
+                        roi=img[:y1,x0:x1]
+                        yy,xx=np.mgrid[:y1,:roi.shape[1]].astype(np.float32)
+                        taper=np.sin(np.pi*xx/max(1,roi.shape[1]-1))**2*(1-yy/max(1,y1-1))**2
+                        xx += (1 if j else -1)*sway*w*.004*taper
+                        img[:y1,x0:x1]=cv2.remap(roi,xx,yy,cv2.INTER_LINEAR)
+            if state != "speaking":
+                dy = math.sin(t*1.2)*h*.0015
+                angle = math.sin(t*.75)*.25 + pose*3.4
+                dy += abs(pose)*h*.004
+                lean = .012*(.7+.3*math.cos(t*1.05)) if state == "listening" else 0.
+                mat = cv2.getRotationMatrix2D((w/2,h*.78),angle,1+lean)
+                mat[1,2] += dy
+                if not hasattr(self, "_pose_map"):
+                    yy,xx = np.indices((h,w),dtype=np.float32)
+                    neck = np.clip((.883-yy/h)/.107,0,1)
+                    self._pose_map = xx,yy,neck
+                xx,yy,neck = self._pose_map
+                inv = cv2.invertAffineTransform(mat).astype(np.float32)
+                mx = xx + neck*((inv[0,0]-1)*xx+inv[0,1]*yy+inv[0,2])
+                my = yy + neck*(inv[1,0]*xx+(inv[1,1]-1)*yy+inv[1,2])
+                img = cv2.remap(img,mx,my,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
             yield img
 
 
@@ -314,11 +495,13 @@ class Ditto:
 
 
 def make_renderer():
+    if RENDERER == "robot":
+        return Robot(PORTRAIT, SIZE)
     if RENDERER == "fake":
         return Fake(PORTRAIT, SIZE)
     if RENDERER == "ditto":
         return Ditto(PORTRAIT, SIZE)
-    raise RuntimeError(f"AVATAR_RENDERER={RENDERER!r}: ditto or fake")
+    raise RuntimeError(f"AVATAR_RENDERER={RENDERER!r}: robot, ditto or fake")
 
 
 # ── the stage: one thing drawn at a time ─────────────────────────────────
@@ -436,7 +619,7 @@ class Stage:
         if not PORTRAIT or not os.path.isfile(PORTRAIT):
             return
         key = self._loop_key()
-        for state in STATES:
+        for state in (STATES if self.renderer.name == "robot" else STATES[:3]):
             path = os.path.join(CACHE, f"loop-{state}-{key}.mp4")
             try:
                 if not os.path.isfile(path):
@@ -453,9 +636,15 @@ class Stage:
         and a little of the head. The last half second is blended into the
         first, so that the end meets the beginning."""
         import numpy as np
-        n, k = LOOP_SECONDS[state] * FPS, FPS // 2
+        seconds = 34 if state == "idle" and self.renderer.name == "robot" else LOOP_SECONDS[state]
+        n, k = seconds * FPS, FPS // 2
         pcm = np.zeros(((n + k) * 640,), dtype=np.float32)
-        frames = [f for f in self.draw(pcm, f"loop-{state}", loop_ctrl(state, n + k))]
+        if self.renderer.name == "robot":
+            # Background loops are independent of speech and streamed, not retained.
+            ctrl = {i: {"robot_state": state} for i in range(n)}
+            write_mp4(self.renderer.frames(pcm[:n*640], threading.Event(), ctrl), path)
+            return
+        frames = [f for f in self.draw(pcm, f"loop-{state}", loop_ctrl(state, n+k))]
         if len(frames) < n + k:
             raise RuntimeError(f"{len(frames)} of {n + k} frames")
         for i in range(k):
@@ -470,7 +659,8 @@ class Stage:
                "look": self.look}
         if self.error:
             out["error"] = self.error
-        out.update(card())
+        if RENDERER != "robot":
+            out.update(card())
         return out
 
 
@@ -661,7 +851,9 @@ class Handler(BaseHTTPRequestHandler):
             h, turn = STAGE.house, self._turn()
             if h and h.turn == turn:
                 if url.path.endswith("started"):
-                    h.started = time.monotonic()
+                    with h.more:
+                        h.started = time.monotonic()
+                        h.more.notify_all()
                 else:
                     h.end()
                     STAGE.cancel(turn)
@@ -724,9 +916,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         try:
-            self._stream_head({"v": 1, "fps": FPS, "turn": h.turn, "seconds": round(h.secs, 2), "house": True})
+            self._stream_head({"v": 1, "fps": FPS, "turn": h.turn, "seconds": round(h.secs, 2), "house": True, "playback_end": True})
             sent = 0
             told = False
+            last_clock = 0.
             while True:
                 with h.more:
                     while (sent >= len(h.frames) and h.total is None and not h.ended
@@ -735,14 +928,26 @@ class Handler(BaseHTTPRequestHandler):
                         if h.stale():
                             break
                     batch = h.frames[sent:sent + 8]
-                    over = h.ended or h.stale() or (h.total is not None and sent >= h.total)
+                    finished = h.total is not None and sent >= h.total
+                    # A fast renderer can finish before the speaker starts.
+                    # Keep the viewer's clock channel alive for the start event.
+                    if finished and h.started is None and not h.ended and time.monotonic()-h.made < 8:
+                        h.more.wait(timeout=.1)
+                        continue
                     started = h.started
-                if started is not None and not told:
+                    now = time.monotonic()
+                    over = h.ended or h.stale() or (finished and
+                            (started is None or now >= started + h.secs))
+                    if finished and not over and now-last_clock < 1:
+                        h.more.wait(timeout=min(.15, max(.01, started+h.secs-now)))
+                        continue
+                if started is not None and (not told or (finished and now-last_clock >= 1)) and not h.ended:
                     # how long ago the room began to hear it, by this machine's clock
                     age = int((time.monotonic() - started) * 1000)
                     self.wfile.write(struct.pack(">III", 0xFFFFFFFF, age, 0))
                     self.wfile.flush()
                     told = True
+                    last_clock = now
                 for data in batch:
                     self._record(sent, data)
                     sent += 1

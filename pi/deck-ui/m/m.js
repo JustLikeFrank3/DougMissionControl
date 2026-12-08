@@ -717,7 +717,7 @@ function trySend() {
     if (r && r.ok) {
       endAsk();
       if (mine.kind === 'voice') {
-        if (r.sound) playSpeech(Uint8Array.from(atob(r.sound), c => c.charCodeAt(0)).buffer, mine.body.id, true);
+        if (r.sound) playSpeech(Uint8Array.from(atob(r.sound), c => c.charCodeAt(0)).buffer, mine.body.id);
         else dglNote('The answer is in the conversation.', 4000);
       } else {
         $('dgl-ask-text').value = '';
@@ -780,17 +780,28 @@ function queueAsk(body, kind) {
 // played, and when the workstation is off the page is as it always was.
 var FACE_KEY = 'dmc-avatar';
 var faceOn = (function () {
-  try { return localStorage.getItem(FACE_KEY) === '1'; } catch (e) { return false; }
+  try { return localStorage.getItem(FACE_KEY) !== '0'; } catch (e) { return false; }
 })();
-var face = null, faceStatus = null, faceTimer = 0, meetingHidesFace = false;
+var face = null, faceStatus = null, faceTimer = 0, localRecorderState = '';
 
 function faceCheck() {
   getJSON('/api/avatar').then(function (st) {
-    faceStatus = st;
+    faceStatus = st || faceStatus;
     var btn = $('dgl-face-toggle');
     btn.hidden = !(st && st.configured);               // no workstation set up: nothing to offer
     btn.textContent = faceOn ? (st && st.up ? 'HIDE HIS FACE' : 'HIS FACE IS OFF (WORKSTATION)') : 'SHOW HIS FACE';
     if (face) { face.setStatus(st); paintFace(); }
+  });
+}
+
+var faceVoice = null, faceVoiceTimer = 0, faceReading = false;
+function readFaceVoice() {
+  if (!faceOn || document.hidden || faceReading) return;
+  faceReading = true;
+  getJSON('/api/avatar/state').then(function (v) {
+    faceReading = false;
+    faceVoice = v || {state: 'absent'};
+    paintFace();
   });
 }
 
@@ -799,22 +810,31 @@ function faceStart() {
     face = createAvatar({ root: $('dgl-face'), api: api, post: post });
   }
   faceCheck();
+  readFaceVoice();
+  if (!faceVoiceTimer) faceVoiceTimer = setInterval(readFaceVoice, 650);
   if (!faceTimer) faceTimer = setInterval(faceCheck, 15000);
 }
 
 function paintFace() {
   if (!face) return;
-  var d = lastDgl || {}, voice = d.voice || {};
+  var d = lastDgl || {}, voice = faceVoice || d.voice || {};
   face.setState(presentation({
     on: faceOn && !!(faceStatus && faceStatus.up),
-    meeting: meetingHidesFace,
-    dropped: polled && !lastDgl,
+    completed: !!(voice.completed || voice.avatar_completed),
+    mirror: true,
+    dropped: !faceVoice && polled && !lastDgl,
     recording: !!(rec && rec.live),
     playing: !!speaking,
+    pending: !!voice.pending,
+    error: !!(voice.avatar_error || voice.error),
     awaiting: !!awaiting || !!(ask && ask.kind === 'voice'),
-    server: d.agent ? voice.state : '',
+    server: voice.state || '',
     quiet: !!(d.agent && voice.quiet),      // a turn typed somewhere else: not this face's to show
   }));
+  face.setSignals({ pending: voice.pending, muted: voice.muted || (voice.audio && voice.audio.muted),
+    recorder: localRecorderState || voice.recorder || (voice.recording && voice.recording.state) });
+  if (face.state === 'speaking' && !speaking) face.mirror();
+  else if (face.mirroring) face.stop(true);
 }
 
 $('dgl-face-toggle').addEventListener('click', function () {
@@ -1031,7 +1051,7 @@ function fetchSpeech() {
   });
 }
 
-function playSpeech(buf, turn, privateReply = false) {
+function playSpeech(buf, turn) {
   stopSpeaking();
   if (!player) {                               // no press has made one: it cannot be started
     dglNote('His reply is in the log above. Hold the button once and the next one will be spoken.', 8000);
@@ -1047,21 +1067,22 @@ function playSpeech(buf, turn, privateReply = false) {
   }
   player.onended = function () { over(false); };
   player.onerror = function () { over(true); };
+  player.onpause = function () { if (player.paused && !player.ended) over(false); };
   player.src = mine.url;
   function start() {
     if (speaking !== mine) return;                   // cut off while the face was getting ready
     var started = player.play();
     if (started && started.catch) started.catch(function () { over(true); });
   }
-  // With his face on, the voice waits for the first few pictures: 700 ms at
-  // most, and not at all if the workstation has none to give. The player is
-  // the same one, played the same way; the face reads its clock.
-  if (!privateReply && face && faceOn && face.state !== 'off') {
-    face.speak(buf, turn, function () {
-      return speaking === mine ? player.currentTime * 1000 : NaN;
-    }).then(start);
-  } else {
-    start();
+  // Start sound first. Even WAV serialization belongs to optional work.
+  start();
+  if (face && faceOn && face.state !== 'off') {
+    setTimeout(function () {
+      if (speaking !== mine || !faceOn) return;
+      face.speak(buf, turn, function () {
+        return speaking === mine ? player.currentTime * 1000 : NaN;
+      });
+    }, 0);
   }
   paintAsk();
 }
@@ -1072,7 +1093,7 @@ function stopSpeaking() {
   var was = speaking;
   speaking = null;
   if (player) {
-    player.onended = player.onerror = null;
+    player.onended = player.onerror = player.onpause = null;
     try { player.pause(); } catch (e) { /* not playing */ }
   }
   URL.revokeObjectURL(was.url);
@@ -1312,8 +1333,8 @@ function paintRecCue() {
   var mine = !!v && (v.state === 'recording' || v.state === 'paused');
   var mark = recMark(recHeard.cur, recHeard.at, Date.now()) ||
     (mine ? { state: v.state, scope: 'phone', text: (v.state === 'paused' ? 'PAUSED ' : 'REC ') + recCount(v.elapsed) } : null);
-  var hide = !!mark || !!(lastDgl && lastDgl.secretary && lastDgl.secretary.working > 0);
-  if (hide !== meetingHidesFace) { meetingHidesFace = hide; paintFace(); }
+  var recorderState = mine ? v.state : '';
+  if (localRecorderState !== recorderState) { localRecorderState = recorderState; paintFace(); }
   var cue = $('rec-cue');
   cue.hidden = !mark;
   cue.dataset.state = mark ? mark.state : 'none';

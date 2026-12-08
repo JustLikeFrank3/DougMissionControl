@@ -10,7 +10,7 @@
    whatever held them, so the one component that draws them watches this. */
 
 import type { Deck } from './deck';
-import { frameParser, pickFrame, prerollDone } from './lib/avatar';
+import { frameParser, pickFrame } from './lib/avatar';
 import { toBase64 } from './lib/pcm';
 
 type Speech = {
@@ -71,23 +71,28 @@ export class Face {
     if (s.ended && s.total !== null && ms > (s.total + 2) * 1000 / s.fps) this.stop(true);   // past the last picture
   };
 
-  private async pump(s: Speech, mine: number, wav: Uint8Array) {
+  private async pump(s: Speech, mine: number, wav: Uint8Array | null) {
+    let playbackEnd = false;
     const parser = frameParser({
-      meta: (m) => { if (m.fps > 0) s.fps = m.fps; },
+      clock: (age) => {
+        const start = performance.now()-age;
+        s.clock = () => performance.now()-start;
+      },
+      meta: (m) => { if (m.fps > 0) s.fps = m.fps; playbackEnd = m.playback_end === true; },
       frame: (index, _pts, data) => {
         if (mine !== this.epoch) return;
         s.frames[index] = data;
         s.count = Math.max(s.count, index + 1);
         if (!this.raf) this.raf = requestAnimationFrame(this.tick);
       },
-      end: (n) => { s.ended = true; s.total = n; },
+      end: (n) => { s.ended = true; s.total = n; if (!wav && playbackEnd && mine === this.epoch) this.stop(true); },
       error: () => { s.failed = true; },
     });
     try {
-      const r = await this.deck.open('/api/avatar/render', {
+      const r = await this.deck.open(wav ? '/api/avatar/render' : '/api/avatar/house', wav ? {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ audio: toBase64(wav), turn: s.turn }),
-      }, s.ctl.signal);
+      } : { method: 'GET' }, s.ctl.signal);
       if (!r || !r.ok || !r.body || (r.headers.get('Content-Type') || '').indexOf('douglas-frames') < 0) {
         s.failed = true;
         return;
@@ -96,7 +101,7 @@ export class Face {
       for (;;) {
         const { done, value } = await reader.read();
         if (mine !== this.epoch) { try { reader.cancel(); } catch { /* gone */ } return; }
-        if (done) { s.ended = true; if (s.total === null) s.total = s.count; return; }
+        if (done) { if (!wav && playbackEnd) { this.stop(true); return; } s.ended = true; if (s.total === null) s.total = s.count; return; }
         parser.push(value);
         if (parser.ended) return;
       }
@@ -106,10 +111,21 @@ export class Face {
   }
 
   /** Show him saying this WAV. clock() is the voice's own position in ms
-      (NaN when it is no longer this speech's). Resolves when the voice may
-      start: a few frames are in hand, or 700 ms have gone, or there will be
-      none. It never rejects, and never says the voice may not start. */
+      (NaN when it is no longer this speech's). Starts optional frame fetching; playback never waits. */
   speak(wav: Uint8Array, turn: string, clock: () => number): Promise<boolean> {
+    return this.begin(wav, turn, clock);
+  }
+
+  mirror() {
+    if (this.cur && !this.cur.failed) return;
+    void this.begin(null, '', () => NaN);
+  }
+
+  stopMirror() {
+    if (this.cur && !this.cur.turn) this.stop(true);
+  }
+
+  private begin(wav: Uint8Array | null, turn: string, clock: () => number) {
     if (!this.usable) return Promise.resolve(false);
     this.stop();
     const s: Speech = { turn, clock, ctl: new AbortController(), fps: 25, count: 0, total: null, shown: -1,
@@ -117,13 +133,6 @@ export class Face {
     this.cur = s;
     const mine = this.epoch;
     this.pump(s, mine, wav);
-    return new Promise((resolve) => {
-      const wait = () => {
-        if (mine !== this.epoch) return resolve(false);
-        if (prerollDone(s.count, Date.now() - s.t0, s.failed || (s.ended && !s.count))) return resolve(s.count > 0);
-        setTimeout(wait, 20);
-      };
-      wait();
-    });
+    return Promise.resolve(true);
   }
 }

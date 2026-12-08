@@ -48,6 +48,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 STATES = ("offline", "idle", "listening", "thinking", "speaking")
 # What the microphone here is being used for, when Douglas says so.
@@ -59,6 +60,11 @@ LCD_W, LCD_H = 240, 280            # the Whisplay's 1.69" ST7789, portrait
 # back to idle after this long, so a lost "played" cannot pin the face.
 HINT_TTL_S = {"listening": 30.0, "thinking": 45.0, "speaking": 90.0}
 DOUGLAS_TIMEOUT_S = 10.0           # no good poll for this long = offline
+# A failed LCD draw is retried this many times in a row (waiting this long
+# times the number of failures between them) before the process is left to
+# systemd; a screen that then ran this long without failing starts the count
+# again.
+LCD_RETRIES, LCD_BACKOFF_S, LCD_STABLE_S = 5, 1.0, 30.0
 
 # Satellite → face events (wyoming-satellite --event-uri). streaming-start is
 # deliberately absent: in always-streaming mode it fires once on connect,
@@ -140,6 +146,11 @@ class StateTracker:
         self.polling = False                              # have we a token at all
         self.connected: bool | None = None                # satellite ↔ Douglas
         self.mic: str | None = None                       # one of MIC_STATES, by Douglas
+        self.avatar_pending = False
+        self.avatar_error = False
+        self.completed = False
+        self.recorder = ""
+        self.muted = False
 
     def hint(self, state: str, now: float) -> None:
         if state in STATES:
@@ -153,7 +164,7 @@ class StateTracker:
         elif etype in EVENT_STATES:
             self.hint(EVENT_STATES[etype], now)
 
-    def douglas(self, voice: dict | None, now: float) -> None:
+    def douglas(self, voice: dict | None, now: float, recorder: str = "") -> None:
         """One poll result: douglas-agent's "voice" object, or None when the
         poll failed. A state only gets a fresh timestamp when it changes, so
         a stale "idle" from Douglas never overrules a button press."""
@@ -167,6 +178,12 @@ class StateTracker:
         if "satellite" in voice:
             self.connected = bool(voice["satellite"]) if state != "absent" else self.connected
         self.mic = mic_of(voice.get("audio"))
+        self.recorder = recorder if recorder in ("recording", "paused") else ""
+        audio = voice.get("audio")
+        self.muted = isinstance(audio, dict) and audio.get("muted") is True
+        self.completed = voice.get("avatar_completed") is True
+        self.avatar_pending = bool(voice.get("pending"))
+        self.avatar_error = voice.get("avatar_error") is True
 
     def current(self, now: float) -> str:
         if self.polling:
@@ -178,15 +195,42 @@ class StateTracker:
             return "offline"
         if self.mic in ("recording", "paused"):  # nothing here overrules that
             return self.mic
+        state = self.activity(now)
+        if self.mic == "muted" and state == "idle":
+            return "muted"
+        return state
+
+    def activity(self, now: float) -> str:
         remote = self.remote if self.remote and self.remote[0] in STATES else None
         local = self.local
         if local and local[0] != "idle" and now - local[1] > HINT_TTL_S.get(local[0], 0):
             local = None                         # expired: Douglas, else idle
         pick = max((s for s in (local, remote) if s), key=lambda s: s[1], default=None)
-        state = pick[0] if pick else "idle"
-        if self.mic == "muted" and state == "idle":
-            return "muted"                       # he may still speak; a press is not heard
-        return state
+        return pick[0] if pick else "idle"
+
+    def signals(self, now: float) -> tuple[str, bool, bool]:
+        if self.current(now) == "offline":
+            return "", False, False
+        recorder = self.recorder or (self.mic if self.mic in ("recording", "paused") else "")
+        return recorder, self.muted, self.avatar_pending
+
+    def visual(self, now: float) -> str:
+        """Indicators and expressions never own the physical button. What
+        this microphone is doing (and offline) is said as current() says it,
+        over any expression."""
+        state = self.current(now)
+        if state == "offline" or state in MIC_STATES:
+            return state
+        if state != "idle" or self.last_ok is None:
+            return state
+        if now-self.last_ok <= 2.5:
+            if self.avatar_error:
+                return "error"
+            if self.completed:
+                return "completed"
+        if self.remote and self.remote[0] in ("sleeping", "error"):
+            return self.remote[0]
+        return "approval" if self.avatar_pending else "idle"
 
 
 def mic_of(audio) -> str | None:
@@ -246,11 +290,12 @@ COLOURS = {                      # LED and the LCD disc
     "recording": (255, 0, 40),   # the light a recording has everywhere
     "paused": (255, 150, 0),
     "muted": (90, 90, 90),
+    "completed": (50, 170, 160), "approval": (255, 150, 0), "error": (180, 85, 40), "sleeping": (35, 35, 35),
 }
 # Recording is steady and as bright as anything here is: it is meant to be
 # seen from across the room. Muted is dark: nothing is being listened to.
 LED_PEAK = {"offline": 0.15, "idle": 0.08, "listening": 1.0, "thinking": 1.0, "speaking": 0.8,
-            "recording": 1.0, "paused": 0.25, "muted": 0.0}
+            "recording": 1.0, "paused": 0.25, "muted": 0.0, "approval": .2, "error": .12, "sleeping": 0.0, "completed": .3}
 RINGS = ("offline", "paused", "muted")           # a ring, not a disc: not listening
 
 
@@ -258,7 +303,7 @@ def led_rgb(state: str, t: float) -> tuple[int, int, int]:
     """The LED at time t. Thinking breathes (1.2 s period) so a long answer
     still looks alive; everything else is steady."""
     level = LED_PEAK.get(state, 0.0)
-    if state == "thinking":
+    if state in ("thinking", "approval"):
         level *= 0.2 + 0.8 * (0.5 + 0.5 * math.sin(2 * math.pi * t / 1.2))
     r, g, b = COLOURS.get(state, (0, 0, 0))
     return (round(r * level), round(g * level), round(b * level))
@@ -327,6 +372,18 @@ def render(state: str) -> bytes:
             rows[y][(cx + inner + 1) * 2:(cx + dx + 1) * 2] = disc * (dx - inner)
         else:
             rows[y][(cx - dx) * 2:(cx + dx + 1) * 2] = disc * (2 * dx + 1)
+    if state not in MIC_STATES and os.environ.get("DOUGVOICE_AVATAR", "robot") != "legacy":
+        try:
+            with open(os.path.join(os.path.dirname(__file__), "douglas-robot.rgb565"), "rb") as f:
+                portrait = f.read()
+            if len(portrait) == LCD_W * 234 * 2:
+                if state == "offline":
+                    # Halve each RGB565 channel independently, including the eye lights.
+                    portrait = b"".join(((int.from_bytes(portrait[i:i+2],"big") & 0xf7de) >> 1).to_bytes(2,"big")
+                                       for i in range(0,len(portrait),2))
+                rows[:234] = [bytearray(portrait[i:i+LCD_W*2]) for i in range(0,len(portrait),LCD_W*2)]
+        except OSError:
+            pass
     _text(rows, state.upper(), 236, 3, fg)
     return b"".join(rows)
 
@@ -389,12 +446,46 @@ def open_board(env: dict):
         return NullBoard()
 
 
+def indicator_strip(recorder: str, muted: bool, pending: bool) -> bytes:
+    rows = [bytearray(LCD_W*2) for _ in range(16)]
+    words = [word for word in ("REC" if recorder == "recording" else "PAUSED" if recorder == "paused" else "",
+                               "MIC MUTED" if muted else "", "APPROVAL" if pending else "") if word]
+    if words:
+        label = "  ".join(words)
+        _text(rows, label, 1, 2 if len(label)<=20 else 1,
+              rgb565(255,126,126) if recorder == "recording" else rgb565(250,215,170))
+    return b"".join(rows)
+
+
+def antenna_band(portrait: bytes, level: float) -> bytes:
+    band = bytearray(portrait[:LCD_W*24*2])
+    for cx, cy in ((76,13), (157,10)):
+        for dy in range(-7,8):
+            for dx in range(-7,8):
+                strength = level * max(0, 1-(dx*dx+dy*dy)/49)
+                if not strength:
+                    continue
+                i = 2*((cy+dy)*LCD_W+cx+dx)
+                pixel = (band[i]<<8) | band[i+1]
+                r,g,b = (pixel>>11)*8, ((pixel>>5)&63)*4, (pixel&31)*8
+                band[i:i+2] = rgb565(round(r+(255-r)*strength),round(g+(192-g)*strength),round(b+(76-b)*strength))
+    return bytes(band)
+
+
 class Face:
     def __init__(self, env: dict) -> None:
         self.env = env
         self.tracker = StateTracker()
         self.button = Button(listen_mode(env))
         self.board = open_board(env)
+        self.poses = None
+        self.reduced = _env(env,"DOUGVOICE_REDUCED_MOTION","0") == "1"
+        if (_env(env,"DOUGVOICE_AVATAR","robot") != "legacy"
+                and _env(env,"DOUGVOICE_REDUCED_MOTION","0") != "1"):
+            try:
+                self.poses = zipfile.ZipFile(os.path.join(os.path.dirname(__file__),"douglas-poses.zip"))
+            except (OSError, zipfile.BadZipFile):
+                pass
         self.shown: str | None = None
         self.led: tuple[int, int, int] | None = None
         self.frames: dict[str, bytes] = {}
@@ -422,7 +513,9 @@ class Face:
         while True:
             reply = await asyncio.to_thread(self._http, douglas_url(self.env, "/status"))
             voice = reply.get("voice") if isinstance(reply, dict) else None
-            self.tracker.douglas(voice if isinstance(voice, dict) else None, time.monotonic())
+            secretary = reply.get("secretary") or {} if isinstance(reply, dict) else {}
+            current = secretary.get("current") or {}
+            self.tracker.douglas(voice if isinstance(voice, dict) else None, time.monotonic(), current.get("state",""))
             await asyncio.sleep(every)
 
     async def ptt(self, action: str) -> None:
@@ -508,18 +601,118 @@ class Face:
 
     # drawing ──
     async def draw_loop(self) -> None:
+        since = retry = 0.
+        cue = ""
+        origin = 0.
+        prior = None
+        request = None
+        last_flags = last_lamp = None
+        top = b""
         while True:
             now = time.monotonic()
-            state = self.tracker.current(now)
+            state = self.tracker.visual(now)
+            flags = self.tracker.signals(now)
             if state != self.shown:
                 frame = self.frames.get(state) or self.frames.setdefault(state, render(state))
                 await asyncio.to_thread(self.board.draw_image, 0, 0, LCD_W, LCD_H, frame)
+                top = frame[:LCD_W*24*2]
+                last_lamp = last_flags = None
                 self.shown = state
-            rgb = led_rgb(state, now)
+                since, prior, cue, retry = now, None, "", 0.
+                if request:
+                    request.cancel()
+                    request = None
+            age = now - since
+            pose = None
+            if self.poses and state == "speaking":
+                if request and request.done():
+                    got = request.result() or {}
+                    request = None
+                    cue = got.get("steps","")
+                    origin = now - got.get("age_ms",0)/1000
+                index = int((now-origin)/.08)
+                if 0 <= index < len(cue):
+                    pose = "jaw-" + cue[index]
+                else:
+                    pose = "jaw-0"
+                # End or replacement of a house-speaker turn can precede the
+                # slower status poll. Local Wyoming interruption wins immediately.
+                if not request and now >= retry and self.env.get("DOUGLAS_AGENT_TOKEN"):
+                    request = asyncio.create_task(asyncio.to_thread(self._http,douglas_url(self.env,"/avatar/motion")))
+                    retry = now+.22
+            elif self.poses and state == "thinking":
+                pose = "thinking-" + str(int(age*6)%36)
+            elif self.poses and state in ("listening", "error", "completed", "sleeping", "approval"):
+                index = min(11, int(age*6)) if state in ("error","completed") else int(age*6)%12
+                pose = f"{state}-{index}"
+            elif self.poses and state == "idle":
+                phase = age%34
+                if 3 <= phase%5.7 < 3.34:
+                    pose = "blink-" + str(min(3,int((phase%5.7-3)*12)))
+                elif 3.65 <= phase%8 < 4.95:
+                    pose = "sway-" + str(int((phase%8-3.65)*6))
+                elif 18 <= phase < 22:
+                    pose = "idle-" + str(int((phase-18)*6))
+                elif 25.7 <= phase < 29.7:
+                    pose = "idle-" + str(24+int((phase-25.7)*6))
+            if pose != prior:
+                if pose:
+                    jaw = pose.startswith("jaw")
+                    try:
+                        pixels = self.poses.read(pose)
+                        if not jaw:
+                            top = pixels[:LCD_W*24*2]
+                            last_lamp = None
+                        await asyncio.to_thread(self.board.draw_image,0,148 if jaw else 0,LCD_W,38 if jaw else 234,pixels)
+                    except (KeyError, OSError, zipfile.BadZipFile):
+                        self.poses = None
+                else:
+                    top = self.frames[state][:LCD_W*24*2]
+                    last_lamp = last_flags = None
+                    await asyncio.to_thread(self.board.draw_image,0,0,LCD_W,LCD_H,self.frames[state])
+                prior = pose
+            pending = flags[2]
+            if flags != last_flags:
+                await asyncio.to_thread(self.board.draw_image,0,262,LCD_W,16,indicator_strip(*flags))
+                last_flags = flags
+            lamp = (4 if self.reduced else round(3+2*math.sin(now*2.7))) if pending and state not in MIC_STATES else 0
+            if lamp != last_lamp and (lamp or last_lamp):
+                await asyncio.to_thread(self.board.draw_image,0,0,LCD_W,24,antenna_band(top,lamp/6))
+            last_lamp = lamp
+            await asyncio.sleep(1 / 15)
+
+    async def led_loop(self) -> None:
+        """The RGB LED, on its own so that nothing the LCD does can stop it:
+        a recording's light goes on and off with the recording."""
+        while True:
+            now = time.monotonic()
+            state = self.tracker.visual(now)
+            recorder = self.tracker.signals(now)[0]
+            rgb = led_rgb(recorder or state, now)
             if rgb != self.led:                  # the driver's PWM restarts on every set
                 self.board.set_rgb(*rgb)
                 self.led = rgb
             await asyncio.sleep(1 / 15)
+
+    async def display(self) -> None:
+        """The LCD, kept up. The buttons and the wake-word proxy share this
+        process and a missing LCD must not stop them (NullBoard never fails),
+        but a broken one is not left silently stale either: a failed draw is
+        retried from a blank slate after a short, growing back-off, and
+        LCD_RETRIES failures in a row are raised, so systemd restarts it."""
+        failures = 0
+        while True:
+            started = time.monotonic()
+            try:
+                await self.draw_loop()
+            except Exception as err:
+                failures = 1 if time.monotonic() - started > LCD_STABLE_S else failures + 1
+                print(f"dougvoice-face: LCD error ({type(err).__name__}), "
+                      f"attempt {failures} of {LCD_RETRIES}", flush=True)
+                if failures >= LCD_RETRIES:
+                    raise
+                self.shown = None                # what is on the glass is unknown: draw it all again
+                await asyncio.sleep(LCD_BACKOFF_S * failures)
 
     async def run(self) -> None:
         self.loop = asyncio.get_running_loop()
@@ -531,7 +724,7 @@ class Face:
             servers.append(await asyncio.start_server(
                 self.serve_wake, "127.0.0.1", int(_env(self.env, "WAKE_SHIM_PORT", "10400"))))
         print(f"dougvoice-face: up, mode {listen_mode(self.env)}", flush=True)
-        await asyncio.gather(self.draw_loop(), self.poll_douglas(),
+        await asyncio.gather(self.display(), self.led_loop(), self.poll_douglas(),
                              *(s.serve_forever() for s in servers))
 
 
