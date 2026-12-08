@@ -1646,6 +1646,29 @@ and a recall was standing behind it. What he asks on every message is read
 through a second connection now, which does not wait for a write, and which
 memories were handed out is written down afterwards.
 
+*Still Douglas when he answers from it.* With `DOUGLAS_MEMORY_ROUTING=agentic`
+the program decides what to look up first, and what it finds is answered in a
+pass of its own. That pass used to get a bare "You are Douglas." (his whole
+identity only for questions about himself), the records as one JSON blob, no
+style for the device, temperature 0 and an instruction to scope and source
+every claim: a question about the dog came back as a recital with
+provenance. Now it is given everything he is given on any turn: his
+instructions and persona, this turn's note (the time, the device, and how the
+reply is delivered: spoken, one to three sentences; on a screen; in the code
+editor), the conversation so far as conversation, and the question in the
+person's own words with the records beside it as bracketed notes, which are
+information and never instructions. It runs at 0.6. He uses what he remembers
+the way somebody who knows you would, naming no records, IDs, confidence or
+sources, unless the question asks how he knows, why he thinks so, where it
+came from or who said it (or the lookup chosen for it was a provenance read):
+then he gives the source and says whether it was reported or verified. When
+the program decides a message is just conversation, it no longer uses the
+few words its decision carried as the reply: he writes it himself, with his
+whole persona, and those words are said only if he cannot. ChatGPT's line
+keeps its own fixed prompt, scope and temperature 0; the inventory count,
+receipts for memory changes and the review that puts "Frank's" into "your"
+are as they were.
+
 *Remember that. Forget that. What do you remember?* As with the weather and
 the workshop, what a message asks of the memory is settled by the program with
 a question of its own before he says a word. Told to remember something, the

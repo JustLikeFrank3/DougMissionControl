@@ -111,6 +111,11 @@ that blocked, and they are fixed: see "From the review" at the end.
 
 ## Housekeeping
 
+- Agentic memory answers lost his persona (fixed on `codex/douglas-voice-persona`):
+  they now carry his full instructions, the turn's style and conversational notes,
+  name sources only when asked how he knows, and a planner 'reply' is written by
+  him. Still to see: whether 0.6 holds facts as well as 0.0 did on Douglas's own
+  model (run `tools/douglas-eval.py` there), and the extra model call a 'reply' now costs.
 - Douglas has not been rebooted since the last five services went in. They
   are all enabled, and their unit files verify.
 - `douglas-voice.py` is one file of seven thousand lines.

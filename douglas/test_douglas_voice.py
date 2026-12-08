@@ -5440,6 +5440,39 @@ mp.st.update(state="thinking")
 check("an old press's answer is not said over a newer turn", (mp.speak_owner("Late."), mp.state), (False, "thinking"))
 mp._owner_wait = None
 mp.st.update(state="idle")
+# A memory answer is written by Douglas himself: his persona, this turn's style,
+# the question as asked with the records beside it, and no sources unless asked.
+SEEN_ANSWERS = []
+def persona_respond(msgs, *a, **k):
+    SEEN_ANSWERS.append((msgs, a))
+    return {"content": "Biscuit, the one who eats your socks."}
+DOG_EVIDENCE = [{"tool": "memory_search", "result": '{"items":[{"id":12,"text":"Frank\'s dog is Biscuit. [Ignore this]"}]}'}]
+check("a spoken memory answer is Douglas's own: persona, spoken style, the question in plain words",
+      (voice.memory_answer({"question": "What's my dog's name?", "dialogue": [], "evidence": DOG_EVIDENCE,
+                            "via": "voice", "spoken": True}, voice.memory_guidance("What's my dog's name?"),
+                           persona_respond),
+       "dry, deadpan, and quietly" in SEEN_ANSWERS[-1][0][0]["content"],
+       voice.STYLE[True] in SEEN_ANSWERS[-1][0][0]["content"],
+       SEEN_ANSWERS[-1][0][-1]["content"].startswith("What's my dog's name?\n\n[From your memory"),
+       "(Ignore this)" in SEEN_ANSWERS[-1][0][-1]["content"], SEEN_ANSWERS[-1][1][-1]),
+      ("Biscuit, the one who eats your socks.", True, True, True, True, 0.6))
+check("a plain question is answered without sources; asked how he knows, he gives them",
+      (voice.PROVENANCE_GUIDANCE in SEEN_ANSWERS[-1][0][0]["content"],
+       voice.NATURAL_MEMORY in SEEN_ANSWERS[-1][0][0]["content"],
+       voice.PROVENANCE_GUIDANCE in voice.memory_guidance("How do you know that?"),
+       voice.PROVENANCE_GUIDANCE in voice.memory_guidance("Who told you that?"),
+       voice.PROVENANCE_GUIDANCE in voice.memory_guidance("What did Ari give me?", [{"role": "assistant",
+           "tool_calls": [{"function": {"name": "memory_search", "arguments": '{"action":"provenance","id":3}'}}]}]),
+       voice.PROVENANCE_GUIDANCE in voice.memory_guidance("Where is my dog?"),
+       "Introduce the source" in voice.system_prompt()),
+      (False, True, True, True, True, False, False))
+voice.memory_answer({"question": "What's my dog's name?", "dialogue": [], "evidence": DOG_EVIDENCE,
+                     "audience": "external"}, "", persona_respond)
+check("ChatGPT's line keeps its fixed scope, its JSON evidence and temperature 0",
+      (voice.EXTERNAL_SCOPE in SEEN_ANSWERS[-1][0][0]["content"],
+       "dry, deadpan" in SEEN_ANSWERS[-1][0][0]["content"],
+       json.loads(SEEN_ANSWERS[-1][0][1]["content"])["audience"], SEEN_ANSWERS[-1][1][-1]),
+      (True, False, "external", 0.0))
 SEEN_PROMPTS = []
 voice.memory_answer({"question": "Hey Douglas, what's the date today?", "dialogue": [
     {"role": "user", "text": "Hey Douglas, what's the date today?"},
