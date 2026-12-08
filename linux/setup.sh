@@ -227,6 +227,7 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/boot-agent-http
+Environment=FLIGHTSIM_DESKTOP_USER=$REAL_USER
 Restart=always
 WorkingDirectory=/tmp
 

@@ -157,7 +157,12 @@ function papersPanel(post, via) {
   list.className = 'papers-list';
   const exporter = document.createElement('button');
   exporter.type = 'button'; exporter.className = 'mem-chip'; exporter.textContent = 'Export transcript';
-  bar.append(exporter);
+  // The transcript into the Downloads folder of whichever system the
+  // workstation is running; "Download here" keeps it in this browser.
+  const saver = document.createElement('button');
+  saver.type = 'button'; saver.className = 'mem-chip'; saver.textContent = 'Save to workstation';
+  exporter.textContent = 'Download here';
+  bar.append(saver, exporter);
   root.append(summary, bar, status, list);
   let epoch = 0;
   const ask = (body) => post('/api/douglas/conversation', {...body, via}, 60000);
@@ -209,6 +214,14 @@ function papersPanel(post, via) {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     status.textContent = 'Transcript downloaded.';
+  };
+  saver.onclick = async () => {
+    saver.disabled = true;
+    status.textContent = 'Sending the transcript to the workstation…';
+    let r;
+    try { r = await ask({op:'papers_save'}); } catch { r = null; }
+    saver.disabled = false;
+    status.textContent = r?.text || 'Douglas did not answer.';
   };
   root.addEventListener('toggle', () => { if (root.open) load(); });
   return {root, clear() { epoch++; root.open = false; list.replaceChildren(); status.textContent = ''; }};
