@@ -1176,7 +1176,12 @@ conversation, whatever the connector sends:
   `sudo -u douglas-voice python3 /opt/douglas/douglas_papers.py export`
   (Markdown; `--format jsonl` or `csv` for analysis, `--since 2026-12-08`),
   and `... journal` / `... journal delete <id>` to read or take back an
-  entry. The
+  entry. In Mission Control (the deck and the phone page, unlocked as the
+  owner), **Douglas Papers** under his conversation lists the entries,
+  newest first, each with **Delete entry**, and **Export transcript**
+  downloads the whole record as Markdown; all three go through the owner's
+  conversation, so the owner's credential is checked on node1 and again on
+  Douglas. The
   ids are random, held in memory, and dropped after `SESSION_IDLE_S`; they
   reach nothing but that conversation's own words. A memory answer on any
   line now has the conversation's last 24 messages in front of it, not

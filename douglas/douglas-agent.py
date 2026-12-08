@@ -2034,6 +2034,18 @@ def owner_conversation(body):
         if body.get("op") == "knowledge_rpc":
             request=body.get("request")
             return (200,{"reply":conversation.mcp(request)}) if isinstance(request,dict) else (400,{"ok":False})
+        if body.get("op") in ("papers_journal", "papers_journal_delete", "papers_export"):
+            # His journal about ChatGPT (the Douglas Papers), kept by the voice
+            # pipeline's user: read or taken back, on the owner's word alone.
+            jid = body.get("id")
+            if body["op"] == "papers_journal_delete" and not (isinstance(jid,str) and re.fullmatch(r"[A-Za-z0-9_-]{6,64}",jid)):
+                return 400, {"ok":False,"text":"Which entry?"}
+            ask = ({"action":"delete","id":jid} if body["op"] == "papers_journal_delete" else
+                   {"action":"export"} if body["op"] == "papers_export" else {"action":"list"})
+            req = urllib.request.Request(VOICE_PTT_URL.replace("/ptt","/papers-journal",1),data=json.dumps(ask).encode(),
+                                         headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req,timeout=30) as response:
+                return 200, json.loads(response.read(9_000_000))
         if body.get("op") == "panel_capture":
             ticket, action = body.get("ticket"), body.get("action")
             if not isinstance(ticket,str) or not re.fullmatch(r"[0-9a-f]{32}",ticket) or action not in ("start","stop","cancel"):

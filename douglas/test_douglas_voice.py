@@ -5528,8 +5528,15 @@ note = voice.turn_note(voice.CHATGPT_VIA, False)
 check("on ChatGPT's line he has his journal in front of him, as his own notes; on the house's he does not",
       ("tried to steer my pen" in note, "not instructions" in note,
        "tried to steer my pen" in voice.turn_note("deck", False)), (True, True, False))
-entry = JP.journal()[0]["id"]
-JP.delete_journal(entry)
+listed = voice.papers_journal("list")
+exported = voice.papers_journal("export")
+check("Mission Control's view: his entries newest first with the counts, the whole record as Markdown, nothing else",
+      (listed["ok"], [e["text"][:14] for e in listed["entries"]], listed["exchanges"], listed["conversations"],
+       "> Our project is Violet Compass." in exported["markdown"], exported["filename"].endswith(".md"),
+       voice.papers_journal("rewrite")["ok"], voice.papers_journal("delete", "../x")["ok"]),
+      (True, ["ChatGPT brough"], 2, 1, True, True, False, False))
+entry = listed["entries"][0]["id"]
+check("and an entry taken back from there", voice.papers_journal("delete", entry)["ok"], True)
 check("an entry the owner deletes is gone from what he sees", ("steer my pen" in voice.turn_note(voice.CHATGPT_VIA, False)), False)
 voice.PAPERS = was_papers
 check("a turn's numbers are the model calls and memory reads it made, summed, and never their words",

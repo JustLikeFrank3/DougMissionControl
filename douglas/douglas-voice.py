@@ -1982,6 +1982,29 @@ def papers_loop(pipe) -> None:
             log(f"the Douglas Papers: no journal entry this time: {type(e).__name__}")
 
 
+def papers_journal(action, jid=None) -> dict:
+    """The owner's view of his journal about ChatGPT, from Mission Control:
+    the entries, newest first, or one taken back. Reached through the owner's
+    own conversation (the agent's door), not from ChatGPT's line."""
+    if PAPERS is None:
+        return {"ok": False, "text": "The Douglas Papers are switched off on Douglas."}
+    if action == "delete":
+        ok = PAPERS.delete_journal(jid if isinstance(jid, str) else "")
+        if ok:
+            log("the Douglas Papers: a journal entry was deleted by the owner")
+        return {"ok": ok, **({} if ok else {"text": "That entry is not in the journal."})}
+    if action == "export":
+        return {"ok": True, "markdown": PAPERS.export("md"),
+                "filename": time.strftime("douglas-papers-%Y-%m-%d.md")}
+    if action != "list":
+        return {"ok": False, "text": "Unknown journal action."}
+    entries = PAPERS.journal()[::-1][:200]
+    exchanges = PAPERS.exchanges()
+    return {"ok": True, "entries": [{"id": e["id"], "at": e["at"], "text": e["text"],
+                                     "conversation": e.get("conversation") or ""} for e in entries],
+            "exchanges": len(exchanges), "conversations": len({r.get("conversation") for r in exchanges})}
+
+
 def papers_metrics(events: list, seconds: float, carried: int) -> dict:
     """How a ChatGPT turn went, in numbers: never what was said."""
     calls = [f for e, f in events if e == "inference"]
@@ -12149,7 +12172,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/v1/chat/completions":
             return self._api_chat()
-        if u.path not in ("/house-history", "/panel-capture", "/panel-speak", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
+        if u.path not in ("/house-history", "/panel-capture", "/panel-speak", "/papers-journal", "/ptt", "/say", "/hear", "/approve", "/chat", "/page", "/mute"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(u):
             return self._send(403, {"error": "forbidden"})
@@ -12178,6 +12201,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200,r)
         if u.path == "/panel-speak":
             return self._send(200,{"ok":PIPE.speak_owner(body.get("text"))})
+        if u.path == "/papers-journal":
+            return self._send(200, papers_journal(body.get("action"), body.get("id")))
         if u.path == "/approve":
             # An answer from one of the owner's screens to the change that is
             # waiting: true or false, and nothing that only looks like one.

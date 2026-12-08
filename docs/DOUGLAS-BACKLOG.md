@@ -60,8 +60,8 @@ that blocked, and they are fixed: see "From the review" at the end.
 ## ChatGPT's line
 
 - The Douglas Papers (2026-12-08): record, journal and export are on
-  Douglas. Not yet: reading and deleting journal entries in Mission Control
-  (only the command on Douglas), and telling ChatGPT chats apart by
+  Douglas, and in Mission Control (journal, delete, export). Not yet: the
+  native phone app (`phone/`), and telling ChatGPT chats apart by
   `_meta["openai/session"]` instead of carrying on the latest conversation.
 - Fixed 2026-12-08: conversations did not carry between tool calls (ChatGPT
   opens a new MCP session for each); now carried by a returned

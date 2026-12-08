@@ -4028,7 +4028,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._json(413, {"ok": False, "text": "Private request too large."})
             body = self._body() or {}
-            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture") if conversation else
+            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture",
+                           "papers_journal", "papers_journal_delete", "papers_export") if conversation else
                           ("career_chat", "career_confirm", "career_close", "career_status"))
             if body.get("op") not in operations:
                 return self._json(400, {"ok": False, "text": "Unknown private chat operation."})
