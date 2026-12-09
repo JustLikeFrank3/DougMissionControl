@@ -194,21 +194,104 @@ the tailnet; the cable to Douglas's spare port stays for images (gigabit,
 private addresses 10.77.0.0/30). Until Wi-Fi works, Douglas shares its
 connection over the cable for the installation only.
 
-## 4. Phases (each a change that can be reviewed alone)
+## 4. Decisions (2026-12-09)
+
+- **Storage layout (section 2) approved**, on condition that the Old Doug
+  import into Retro Lab and the Windows file copy are verified first.
+- **The cable to Douglas stays** for archival transfers; Wi-Fi carries the rest.
+- **DougAquisitions gets its own Brave API key** (made by the owner in Brave's
+  dashboard, never passed through a chat or a command line), so its usage is
+  counted apart from Douglas's. The service also keeps its own count of
+  searches, failures and refusals, shown on its Mission Control card.
+- **Douglas's search orchestration is fixed first**, with a tested baseline,
+  before any distributed research exists (phase 1 below).
+
+## 5. The search baseline (phase 1, in Douglas)
+
+Each item is a change of its own, behind the existing tests, and keeps what
+works today.
+
+1. **Observability first.** Every decision about the outside world is one
+   structured record (JSON in the journal and in memory's `events`): the
+   turn, the line (voice, phone, owner chat, ChatGPT), what was asked, the
+   decision (`search` / `no_search` / `refused` / `skipped`), the rule that
+   made it, the attempt (query, endpoint, status, results, milliseconds) and
+   the failure, if any. Owner chat keeps its private transcript, but its
+   decisions are logged with the query's words withheld (a hash and a
+   length), so a refusal is never silent again.
+2. **Regression cases from the real failures**: the AGV K6 S visor
+   conversation (2026-12-07: three searches refused, said honestly), a question about a named person (2026-12-06: no search, "I don't know"), a research
+   question after a memory recall, a question after the job records were
+   read, and the ChatGPT line (where no search is by design). Each becomes a
+   dry-run case with the search stubbed, checked for the decision, the
+   attempt and an answer that neither invents results nor tells the owner to
+   search themselves.
+3. **Privacy kept, verbatim matching replaced.** Owner chat's gate becomes an
+   egress check on the query itself: what may leave is what is public (a
+   product, a company, a public person, a fact), and what may not is what
+   came from the owner's private records, memory or a camera (names of
+   family and friends, addresses, account numbers, anything recalled). The
+   check compares the outgoing query against the private material in the
+   turn, not against the owner's last message word for word. A refused query
+   says which private term stopped it.
+4. **Memory and research in the same turn.** A recall no longer forbids a
+   search; the egress check of item 3 decides what may go out. The job
+   records' and the camera's rules become the same check.
+5. **Separate budgets.** Inference (the model reading and writing), tool
+   execution (each lookup, and all of them in a turn) and the whole request
+   each get their own limit, so a long prompt read no longer uses up the
+   time for lookups. A search may be followed by reading its best pages in
+   the same turn, within the tool budget.
+6. **The "does this need the web" question widened** to named people and
+   facts, measured against the house's existing question sets before it is
+   switched on.
+
+## 6. Streaming recovery (in phase 4, ahead of the rest of it)
+
+A drive larger than the recovery buffer is read and sent in **extents**
+(1 GiB by default), never held whole:
+
+- ddrescue reads one extent at a time (`--input-position`, `--size`) into
+  the buffer with that extent's own map; the job's map is the union of them.
+- An extent whose map is all `+` is hashed and sent at its offset (the upload
+  already takes pieces by offset), then deleted locally. Retro Lab records
+  each extent's offset, length and SHA-256 as it arrives.
+- An extent with bad or untried areas is sent as it is, and kept. Later
+  passes (trim, scrape, retries) re-read only its missing areas; when they
+  recover blocks, the extent is sent again, replacing the earlier copy, and
+  its new hash recorded. A drive that went away resumes from the maps.
+- Only when every extent is final does Retro Lab take the whole image's
+  SHA-256 and admit it as a master; the per-extent hashes taken on the
+  recovery node must all match what arrived. With `RETRO_VERIFY_SOURCE` the
+  node re-reads the drive extent by extent and compares hashes, again
+  without holding the image.
+- The buffer then needs room for a few extents and the ones still being
+  retried, not the drive.
+
+
+
+## 7. Phases (each a change that can be reviewed alone)
 
 | # | What | Ends with |
 |---|---|---|
-| 0 | look inside "Old Doug"; your yes to section 2 | a decision |
-| 1 | install both systems (autoinstall files in `dougacq/`), Wi-Fi, Tailscale, mbpfan, lid | both drives boot by Option; reachable over the tailnet |
-| 2 | `dougacq-agent`, deck-api `fetch_dougacq`, cards, restart/shutdown | the MacBook on the deck with its drives and temperatures |
-| 3 | recovery service, scoped upload token, sending while reading | a disposable USB stick imaged into Retro Lab from the MacBook, stopped half way and gone on with, its files searchable on Douglas |
-| 4 | `dougacq-research` with `search`, `fetch`, `research` | Douglas answers a real research question from it, with sources |
-| 5 | `products`, `compare`, `compatible`, `prices`, `watch` | a comparison across retailers, a compatibility answer quoting a manufacturer, a watch that fires |
-| 6 | the search fixes in Douglas | the section 1 cases answered |
-| 7 | the acceptance list in the brief, run end to end; README, ADRs, rollback | a report of what passed and what did not |
+| 0 | Old Doug imported into Retro Lab and shown restorable; the Windows copy re-checked; then the erase | the conditions in section 4 met |
+| 1 | the search baseline (section 5), in Douglas | the real failed conversations pass as regression cases |
+| 2 | install both systems (autoinstall files in `dougacq/`), Wi-Fi, Tailscale, mbpfan, lid; the cable kept | both drives boot by Option; reachable over the tailnet and the cable |
+| 3 | `dougacq-agent`, deck-api `fetch_dougacq`, cards, restart/shutdown | the MacBook on the deck with its drives and temperatures |
+| 4 | streaming recovery (section 6), the recovery service, a scoped upload token | a disposable stick larger than a test buffer imaged from the MacBook, stopped half way and gone on with, bad areas recovered later and reconciled, its files searchable on Douglas |
+| 5 | `dougacq-research` with `search`, `fetch`, `research`, its own Brave key and counts | Douglas answers a real research question from it, with sources, and remembers it next time |
+| 6 | `products`, `compare`, `compatible`, `prices`, `watch` | a comparison across retailers, a compatibility answer quoting a manufacturer, a watch that fires |
+| 7 | the acceptance list in the brief, run end to end | a report of what passed and what did not |
 
-## 5. Open questions for the owner
+The findings of section 1 and the decisions of sections 4 to 6 go into the
+README's refactor (Douglas's search, Retro Lab's recovery, the fleet) and
+into ADRs as each phase lands.
 
-1. **Section 2's layout, and the erasing of both drives** (after "Old Doug" is looked at).
-2. **The Brave key on the MacBook** as well as on Douglas, or the MacBook's searches sent through Douglas (one key, one place; Douglas then has to be up for research).
-3. **Whether the cable to Douglas stays** after the installation.
+## 8. Still open
+
+- Whether Brave's dashboard counts usage per key or only per subscription:
+  if only per subscription, DougAquisitions's own counts are the separate
+  measure, or it gets a subscription of its own.
+- Remote selection of the recovery system at boot (`efibootmgr --bootnext`
+  on this Mac's firmware) is unverified; until it is, the recovery system is
+  chosen at the machine with Option.
