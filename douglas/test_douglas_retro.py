@@ -113,6 +113,12 @@ with open(src, "rb") as i, open(dst, "r+b" if os.path.exists(dst) else "wb") as 
             o.seek(at[0]); o.write(block)
         at[0] += n
         if how.get("slow"): save(at[0]); time.sleep(0.05)
+        if how.get("vanish") and at[0] >= how["vanish"]:   # the drive drops off the bus here
+            save(at[0])
+            if "lsblk_after" in how:
+                with open({LSBLK_JSON!r}, "w") as f: json.dump(how["lsblk_after"], f)
+            sys.stderr.write("ddrescue: " + src + ": Fatal error reading the input file: No such device\\n")
+            sys.exit(1)
 save(size)
 ''')
 os.chmod(lsblk, 0o755)
@@ -540,6 +546,50 @@ j = wait(r["job"], ("done", "failed"))
 check("tried again by the owner, it goes on from the map and is whole",
       (j["state"], j["attempts"], ask(op="image", id=j["image"])["image"]["sha256"]),
       ("done", 1, hashlib.sha256(bytes(rdb_disk())).hexdigest()))
+print("== a drive that goes away part of the way through")
+loose = drive("sdf", rdb_disk(), model="SAMSUNG HN-M101MBB", serial="S2R8")
+lsblk_says(SYSTEM, loose)
+with open(LSBLK_JSON) as f:
+    connected = json.load(f)
+lsblk_says(SYSTEM)
+with open(LSBLK_JSON) as f:
+    unplugged = json.load(f)
+lsblk_says(SYSTEM, loose)
+with open(FAKE, "w") as f:
+    json.dump({"vanish": 1 << 20, "lsblk_after": unplugged}, f)
+r = ask(op="acquire", name="sdf", machine="MacDouglas")
+j = wait(r["job"])
+size = len(bytes(rdb_disk()))
+check("it ends as partial, waiting for the owner, and not failed", j["state"], "partial")
+check("nothing in the map was unreadable: the rest was untried, and the drive is said to have gone",
+      (j["result"]["bad"], j["result"]["untried"], j["result"]["rescued"], j["result"]["gone"]),
+      (0, size - (1 << 20), 1 << 20, True))
+has("it says the drive went away, how much is untried, and what to do", j["result"]["said"],
+    "The drive went away after 1.0 MB had been read", "That is the connection, not the drive failing",
+    f"{retro.amount(size - (1 << 20))} of it was not tried yet", "Connect the drive again",
+    "a port of the computer's own rather than a hub", "for the owner to say, in Mission Control",
+    never=("physical fault", "could not be read"))
+has("the job, as Douglas is told it, never calls the drive failing", ask(op="job", id=r["job"])["text"],
+    "The drive went away", never=("physical fault", "failing there"))
+w = ask(True, op="watch")
+check("the watch is told it went away, with nothing bad and the rest untried",
+      [(p["bad"], p["untried"], p["gone"]) for p in w["partial"] if p["id"] == r["job"]], [(0, size - (1 << 20), True)])
+with open(LSBLK_JSON, "w") as f:
+    json.dump(connected, f)                          # plugged in again
+with open(FAKE, "w") as f:
+    json.dump({}, f)
+ask(True, op="retry", id=r["job"])
+j = wait(r["job"], ("done", "failed"))
+check("connected again and tried again by the owner, it goes on from the map and is whole",
+      (j["state"], ask(op="image", id=j["image"])["image"]["sha256"]), ("done", hashlib.sha256(bytes(rdb_disk())).hexdigest()))
+lsblk_says(SYSTEM, loose)
+with open(FAKE, "w") as f:
+    json.dump({"vanish": 1 << 20}, f)               # it says the device is gone, though lsblk still lists it
+r = ask(op="acquire", name="sdf", label="again")
+check("ddrescue's own \"No such device\" is enough to know it went away",
+      wait(r["job"], ("partial", "failed"))["result"].get("gone"), True)
+ask(True, op="cancel", id=r["job"])
+
 with open(FAKE, "w") as f:
     json.dump({"bad": [2 << 20, 8192]}, f)
 half = drive("sdd", mbr_disk(), model="Conner CP30254", serial="C7")
