@@ -2278,7 +2278,7 @@ check("a search he asks for himself in such a conversation that would carry a na
       "made: he is told which word, and to search without it or have the person say it",
       (got, NOW["calls"], NOW["said"][-1]["content"]),
       ("I cannot search further in this conversation.", [],
-       "Not searched. 'room' came into this conversation from the house's own material (what you remember, the "
+       "Not searched. 'flooded' came into this conversation from the house's own material (what you remember, the "
        "person's records, a repository or a camera), and it may not be sent to a service outside. Search again "
        "without it, in words of your own or the person's; or, if the person wants it searched for, ask them to say "
        "so in their own words."))
@@ -2344,7 +2344,7 @@ check("what counts as asking: a question mark, or a sentence that begins by aski
           "That was a long day.", "Good morning, Douglas.", "I know what you mean.", "You tell me.", "Somehow it works.")],
       [True] * 8 + [False] * 5)
 # After a search the program made he may look once more, and then answers.
-voice.TOOLS["read_page"] = (lambda url="", find="": (NOW["calls"].append(("read_page", url)), "The page says more of the same.")[1],
+voice.TOOLS["read_page"] = (lambda url="", find="": (NOW["calls"].append(("read_page", url)), f"Text of {url}: more of the same.")[1],
                             ) + kept_tools["read_page"][1:]
 reads = lambda msgs: ({"content": "It is good, they say."}
                       if msgs[-1]["role"] == "user" and "Nothing more can be looked up in this turn" in msgs[-1]["content"]
@@ -6419,7 +6419,7 @@ voice.TOOLS["read_page"] = (lambda url="", find="": (FETCHED.append(url), "Text 
 voice.TOOLS["search"] = (lambda query="", **k: (FETCHED.append("search:" + query),
                                                 "1. A page - https://found.example/article")[1],
                          "Search the web.", {"query": {"type": "string"}}, ["query"])
-voice.CONVO.update(recalled=set(), links=set(), private=False)
+voice.CONVO.update(recalled=set(), links=set(), private=False, private_words=set(), public_words=set())
 voice.TURN.ctx = {"said": ["Please read https://given.example/page, it is about Ann."], "lookups": 0,
                   "held": None, "via": "phone"}
 free = voice.run_tool("read_page", {"url": "https://anywhere.example/x?d=1"}, quiet=True)

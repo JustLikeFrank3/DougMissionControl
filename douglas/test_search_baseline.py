@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as d:
 
     def read_page(url="", find=""):
         S["calls"].append(("read_page", url))
-        return f"Page {url}: AGV K6/K6 S photochromic face shield, $199.95, fits K6 and K6 S."
+        return f"Text of {url}: AGV K6/K6 S photochromic face shield, $199.95, fits K6 and K6 S."
 
     # Owner chat builds the tools afresh: the real ones are offered as on Douglas, and do the stubs' work.
     v.SEARCH_KEY, v.tool_search = "test-key-not-real", search
@@ -168,8 +168,7 @@ with tempfile.TemporaryDirectory() as d:
     check("but a search that would carry a name from his memory out of the house is refused, and says why",
           (calls, refusals(ev)), ([], [("search", "private_word")]))
     check("he is told which word, and to search without it or ask",
-          any("'duluth' came into this conversation" in str(m.get("content")) or
-              "'quillmark' came into this conversation" in str(m.get("content")) for m in S["shown"]), True)
+          any("'duluth' came into this conversation" in str(m.get("content")) for m in S["shown"]), True)
     text, calls, ev = turn("What was Quillmark Systems? Search the web.", web={"query": "Quillmark Systems"},
                            goes_on=True)
     check("once the person says the name themselves, it is theirs to send", calls, [("search", "Quillmark Systems")])
@@ -179,10 +178,66 @@ with tempfile.TemporaryDirectory() as d:
                            goes_on=True)
     check("and an address he puts together himself is still not fetched while the house's material is in the "
           "conversation", (calls, refusals(ev)), ([], [("read_page", "address_not_given")]))
+    refused_ev = ev
+
+    print("== what the house's material looks like when it arrives: every word of it is held, not just names ==")
+    hw = v.house_words
+    check("a memory as it is put with a message, its subject first",
+          {"shannon", "fiancée"} <= hw("- Shannon is Frank's fiancée (noted 2026-12-08)"), True)
+    check("a memory search's JSON, a name as a value", {"shannon", "reyes"} <= hw('{"subject":"Shannon","object_entity":"Shannon Reyes"}'), True)
+    check("written in small letters, after a title, a short number, a telephone number in parts, a possessive, "
+          "another script",
+          [w in hw("frank sees dr. patel at 1234 elm st, phone 404 555 1234; ann's cat; 王伟 likes tea")
+           for w in ("patel", "elm", "1234", "404", "555", "ann", "王伟")], [True] * 7)
+    check("but not the common words of English, single letters, short numbers or years",
+          hw("What is the best price for a 4K TV in 2026? It is 12 inches."), {"4k", "tv", "inches"})
+
+    def lookup(q, theirs=False):
+        v.TURN.ctx = {"via": "deck", "said": [], "lookups": 0, "held": None}
+        return v.run_tool("search", {"query": q}, quiet=True, theirs=theirs)[:13]
+
+    v.CONVO.update(private_words=set(), public_words=set(), links=set(), recalled=set(), private=False)
+    v.taint("- Shannon is Frank's fiancée. She sees dr. patel on elm st.")
+    check("after a memory in that form: her name, his doctor, the street, each refused; a search of the model's own "
+          "words goes",
+          [lookup(q) for q in ("engagement gift ideas for Shannon", "patel clinic hours", "elm st cafes",
+                               "engagement gift ideas")],
+          ["Not searched.", "Not searched.", "Not searched.", "Result of the"])
+    S["calls"].clear()
+    v.TOOLS["search"] = (lambda query="": v.SEARCH_RESULTS + "x\n1. Shannon Reyes fan page (x.example) https://x.example\n   hi",) + v.TOOLS["search"][1:]
+    lookup("engagement gift ideas")
+    check("a name a search result happens to carry does not free it: a page can be made to say anything",
+          lookup("gifts for Shannon Reyes"), "Not searched.")
+    v.aired("Search for Shannon Reyes the novelist")
+    check("the person saying it does", lookup("Shannon Reyes novelist"), "Result of the")
+    v.CONVO["private_words"] |= {f"w{i}" for i in range(v.PRIVATE_MAX + 1)}
+    check("more of the house's material than can be checked: nothing of his own goes, nor the program's",
+          (lookup("engagement gift ideas"), lookup("engagement gift ideas", theirs=True)), ("Not searched.", "Not searched."))
+    v.CONVO.update(private_words=set(), public_words=set())
+    app.pipe._open({"id": "0123456789ab", "history": [], "state": {"private": False, "recalled": ["5"]}})
+    check("a conversation kept before words were checked, with a memory in it: his own searches stay off, the "
+          "program's go, as before",
+          (lookup("engagement gift ideas"), lookup("engagement gift ideas", theirs=True)), ("Not searched.", "Result of the"))
+    v.TOOLS["search"] = (search,) + v.TOOLS["search"][1:]
+    v.TURN.ctx = None
+
+    print("== a pasted address ==")
+    app.call({"op": "new"})
+    N["thread"] = None
+    v.TOOLS["read_page"] = (lambda url="", find="": (S["calls"].append(("read_page", url)),
+                            "That address is not on the public internet, so it was not fetched.")[1],) + v.TOOLS["read_page"][1:]
+    text, calls, ev = turn("http://192.168.68.1/admin")
+    check("one that is not fetched is not passed off as read", "has read that page for you" in json.dumps(S["shown"]), False)
+    v.TOOLS["read_page"] = (read_page,) + v.TOOLS["read_page"][1:]
+    text, calls, ev = turn("Can you summarise this email? " + "Dear Frank, your order shipped and is on its way. " * 6 +
+                           "Unsubscribe: https://mail.example/u?id=9 Confirm: https://mail.example/c?id=9")
+    check("a link inside a pasted e-mail is not opened by the program", [c for c in calls if c[0] == "read_page"], [])
+    text, calls, ev = turn("compare https://b.example/two with https://a.example/one")
+    check("of two, the first given is read, not the first in the alphabet", calls[:1], [("read_page", "https://b.example/two")])
 
     print("== every decision is written down, refused ones too, on the owner's own line ==")
     check("the refusal was a line of JSON with the rule, the line and whose search it was, and no words",
-          [(e["line"], e["by"], "asked" in e, "duluth" in json.dumps(e)) for e in ev if e["decision"] == "refused"],
+          [(e["line"], e["by"], "asked" in e, "duluth" in json.dumps(e)) for e in refused_ev if e["decision"] == "refused"],
           [("deck", "model", True, False)])
 
 print(f"\n{len(FAILED)} FAILED" if FAILED else "\nsearch baseline tests passed")
