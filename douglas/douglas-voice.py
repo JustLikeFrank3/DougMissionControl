@@ -3606,7 +3606,7 @@ ENCODED = re.compile(r"(?=[A-Za-z0-9+/=]*\d)(?=[A-Za-z0-9+/=]*[A-Za-z])[A-Za-z0-
 
 def words_of(text) -> set[str]:
     """Every word of a text, in small letters: split at anything that is not
-    a letter or a digit, so that "Shannon's", "Smith-Jones" and
+    a letter or a digit, so that "Marisol's", "Smith-Jones" and
     "404-555-1234" are their parts."""
     return {w.casefold() for w in A_TOKEN.findall(str(text or ""))}
 

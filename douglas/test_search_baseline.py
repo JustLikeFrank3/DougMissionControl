@@ -204,8 +204,8 @@ with tempfile.TemporaryDirectory() as d:
     print("== what the house's material looks like when it arrives: every word of it is held, not just names ==")
     hw = v.house_words
     check("a memory as it is put with a message, its subject first",
-          {"shannon", "fiancée"} <= hw("- Shannon is Frank's fiancée (noted 2026-12-08)"), True)
-    check("a memory search's JSON, a name as a value", {"shannon", "reyes"} <= hw('{"subject":"Shannon","object_entity":"Shannon Reyes"}'), True)
+          {"marisol", "fiancée"} <= hw("- Marisol is Frank's fiancée (noted 2026-12-01)"), True)
+    check("a memory search's JSON, a name as a value", {"marisol", "reyes"} <= hw('{"subject":"Marisol","object_entity":"Marisol Reyes"}'), True)
     check("written in small letters, after a title, a short number, a telephone number in parts, a possessive, "
           "another script",
           [w in hw("frank sees dr. patel at 1234 elm st, phone 404 555 1234; ann's cat; 王伟 likes tea")
@@ -218,19 +218,19 @@ with tempfile.TemporaryDirectory() as d:
         return v.run_tool("search", {"query": q}, quiet=True, theirs=theirs)[:13]
 
     v.CONVO.update(private_words=set(), public_words=set(), links=set(), recalled=set(), private=False)
-    v.taint("- Shannon is Frank's fiancée. She sees dr. patel on elm st.")
+    v.taint("- Marisol is Frank's fiancée. She sees dr. patel on elm st.")
     check("after a memory in that form: her name, his doctor, the street, each refused; a search of the model's own "
           "words goes",
-          [lookup(q) for q in ("engagement gift ideas for Shannon", "patel clinic hours", "elm st cafes",
+          [lookup(q) for q in ("engagement gift ideas for Marisol", "patel clinic hours", "elm st cafes",
                                "engagement gift ideas")],
           ["Not searched.", "Not searched.", "Not searched.", "Result of the"])
     S["calls"].clear()
-    v.TOOLS["search"] = (lambda query="": v.SEARCH_RESULTS + "x\n1. Shannon Reyes fan page (x.example) https://x.example\n   hi",) + v.TOOLS["search"][1:]
+    v.TOOLS["search"] = (lambda query="": v.SEARCH_RESULTS + "x\n1. Marisol Reyes fan page (x.example) https://x.example\n   hi",) + v.TOOLS["search"][1:]
     lookup("engagement gift ideas")
     check("a name a search result happens to carry does not free it: a page can be made to say anything",
-          lookup("gifts for Shannon Reyes"), "Not searched.")
-    v.aired("Search for Shannon Reyes the novelist")
-    check("the person saying it does", lookup("Shannon Reyes novelist"), "Result of the")
+          lookup("gifts for Marisol Reyes"), "Not searched.")
+    v.aired("Search for Marisol Reyes the novelist")
+    check("the person saying it does", lookup("Marisol Reyes novelist"), "Result of the")
     v.CONVO["private_words"] |= {f"w{i}" for i in range(v.PRIVATE_MAX + 1)}
     check("more of the house's material than can be checked: nothing of his own goes; the program's, in the "
           "person's words, still does",
