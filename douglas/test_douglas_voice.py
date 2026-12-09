@@ -2258,6 +2258,7 @@ NOW["answer"]["weather"] = None
 now_says("And is it any good for a walk?", goes_on=True)
 check("nor is a question about the weather handed on to a web search", NOW["before"], "")
 voice.CONVO["private"] = True
+voice.taint("Notes: the outage hit the Server Room after it flooded.")    # what the records said
 NOW["calls"].clear()
 now_says("What is the price of a PlayStation 5 Pro?", goes_on=True)
 now_says("And how much is the regular one?", goes_on=True)
@@ -2273,13 +2274,14 @@ script, NOW["script"] = NOW["script"], own
 NOW["answer"]["web"] = None
 NOW["calls"].clear()
 got = now_says("What else should I know?", goes_on=True)
-check("a search he asks for himself in such a conversation is not made: he is told why, and to say that a new "
-      "conversation mends it",
+check("a search he asks for himself in such a conversation that would carry a name from the records out is not "
+      "made: he is told which word, and to search without it or have the person say it",
       (got, NOW["calls"], NOW["said"][-1]["content"]),
       ("I cannot search further in this conversation.", [],
-       "Not searched. The person's records have been read in this conversation, and while they are part of it you cannot "
-       "make a search of your own. Tell the person that, and that it will work again in a new conversation, which they "
-       "can start by saying \"new conversation\"."))
+       "Not searched. 'room' came into this conversation from the house's own material (what you remember, the "
+       "person's records, a repository or a camera), and it may not be sent to a service outside. Search again "
+       "without it, in words of your own or the person's; or, if the person wants it searched for, ask them to say "
+       "so in their own words."))
 print("-- every decision about a lookup outside is written down, as one line of JSON, and never its words --")
 
 
@@ -2298,7 +2300,7 @@ check("his own search refused after the records were read is written down: which
       "line, and what was asked as a hash and a length",
       ({k: refusal.get(k) for k in ("tool", "rule", "by", "line")}, sorted(refusal.get("asked") or {}),
        (refusal.get("asked") or {}).get("len")),
-      ({"tool": "search", "rule": "records_read", "by": "model", "line": "phone"}, ["len", "sha"],
+      ({"tool": "search", "rule": "private_word", "by": "model", "line": "phone"}, ["len", "sha"],
        len("the flooded server room calm")))
 check("and the classifier's no is written down too", [e["rule"] for e in ev if e["decision"] == "not_wanted"],
       ["classifier_web"])
@@ -2311,6 +2313,7 @@ check("the program's search: wanted by the classifier, then run, with how many r
       [("wanted", "classifier_web", None, None, None, False), ("ran", "", "program", "results", 1, True)])
 NOW["script"], NOW["answer"]["web"] = own, None
 voice.CONVO["private"] = True
+voice.taint("Notes: the outage hit the Server Room after it flooded.")
 NOW["calls"].clear()
 journal.seek(mark)
 journal.truncate()
@@ -2535,7 +2538,7 @@ check("and when it was the news that was searched in the web's place: how many h
        [w in journal.getvalue().lower() for w in ("xm6", "sony", "vacuum")]),
       (True, 1, [False, False, False]))
 check("and when a search of his own was turned down for the records' sake, that it was, and not what for",
-      (journal.getvalue().count("tool search refused: the owner's records are in this conversation"),
+      (journal.getvalue().count("tool search refused: it would carry something of the house's out of it"),
        [w in journal.getvalue().lower() for w in ("flooded", "server room")]), (1, [False, False]))
 check("the journal says when the program looked, and for what",
       (journal.getvalue().count("asked for the weather: looked up before he answers"),
@@ -3024,11 +3027,27 @@ check("a lookup the program made for him before he spoke counts as one of the fo
       (ROUNDS["ran"], [t for _m, t in ROUNDS["asks"]], "[cut short here" in ROUNDS["asks"][2][0]["content"]),
       (3, [True, True, True, False], True))
 ROUNDS.update(asks=[], ran=0)
-voice.TURN.ctx = {"lookups": 0, "trace": [], "held": None, "began": time.time() - voice.TURN_LOOKUP_S - 1}
+voice.TURN.ctx = {"lookups": 0, "trace": [], "held": None, "began": time.time() - voice.REQUEST_BUDGET_S - 1}
 got = voice.llm([{"role": "user", "content": "q"}], keeps_looking)
-check("a turn that has gone on looking long enough gets one lookup more and then has to answer",
+check("a turn that has gone on long enough gets one lookup more and then has to answer",
       (got, ROUNDS["ran"], [t for _m, t in ROUNDS["asks"]]), ("Enough: here is the answer.", 1, [True, False]))
 ROUNDS.update(asks=[], ran=0)
+voice.TURN.ctx = {"lookups": 0, "trace": [], "held": None, "began": time.time() - 90, "model_s": 88.0}
+got = voice.llm([{"role": "user", "content": "q"}], keeps_looking)
+check("but the model's own reading of a long prompt no longer uses up the time for lookups: 90 s into a turn, "
+      "88 of them the model's, he still looks things up",
+      (got, ROUNDS["ran"] > 1), ("Enough: here is the answer.", True))
+ROUNDS.update(asks=[], ran=0)
+for spent, rule in (({"tool_s": voice.TOOL_BUDGET_S + 1}, "tool_budget"),
+                    ({"model_s": voice.INFERENCE_BUDGET_S + 1}, "inference_budget")):
+    voice.TURN.ctx = dict({"lookups": 0, "trace": [], "held": None, "began": time.time()}, **spent)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        got = voice.llm([{"role": "user", "content": "q"}], keeps_looking)
+    said = [json.loads(x[7:]) for x in out.getvalue().splitlines() if x.startswith("search ")]
+    check(f"each allowance stops the looking by itself, and says which: {rule}",
+          (ROUNDS["ran"], [e["rule"] for e in said if e["decision"] == "budget_spent"]), (1, [rule]))
+    ROUNDS.update(asks=[], ran=0)
 
 
 def writes_a_call(msgs, tools=None):
@@ -6421,10 +6440,15 @@ check("one the person gave is, and one a lookup returned, letter for letter; wit
       [voice.run_tool("read_page", {"url": u}, quiet=True).startswith(voice.LOOKED_UP + "Text") for u in tried],
       [True, True, True, True, False, False, False, False])
 FETCHED.clear()
-check("a search in words of his own is refused, and one the program makes from the person's words still goes",
+voice.taint("Frank's sister Ann lives in Leeds.")    # what came back from his memory
+check("a search of his own that would carry a name from his memory out is refused; one in words of his own that "
+      "carries none goes, and so does one the program makes from the person's words",
       (voice.run_tool("search", {"query": "Ann Leeds address"}, quiet=True)[:13],
-       voice.run_tool("search", {"query": "kettle reviews"}, quiet=True, theirs=True).startswith(voice.LOOKED_UP),
-       FETCHED), ("Not searched.", True, ["search:kettle reviews"]))
+       voice.run_tool("search", {"query": "kettle reviews"}, quiet=True).startswith(voice.LOOKED_UP),
+       voice.run_tool("search", {"query": "kettle reviews uk"}, quiet=True, theirs=True).startswith(voice.LOOKED_UP),
+       FETCHED), ("Not searched.", True, True, ["search:kettle reviews", "search:kettle reviews uk"]))
+check("and one that hides it in a long run of letters and digits is refused too",
+      voice.run_tool("search", {"query": "QW5uIGxpdmVzIGluIExlZWRz kettle"}, quiet=True)[:13], "Not searched.")
 check("a page the program fetches on the person's own asking is fetched, and what a search found may be read",
       (voice.run_tool("read_page", {"url": "https://new.example/asked"}, quiet=True, theirs=True)[:len(voice.LOOKED_UP) + 4],
        voice.run_tool("read_page", {"url": "https://found.example/article"}, quiet=True)[:len(voice.LOOKED_UP) + 4]),

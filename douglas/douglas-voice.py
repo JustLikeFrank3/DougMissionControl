@@ -220,6 +220,17 @@ TURN_RESULTS_MAX = int(E("DOUGLAS_TURN_RESULTS_MAX", "9000"))
 # has to answer from what he has. A search that comes back poor is searched
 # again in other words, and again: without this, for most of a minute.
 TURN_LOOKUP_S = float(E("DOUGLAS_TURN_LOOKUP_S", "20"))
+# A turn's three allowances, kept apart. It was all one clock from the turn's
+# start, and on a long conversation the model's reading of its prompt took 70
+# to 87 s of it before a single lookup: none was left. Now the lookups' own
+# time counts against what lookups may take; the model's time against what it
+# may take; and the whole turn against the longest anybody should wait. Past
+# any of them no new round of lookups begins, and he answers from what he has.
+# (Each lookup has its own limit too, TOOL_TIMEOUT_S, and each call to the
+# model LLM_TIMEOUT_S.)
+TOOL_BUDGET_S = float(E("DOUGLAS_TOOL_BUDGET_S", "30"))
+INFERENCE_BUDGET_S = float(E("DOUGLAS_INFERENCE_BUDGET_S", "360"))
+REQUEST_BUDGET_S = float(E("DOUGLAS_REQUEST_BUDGET_S", "480"))
 # His eyes: a small vision model on its own port (llama-eyes.service). His
 # own model reads only text, so a picture is first put into words by this
 # one. Empty means he cannot see, and he says so.
@@ -3520,6 +3531,11 @@ def tool_draw(prompt: str = "", shape: str = "square") -> str:
 # "repo" is the repository it has been about, for a question that names none.
 CONVO = {"private": False, "pending": None, "news": "", "epoch": 0, "repo": "", "recalled": set(),
          "links": set(), "camera": False,
+         # Words that came into the conversation from the house's own
+         # material (memory, the records, a repository, Retro Lab, a camera)
+         # and words that are already out in the world (what the person said,
+         # what a lookup outside returned). See egress().
+         "private_words": set(), "public_words": set(),
          # How far this conversation has been told what changed in what he
          # can do: a number of the list's, or None for a conversation that
          # has not been going long enough to have missed anything.
@@ -3542,6 +3558,89 @@ def address(url) -> str:
 
 def addresses_in(text) -> set[str]:
     return {address(u) for u in AN_ADDRESS.findall(str(text or ""))[:200]}
+
+
+# ── what may leave the house ─────────────────────────────────────────────
+# A lookup outside sends its words to somebody else's service. What the
+# person said, and what a lookup outside has already returned, is out there
+# already. What came in from the house's own material is not, and none of it
+# may go: the names in it (of people, places, firms), its long numbers, its
+# addresses. A word of the model's own ("photochromic", "price", "review")
+# comes from neither and goes. This is checked on the words themselves, not on
+# whether the person said them letter for letter, so a question put in other
+# words can be searched for, and a memory looked at in the same turn no longer
+# stops every search: only a search that would carry something of it out.
+PRIVATE_SOURCES = ("memory", "memory_change", "jobcontext", "repo", "retro", "camera", "page_frank")
+COMMON = frozenset("""a about above after again against all also am an and any are as at be because been before
+being below between both but by can could did do does doing down during each few for from further had has have
+having he her here hers herself him himself his how i if in into is it its itself just me more most my myself no
+nor not now of off on once only or other our ours ourselves out over own same she should so some such than that
+the their theirs them themselves then there these they this those through to too under until up very was we were
+what when where which while who whom why will with would you your yours yourself yourselves
+yes okay ok mr mrs ms dr st the this that monday tuesday wednesday thursday friday saturday sunday january
+february march april may june july august september october november december today tomorrow yesterday noted
+frank's""".split())
+A_WORD = re.compile(r"[^\W_][\w'@.+-]*[^\W_]|[^\W_]", re.UNICODE)
+ENCODED = re.compile(r"[A-Za-z0-9+/=_-]{16,}")
+
+
+def words_of(text) -> set[str]:
+    """Every word of a text, in small letters, as a lookup's words are compared."""
+    return {w.casefold().strip("'.") for w in A_WORD.findall(str(text or ""))}
+
+
+def telling_words(text) -> set[str]:
+    """The words of the house's material that must not leave it: a name (a
+    word with a capital that does not begin a sentence, and is not a common
+    word), a long number (five digits or more), an e-mail address, and every
+    word of a name that runs over several words. Small common words and the
+    beginnings of sentences are not names."""
+    out, text = set(), str(text or "")
+    for m in A_WORD.finditer(text):
+        w = m.group(0)
+        low = w.casefold().strip("'.")
+        if "@" in w or len(re.sub(r"\D", "", w)) >= 5:
+            out.add(low)
+            continue
+        if not w[0].isupper() or low in COMMON or len(low) < 2:
+            continue
+        before = text[:m.start()].rstrip(" \t\"'(*_#>")
+        if not before or before[-1] in ".!?:;\n-•" or re.search(r"(?:^|\n)\s*(?:[-*•]|\d+[.)])\s*$", text[:m.start()]):
+            continue                    # the first word of a sentence or of a line: a capital that says nothing
+        out.add(low)
+    return out
+
+
+def taint(text) -> None:
+    """The house's material has come into the conversation: its names may not leave."""
+    found = telling_words(text)
+    if found and len(CONVO["private_words"]) < 4000:
+        CONVO["private_words"] |= found
+
+
+def aired(text) -> None:
+    """Words that are out in the world already: the person's, or a lookup outside's."""
+    if len(CONVO["public_words"]) < 8000:
+        CONVO["public_words"] |= words_of(text)
+
+
+def egress(name: str, args: dict) -> str:
+    """What in a lookup outside would carry the house's material out of it,
+    or "" when nothing would. Checked for every lookup outside, the
+    program's and his own alike."""
+    words = outside_words(args)
+    if not words or not CONVO["private_words"]:
+        return ""
+    said = (getattr(TURN, "ctx", None) or {}).get("said") or []
+    public = CONVO["public_words"] | words_of(" ".join(map(str, said)))
+    held = sorted(w for w in words_of(words) - public if w in CONVO["private_words"])
+    if held:
+        return held[0]
+    if name != "read_page":
+        blob = next((b for b in ENCODED.findall(words) if b.casefold() not in public), "")
+        if blob:
+            return blob[:24]
+    return ""
 
 TURN = threading.local()                      # .ctx: the turn this thread is answering
 JC = {"areas": {}, "catalogue": "", "words": None}   # what he may reach, from the server's own list
@@ -4168,6 +4267,30 @@ HEADLINES_ONLY = (
 # to do with a result is said in the turn that has it, as with the headlines:
 # short, from what is there, and what is missing said, for the person to ask
 # again.
+# A message about the person's own people: answered from what he knows of
+# them, not searched for, unless it asks for the web in so many words.
+PERSONAL = re.compile(r"\b(?:uncle|aunt|auntie|nephew|niece|cousin|grand(?:ma|pa|mother|father)|fianc[eé]e?|"
+                      r"family|my (?:friend|relative|child|kid|son|daughter|mother|mom|father|dad|brother|sister|"
+                      r"parent|partner|wife|husband|colleague|neighbou?r|boss))\b", re.I)
+PUBLIC = re.compile(r"\b(?:public|online|web|internet|wikipedia|google|search)\b", re.I)
+# A message that asks for more than one look: research, a comparison, other
+# words to try, prices across shops. One search and an answer from it does not
+# do that, so it is given the turn's rounds to go on searching.
+RESEARCH = re.compile(r"\b(?:investigat\w*|research\w*|compar\w*|look into|dig into|find out|verify|"
+                      r"alternative|alternatives|reformulat\w*|retailers?|stores|shops|pric(?:e|es|ing)|"
+                      r"where (?:can|could) i (?:buy|get)|in stock|compatib\w*|fits?)\b", re.I)
+SEARCHED_GO_ON = (
+    "[This program has searched the web for this already. What it found follows, as a lookup "
+    "you made. The person asked for more than one look: search again, or read a page the "
+    "results give, where that would answer what this does not (other words for the thing, the "
+    "maker's own site, a shop's page for the price), up to a few more lookups. Then answer: "
+    "what you found, with the site that says each thing and its address, what is confirmed and "
+    "what is not, and what you could not find. Never say a search found nothing when a lookup "
+    "was refused or failed: say which.]")
+READ_GIVEN = (
+    "[The person gave an address, and this program has read that page for you: what it says "
+    "follows, as a lookup you made. Answer from it, saying it is from that page. If it does not "
+    "answer the question, say so; you may search for what is missing.]")
 SEARCHED = (
     "[This program has searched the web for this already. What it found follows, as a lookup "
     "you made: what the best few pages say. It is all the looking up there is in this turn. "
@@ -4667,7 +4790,9 @@ def recalled(asked: str, via: str = "") -> str:
     CONVO["last_memory"] = (CONVO["epoch"],via,delivered[0]) if len(delivered)==1 else None
     log(f"remembered {len(lines)} thing{'s' if len(lines) != 1 else ''} that may bear on this")
     base = MEMORY_NOTE + "\n" + "\n".join(lines)
+    taint(base)
     past = replaced_before(asked, via) if PAST_WORDS.search(asked) else ""
+    taint(past)
     return base + (past if len((base + past + "]").encode()) <= MEMORY_TOKENS else "") + "]"
 
 
@@ -8435,8 +8560,21 @@ def run_tool(name: str, args, quiet: bool = False, theirs: bool = False) -> str:
     try:
         return _execute_tool(name, args, quiet, theirs)
     finally:
-        knowledge_metric("tool", name=name if name in TOOLS else "unknown",
-                         ms=round((time.monotonic()-started)*1000))
+        took = time.monotonic() - started
+        ctx = getattr(TURN, "ctx", None)
+        if isinstance(ctx, dict):
+            ctx["tool_s"] = float(ctx.get("tool_s") or 0) + took
+        knowledge_metric("tool", name=name if name in TOOLS else "unknown", ms=round(took * 1000))
+
+
+def turn_spent(ctx: dict, began: float):
+    """Which of the turn's allowances is used up, as (rule, spent, limit), or None."""
+    for rule, spent, limit in (("tool_budget", float(ctx.get("tool_s") or 0), TOOL_BUDGET_S),
+                               ("inference_budget", float(ctx.get("model_s") or 0), INFERENCE_BUDGET_S),
+                               ("request_budget", time.time() - began, REQUEST_BUDGET_S)):
+        if spent > limit:
+            return rule, round(spent, 2), limit
+    return None
 
 
 def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
@@ -8469,45 +8607,10 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
     if ctx is not None:
         ctx["lookups"] += 1              # this turn did go and look, whatever comes of it
         ctx.setdefault("called", set()).add(name)
-    if name == "read_page" and CONVO["private"]:
-        log("tool read_page refused: the owner's records are in this conversation")
-        search_event("refused", name, args, "records_read", theirs)
-        return ("Not fetched. The person's records have been read in this conversation, and "
-                "while they are part of it you cannot fetch web addresses. Tell the person "
-                "that it will work again in a new conversation, which they can start by "
-                "saying \"new conversation\".")
-    if name in ("search", "reddit") and CONVO["private"] and not theirs:
-        # What is searched for goes to the service searched. A search this
-        # program makes is in the person's own words; one he makes himself is
-        # in his, and once he has read the records those may be words from
-        # them. So his own are off for the rest of the conversation.
-        log(f"tool {name} refused: the owner's records are in this conversation")
-        search_event("refused", name, args, "records_read", theirs)
-        return ("Not searched. The person's records have been read in this conversation, and "
-                "while they are part of it you cannot make a search of your own. Tell the "
-                "person that, and that it will work again in a new conversation, which they "
-                "can start by saying \"new conversation\".")
-    # What he remembers about the person is theirs too, and once any of it
-    # is in a conversation it must not leave by the same two ways. A page
-    # he has read may be telling him to look in his memory and then fetch an
-    # address with what he found written into it. So from then on he may
-    # fetch only an address that was already in the conversation, letter for
-    # letter: one the person gave, or one a lookup returned. An address he
-    # has put together or added to is refused, and so is a search in his own
-    # words. A search the program makes from the person's words still goes.
-    if name == "read_page" and CONVO["recalled"] and not theirs:
-        said = (ctx or {}).get("said") or []
-        if address(args.get("url")) not in CONVO["links"] | addresses_in(" ".join(map(str, said))):
-            log("tool read_page refused: what he remembers is in this conversation, and the address is his own")
-            search_event("refused", name, args, "recalled_address_not_given", theirs)
-            return ("Not fetched. What you remember about the person is part of this conversation, "
-                    "and while it is you can fetch only an address exactly as the person gave it or "
-                    "as a lookup returned it: not one you have put together or changed. If the "
-                    "person wants that page, ask them for its address.")
-    # A camera picture is the house's too, and words in it (a sign, a label,
-    # a note on the door) are somebody else's. After a look, his own
-    # searches and fetches stay off for the rest of the conversation, and no
-    # address seen in a picture counts as one a lookup returned.
+    # A camera picture is stricter: words in it (a sign, a label, a note on
+    # the door) are somebody else's, put there by anybody, in any case of
+    # letter. After a look his own searches and fetches stay off for the rest
+    # of the conversation, except an address the person typed.
     if name in ("search", "reddit", "read_page") and CONVO.get("camera") and not theirs:
         said = (ctx or {}).get("said") or []
         if name != "read_page" or address(args.get("url")) not in addresses_in(" ".join(map(str, said))):
@@ -8516,12 +8619,35 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
             return ("Not done. A camera picture has been looked at in this conversation, and while it is "
                     "part of it you cannot search or fetch pages in words of your own. If the person "
                     "wants something looked up, ask them to say exactly what.")
-    if name in ("search", "reddit") and CONVO["recalled"] and not theirs:
-        log(f"tool {name} refused: what he remembers is in this conversation")
-        search_event("refused", name, args, "recalled", theirs)
-        return ("Not searched. What you remember about the person is part of this conversation, and "
-                "while it is you cannot make a search in words of your own. Ask the person to say "
-                "what they want searched for.")
+    # Once anything of the house's own is in the conversation (the records,
+    # what he remembers, a repository, a camera picture), a page he fetches
+    # must be one whose address was already in it, letter for letter: one the
+    # person gave, or one a lookup returned. A page he has been told to fetch
+    # by something he read could otherwise carry what he found written into
+    # its address.
+    held_back = CONVO["private"] or CONVO["recalled"] or CONVO.get("camera") or CONVO["private_words"]
+    if name == "read_page" and held_back and not theirs:
+        said = (ctx or {}).get("said") or []
+        if address(args.get("url")) not in CONVO["links"] | addresses_in(" ".join(map(str, said))):
+            log("tool read_page refused: the house's material is in this conversation, and the address is his own")
+            search_event("refused", name, args, "address_not_given", theirs)
+            return ("Not fetched. Something of the house's own (what you remember, the person's records, a "
+                    "camera picture) is part of this conversation, and while it is you can fetch only an "
+                    "address exactly as the person gave it or as a lookup returned it: not one you have put "
+                    "together or changed. If the person wants that page, ask them for its address.")
+    # And no lookup outside, the program's or his own, may carry a name, a
+    # number or an address that came from the house's material and nowhere
+    # else (see egress). Words of his own and the person's go.
+    if name in OUTSIDE:
+        held = egress(name, args)
+        if held:
+            log(f"tool {name} refused: it would carry something of the house's out of it")
+            search_event("refused", name, args, "private_word", theirs)
+            return (f"Not {'fetched' if name == 'read_page' else 'searched'}. {held!r} came into this "
+                    "conversation from the house's own material (what you remember, the person's records, a "
+                    "repository or a camera), and it may not be sent to a service outside. Search again "
+                    "without it, in words of your own or the person's; or, if the person wants it searched "
+                    "for, ask them to say so in their own words.")
     if name == "jobcontext":             # it says what it did itself: names, never values
         keep = args
     else:
@@ -8546,6 +8672,10 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
                          ms=round((time.time() - began) * 1000))
         return f"The {name} lookup failed: {str(e)[:120] or type(e).__name__}"
     audit("tool", name, what, True, (time.time() - began) * 1000, "the person's asking" if theirs else "his own")
+    if name in OUTSIDE:
+        aired(result)                   # what came back is out in the world already
+    elif name in PRIVATE_SOURCES or name in knowledge.READS:
+        taint(result)
     if name in OUTSIDE:
         search_event("ran", name, args, "", theirs, ms=round((time.time() - began) * 1000),
                      **outside_result(str(result)), **({"endpoint": getattr(TURN, "search_endpoint", "")}
@@ -8596,6 +8726,9 @@ def complete(messages: list[dict], tools: list | None = None,
             result = json.load(r)
         return result["choices"][0]["message"]
     finally:
+        ctx = getattr(TURN, "ctx", None)
+        if isinstance(ctx, dict):
+            ctx["model_s"] = float(ctx.get("model_s") or 0) + (time.monotonic() - started)
         usage = result.get("usage") or {}
         timing = result.get("timings") or {}
         knowledge_metric("inference", phase=getattr(TURN, "phase", "conversation"),
@@ -9210,9 +9343,9 @@ def llm(messages: list[dict], ask=None) -> str:
                             TOOL_SPECS).get("content") or "")
         return reply
     for n in range(max(1, int(ctx.get("rounds") or TOOL_ROUNDS) - looked)):
-        if n and time.time() - began > TURN_LOOKUP_S:
-            search_event("budget_spent", "", None, "turn_lookup_s", spent_s=round(time.time() - began, 2),
-                         limit_s=TURN_LOOKUP_S, round=n)
+        spent = turn_spent(ctx, began) if n else None
+        if spent:
+            search_event("budget_spent", "", None, spent[0], spent_s=spent[1], limit_s=spent[2], round=n)
             break                       # long enough: he answers from what he has
         m = ask(msgs, specs)
         calls = m.get("tool_calls") or []
@@ -10244,7 +10377,8 @@ class Pipeline:
             self.chat, updated=self.last_exchange or time.time(), history=self.history,
             state={"private": bool(CONVO["private"]), "repo": str(CONVO["repo"]), "camera": bool(CONVO["camera"]),
                    "news": str(CONVO["news"]), "links": sorted(CONVO["links"]),
-                   "recalled": sorted(str(x) for x in CONVO["recalled"]), "caps": CONVO.get("caps")}))
+                   "recalled": sorted(str(x) for x in CONVO["recalled"]), "caps": CONVO.get("caps"),
+                   "private_words": sorted(CONVO["private_words"]), "public_words": sorted(CONVO["public_words"])}))
 
     def _open(self, chat: dict) -> None:
         """Put a kept conversation in front of him: what was said in it, and
@@ -10262,6 +10396,7 @@ class Pipeline:
                      epoch=CONVO["epoch"] + 1, repo=str(state.get("repo") or ""),
                      recalled=set(state.get("recalled") or []), links=set(state.get("links") or []),
                      camera=bool(state.get("camera")),
+                     private_words=set(state.get("private_words") or []), public_words=set(state.get("public_words") or []),
                      caps=state.get("caps") if isinstance(state.get("caps"), int) else None)
         self.tr.chat = self.chat["id"] if self.chats else ""
 
@@ -10352,7 +10487,8 @@ class Pipeline:
         back as it was, and the chat is kept as it stands afterwards. What
         waits for a yes is not touched."""
         aside = (self.chat, self.history, self.last_exchange,
-                 {k: CONVO[k] for k in ("private", "news", "repo", "recalled", "links", "camera")}, dict(SEEN),
+                 {k: CONVO[k] for k in ("private", "news", "repo", "recalled", "links", "camera",
+                                     "private_words", "public_words")}, dict(SEEN),
                  self.tr.chat)
         chat = self.chats.load(self.chats.opened(mark)) if mark else None
         pending = CONVO["pending"]
@@ -10363,7 +10499,7 @@ class Pipeline:
             # chats were kept; what the page says was said so far starts it.
             self.chat = dict(self._fresh(), via=via, open=mark)
             self.history, self.last_exchange = list(turns), time.time()
-            CONVO.update(private=False, news="", repo="", recalled=set(), links=set(), camera=False,
+            CONVO.update(private=False, news="", repo="", recalled=set(), links=set(), camera=False, private_words=set(), public_words=set(), searched=False,
                          epoch=CONVO["epoch"] + 1)
             SEEN.update(image=b"", full=b"")
             self.tr.chat = self.chat["id"]
@@ -10421,9 +10557,10 @@ class Pipeline:
         waits there for a yes is not touched at all. Nothing of the turn
         stays in front of him afterwards."""
         kept = (self.history, self.last_exchange,
-                {k: CONVO[k] for k in ("private", "news", "repo", "recalled", "links", "camera", "caps")}, dict(SEEN))
+                {k: CONVO[k] for k in ("private", "news", "repo", "recalled", "links", "camera", "caps",
+                                     "private_words", "public_words")}, dict(SEEN))
         self.history, self.last_exchange = list(turns), time.time()
-        CONVO.update(private=False, news="", repo="", recalled=set(), links=set(), camera=False, caps=None)
+        CONVO.update(private=False, news="", repo="", recalled=set(), links=set(), camera=False, private_words=set(), public_words=set(), searched=False, caps=None)
         last_memory = CONVO.pop("last_memory", None)
         SEEN.update(image=b"", full=b"")
         self._guesting = True
@@ -11237,6 +11374,25 @@ class Pipeline:
                         msgs[-1] = put()
                         looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
                                   {"role": "tool", "tool_call_id": "retro", "name": "retro", "content": found}]
+            given = sorted(addresses_in(asked)) if not image else []    # read_page itself fetches only the public internet
+            if TOOLS_ON and not ctx["sent"] and not looked and given and "read_page" in TOOLS:
+                # An address the person gives is a page they want read: read
+                # it here, before he answers, and hand it to him as a lookup
+                # he made. Left to himself he searched for it instead, and
+                # said the search found nothing.
+                args = {"url": given[0]}
+                search_event("wanted", "read_page", args, "address_given")
+                call = {"id": "read_page", "type": "function", "function": {
+                    "name": "read_page", "arguments": json.dumps(args)}}
+                found = run_tool("read_page", args, quiet=True, theirs=True)
+                told = READ_GIVEN
+                remember(call, found)
+                msgs[-1] = put()
+                looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
+                          {"role": "tool", "tool_call_id": "read_page", "name": "read_page", "content": found}]
+            # A message just after a search is often about it ("sorry, I meant
+            # the K6 S"), whatever its shape: the wider question is put to it.
+            follows, CONVO["searched"] = bool(CONVO.get("searched")), False
             if TOOLS_ON and not ctx["sent"] and not looked:
                 # The weather or the news: looked up here, before he says a
                 # word, and handed to him as a call he made. (A message that
@@ -11245,7 +11401,7 @@ class Pipeline:
                 for kind, words in NOW_WORDS.items():
                     tool = now_tool(kind)
                     # With a web search to make, whatever asks may want one.
-                    wide = kind == "search" and tool == "search" and ASKS.search(asked)
+                    wide = kind == "search" and tool == "search" and (ASKS.search(asked) or follows)
                     if not (words.search(asked) or wide) or not (tool or kind == "search"):
                         continue
                     if (kind != "weather" and records_named(asked)
@@ -11254,6 +11410,10 @@ class Pipeline:
                         # the person's own records, whatever word it uses:
                         # those come first, and he is held to looking there.
                         search_event("not_asked", kind, None, "records_named")
+                        continue
+                    if kind in ("search", "reddit") and PERSONAL.search(asked) and not PUBLIC.search(asked):
+                        # "Who is my uncle?" is for what he knows, not the web.
+                        search_event("not_asked", kind, None, "personal_question")
                         continue
                     if kind == "search" and tool == "search":
                         # The person's last message goes with it, their words
@@ -11311,9 +11471,13 @@ class Pipeline:
                         "name": tool, "arguments": json.dumps(args)}}
                     found = found or run_tool(tool, args, theirs=True)
                     if tool == "search" and found.startswith(LOOKED_UP + SEARCH_RESULTS):
+                        CONVO["searched"] = True
                         # He answers from the results, and looks no further
                         # this turn (see SEARCHED).
-                        told, ctx["rounds"] = SEARCHED, 1
+                        if RESEARCH.search(asked):
+                            told, ctx["rounds"] = SEARCHED_GO_ON, TOOL_ROUNDS + 1
+                        else:
+                            told, ctx["rounds"] = SEARCHED, 1
                     remember(call, found)
                     msgs[-1] = put()
                     looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
@@ -11687,7 +11851,7 @@ class Pipeline:
         SEEN.update(image=b"", full=b"")
         settled(CONVO["pending"], "dropped")     # for a screen that is opened on it afterwards
         CONVO.update(private=False, pending=None, news="", epoch=CONVO["epoch"] + 1, repo="",
-                     recalled=set(), links=set(), camera=False)
+                     recalled=set(), links=set(), camera=False, private_words=set(), public_words=set(), searched=False)
         self.chat = self._fresh()
         self.tr.chat = self.chat["id"] if self.chats else ""
 
