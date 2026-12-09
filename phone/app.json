@@ -26,7 +26,8 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Hold to talk records what you say and sends it to Douglas, at home."
+          "microphonePermission": "Hold to talk records what you say and sends it to Douglas, at home. A meeting you start is recorded the same way, with the screen locked too, and kept on Douglas.",
+          "enableBackgroundRecording": true
         }
       ],
       [
@@ -61,7 +62,8 @@
         }
       ],
       "expo-asset",
-      "expo-video"
+      "expo-video",
+      "expo-sharing"
     ]
   }
 }

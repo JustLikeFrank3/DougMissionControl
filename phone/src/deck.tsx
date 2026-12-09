@@ -77,6 +77,20 @@ export class Deck {
     return this.ask(path, {}, 30000, async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null));
   }
 
+  /** A document to be saved: its bytes and the name node1 gave it, or why
+      there is none. */
+  file(path: string): Promise<{ bytes: Uint8Array; name: string; type: string } | { error: string }> {
+    return this.ask(path, {}, 60000, async (r) => {
+      const type = r.headers.get('Content-Type') || '';
+      if (r.ok && type.indexOf('application/json') !== 0) {
+        const named = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+        return { bytes: new Uint8Array(await r.arrayBuffer()), name: named ? named[1] : 'document', type };
+      }
+      try { const j = await r.json(); return { error: j.text || j.message || 'HTTP ' + r.status }; }
+      catch { return { error: 'HTTP ' + r.status }; }
+    }).then((got) => got || { error: 'node1 did not answer' });
+  }
+
   /** A reply to be read as it comes, with no deadline of its own: the
       caller holds the way to stop it. Null for a 403. */
   async open(path: string, init: Init, signal: AbortSignal) {

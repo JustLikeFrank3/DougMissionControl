@@ -67,10 +67,15 @@ export type AskScreen = Known & {
   housePressed: boolean;       // the DougVoice button is held
   houseRecent: boolean;        // and was, within the last half minute
   now: number;                 // milliseconds
+  // Who has the house's microphone (micView of his `voice.audio`), and
+  // whether a meeting has this phone's own. While a meeting is recorded he
+  // takes no spoken turn from anywhere; muted, he takes none from the house.
+  mic?: { meeting: boolean; press: string } | null;
+  meetingHere?: boolean;
 };
 
 export type AskView = {
-  ptt: { state: string; sub: string };
+  ptt: { state: string; sub: string; disabled: boolean };
   house: { state: string; sub: string; disabled: boolean };
   go: 'SEND' | 'STOP';
   locked: boolean;
@@ -87,16 +92,20 @@ export function askView(c: AskScreen): AskView {
   // doing, and is never out of reach.
   const mine = c.rec ? (c.rec.live ? 'listening' : 'idle') : c.speaking ? 'speaking'
     : (c.ask && c.ask.kind === 'voice') || c.awaiting ? 'thinking' : 'idle';
-  const ptt = { state: mine, sub: c.rec ? (c.rec.live ? 'LISTENING…' : 'STARTING…')
-    : c.speaking ? 'SPEAKING…' : mine === 'thinking' ? 'THINKING…' : 'READY' };
+  const meeting = !!c.meetingHere || !!(c.mic && c.mic.meeting);
+  const pttOff = meeting && mine === 'idle';
+  const ptt = { state: mine, disabled: pttOff, sub: c.rec ? (c.rec.live ? 'LISTENING…' : 'STARTING…')
+    : c.speaking ? 'SPEAKING…' : mine === 'thinking' ? 'THINKING…' : pttOff ? 'A MEETING IS BEING RECORDED' : 'READY' };
 
   // DougVoice's ears, in the house: its colour is the pipeline's observed
   // state, never the press.
+  const press = c.mic && c.mic.press ? c.mic.press : meeting ? 'A MEETING IS BEING RECORDED' : '';
+  const refused = !!press && vstate === 'idle';
   const house = {
     state: c.polled ? vstate : 'absent',
     sub: !c.polled ? '—' : !c.d ? 'NO LINK' : !agent ? 'NO AGENT'
-      : vstate === 'absent' ? 'NO VOICE PIPELINE' : VOICE_SUB[vstate],
-    disabled: !c.polled || (vstate === 'absent' && !c.housePressed),
+      : vstate === 'absent' ? 'NO VOICE PIPELINE' : refused ? press : VOICE_SUB[vstate],
+    disabled: !c.polled || ((vstate === 'absent' || refused) && !c.housePressed),
   };
 
   // What stands between a question and Douglas, if anything. Before the

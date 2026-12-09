@@ -27,6 +27,8 @@ import {
 } from './lib/ask';
 import { FaceState, faceLabel, presentation } from './lib/avatar';
 import { int16Base64, joinInt16, REC_MAX_MS, REC_MIN_S, REC_RATE, resample, toMono } from './lib/pcm';
+import { micView } from './lib/secretary';
+import { holding } from './meeting';
 import type { Shot } from './photo';
 import { getPrefs, setPrefs } from './store';
 
@@ -65,6 +67,8 @@ export type Douglas = {
 };
 
 function playback(): Promise<void> {
+  // A meeting has the microphone: the session stays in recording.
+  if (holding.meeting) return Promise.resolve();
   return setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldRouteThroughEarpiece: false })
     .catch(() => { /* the phone decides for itself */ });
 }
@@ -432,6 +436,10 @@ export function useDouglas(): Douglas {
 
   const pttIn = useCallback(() => {
     if (pressed.current) return;
+    if (holding.meeting) {                      // a meeting has this phone's microphone
+      say('A meeting is being recorded on this phone. Douglas takes nothing spoken until it is over.', 5000);
+      return;
+    }
     if (ask.current) {                          // one thing on its way at a time
       say('Your last one is still on its way. Press STOP to take it back.', 5000);
       return;
@@ -510,6 +518,8 @@ export function useDouglas(): Douglas {
     ...k, now,
     ask: ask.current, rec: rec.current, speaking: !!speaking.current, awaiting: !!awaiting.current,
     hasShot: !!shot, housePressed: housePressed.current, houseRecent: now - houseAt.current < 30000,
+    // Who has the house's microphone, and whether a meeting has this phone's.
+    mic: k.d && k.d.agent ? micView((k.d.voice || {}).audio) : null, meetingHere: holding.meeting,
   });
   if (held) view.note = held;
 
