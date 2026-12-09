@@ -155,5 +155,5 @@ against memory, which sits closer than a question does to its answer, so
 they have thresholds of their own (`MEMORY_RELATED_MIN=0.55`,
 `MEMORY_CONFLICT_NEAR=0.80`); these are first guesses and have not been
 measured with `embed-eval.py`. See
-[DOUGLAS-CAPABILITIES.md](DOUGLAS-CAPABILITIES.md), "His memory, looked
+[DOUGLAS-CAPABILITIES.md](../agent/capabilities.md), "His memory, looked
 into".

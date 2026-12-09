@@ -111,7 +111,7 @@ The five:
   start ran before the records server had said what it offers, so a minute
   later he was told "the owner's records is installed and set up now",
   which he passed on. Both are put right: see "What he is told" in
-  [DOUGLAS-CAPABILITIES.md](../DOUGLAS-CAPABILITIES.md). (ChatGPT's answer
+  [DOUGLAS-CAPABILITIES.md](../../agent/capabilities.md). (ChatGPT's answer
   was held against the list as it stood when the run began; the list is
   read again for each question now.)
 - Editor, "Why can't you write an image back?": he said there is no such

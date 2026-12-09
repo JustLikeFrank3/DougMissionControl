@@ -1,6 +1,6 @@
 // SimVars.cs — the entire MSFS vocabulary, and the only file that holds it.
 //
-// Step 0 of docs/SIM-AGENT-BRIEF.md verifies every row below against the SDK's
+// Step 0 of docs/flight-deck/sim-agent-brief.md verifies every row below against the SDK's
 // SimvarWatcher with the Beechcraft Baron G58 loaded. MSFS DevSupport carries
 // live threads about GEAR POSITION not matching its own documentation, so these
 // are a starting point, not gospel. When a name, unit or event id turns out to

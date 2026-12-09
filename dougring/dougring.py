@@ -522,7 +522,7 @@ class DougRing:
                 return 200
             if rid:
                 self.store.data["seen"] = (self.store.data["seen"] + [rid])[-500:]
-            # Events are phase 4 (docs/DOUGRING.md), after the owner's yes: until
+            # Events are phase 4 (docs/agent/dougring.md), after the owner's yes: until
             # then nothing of an event is kept but its id, to drop repeats.
             kind = str(data.get("type") or meta.get("event_type") or "?")[:40]
             if kind == "app_integration_removed" and meta.get("account_id") in self.store.data["accounts"]:

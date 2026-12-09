@@ -2,7 +2,7 @@
 
 Windows-only service that owns all SimConnect interaction and exposes a small
 token-guarded LAN API to `deck-api` on the Pi. Full rationale in
-[docs/SIM-AGENT-BRIEF.md](../../docs/SIM-AGENT-BRIEF.md).
+[docs/SIM-AGENT-BRIEF.md](../../docs/flight-deck/sim-agent-brief.md).
 
 ```
 XENEON touch -> deck-ui -> deck-api (Pi) -> LAN -> flightdeck-sim-agent (Windows)

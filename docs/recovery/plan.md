@@ -7,7 +7,7 @@ from are brought back in emulators. Douglas is the operator, the owner is
 the curator, Retro Lab is the museum.
 
 This is the plan for building it inside this repository. The decisions it
-rests on are in `docs/adr/`. What is built so far, and what is only
+rests on are in `docs/architecture/decisions/`. What is built so far, and what is only
 planned, is said at the end and kept current: nothing in this document
 counts as working because it is described here.
 
@@ -237,7 +237,7 @@ The router is off until that has been run on Douglas and says to switch
 it on. CI installs the real emulators, converters and libraries in a
 second job in which a skipped real-tool test is a failure.
 
-`docs/RETRO-LAB-RECONCILIATION.md` holds every requirement of the
+`docs/recovery/reconciliation.md` holds every requirement of the
 specification against what is here.
 
 ## Budgets
@@ -309,7 +309,7 @@ Each part has been shown one of four ways: by its own tests on files they
 make; against a stand-in for hardware; with the real programs, or on
 volumes other programs made and judged; or on real hardware. The service
 reports the same (`proof`), and the last only on the owner's word
-(`attest`). `docs/RETRO-LAB-RECONCILIATION.md` has every requirement.
+(`attest`). `docs/recovery/reconciliation.md` has every requirement.
 
 | Part | Shown by |
 |---|---|
@@ -340,4 +340,4 @@ reports the same (`proof`), and the last only on the owner's word
 
 After the first deployment Douglas is asked to evaluate Retro Lab himself,
 with the tools he then has, and what he finds missing goes into
-`docs/DOUGLAS-BACKLOG.md`.
+`docs/roadmap/backlog.md`.

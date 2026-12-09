@@ -1,7 +1,7 @@
 // Normalize.cs — raw SimConnect values in, Flight Deck state out.
 //
 // This is the membrane. Above it: MSFS names, units and event ids (SimVars.cs).
-// Below it: the shape in docs/SIM-AGENT-BRIEF.md and nothing else. If a SimVar
+// Below it: the shape in docs/flight-deck/sim-agent-brief.md and nothing else. If a SimVar
 // name ever appears in a JSON key produced here, the membrane has leaked.
 //
 // A control the aircraft does not have is ABSENT from `controls`, not present

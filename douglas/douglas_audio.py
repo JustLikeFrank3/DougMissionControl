@@ -4,7 +4,7 @@ while they have it.
 
 Loaded from beside douglas-voice.py, as douglas_capabilities.py is. There
 is no I/O in it: no socket, no file, and no clock of its own (the time is
-handed in). It is the table in docs/SECRETARY-WAKE-PLAN.md, the rules for
+handed in). It is the table in docs/voice/secretary-wake-plan.md, the rules for
 a wake word, the ring that is all that standby keeps, and where an
 utterance ends, so that each can be tried without a microphone.
 

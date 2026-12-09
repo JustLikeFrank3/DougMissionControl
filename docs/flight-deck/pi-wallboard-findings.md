@@ -16,7 +16,7 @@ as a client of that compositor, not as a replacement for it.
 Not a systemd unit. The chain is:
 
 ```
-lightdm  (autologin-user=fvm3, autologin-session=rpd-labwc)
+lightdm  (autologin-user=<user>, autologin-session=rpd-labwc)
    └─ labwc                                    ← the Wayland compositor
         └─ ~/.config/autostart/grafana.desktop
              └─ /usr/local/bin/wallboard-kiosk.sh

@@ -20,7 +20,7 @@
 #            already: one that is there is the owner's, and is left
 #
 # The word is a stock one, "hey jarvis": openWakeWord ships no "hey
-# douglas", and a model for it has to be made (see docs/SECRETARY-WAKE-PLAN.md).
+# douglas", and a model for it has to be made (see docs/voice/secretary-wake-plan.md).
 # A model of your own goes in wake.env as a path.
 #
 # What the wake word changes: nothing about where sound goes. DougVoice

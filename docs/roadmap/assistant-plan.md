@@ -7,11 +7,7 @@ do. The rule throughout: **broad visibility, narrow authority.** He gets to
 see and to remember; he does not get to act on anything he could not act on
 before.
 
-Phases 1 to 5 are built and running (the README's "A memory", "What he can
-see of the machines, and of himself", "What is noticed without anyone
-asking", "The same Douglas wherever he is asked" and "A yes, and an
-off-switch, on the owner's screens" say how they work and what was
-measured). Phase 6, the house, is designed here and waits to be asked for by
+Phases 1 to 5 are built and running (see [memory](../memory/README.md), [observability](../operations/observability.md), [lines](../agent/lines.md) and [approvals](../security/approvals.md) for how they work and what was measured). Phase 6, the house, is designed here and waits to be asked for by
 name.
 
 ## 1. What was found
@@ -369,7 +365,7 @@ set of instructions and not one account of himself: what he could do was in
 paragraphs written by hand and behind tools that ChatGPT's line does not
 run. He now has a list of it, kept from what is found, on every line, and
 can look into his memory more closely on each. What was wrong and what was
-built is in [DOUGLAS-CAPABILITIES.md](DOUGLAS-CAPABILITIES.md).
+built is in [DOUGLAS-CAPABILITIES.md](../agent/capabilities.md).
 
 ### Phase 6: the house (designed, nothing granted)
 
@@ -426,7 +422,7 @@ Decided by the owner on 2026-11-24, and done or kept accordingly:
   the owner's decision, knowing that what he remembers is then told to
   ChatGPT when it asks. The Pi stays where anything is approved.
 
-What is left to do, and what was put off, is in `docs/DOUGLAS-BACKLOG.md`.
+What is left to do, and what was put off, is in `docs/roadmap/backlog.md`.
 
 Still the owner's to say:
 

@@ -16,11 +16,11 @@ Read in full:
 
 - `README.md` (2611 lines) — the operating manual, security model, and test
   inventory.
-- `docs/DESIGN.md` — the flight-deck design (surfaces, telemetry, phases).
-- `docs/DOUGLAS-BACKLOG.md`, `docs/DOUGLAS-ASSISTANT-PLAN.md`,
-  `docs/DOUGLAS-MEMORY-SEARCH.md`, `docs/DOUGRING.md`,
-  `docs/SIM-AGENT-BRIEF.md`, `docs/pi-wallboard-findings.md`,
-  `docs/A330-HEADING-VALIDATION.md`.
+- `docs/flight-deck/design.md` — the flight-deck design (surfaces, telemetry, phases).
+- `docs/roadmap/backlog.md`, `docs/roadmap/assistant-plan.md`,
+  `docs/memory/search-by-sense.md`, `docs/agent/dougring.md`,
+  `docs/flight-deck/sim-agent-brief.md`, `docs/flight-deck/pi-wallboard-findings.md`,
+  `docs/flight-deck/a330-heading-validation.md`.
 - Every source module in `douglas/`, `dougring/`, `dougvoice/`, `linux/`,
   `windows/`, `pi/deck-api/`, `pi/deck-ui/js/`.
 - Every test file (31 of them, listed below).
@@ -125,7 +125,7 @@ behaviour (202 while thinking, `nothing` when no words, WAV playback, the
 `/speech?id=` endpoint) without a dedicated design doc.
 
 **Recommendation:** add a short `docs/DOUGLAS-VOICE.md` (in the style of
-`docs/DOUGRING.md`) recording the endpoint contract, the four read-only tools,
+`docs/agent/dougring.md`) recording the endpoint contract, the four read-only tools,
 the authkey model, and the safety boundaries (read-only, cannot write the memory
 record, cannot read `/etc/douglas/voice.env` or the pipeline environment). This
 keeps the largest file's interface reviewable as it evolves.
@@ -136,7 +136,7 @@ The deck has no fallback pattern and no idle animation — silence is the idle
 state. This is a deliberate, documented choice ("The bands are real. There is
 no fallback pattern and no idle animation").
 
-**Recommendation:** record that decision in `docs/DESIGN.md` alongside the
+**Recommendation:** record that decision in `docs/flight-deck/design.md` alongside the
 surfaces section, so a future contributor does not re-introduce a fallback
 animation that fights the "silence is idle" contract.
 
