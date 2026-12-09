@@ -61,7 +61,10 @@ async function build(gl: ExpoWebGLRenderingContext): Promise<Drawer> {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, asset as any);   // expo-gl takes an asset
+  // expo-gl decodes the picture to four bytes a pixel whatever it was: RGBA
+  // here, or every row is read three quarters of a row along (the copies,
+  // striped, the first build showed).
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, asset as any);
   gl.uniform1i(U.tex, 0);
   gl.uniform2f(U.size, asset.width || 768, asset.height || 750);
   gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
