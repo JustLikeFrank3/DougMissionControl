@@ -99,8 +99,15 @@ export function jobLine(j, now) {
     parts.push('waiting its turn');
   } else {
     if (j.state === 'failed' && j.error) parts.push(j.error);
+    if (j.state === 'partial' && j.result && j.result.gone) {
+      parts.push('the drive went away after ' + fmtBytes(j.result.rescued || 0) +
+                 ': connect it again and try again');
+    }
     if (j.state === 'partial' && j.result && j.result.bad) {
       parts.push(fmtBytes(j.result.bad) + ' could not be read: the drive is failing there');
+    }
+    if (j.state === 'partial' && j.result && j.result.untried > 0) {
+      parts.push(fmtBytes(j.result.untried) + ' not tried yet');
     }
     if (j.state === 'done' && j.image) parts.push('image ' + j.image);
     if (j.state === 'done' && j.result && j.result.duplicate) parts.push('the archive already had it');

@@ -2361,8 +2361,11 @@ def qmp(sock_path: str, command: str, arguments: dict | None = None, timeout: fl
 
 def read_map(path: str) -> dict:
     """How far an acquisition has got, from ddrescue's own map of it: bytes
-    read, bytes that could not be read and in how many places, bytes not
-    tried yet."""
+    read ("+"), bytes where reading failed and in how many places ("-", and
+    "*" and "/", failed blocks not yet trimmed or scraped), and bytes not
+    tried yet ("?"). Not tried is not bad: a drive that went away part of the
+    way through leaves the rest of itself untried, and says nothing of its
+    health."""
     got = {"rescued": 0, "bad": 0, "areas": 0, "pending": 0}
     try:
         with open(path, encoding="ascii", errors="replace") as f:
@@ -2378,7 +2381,7 @@ def read_map(path: str) -> dict:
             continue
         if row[2] == "+":
             got["rescued"] += n
-        elif row[2] == "-":
+        elif row[2] in ("-", "*", "/"):
             got["bad"] += n
             got["areas"] += 1
         else:
@@ -3093,17 +3096,51 @@ class Lab:
                 if proc.poll() is None:
                     proc.kill()
         m = read_map(mapf)
-        if proc.returncode != 0 and not m["rescued"]:
+        said = tail(self.path("logs", ident + ".log"))
+        gone = proc.returncode != 0 and self.went_away(args, said)
+        if proc.returncode != 0 and not m["rescued"] and not gone:
             raise Problem(f"ddrescue could not read the drive (it ended with status {proc.returncode}): "
-                          + (tail(self.path("logs", ident + ".log")) or "it said nothing."))
+                          + (said or "it said nothing."))
         if m["rescued"] < size:
-            lost = size - m["rescued"]
-            return {"state": "partial", "bad": lost, "areas": m["areas"], "rescued": m["rescued"], "said": (
-                f"The drive was read except for {amount(lost)} in {count(max(1, m['areas']), 'place')}. That is "
-                "the drive itself failing (a physical fault), not a damaged filesystem. What was read is kept "
-                "with its map, and is not a master yet: it can be tried again, which reads only what is "
-                "missing, or kept as it is. That is for the owner to say, in Mission Control.")}
+            bad, untried = m["bad"], max(0, size - m["rescued"] - m["bad"])
+            out = {"state": "partial", "bad": bad, "untried": untried, "areas": m["areas"],
+                   "rescued": m["rescued"], "gone": gone}
+            decide = (" It is not a master yet: it can be tried again, which reads only what is missing, or kept "
+                      "as it is. That is for the owner to say, in Mission Control.")
+            unread = (f" Before that, {amount(bad)} in {count(max(1, m['areas']), 'place')} could not be read: the "
+                      "drive itself is failing there." if bad else "")
+            if gone:
+                out["said"] = (f"The drive went away after {amount(m['rescued'])} had been read: it stopped being "
+                               "connected (unplugged, or its USB connection dropped, as a drive that wants more "
+                               "power than its port gives often does). That is the connection, not the drive "
+                               f"failing. {amount(untried)} of it was not tried yet." + unread + " What was read is "
+                               "kept with its map. Connect the drive again, to a port of the computer's own rather "
+                               "than a hub where that can be, and have the job tried again." + decide)
+            elif untried:
+                out["said"] = (f"ddrescue stopped before it had tried all of the drive (it ended with status "
+                               f"{proc.returncode}: {said or 'it said nothing'}). {amount(m['rescued'])} was read "
+                               f"and {amount(untried)} was not tried yet." + unread + " What was read is kept with "
+                               "its map." + decide)
+            else:
+                out["said"] = (f"The drive was read except for {amount(bad)} in {count(max(1, m['areas']), 'place')}. "
+                               "That is the drive itself failing (a physical fault), not a damaged filesystem. What "
+                               "was read is kept with its map, and is not a master yet: it can be tried again, which "
+                               "reads only what is missing, or kept as it is. That is for the owner to say, in "
+                               "Mission Control.")
+            return out
         return self.finish_acquire(ident, args, part, mapf, stop, complete=True, bad=0, source=now)
+
+    def went_away(self, args: dict, said: str) -> bool:
+        """Whether the drive stopped being there while it was read: ddrescue
+        says its input is no device any more, or the drive that was asked for
+        is no longer connected under its name."""
+        if re.search(r"No such device|No such file or directory|No medium found", said or ""):
+            return True
+        try:
+            now = next((d for d in devices() if d["name"] == args["name"]), None)
+        except Exception:                            # noqa: BLE001 - not knowing is not an answer
+            return False
+        return not now or now["size"] != args["size"] or now["serial"] != args["serial"]
 
     def finish_acquire(self, ident: str, args: dict, part: str, mapf: str, stop: threading.Event,
                        complete: bool, bad: int, source: dict | None = None) -> dict:
@@ -5902,7 +5939,8 @@ class Lab:
             raise Problem("Only an acquisition that ended with parts unread can be kept as it is.")
         if not os.path.exists(self.path("originals", ".partial", r["id"] + ".img")):
             raise Problem("What that job read is no longer there.")
-        args = dict(json.loads(r["args"]), keep=True, bad=json.loads(r["result"]).get("bad", 0))
+        res = json.loads(r["result"])                # what is missing: unreadable, and never tried
+        args = dict(json.loads(r["args"]), keep=True, bad=res.get("bad", 0) + res.get("untried", 0))
         with self.wake:
             self.x("UPDATE jobs SET state = 'queued', args = ?, ended = NULL WHERE id = ?", json.dumps(args), r["id"])
             self.wake.notify_all()
@@ -5949,7 +5987,8 @@ class Lab:
             "unsound": [{"id": r["id"], "label": r["label"]} for r in
                         self.q("SELECT id, label FROM images WHERE removed IS NULL AND sound = 0")],
             "failed": [dict(brief(j), error=j["error"][:200]) for j in js if j["state"] == "failed"],
-            "partial": [dict(brief(j), bad=j["result"].get("bad"), areas=j["result"].get("areas"))
+            "partial": [dict(brief(j), bad=j["result"].get("bad"), areas=j["result"].get("areas"),
+                             untried=j["result"].get("untried", 0), gone=bool(j["result"].get("gone")))
                         for j in js if j["state"] == "partial"],
             "finished": [brief(j) for j in js if j["state"] == "done" and j["kind"] != "verify"
                          and now - (j["ended"] or 0) < RECENT_S]}

@@ -943,6 +943,9 @@ test('a job says how far it is, how fast, how long, and what could not be read',
     'ddrescue could not read the drive · ' + fmt.fmtAgo(100, 160) + ' ago');
   assert.equal(rl.jobLine({ state: 'partial', result: { bad: 8192 } }, 0),
     '8.0 KB could not be read: the drive is failing there');
+  assert.equal(rl.jobLine({ state: 'partial', result: { gone: true, bad: 0, untried: 998460973056, rescued: 1743912960 } }, 0),
+    'the drive went away after ' + rl.fmtBytes(1743912960) + ': connect it again and try again · ' +
+    rl.fmtBytes(998460973056) + ' not tried yet');
   assert.equal(rl.jobLine({ state: 'done', image: 7, result: { verified: false } }, 0),
     'image 7 · the drive did not read the same twice');
 });
