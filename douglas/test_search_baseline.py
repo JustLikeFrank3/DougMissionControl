@@ -46,13 +46,19 @@ with tempfile.TemporaryDirectory() as d:
         srv.desk, srv.role = desk, role
         threading.Thread(target=srv.serve_forever, daemon=True).start()
     os.environ["MEMORY_OWNER_SOCKET"] = str(root / "owner.sock")
+    desk.call("owner", dict(op="add", kind="fact", subject="Frank",
+                            text="Frank rides with an AGV K6 S helmet and wants a photochromic visor for it."))
+    (root / "instructions").mkdir()
+    (root / "instructions" / "10-about.md").write_text(
+        "Frank lives in Springfield and works at Initech. He rides a motorcycle; keep helmet and visor advice "
+        "practical. Use Fahrenheit.\n")
     desk.call("owner", dict(op="add", kind="fact", subject="Ned",
                             text="Uncle Ned worked at Quillmark Systems in Duluth and gave Frank his first lathe."))
 
     v = broker.load_runtime()
     v.MEMORY_ROUTING, v.MEMORY_HINTS = "legacy", True
     v.JOBCONTEXT_URL = v.JOBCONTEXT_TOKEN = ""
-    v.TONE_FILE, v.INSTR_DIR, v.CAPS_ON = "/dev/null", str(root / "empty"), False
+    v.TONE_FILE, v.INSTR_DIR, v.CAPS_ON = "/dev/null", str(root / "instructions"), False
     v.switches_seen = lambda: None
     v.switched_off = lambda: frozenset()
     S = {"web": None, "script": None, "calls": [], "shown": []}
@@ -106,6 +112,8 @@ with tempfile.TemporaryDirectory() as d:
           "(was: refused, \"Use the exact public search terms supplied by the person\")",
           (calls, refusals(ev)), ([("search", "AGV K6 S photochromic visor")], []))
     check("and he is handed what it found", "GT4 visor" in json.dumps(S["shown"]), True)
+    check("with what he remembers on the very same subject put with the message (second review: this was refused)",
+          "AGV K6 S helmet" in json.dumps(S["shown"]), True)
 
     text, calls, ev = turn("Oops, sorry…i meant the agv k6 s", web={"query": "AGV K6 S photochromic visor"}, goes_on=True)
     check("the correction is searched for too", (calls, refusals(ev)), ([("search", "AGV K6 S photochromic visor")], []))
@@ -139,6 +147,19 @@ with tempfile.TemporaryDirectory() as d:
             ("search", "AGV GT4 visor adaptive tint"), ("search", "AGV K6 S photochromic visor price")], []))
     check("and nothing of it was dropped for want of rounds",
           [e for e in ev if e["decision"] in ("not_run", "budget_spent")], [])
+    def two_of_his_own(msgs):
+        last_user = max(i for i, m in enumerate(msgs) if m.get("role") == "user")
+        mine = [m for m in msgs[last_user:] if m.get("tool_calls")]
+        if len(mine) >= 2:
+            return {"content": "Done."}
+        q = ["AGV K6 S photochromic visors", "AGV K6 S helmet Initech discount"][len(mine)]
+        return {"content": "", "tool_calls": [{"id": f"own9{len(mine)}", "type": "function", "function": {
+            "name": "search", "arguments": json.dumps({"query": q})}}]}
+
+    text, calls, ev = turn("Any other options for it?", web=None, goes_on=True, script=two_of_his_own)
+    check("his own search in the person's words, spelt his way, goes; one carrying the employer from the notes about "
+          "the owner, or a word only memory used, does not",
+          (calls[:1], refusals(ev)), ([("search", "AGV K6 S photochromic visors")], [("search", "private_word")]))
 
     print("== 2026-12-06, phone: who is somebody (a made-up name; the real one was searched for by nobody) ==")
     text, calls, ev = turn("Who's Marguerite Okonkwo-Lindqvist?", web={"query": "Marguerite Okonkwo-Lindqvist"}, via="phone")
@@ -211,8 +232,9 @@ with tempfile.TemporaryDirectory() as d:
     v.aired("Search for Shannon Reyes the novelist")
     check("the person saying it does", lookup("Shannon Reyes novelist"), "Result of the")
     v.CONVO["private_words"] |= {f"w{i}" for i in range(v.PRIVATE_MAX + 1)}
-    check("more of the house's material than can be checked: nothing of his own goes, nor the program's",
-          (lookup("engagement gift ideas"), lookup("engagement gift ideas", theirs=True)), ("Not searched.", "Not searched."))
+    check("more of the house's material than can be checked: nothing of his own goes; the program's, in the "
+          "person's words, still does",
+          (lookup("engagement gift ideas"), lookup("engagement gift ideas", theirs=True)), ("Not searched.", "Result of the"))
     v.CONVO.update(private_words=set(), public_words=set())
     app.pipe._open({"id": "0123456789ab", "history": [], "state": {"private": False, "recalled": ["5"]}})
     check("a conversation kept before words were checked, with a memory in it: his own searches stay off, the "

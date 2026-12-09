@@ -3625,9 +3625,26 @@ def house_words(text) -> set[str]:
     return out
 
 
-def taint(text) -> None:
-    """The house's material has come into the conversation: its words may not leave."""
-    found = house_words(text)
+def house_names(text) -> set[str]:
+    """The names, long numbers and addresses in a text written for the
+    house (the owner's notes, earlier conversations): a word with a capital
+    wherever it stands, but the common words of English; a number of three
+    digits or more that is not a year; the parts of an e-mail address."""
+    text, out = str(text or ""), set()
+    for m in re.finditer(r"[^\W_][\w'.@+-]*", text):
+        w = m.group(0)
+        if "@" in w:
+            out |= words_of(w)
+        elif w[0].isupper() or re.search(r"\d{3}", w):
+            out |= house_words(w)
+    return out
+
+
+def taint(text, names_only: bool = False) -> None:
+    """The house's material has come into the conversation: its words (or,
+    for what is written for the house rather than kept by it, its names) may
+    not leave."""
+    found = house_names(text) if names_only else house_words(text)
     if found:
         CONVO["private_words"] |= found
 
@@ -3638,6 +3655,29 @@ def aired(text) -> None:
     CONVO["public_words"] |= words_of(text)
 
 
+def near(word: str, said: set) -> bool:
+    """Whether the person said this word in another spelling: "ks6" for
+    "k6", "photochromatic" for "photochromic", "visors" for "visor". One
+    letter apart for a word of five to seven letters, or a short one with a
+    digit in it (a model number); two for a longer word."""
+    n = len(word)
+    most = 2 if n >= 8 else 1 if n >= 5 or re.search(r"\d", word) else 0
+    if not most:
+        return False
+    for other in said:
+        if abs(len(other) - n) > most or other[:1] != word[:1]:
+            continue
+        prev = list(range(len(other) + 1))
+        for i, a in enumerate(word, 1):
+            cur = [i] + [0] * len(other)
+            for j, b in enumerate(other, 1):
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a != b))
+            prev = cur
+        if prev[-1] <= most:
+            return True
+    return False
+
+
 KEPT_BEFORE = "\x00kept-before-words-were-checked"   # a conversation with the house's material, kept without its words
 
 
@@ -3646,14 +3686,17 @@ def egress(name: str, args: dict, theirs: bool = False) -> str:
     or "" when nothing would. Checked for every lookup outside, the
     program's and his own alike."""
     words = outside_words(args)
-    if not words or not CONVO["private_words"]:
+    if theirs or not words or not CONVO["private_words"]:
+        # A lookup this program makes is in the person's own words: the
+        # questions that choose its words are shown what the person said and
+        # nothing else, never what he remembers or a record. (As it was.)
         return ""
     if len(CONVO["private_words"]) > PRIVATE_MAX:
         return "(more of the house's material than can be checked)"
     if KEPT_BEFORE in CONVO["private_words"] and not theirs:
         return "(a conversation kept before words were checked)"
     public = CONVO["public_words"]
-    held = sorted((words_of(words) & CONVO["private_words"]) - public)
+    held = sorted(w for w in (words_of(words) & CONVO["private_words"]) - public if not near(w, public))
     if held:
         return held[0]
     if name != "read_page":
@@ -4810,7 +4853,7 @@ def recalled(asked: str, via: str = "") -> str:
     CONVO["last_memory"] = (CONVO["epoch"],via,delivered[0]) if len(delivered)==1 else None
     log(f"remembered {len(lines)} thing{'s' if len(lines) != 1 else ''} that may bear on this")
     base = MEMORY_NOTE + "\n" + "\n".join(lines)
-    taint(base)
+    taint("\n".join(lines))
     past = replaced_before(asked, via) if PAST_WORDS.search(asked) else ""
     taint(past)
     return base + (past if len((base + past + "]").encode()) <= MEMORY_TOKENS else "") + "]"
@@ -8664,7 +8707,7 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
     # And no lookup outside, the program's or his own, may carry a name, a
     # number or an address that came from the house's material and nowhere
     # else (see egress). Words of his own and the person's go.
-    if name in OUTSIDE:
+    if name in OUTSIDE and not theirs:
         held = egress(name, args, theirs)
         if held:
             log(f"tool {name} refused: it would carry something of the house's out of it")
@@ -10993,6 +11036,8 @@ class Pipeline:
                     "after": lambda job: threading.Thread(
                         target=self._work, args=(job, EDITOR_VIA, CONVO["epoch"], self.chat["id"]),
                         daemon=True).start()}
+        for said_then in TURN.ctx["said"]:        # the person's words are theirs to send (see egress)
+            aired(said_then)
         wanted: dict = {}
 
         def run_own(name: str, args) -> str:
@@ -11197,6 +11242,7 @@ class Pipeline:
             said += "\n\n" + CONVO["news"]
             CONVO["news"] = ""
         noted_now = recalled(asked,via) if not image and (MEMORY_ROUTING=="legacy" or MEMORY_HINTS) else ""   # what he remembers that may bear on this
+        earlier_chat = ""
         if (MEMORY_ROUTING=="legacy" or MEMORY_HINTS) and self.chats and not self._guesting and via in ("voice", "deck", "phone", "chat", API_VIA, EDITOR_VIA) and "memory" not in switched_off() and not image:
             earlier_chat = self.chats.excerpts.search(asked, self.chat["id"], MEMORY_TOKENS-len(noted_now.encode())-2)
             if earlier_chat:
@@ -11231,9 +11277,11 @@ class Pipeline:
         # remembers, the earlier conversations put with the message and the
         # notes about the owner may not. The house's own town is the weather's
         # and is the weather service's already.
-        if not (PERSONAL.search(asked) and not PUBLIC.search(asked)):
-            aired(asked)
-        else:
+        for said_then in [str(m.get("content") or "").split("\n\n[", 1)[0]
+                          for m in self.history if m.get("role") == "user"] + [asked]:
+            if not (PERSONAL.search(said_then) and not PUBLIC.search(said_then)):
+                aired(said_then)
+        if PERSONAL.search(asked) and not PUBLIC.search(asked):
             # About the person's own people: who they are does not go out.
             # Their names (the word after "my uncle", any word given a
             # capital but the first) are held back; the rest of the message,
@@ -11241,8 +11289,8 @@ class Pipeline:
             taint(" ".join(re.findall(PERSONAL.pattern + r"\W+([^\W_]+)", asked, re.I)
                            + [w for w in re.findall(r"(?<=\s)[A-Z][^\W_]*", asked)]))
         aired(HOME_PLACE)
-        taint(noted_now)
-        taint(read_instructions())
+        taint(earlier_chat, names_only=True)
+        taint(read_instructions(), names_only=True)
 
         def later(image: bytes, instruction: str) -> None:
             ctx["editing"] = True
