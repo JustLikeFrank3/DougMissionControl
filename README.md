@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/assets/douglas/face.gif" alt="Douglas's robot face animating: it glances about and blinks behind a metal shutter while its antennas sway, turns attentive when addressed, then shows listening, thinking and speaking poses, brief amused and curious expressions, and settles back to rest" width="300"><br>
+  <sub>His face between words, as the panel draws it (recorded from the deployed face code, states set by hand)</sub>
+</p>
+
 # DougMissionControl
 
 **Douglas is a private, local-first AI assistant that runs a small home fleet.
@@ -73,25 +78,17 @@ Status key: ✅ deployed · 🟡 deployed, not yet validated on real hardware ·
 
 ### In pictures
 
-<table>
-<tr><td colspan="2">
-
 ![DECK: no boot in flight, GPU temperature, utilisation and VRAM with a rolling chart, the event log, and six fleet cards, one of them offline](docs/assets/flight-deck/deck.png)
-<sub>DECK, the fleet at a glance. Live, 8 December 2026; addresses covered. [Flight Deck surfaces →](docs/flight-deck/surfaces.md)</sub>
 
-</td></tr>
-<tr><td width="30%" valign="top">
+*DECK, the fleet at a glance. Live, 8 December 2026; addresses covered. [Flight Deck surfaces →](docs/flight-deck/surfaces.md)*
 
-<img src="docs/assets/douglas/face.gif" alt="Douglas's robot face glancing, blinking and swaying its antennas at rest, then attentive, listening, thinking, amused and curious" width="260">
-<sub>His face between words, as the panel draws it. [Avatar →](docs/avatar/README.md)</sub>
+![The DOUGLAS surface on the real panel with the face set to ALWAYS: the robot portrait above HOLD TO TALK, and Retro Lab's jobs running in the middle](docs/assets/douglas/panel-face.png)
 
-</td><td valign="top">
+*His face on the real panel, while Retro Lab works. [Avatar →](docs/avatar/README.md)*
 
 ![RETRO LAB, JOBS: an APFS partition image brought into the archive, and an old 932 GB laptop drive being imaged at 10.6 MB/s with about 18 hours to go](docs/assets/recovery/retro-lab-jobs.png)
-<sub>Retro Lab reading its first real legacy drive. Live; serial number covered. [Recovery →](docs/recovery/README.md)</sub>
 
-</td></tr>
-</table>
+*Retro Lab reading its first real legacy drive. Live; serial number covered. [Recovery →](docs/recovery/README.md)*
 
 ## Architecture
 

@@ -35,7 +35,7 @@ or a conversation beyond the few neutral turns visible on the DOUGLAS surface.
 | `douglas/panel.png` | live | 2026-12-08 | a personal name | [README](../../README.md), [surfaces](../flight-deck/surfaces.md) |
 | `douglas/face.gif` | live, state set by hand | 2026-12-08 | none | [README](../../README.md), [avatar](../avatar/README.md) |
 | `douglas/tools.png` | live | 2026-12-08 | none | [approvals](../security/approvals.md) |
-| `douglas/panel-face.png` | live, node1's own screen | 2026-12-08 | a drive serial | [avatar](../avatar/README.md) |
+| `douglas/panel-face.png` | live, node1's own screen | 2026-12-08 | a drive serial | [README](../../README.md), [avatar](../avatar/README.md) |
 | `douglas/chats.png` | live | 2026-12-08 | none | [conversations](../agent/conversations.md) |
 | `flight-deck/deck.png` | live | 2026-12-08 | IP addresses | [README](../../README.md), [surfaces](../flight-deck/surfaces.md) |
 | `flight-deck/idle.png` | live | 2026-12-08 | none | [surfaces](../flight-deck/surfaces.md) |
