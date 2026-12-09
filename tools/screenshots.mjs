@@ -1,5 +1,12 @@
-/* tools/screenshots.mjs — render every Flight Deck surface at true panel
-   pixels and write the PNGs the README embeds.
+/* tools/screenshots.mjs — render Flight Deck surfaces at true panel pixels
+   against a scripted state frame.
+
+   The docs prefer live captures of the running panel (docs/assets/README.md
+   lists which picture is which). This renders only the surfaces that have
+   nothing to show unless the simulator is flying or music is playing — NAV,
+   SIM and AUDIO — into docs/assets/flight-deck/. `--all` renders every
+   surface, into the scratch folder named by --out, for checking a layout
+   change; never over the live captures.
 
    The panel is 2560 x 720 hardware that lives on a Pi; photographing it gives
    reflections, keystone and a phone's colour balance. This renders the real
@@ -19,13 +26,15 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(here, '..', 'pi', 'deck-ui');
-const OUT = path.join(here, '..', 'docs', 'img');
 const PORT = Number(process.env.PORT || 8137);
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(name);
   return i > -1 ? process.argv[i + 1] : fallback;
 };
+const ALL = process.argv.includes('--all');
+const OUT = ALL ? arg('--out', path.join(here, '..', 'screenshots-all'))
+                : path.join(here, '..', 'docs', 'assets', 'flight-deck');
 
 const TYPES = { '.html': 'text/html', '.css': 'text/css',
                 '.js': 'application/javascript', '.svg': 'image/svg+xml' };
@@ -56,7 +65,7 @@ const FRAME = {
   mini: { up: true, ssh: true, screen: false, ip: '192.168.68.68', last_alive: now - 4 },
   mobile: { up: false, ssh: false, screen: false, host: 'DougMobile.local', last_alive: now - 5400 },
   douglas: { up: true, ssh: true, chat: true, stt: true, tts: true, host: 'douglas',
-             model: { state: 'running', name: 'Qwen3-235B-A22B-Q3_K_M' }, last_alive: now - 2 },
+             model: { state: 'running', name: 'nemotron-3.5-super-vl' }, last_alive: now - 2 },
   voice: { up: true, ssh: true, satellite: true, host: 'dougvoice', last_alive: now - 3 },
   surface: { active: 'deck', default: 'evals', previous: null, episode: 'boot',
              manual_in_episode: false,
@@ -155,7 +164,7 @@ const DOUGLAS = { agent: true, ts: now,
           uptime_s: 3 * 86400 + 4 * 3600, temp_c: 68.5, power_w: 112 },
   gpu: { busy_pct: 91, vram_used_bytes: 0.4 * 2 ** 30, vram_total_bytes: 0.5 * 2 ** 30,
          gtt_used_bytes: 98.6 * 2 ** 30, gtt_total_bytes: 110 * 2 ** 30 },
-  llm: { state: 'running', model: 'Qwen3-235B-A22B-Q3_K_M', ctx: 32768,
+  llm: { state: 'running', model: 'nemotron-3.5-super-vl', ctx: 32768,
          prompt_tps: 386, gen_tps: 21.4, processing: 1, deferred: 0 },
   voice: { state: 'speaking', satellite: true, last_turn: now - 6 },
   transcript: [
@@ -284,7 +293,8 @@ const main = async () => {
   await page.goto(`http://127.0.0.1:${PORT}/index.html`);
   await page.waitForTimeout(1200);
 
-  for (const [file, surface, caption] of SHOTS) {
+  const SCRIPTED_ONLY = new Set(['nav', 'sim', 'audio']);
+  for (const [file, surface, caption] of SHOTS.filter(([f]) => ALL || SCRIPTED_ONLY.has(f))) {
     showSurface(surface);
     await page.waitForTimeout(400);
     await page.evaluate((s) => {

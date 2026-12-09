@@ -15,9 +15,19 @@ model wrote it down. Swap the model, restart anything, reboot the machine: the
 memory is as it was. (How it got to this shape, and what comes after it, is in
 [`docs/roadmap/assistant-plan.md`](../roadmap/assistant-plan.md).)
 
-![MEMORY](../img/douglas-memory.png)
+![MEMORY tab on the running panel with the owner signed in: Lock owner console, browse and import controls, 381 kept, 2 replaced and 1 deleted records, filters by kind (preference 30, fact 185, project 5, task 9, summary 152), and two records: a personal fact whose subject, text and reporter are covered, and Douglas's own record that he gained a portrait avatar and later a robot portrait, marked "he saw it happen · release · sure 100%"](../assets/memory/memory.png)
 
-![MEMORY on a phone](../img/douglas-phone-memory.png)
+*MEMORY on the running panel, signed in as owner with the PIN, 8 December
+2026, captured from node1's own screen. The first record is personal and is
+covered, including who reported it. The second shows how a record carries its
+attribution: who it came from (`observed`, "he saw it happen"), which source
+wrote it (`release`), when, and how sure. The tab row is clipped on the
+right, a layout bug that only appears when the owner's counts are showing.*
+
+<img src="../assets/memory/douglas-phone-memory.png" alt="MEMORY on the phone page: a search field, the same filters, eleven kept records each with its source and confidence, and WHAT HE DID, a log of his tool calls with timings" width="374">
+
+*The phone page's MEMORY, rendered from the real UI against made-up memories
+on 24 November 2026, not a live capture.*
 
 It has two doors, and which one a caller can open is decided by the file
 system, not by anything the caller says of itself. Douglas's

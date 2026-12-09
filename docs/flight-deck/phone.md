@@ -18,7 +18,11 @@ picture arrives a minute or two later as a line of its own. A picture he
 draws or edits shows under his line, here and on the panel; a tap fills the
 screen with it. Same SSE frame, same endpoints, same rules as the panel.
 
-![DOUGLAS on a phone](../img/douglas-phone.png)
+<img src="../assets/mobile/douglas-phone.png" alt="The phone page's DOUGLAS view: model and meters, a push waiting for a held approval with its commit and test result, a job under way in the workshop, the conversation, a field to ask with a camera button, and HOLD TO TALK" width="374">
+
+*Rendered from the real UI against a made-up conversation and push (24
+November 2026), not a live capture: the live page needs the deck token and
+shows real conversations.*
 
 A phone's link to node1 is not a wire: on the tailnet it can drop to a relay,
 or go quiet for a minute or two at a time. So every request from the page has

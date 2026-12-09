@@ -39,6 +39,7 @@ taken on the real machines, with its date where known.
 | [operations/](operations/README.md) | Deployment, observability, troubleshooting |
 | [research/](research/README.md) | The Douglas Papers: the longitudinal conversational study |
 | [roadmap/](roadmap/README.md) | Plans, backlog, audits and handoffs |
+| [assets/](assets/README.md) | Every screenshot and animation, where it came from and what was covered |
 
 Component manuals stay beside their code: [avatar/README.md](../avatar/README.md),
 [phone/README.md](../phone/README.md),

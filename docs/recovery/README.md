@@ -11,23 +11,60 @@ LAB), on the phone page and in the app. Where it is going is
 every requirement it was asked to meet, with how far each has been shown,
 is `docs/recovery/reconciliation.md`.
 
-![RETRO LAB](../img/retro-lab.png)
+### On the panel today
 
-An Amiga's floppy running in FS-UAE, on the panel (above) and on the phone
-page, where the screen is live and there is a controller under it:
+Live captures of the RETRO LAB tab on the running panel, 8 December 2026.
+Drive serial numbers are covered; nothing from inside an image is shown.
 
-<img src="../img/retro-lab-phone.png" alt="RETRO LAB, MACHINES, on the phone page" width="398">
+![RETRO LAB, OVERVIEW: the archive holds one image of 368 GB with 1.1 TB free, buttons to check the archive, back it up and check the backup, and the last measurement of how well Douglas routes Retro Lab questions](../assets/recovery/retro-lab-overview.png)
 
-And under an image that FileVault may have locked, in ARCHIVE, the place
-where what unlocks it is typed:
+*OVERVIEW. The measurement under DOUGLAS, MEASURED is the one that keeps
+`RETRO_ROUTE` off: the router was right on 50 of 60 questions.*
 
-<img src="../img/retro-lab-unlock.png" alt="RETRO LAB, ARCHIVE: an APFS image, and the field for its FileVault password" width="398">
+![RETRO LAB, HARDWARE: three drives connected to Douglas, the backup drive that cannot be imaged, a 932 GB Samsung laptop drive that can be, and Douglas's own NVMe disk, each with size, bus, partition count and a covered serial number](../assets/recovery/retro-lab-hardware.png)
 
-All three pictures are of the real pages against a real `douglas-retro` with
-the reference images in it and a real FS-UAE: the Workbench screen is the one
-the Kickstart FS-UAE has built in comes up to, and the MacBook's image is a
-megabyte with an APFS container's first block and nothing behind it, which
-is enough to be offered the field and not enough to unlock.
+*HARDWARE. The backup drive and the system disk are refused as sources; only
+the old Samsung drive offers IMAGE THIS DRIVE.*
+
+![RETRO LAB, JOBS: a finished import of an APFS partition image, and a running job imaging the Samsung drive, 268 of 932 GB read at 10.6 MB/s with about 18 hours to go, with a STOP button](../assets/recovery/retro-lab-jobs.png)
+
+*JOBS. The first real legacy drive being read into the archive. Until it
+finishes and its image is checked, Retro Lab stays "not yet validated on real
+legacy drives".*
+
+![RETRO LAB, ARCHIVE: a recovered-file search with picture, sound, film and document filters, a file waiting in incoming that is already archived as image 1, and image 1, an APFS partition from a 2012 MacBook Pro](../assets/recovery/retro-lab-archive.png)
+
+*ARCHIVE. Image metadata only. Its files are not shown here or anywhere else
+in these docs.*
+
+![RETRO LAB, MACHINES: the emulators an image can run in (PC, PowerPC Mac, Amiga, console can start; two 68k Macs need their ROMs, and SheepShaver is not packaged)](../assets/recovery/retro-lab-machines.png)
+
+*MACHINES. Each emulator says whether it can start, and if not, exactly what is
+missing.*
+
+### Earlier captures
+
+Taken on 30 November 2026 against a real `douglas-retro` holding the
+reference images, with a real FS-UAE. The Workbench screen is the one
+FS-UAE's built-in Kickstart comes up to. The MacBook image is a megabyte
+holding an APFS container's first block and nothing behind it: enough to be
+offered the password field, not enough to unlock.
+
+![RETRO LAB on the panel: an Amiga floppy image running live in FS-UAE, its screen shown in the panel](../assets/recovery/retro-lab-amiga.png)
+
+*An Amiga floppy running in FS-UAE, on the panel. This was a test machine
+running `douglas-retro` alone, which is why DOUGLAS reads offline with no model
+on the right.*
+
+<img src="../assets/recovery/retro-lab-phone.png" alt="RETRO LAB, MACHINES on the phone page: the running Amiga's Workbench screen with a direction pad, A and B buttons, a typing field and keys such as Enter, Esc and Ctrl+Alt+Delete" width="398">
+
+*The same machine on the phone page: the screen is live and there is a
+controller under it.*
+
+<img src="../assets/recovery/retro-lab-unlock.png" alt="RETRO LAB, ARCHIVE on the phone page: an APFS image's details and SHA-256, two download buttons, and a field for its FileVault password or recovery key" width="398">
+
+*Under an image that FileVault may have locked, the field where what unlocks
+it is typed. It is used for the one recovery and kept nowhere.*
 
 ```
 sudo ./douglas/update.sh               # on Douglas, after a pull: his own programs, the voice pipeline among them

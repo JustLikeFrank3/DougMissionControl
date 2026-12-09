@@ -81,9 +81,17 @@ rules. What a rule finds is a notice. No model is asked anything to raise
 one, so a quiet house costs no inference, and nothing is acted on: a notice is
 a sentence on a screen with a reading in it.
 
-![NOTICES](../img/douglas-notices.png)
+![NOTICES tab on the running panel: information notices that Retro Lab finished bringing in an APFS image, and that three tasks asking for an architecture audit of this repository have been open for days, each with a SEEN button, when it began, and that Douglas has not yet mentioned it](../assets/operations/notices.png)
 
-![NOTICES on a phone](../img/douglas-phone-notices.png)
+*NOTICES on the running panel, owner signed in, 8 December 2026, captured
+from node1's own screen; the owner's name is covered. Eight were open. A
+finished Retro Lab import and tasks left open for days are what the watch
+raises on a quiet evening: information, not alarms.*
+
+<img src="../assets/operations/douglas-phone-notices.png" alt="NOTICES on the phone page: a critical low-disk notice, warnings for DougVoice not answering and an image service stopped, an open-task notice and a cleared node1 temperature warning, with SEEN buttons" width="374">
+
+*The phone page's NOTICES, rendered from the real UI against made-up notices
+on 24 November 2026 to show every severity; not a live capture.*
 
 | a notice when | how bad | has to hold | has to be gone |
 |---|---|---|---|

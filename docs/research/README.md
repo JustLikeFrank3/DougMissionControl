@@ -99,6 +99,13 @@ and a per-call breakdown by phase (`conversation`, `memory_decision`,
 - The owner can read, export (Markdown, JSONL, CSV) and delete journal
   entries from Mission Control or the command line. Nobody else can.
 
+![The Douglas Papers panel in Mission Control, opened under the owner's conversation: Save to workstation and Download here buttons, the count "12 exchanges in 3 conversations · 3 journal entries", and the date of the first journal entry, 8 Dec 2026, 09:34](../assets/research/papers.png)
+
+*The Douglas Papers on the running panel, owner signed in, 8 December 2026:
+the record's size and the two ways to export it. Cropped above the first
+journal entry. The entries themselves, and the private conversation above
+this panel on screen, are not published.*
+
 ## 3. Protocol
 
 - **Interviewer:** ChatGPT, through a custom MCP connector that calls

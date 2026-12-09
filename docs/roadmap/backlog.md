@@ -13,9 +13,10 @@ that blocked, and they are fixed: see "From the review" at the end.
 ## Waiting for the owner to say
 
 - **Pushing.** The commits from the pipeline's own user onwards are local.
-  The eight pictures in `docs/img/douglas*.png` were made from made-up data
-  on a workstation; two were looked at again after they came in, and the
-  other six should be before they are published.
+  The pictures made from made-up data are now marked as such in their
+  captions, and live captures replaced those that could be taken without the
+  owner's sign-in (see [docs/assets](../assets/README.md)); the owner-only
+  views still wait for a live capture.
 - **A message typed in ChatGPT itself.** ChatGPT's line was tried from the
   internet's side with a stand-in for ChatGPT's connector client. A
   conversation in ChatGPT takes the owner's account. If ChatGPT still shows

@@ -31,6 +31,23 @@ with separate signals for a pending approval, a recording meeting and the
 microphone. The state table and palette are in
 [Flight Deck design](../flight-deck/design.md#expressions-and-operational-signals).
 
+<img src="../assets/douglas/face.gif" alt="Douglas's robot face animating: at rest it glances about and blinks behind a metal shutter while its antennas sway; it turns attentive when addressed, then shows listening, thinking and speaking poses, brief amused and curious expressions, and settles back to rest" width="300">
+
+*Thirty-five seconds of the face as the panel draws it between words,
+recorded on 8 December 2026 from node1's deployed `avatar-ambient.html`. That
+page runs the panel's own `demeanor.js` and `robotface.js` (WebGL), with its
+state set by hand: idle, addressed, listening, thinking, speaking, amused,
+curious, idle again. The blinks, glances and antenna sway at rest are the
+face's own, at real speed. The lips do not move in SPEAKING here, because
+lip-sync comes from the workstation renderer working on his real speech, which
+this page does not have.*
+
+![The DOUGLAS surface on the real panel with the face set to ALWAYS: the robot portrait above HOLD TO TALK, and Retro Lab's JOBS in the middle with an archive backup, an APFS file recovery and a drive image running](../assets/douglas/panel-face.png)
+
+*The face on the real panel (FACE · ALWAYS), captured from node1's own screen
+on 8 December 2026 while Retro Lab ran three jobs. The drive's serial number
+is covered.*
+
 ## Full documentation
 
 The component manual stays with the code:
