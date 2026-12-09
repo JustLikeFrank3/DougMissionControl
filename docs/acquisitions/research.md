@@ -149,7 +149,7 @@ instructions to call the news tool first, he took to saying "I looked this up"
 in turns that had looked nothing up. With a search key the news steps aside by
 itself.
 
-A turn has an allowance of looking: four lookups, nine thousand characters
+A turn has an allowance of looking (until December 2026; see below): four lookups, nine thousand characters
 of results, and twenty seconds (`DOUGLAS_TURN_LOOKUP_S`), after which he has
 to answer from what he has and is told so. A search that comes back poor is
 otherwise searched again in other words for most of a minute. A tool call he
@@ -182,3 +182,37 @@ pages at full length ran past what one lookup may hand over and the sixth was
 cut off mid-word, so a page now gets its share while there is room, a smaller
 one in what is left, and is left out when that is too little to say anything
 in.
+
+**Why research failed in December 2026, and what changed.** Every web search
+Douglas made between 20 November and 8 December worked (fifteen, six results
+each, half a second to a second). The failures were searches never made:
+
+- Asked on the deck about a photochromic visor for an AGV K6 S, he said the
+  search found nothing, then the same for the corrected model name, then the
+  same for a RevZilla link the owner pasted, which was never opened. A
+  research request naming other words to try was refused three times: owner
+  chat let a lookup go only if every word of it was in the owner's last
+  message, letter for letter ("photochromatic" was asked, "photochromic"
+  searched for).
+- Asked "Who's" and a name on the phone, he said "I don't know" without
+  searching: the web question said no to a named person.
+- Memory is consulted on nearly every turn, and after a memory no search of
+  his own went: from 24 November none of his own ran.
+- After the program's search he had one round, no page was read, and the
+  twenty-second allowance counted from the turn's start, while the model took
+  70 to 87 seconds to read a long conversation's prompt.
+- Owner chat silenced the journal, so none of it showed.
+
+So, in order (`claude/search-baseline`): every decision about a lookup is
+written down as JSON; the failed conversations became
+`douglas/test_search_baseline.py`; the letter-for-letter rule and "no search
+after a memory" gave way to one check on what would leave
+([ADR 0022](../architecture/decisions/0022-what-may-leave-is-the-words.md));
+a pasted address is read before he answers; a research request (investigate,
+compare, other words, prices, fits) gets the turn's rounds after the
+program's search; a message just after a search ("sorry, I meant the K6 S")
+is put to the web question whatever its shape; and the turn's time is three
+allowances. Two independent reviews were run on the check before it was
+deployed, and each changed it. What is not done yet: widening the web
+question to named people and plain facts, which has to be measured on the
+real model against the question sets above before it is switched on.
