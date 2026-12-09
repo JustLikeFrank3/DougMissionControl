@@ -71,10 +71,17 @@ that guard and puts it on what would actually leave.
   or a one- or two-digit number, can still go. The old rules refused every
   search of his own instead; this is the price of letting memory and
   research work in one turn.
-- Two independent reviews shaped it: the first found the name-shaped version
+- On owner chat, a fact in the notes files or an earlier conversation written
+  all in small letters can now go in a search of his own; the old
+  letter-for-letter rule stopped it there. And his own past replies make the
+  product and shop names in them held words the next day ("Pinlock"), until
+  the person says them again.
+- Three independent reviews shaped it: the first found the name-shaped version
   leaked a memory's subject, JSON values and anything in small letters; the
   second found that holding every word of the notes refused the very visor
-  search it was meant to fix. `douglas/test_search_baseline.py` holds the
+  search it was meant to fix; the third found nothing serious, and the one
+  spelling allowance it questioned ("pastel" freeing "Patel") was narrowed to
+  model numbers, plurals and long words. `douglas/test_search_baseline.py` holds the
   failed conversations of 2026-12-06 and 07 and each case the reviews named.
 
 Replaces the "exfiltration guard" described in

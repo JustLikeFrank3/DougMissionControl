@@ -212,7 +212,7 @@ a pasted address is read before he answers; a research request (investigate,
 compare, other words, prices, fits) gets the turn's rounds after the
 program's search; a message just after a search ("sorry, I meant the K6 S")
 is put to the web question whatever its shape; and the turn's time is three
-allowances. Two independent reviews were run on the check before it was
+allowances. Three independent reviews were run on the check before it was
 deployed, and each changed it. What is not done yet: widening the web
 question to named people and plain facts, which has to be measured on the
 real model against the question sets above before it is switched on.

@@ -243,6 +243,10 @@ with tempfile.TemporaryDirectory() as d:
     v.TOOLS["search"] = (search,) + v.TOOLS["search"][1:]
     v.TURN.ctx = None
 
+    pub = v.words_of("the photochromatic visor for my agv ks6 s, in pastel, he hates it")
+    check("another spelling of the person's word frees it; one letter off an ordinary word does not",
+          [v.near(w, pub) for w in ("k6", "photochromic", "visors", "patel", "hayes")], [True, True, True, False, False])
+
     print("== a pasted address ==")
     app.call({"op": "new"})
     N["thread"] = None

@@ -3657,21 +3657,25 @@ def aired(text) -> None:
 
 def near(word: str, said: set) -> bool:
     """Whether the person said this word in another spelling: "ks6" for
-    "k6", "photochromatic" for "photochromic", "visors" for "visor". One
-    letter apart for a word of five to seven letters, or a short one with a
-    digit in it (a model number); two for a longer word."""
+    "k6" (one character apart, in a word with a digit: a model number),
+    "visors" for "visor" (a plural), "photochromatic" for "photochromic"
+    (two letters apart, in a word of eight or more). Not one letter apart in
+    an ordinary short word: "pastel" must not free "Patel"."""
     n = len(word)
-    most = 2 if n >= 8 else 1 if n >= 5 or re.search(r"\d", word) else 0
+    for other in said:
+        if other in (word + "s", word + "es") or word in (other + "s", other + "es"):
+            return True
+    most = 1 if re.search(r"\d", word) else 2 if n >= 8 else 0
     if not most:
         return False
     for other in said:
-        if abs(len(other) - n) > most or other[:1] != word[:1]:
+        if abs(len(other) - n) > most or other[:1] != word[:1] or (most == 1 and not re.search(r"\d", other)):
             continue
         prev = list(range(len(other) + 1))
-        for i, a in enumerate(word, 1):
+        for i, ch in enumerate(word, 1):
             cur = [i] + [0] * len(other)
-            for j, b in enumerate(other, 1):
-                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a != b))
+            for j, oc in enumerate(other, 1):
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ch != oc))
             prev = cur
         if prev[-1] <= most:
             return True
