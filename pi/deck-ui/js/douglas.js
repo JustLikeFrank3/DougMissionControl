@@ -35,6 +35,17 @@ import { meetingsView, recMark, micView } from './secretary.js';
 
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null, surfaceOn = false;
+var talkHold = 0;              // until when the strip's TALK keeps a word of its own over the poll's
+
+/* The strip's TALK is seen from every surface, where the note under the
+   talk button is not: what became of a press is said on it too. */
+function talkSay(msg, ms) {
+  var s = $('nav-talk-s');
+  if (!s) return;
+  s.textContent = String(msg || '').toLowerCase();
+  talkHold = Date.now() + (ms || 6000);
+}
+
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
@@ -230,7 +241,7 @@ function paint(d) {
   if (talk) {
     talk.disabled = ptt.disabled;
     talk.dataset.state = vstate;
-    $('nav-talk-s').textContent = $('dgl-ptt-s').textContent.toLowerCase();
+    if (Date.now() > talkHold) $('nav-talk-s').textContent = $('dgl-ptt-s').textContent.toLowerCase();
   }
 
   rows($('dgl-voice-rows'), [
@@ -459,7 +470,7 @@ export function wireDouglas() {
     var n = $('dgl-note');
     n.textContent = msg || '';
     n.dataset.sticky = sticky ? '1' : '';
-    if (sticky) setTimeout(function () { n.dataset.sticky = ''; }, 5000);
+    if (sticky) { setTimeout(function () { n.dataset.sticky = ''; }, 5000); talkSay(msg, 8000); }
   }
 
   let pressTicket, started;
@@ -480,17 +491,16 @@ export function wireDouglas() {
     if (!r?.ok) return;
     if (!pressTicket) return householdPress(action);
     const ticket=pressTicket; pressTicket=null;
+    // An owner turn is the agent's, not the house pipeline's: the poll would say READY throughout.
+    if (action === 'stop') talkSay('thinking…', 180000);
     const result=await memory.owner.request('/api/douglas/conversation',{op:'panel_capture',action,ticket});
     if (!result?.ok) note(result?.text || 'Could not finish this press.',true);
-    else { showTab('convo'); ownerChat.refresh(); }
+    else { talkSay(action === 'stop' ? 'answered' : 'ready', 6000); showTab('convo'); ownerChat.refresh(); }
   }
   function householdPress(action) {
     return post('/api/douglas/ptt', { action: action }).then(function (r) {
       var why = !r ? 'deck-api did not answer' : !r.ok ? (r.message || 'Douglas refused') : '';
-      if (why) {
-        note(why, true);
-        if ($('nav-talk-s')) $('nav-talk-s').textContent = why.toLowerCase();
-      }
+      if (why) note(why, true);
       return r;
     });
   }

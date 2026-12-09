@@ -59,6 +59,15 @@ that blocked, and they are fixed: see "From the review" at the end.
 
 ## ChatGPT's line
 
+- The Douglas Papers (2026-12-08): record, journal and export are on
+  Douglas, and in Mission Control (journal, delete, export). Not yet: the
+  native phone app (`phone/`), and telling ChatGPT chats apart by
+  `_meta["openai/session"]` instead of carrying on the latest conversation.
+- Fixed 2026-12-08: conversations did not carry between tool calls (ChatGPT
+  opens a new MCP session for each); now carried by a returned
+  `conversation_id`. Not measured: CPU, GPU, memory and temperature per line
+  (only prompt sizes and latency, from the journal). The journal now says
+  per message how the conversation was found and how much of it went along.
 - Tools on that line. There are none, on purpose. Readings (the weather, the
   machines) could be let through one at a time; each is something an
   internet-facing line would then be able to set going.
@@ -111,6 +120,11 @@ that blocked, and they are fixed: see "From the review" at the end.
 
 ## Housekeeping
 
+- Agentic memory answers lost his persona (fixed on `codex/douglas-voice-persona`):
+  they now carry his full instructions, the turn's style and conversational notes,
+  name sources only when asked how he knows, and a planner 'reply' is written by
+  him. Still to see: whether 0.6 holds facts as well as 0.0 did on Douglas's own
+  model (run `tools/douglas-eval.py` there), and the extra model call a 'reply' now costs.
 - Douglas has not been rebooted since the last five services went in. They
   are all enabled, and their unit files verify.
 - `douglas-voice.py` is one file of seven thousand lines.

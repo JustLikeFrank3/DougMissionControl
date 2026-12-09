@@ -20,7 +20,7 @@ export const PAGES: Page[] = [
   { id: 'voice', title: 'TALK TO DOUGLAS', says: 'hold to talk, and his face' },
   { id: 'notices', title: 'NOTICES', says: 'what the watch on Douglas has raised' },
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
-  { id: 'chats', title: 'CONVERSATIONS', says: 'the one in front of him, and the ones kept' },
+  { id: 'chats', title: 'CONVERSATIONS', says: 'the ones kept, and the Douglas Papers' },
   { id: 'tools', title: 'WHAT HE MAY USE', says: 'a switch for each of his tools' },
   { id: 'cameras', title: 'CAMERAS', says: 'the Ring cameras, and who looked' },
   { id: 'retro', title: 'RETRO LAB', says: 'old drives read into the archive, and the jobs' },

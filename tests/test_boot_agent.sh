@@ -23,6 +23,7 @@ FLIGHTSIM_BOOT_PORT="$port" \
 FLIGHTSIM_TOKEN_FILE="$tmpdir/token" \
 FLIGHTSIM_BOOT_CMD="$tmpdir/fake-boot" \
 FLIGHTSIM_POWEROFF_CMD="$tmpdir/fake-boot" \
+FLIGHTSIM_SAVE_DIR="$tmpdir/Downloads" \
     python3 "$repo_dir/linux/boot-agent.py" >"$tmpdir/agent.log" 2>&1 &
 agent_pid=$!
 
@@ -57,6 +58,23 @@ for _ in $(seq 30); do
     sleep 0.1
 done
 [ -f "$tmpdir/boot-calls" ] || fail "an accepted request did not run the boot command"
+
+# POST /save: a file into the desktop user's Downloads, on the same token,
+# under a plain .md name only, never over a file already there.
+save() { curl -s -o "$tmpdir/save.out" -w '%{http_code}' --max-time 3 -X POST --data-binary "$2" \
+              -H 'Content-Type: text/plain' "http://127.0.0.1:$port/save?$1"; }
+b64="$(printf '# The Douglas Papers\n\n> Hello \xc2\xb7 there\n' | base64 -w0)"
+[ "$(save 'name=p.md' "$b64")" = 403 ]                              || fail "/save with no token must be 403"
+[ "$(save 'token=wrong&name=p.md' "$b64")" = 403 ]                  || fail "/save with a wrong token must be 403"
+[ "$(save 'token=test-token-abc123&name=../p.md' "$b64")" = 400 ]   || fail "/save must refuse a path"
+[ "$(save 'token=test-token-abc123&name=p.sh' "$b64")" = 400 ]      || fail "/save must refuse a name not .md"
+[ "$(save 'token=test-token-abc123&name=p.md' 'not*base64')" = 400 ] || fail "/save must refuse a body not base64"
+[ ! -e "$tmpdir/Downloads" ] || fail "a refused /save wrote something"
+[ "$(save 'token=test-token-abc123&name=p.md' "$b64")" = 200 ]      || fail "/save with a good token must be 200"
+[ "$(cat "$tmpdir/save.out")" = "$tmpdir/Downloads/p.md" ]          || fail "/save must answer with the path"
+grep -q 'Hello · there' "$tmpdir/Downloads/p.md"                    || fail "/save must write the file as sent"
+[ "$(save 'token=test-token-abc123&name=p.md' "$b64")" = 200 ]      || fail "a second /save must be 200"
+[ -f "$tmpdir/Downloads/p-2.md" ]                                   || fail "a second /save must not overwrite"
 
 # Fail closed: an unreadable or empty token file must refuse every request
 # rather than degrading to "no token required".

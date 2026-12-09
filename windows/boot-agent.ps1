@@ -8,6 +8,11 @@
 #                                   JarvisGreeting task in the logged-on
 #                                   user's session (greeting + sim when
 #                                   the recorded intent is "sim")
+#   POST /save?token=<token>&name=<file>.md, the file base64 in the body
+#                                -> 200 "<where it was saved>": into the
+#                                   Downloads folder of the user logged on
+#                                   (the Douglas Papers' transcript, sent
+#                                   from the deck)
 #
 # The /llama routes are gone: local inference moved to Douglas, a box of its
 # own, and this machine's GPU belongs to the games again.
@@ -34,6 +39,38 @@ function Write-AgentLog($msg) {
     try { "$(Get-Date -Format s) $msg" | Add-Content $logFile } catch { }
 }
 
+# The Downloads folder of whoever is logged on at the console: their own
+# setting for it if they moved it (OneDrive, another drive), else the one in
+# their profile. $null when nobody is logged on.
+function Get-UserDownloads {
+    $who = (Get-CimInstance Win32_ComputerSystem).UserName
+    if (-not $who) { return $null }
+    $sid = ([System.Security.Principal.NTAccount]$who).Translate([System.Security.Principal.SecurityIdentifier]).Value
+    $profileDir = (Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }).LocalPath
+    if (-not $profileDir) { return $null }
+    $key = "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    $set = (Get-ItemProperty -Path $key -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'
+    if ($set) { return ($set -replace '%USERPROFILE%', $profileDir) }
+    return (Join-Path $profileDir 'Downloads')
+}
+
+# Never over a file that is there already: name-2.md, name-3.md...
+function Save-Download($name, [byte[]]$bytes) {
+    $dir = Get-UserDownloads
+    if (-not $dir) { return $null }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    $stem = $name.Substring(0, $name.Length - 3)
+    for ($n = 1; $n -lt 100; $n++) {
+        $path = Join-Path $dir ($(if ($n -eq 1) { $name } else { "$stem-$n.md" }))
+        try {
+            $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+        } catch { continue }
+        try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
+        return $path
+    }
+    return $null
+}
+
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 9107)
 $listener.Start()
 
@@ -47,7 +84,10 @@ while ($true) {
         $stream.ReadTimeout = 3000
         $reader = New-Object System.IO.StreamReader($stream)
         $request = $reader.ReadLine()
-        while (($line = $reader.ReadLine()) -and $line -ne '') { }  # drain headers
+        $length = 0
+        while (($line = $reader.ReadLine()) -and $line -ne '') {  # drain headers
+            if ($line -match '^Content-Length:\s*(\d+)\s*$') { $length = [int64]$Matches[1] }
+        }
 
         $status = '404 Not Found'; $body = 'not found'
         # "/" answers as well as "/status": the Pi's win_up() probe hits the
@@ -55,6 +95,31 @@ while ($true) {
         # Mirrors linux/boot-agent.py. Both are reads, so both stay open.
         if ($request -match '^GET /(status)?(\s|\?)') {
             $status = '200 OK'; $body = 'windows'
+        } elseif ($request -match '^POST /save\?token=([^&\s]+)&name=([A-Za-z0-9][A-Za-z0-9._-]{0,79}\.md) ') {
+            $saveName = $Matches[2]
+            if (-not ($token -and ($Matches[1] -ceq $token))) {
+                $status = '403 Forbidden'; $body = 'forbidden'
+            } elseif ($length -le 0 -or $length -gt 33554432) {
+                $status = '400 Bad Request'; $body = 'bad request'
+            } else {
+                # Base64 is ASCII, so the characters read are the bytes sent.
+                $stream.ReadTimeout = 15000
+                $buf = New-Object char[] $length
+                $got = 0
+                while ($got -lt $length) {
+                    $n = $reader.Read($buf, $got, $length - $got)
+                    if ($n -le 0) { break }
+                    $got += $n
+                }
+                try {
+                    $bytes = [Convert]::FromBase64CharArray($buf, 0, $got)
+                    $saved = Save-Download $saveName $bytes
+                    if ($saved) { $status = '200 OK'; $body = $saved; Write-AgentLog "save: $saved" }
+                    else { $status = '500 Internal Server Error'; $body = 'not saved: nobody is logged on' }
+                } catch {
+                    $status = '400 Bad Request'; $body = 'bad request'
+                }
+            }
         } elseif ($request -match '^GET /(reboot|launch|shutdown)\?token=([^ ]+)') {
             if ($token -and ($Matches[2] -ceq $token)) {
                 $status = '200 OK'

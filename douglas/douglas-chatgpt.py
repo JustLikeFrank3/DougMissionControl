@@ -73,6 +73,13 @@ PER_HOUR = int(E("CHATGPT_PER_HOUR", "60"))
 HISTORY_TURNS = int(E("CHATGPT_HISTORY_TURNS", "12"))
 SESSION_IDLE_S = float(E("CHATGPT_SESSION_IDLE_S", "7200"))
 SESSIONS_MAX = 32
+# With neither a conversation_id nor a session it kept, a message carries on
+# the line's latest conversation if that was spoken in within this long, as
+# ChatGPT does neither (it opens a new MCP session for every call, and with a
+# tool description it read before conversation_id it does not send one).
+# new_conversation=true starts afresh whatever. 0: such a message always
+# starts a new conversation.
+CARRY_ON_S = float(E("CHATGPT_CARRY_ON_S", "1800"))
 BODY_MAX = 64 * 1024
 WAIT_S = 60                    # how long a question waits for the one before it
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -113,7 +120,10 @@ TOOL = {
     "title": "Ask Douglas",
     "description": (
         "Say something to Douglas, a local AI assistant running on a home server, "
-        "and get his reply. He remembers earlier messages in this session. This "
+        "and get his reply. Each reply ends with a conversation_id: pass it back with "
+        "your next message and he has the earlier messages of that conversation in front "
+        "of him. Without it a message carries on the latest conversation; set "
+        "new_conversation to true at the start of a new one. This "
         "line reaches the model he runs on and nothing else of him: his memory, "
         "his tools and his own account of what he can do are not connected to "
         "it, so here he has no tools and no internet access, and he will not "
@@ -122,8 +132,11 @@ TOOL = {
         "type": "object",
         "properties": {
             "message": {"type": "string", "description": "What to say to Douglas."},
+            "conversation_id": {"type": "string", "maxLength": 64,
+                                "description": "The conversation_id from Douglas's previous reply, to carry "
+                                               "on that conversation."},
             "new_conversation": {"type": "boolean",
-                                 "description": "Forget the earlier messages first."},
+                                 "description": "Start a new conversation instead of carrying on."},
         },
         "required": ["message"],
         "additionalProperties": False,
@@ -134,7 +147,10 @@ TOOL = {
 
 HIMSELF = ("Talk with Douglas, a local assistant with persistent memory. On this restricted line he can "
            "recall approved information about his own development and carry on this conversation. Private "
-           "records and household tools are unavailable. He cannot save or change memories here.")
+           "records and household tools are unavailable. He cannot save or change memories here. Each reply "
+           "ends with a conversation_id: pass it back with your next message to carry on the conversation. "
+           "Without it a message carries on the latest conversation; set new_conversation to true at the "
+           "start of a new one.")
 # Without the line to Douglas himself this answers with the bare model and a
 # persona, which is all it did before there was such a line. That is said to
 # ChatGPT in the tool's own description and to the model in its persona, so
@@ -163,11 +179,15 @@ class Said(Exception):
     busy, or that the message is not one he takes."""
 
 
-def through_douglas(messages: list[dict]) -> str:
+def through_douglas(messages: list[dict], conversation: str = "") -> str:
     """One message to Douglas himself, over the pipeline's line. The
-    conversation so far goes with it: on this line he keeps none of his own."""
+    conversation so far goes with it: on this line he keeps none of his own.
+    Its id goes too, for the Douglas Papers to file the exchange under."""
+    body = {"model": "douglas", "messages": messages, "stream": False}
+    if conversation:
+        body["metadata"] = {"conversation": conversation}
     req = urllib.request.Request(f"{LINE_URL}/chat/completions",
-                                 data=json.dumps({"model": "douglas", "messages": messages, "stream": False}).encode(),
+                                 data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + LINE_TOKEN})
     try:
         with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as r:
@@ -201,34 +221,67 @@ def complete(messages: list[dict]) -> str:
     return str(msg.get("content") or "")
 
 
+CONVERSATION_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
 class Sessions:
-    """Each MCP session's conversation, in memory only."""
+    """The conversations on this line, in memory only, and which MCP session
+    is in which. A conversation is found by the conversation_id handed back
+    with each reply, or failing that by the MCP session: ChatGPT does not keep
+    one MCP session from one tool call to the next, so a conversation that
+    hung on the session alone began again at every message."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.data: dict[str, dict] = {}
+        self.data: dict[str, dict] = {}          # MCP session -> {"seen", "conversation"}
+        self.convs: dict[str, dict] = {}         # conversation_id -> {"seen", "turns"}
 
     def new(self) -> str:
         sid = secrets.token_urlsafe(24)
         with self.lock:
             self._prune()
-            self.data[sid] = {"seen": time.time(), "turns": []}
+            self.data[sid] = {"seen": time.time(), "conversation": None}
         return sid
 
     def _prune(self) -> None:
         now = time.time()
-        for k in [k for k, v in self.data.items() if now - v["seen"] > SESSION_IDLE_S]:
-            del self.data[k]
-        while len(self.data) >= SESSIONS_MAX:
-            del self.data[min(self.data, key=lambda k: self.data[k]["seen"])]
+        for table in (self.data, self.convs):
+            for k in [k for k, v in table.items() if now - v["seen"] > SESSION_IDLE_S]:
+                del table[k]
+            while len(table) >= SESSIONS_MAX:
+                del table[min(table, key=lambda k: table[k]["seen"])]
 
-    def turns(self, sid: str | None) -> list[dict] | None:
+    def conversation(self, sid: str | None, wanted=None, fresh: bool = False) -> tuple[str, list[dict], str]:
+        """The conversation a message belongs to: its id, its turns so far, and
+        how it was found ("given", "session", "new", or "expired" when the id
+        given is not one this line still has)."""
         with self.lock:
-            s = self.data.get(sid or "")
-            if s is None:
-                return None
-            s["seen"] = time.time()
-            return s["turns"]
+            now = time.time()
+            session = self.data.get(sid or "")
+            how, cid = "new", None
+            if not fresh and isinstance(wanted, str) and wanted:
+                if wanted in self.convs:
+                    how, cid = "given", wanted
+                else:
+                    how = "expired"
+            elif not fresh and session is not None and session["conversation"] in self.convs:
+                how, cid = "session", session["conversation"]
+            elif not fresh and CARRY_ON_S > 0 and self.convs:
+                latest = max(self.convs, key=lambda k: self.convs[k]["seen"])
+                if now - self.convs[latest]["seen"] <= CARRY_ON_S:
+                    how, cid = "latest", latest
+            if cid is None:
+                self._prune()
+                cid = secrets.token_urlsafe(18)
+                self.convs[cid] = {"seen": now, "turns": []}
+            self.convs[cid]["seen"] = now
+            if session is not None:
+                session["seen"], session["conversation"] = now, cid
+            return cid, self.convs[cid]["turns"], how
+
+    def known(self, sid: str | None) -> bool:
+        with self.lock:
+            return bool(sid) and sid in self.data
 
     def end(self, sid: str | None) -> None:
         with self.lock:
@@ -261,11 +314,9 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
     most = min(MESSAGE_MAX, LINE_MAX) if himself else MESSAGE_MAX
     if len(message) > most:
         return f"That message is too long: keep it under {most} characters.", True
-    turns = SESSIONS.turns(sid)
-    if turns is None:              # a client that skipped initialize still gets one turn
-        turns = []
-    if args.get("new_conversation"):
-        turns.clear()
+    wanted = args.get("conversation_id")
+    if wanted is not None and (not isinstance(wanted, str) or not CONVERSATION_ID.fullmatch(wanted)):
+        wanted = "-"                               # not one of ours: treated as one that has gone
     if not himself and not BARE:
         return NOT_CONNECTED, True          # no line to him, and the bare model is not to stand in for him
     if over_limit():
@@ -273,12 +324,13 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
     if not ONE_AT_A_TIME.acquire(timeout=WAIT_S):
         return "Douglas is busy with another question. Try again in a minute.", True
     began = time.time()
+    cid, turns, how = SESSIONS.conversation(sid, wanted, bool(args.get("new_conversation")))
     try:
         if himself:
             # His own instructions and memory are the pipeline's to add: what
             # goes is this session's conversation and the message.
-            reply = unthought((through_douglas if llm is complete else llm)(
-                [*turns, {"role": "user", "content": message}]))
+            said = [*turns, {"role": "user", "content": message}]
+            reply = unthought(through_douglas(said, cid) if llm is complete else llm(said))
         else:
             reply = unthought(llm([{"role": "system", "content": PERSONA}, *turns,
                                    {"role": "user", "content": message}]))
@@ -292,15 +344,20 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
         ONE_AT_A_TIME.release()
     if not reply:
         return "Douglas had nothing to say to that.", True
+    carried = len(turns)
     turns += [{"role": "user", "content": message}, {"role": "assistant", "content": reply}]
     del turns[:-2 * HISTORY_TURNS]
     if himself:
-        # What was said is in his own record, where the owner reads it. Here: that there was an exchange.
+        # What was said is in his own record, where the owner reads it. Here: that there was an exchange,
+        # and how much of its conversation went with it.
         log(f"chatgpt and douglas: {len(message)} characters asked, {len(reply)} answered, "
-            f"{time.time() - began:.1f} s")
+            f"{time.time() - began:.1f} s; conversation {how}, {carried} earlier messages carried")
     else:
         log(f"chatgpt: {message}\ndouglas: {reply}")
-    return reply, False
+    if how == "expired":
+        reply += ("\n\n(The conversation_id given is not one this line still has, so this began a new "
+                  "conversation: earlier messages were not in front of him.)")
+    return reply + f"\n\n[conversation_id: {cid}]", False
 
 
 def rpc(msg, sid: str | None) -> tuple[dict | None, str | None]:
@@ -334,6 +391,10 @@ def rpc(msg, sid: str | None) -> tuple[dict | None, str | None]:
             return {"jsonrpc": "2.0", "id": mid,
                     "error": {"code": -32602, "message": "Unknown tool"}}, None
         args = params.get("arguments")
+        meta = params.get("_meta")
+        log("tools/call from the client: session " + ("known" if SESSIONS.known(sid) else "unknown" if sid else "absent")
+            + "; arguments " + ",".join(sorted(k for k in (args or {}) if isinstance(k, str))[:8])
+            + "; _meta " + (",".join(sorted(str(k)[:40] for k in meta)[:12]) if isinstance(meta, dict) else "none"))
         text, err = ask(sid, args if isinstance(args, dict) else {})
         return ok({"content": [{"type": "text", "text": text}], "isError": err}), None
     if method in ("resources/list", "prompts/list"):

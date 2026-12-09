@@ -9,11 +9,13 @@
    subject: with web pages or the search still on, he can read by them what
    the tool read. */
 
-import { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Share, View } from 'react-native';
 
 import { useDeck } from '../deck';
 import { chatRows, chatsCount, switchesPill, switchRows } from '../lib/owner';
+import { Entry, entryWhen, exportName, papersEntries, papersSummary } from '../lib/papers';
 import { Btn, C, Card, Empty, Head, HoldSwitch, Note, Row, s as ui, T, TapSwitch } from '../ui';
 
 export function ChatsCard({ chats, changed, alone }: { chats: any; changed: () => void; alone?: boolean }) {
@@ -77,6 +79,74 @@ export function ChatsCard({ chats, changed, alone }: { chats: any; changed: () =
           ))}
         </View>
       ) : null}
+    </Card>
+  );
+}
+
+/* The Douglas Papers: his conversations with ChatGPT, for the owner's study.
+   His journal about them, an entry taken back with a hold (he will not see it
+   again), and the whole transcript handed to the share sheet as a Markdown
+   file, to save to Files, mail or AirDrop. */
+export function PapersCard() {
+  const { deck } = useDeck();
+  const [state, setState] = useState<{ summary: string; entries: Entry[] }>({ summary: 'Reading his journal…', entries: [] });
+  const [note, setNote] = useState({ text: '', bad: false });
+  const [busy, setBusy] = useState(false);
+  const ask = (body: object) => deck.post('/api/douglas/conversation', { ...body, via: 'phone' }, 60000);
+  const load = useCallback(() => {
+    ask({ op: 'papers_journal' }).then((r) => setState({ summary: papersSummary(r), entries: papersEntries(r) }));
+  }, [deck]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [load]);
+  const exportIt = async () => {
+    setBusy(true);
+    setNote({ text: 'Preparing the transcript…', bad: false });
+    try {
+      const r = await ask({ op: 'papers_export' });
+      if (!r || !r.ok || typeof r.markdown !== 'string') {
+        setNote({ text: (r && (r.text || r.message)) || 'Douglas did not answer.', bad: true });
+        return;
+      }
+      const file = new File(Paths.cache, exportName(r.filename));
+      if (file.exists) file.delete();
+      file.create();
+      file.write(r.markdown);
+      await Share.share({ url: file.uri, title: 'The Douglas Papers' });
+      setNote({ text: '', bad: false });
+    } catch (e) {
+      setNote({ text: 'Not exported: ' + String((e as Error)?.message || e), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = (e: Entry) => {
+    setNote({ text: '', bad: false });
+    ask({ op: 'papers_journal_delete', id: e.id }).then((r) => {
+      if (r && r.ok) {
+        setNote({ text: 'Deleted. He will not see it again.', bad: false });
+        load();
+      } else setNote({ text: (r && (r.text || r.message)) || 'Not deleted.', bad: true });
+    });
+  };
+  return (
+    <Card>
+      <Head title="DOUGLAS PAPERS" pill={state.entries.length ? String(state.entries.length) : '—'} />
+      <T size={12} tone="mut">{state.summary}</T>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 }}>
+        <Btn label={busy ? 'PREPARING…' : 'EXPORT TRANSCRIPT'} tone="ok" small style={{ paddingHorizontal: 18 }}
+             onPress={busy ? () => {} : exportIt} />
+        <Btn label="REFRESH" small onPress={load} />
+      </View>
+      <Note text={note.text} bad={note.bad} />
+      {state.entries.map((e, i) => (
+        <View key={e.id} style={{ paddingVertical: 8, gap: 6, borderTopWidth: i ? 1 : 0, borderTopColor: C.ln }}>
+          <T size={11} tone="mut">{entryWhen(e.at)}</T>
+          <T size={13}>{e.text}</T>
+          <View style={{ flexDirection: 'row' }}>
+            <HoldSwitch label="HOLD · DELETE" aria={'hold to delete the journal entry of ' + entryWhen(e.at)}
+                        onFire={() => remove(e)} />
+          </View>
+        </View>
+      ))}
     </Card>
   );
 }
