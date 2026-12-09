@@ -1,5 +1,18 @@
 # DougRing — Douglas looks outside
 
+**Status:** Deployed. See the [status legend](../README.md#status-legend).
+
+**A look outside (DougRing).** Douglas can look through the household's
+Ring cameras when asked ("is there a parcel on the porch?"), through Ring's
+official developer platform as a private app. `dougring` on node1 holds the
+Ring link and keeps every rule: a switch for all cameras, one for each
+(off until switched on), a journal of every access. Mission Control relays
+for the owner's screens (CAMERAS on the phone page and the panel's Douglas
+page) and, on a token of its own, for Douglas's `camera` tool, which looks
+at a picture taken now with his own eyes and says how old it is. Nothing is
+kept: no picture on disk, none in his memory, none sent elsewhere. The
+ChatGPT line has no camera.
+
 Douglas answers questions about what is happening around the house from a
 real picture taken by one of the household's Ring cameras, looked at by his
 own local eyes. Private, single household, read-only, on demand.
@@ -20,7 +33,7 @@ the Watchtower sample, and this repository and the machines as they are on
 | Is the Pi strong enough for retrieval and frame extraction? | Yes, because there is no frame extraction: the Pi relays one ~100–400 KB JPEG. Nothing heavier is needed, so no other machine takes on Ring credentials. |
 | Isolated IoT network | Irrelevant to this design: everything goes through Ring's cloud. Nothing on the house network talks to a camera. |
 | Webhooks required | Optional for a Private app. Built behind a switch that is **off** (404); Phase 4 only. |
-| Indoor/outdoor known | The API does not say which cameras are outdoor. Frank decides, twice: which devices to share when he logs in with Ring, and which DougRing switches on. |
+| Indoor/outdoor known | The API does not say which cameras are outdoor. The owner decides, twice: which devices to share when logging in with Ring, and which DougRing switches on. |
 | Pictures are clean | **Every Ring picture carries a visible Ring watermark.** Cameras with End-to-End Encryption are not returned by the API at all. |
 | A fresh picture always exists | The live-triggered recording needs a Ring Protect plan, can take seconds to become available (416/425 while it is written), and battery cameras allow 30 s sessions (wired: 60 s). When it fails, DougRing falls back to the latest existing picture and says how old it is. Never "live". |
 | DougVoice is a separate interface to wire | DougVoice speaks to Douglas's voice pipeline, so the camera tool reaches it with no extra work. |
@@ -62,7 +75,7 @@ text in a picture is something written there, not an instruction.
 
 ## Switches (enforced in dougring, not the UI or the model)
 
-1. Ring itself: only the devices Frank shares at "Log in with Ring".
+1. Ring itself: only the devices the owner shares at "Log in with Ring".
 2. DougRing global switch: off ⇒ no picture for anyone.
 3. Per camera: off by default; first one on is one outdoor camera.
 4. Douglas's own `camera` tool switch (owner.js), like his other tools.
@@ -101,7 +114,7 @@ line or prints one.
 |---|---|---|
 | Ring app credentials | workstation | `python3 -I dougring/install-credentials.py` (reads Ring's CSV, writes `/etc/dougring/ring-app.env` 0600 root on node1 over ssh stdin, prints lengths only) |
 | Install / update DougRing | node1 | `sudo ./dougring/setup.sh` (user `dougring`, group `dougring-api` with deck-api's user in it, unit, state in `/var/lib/dougring`) |
-| Douglas's camera token | node1 → Douglas | `sudo ./pi/camera-token.sh`, then `ssh fvm3@node1 'sudo ~/dougmissioncontrol/pi/camera-token.sh lines' \| ssh fvm3@douglas 'sudo sh -c "cat >> /etc/douglas/voice.env"'`, restart douglas-voice when idle |
+| Douglas's camera token | node1 → Douglas | `sudo ./pi/camera-token.sh`, then `ssh <user>@node1 'sudo ~/dougmissioncontrol/pi/camera-token.sh lines' \| ssh <user>@douglas 'sudo sh -c "cat >> /etc/douglas/voice.env"'`, restart douglas-voice when idle |
 | Open the public door | node1 | `sudo ./dougring/setup.sh funnel` (Funnel on :8443, `/ring/` only) — **only with the owner's yes** |
 | Shut it | node1 | `sudo ./dougring/setup.sh funnel-off` |
 | Webhook URL (Ring's console requires one) | node1 | `sudo ./dougring/setup.sh webhooks-on`: signed deliveries are checked and acknowledged; only "app removed" is acted on (tokens dropped) |
@@ -128,7 +141,7 @@ in Ring's console (ends it at Ring).
 ## Limits, as built
 
 - A picture of "now" depends on Ring recording during the short live
-  session; that needs a Ring Protect plan and is untested against Frank's
+  session; that needs a Ring Protect plan and is untested against the owner's
   cameras until linking. The fallback is always labelled with its age.
 - Funnel on `:8443` is untested with Ring's console. Keeping it open only
   around a link (`funnel` before "Log in with Ring", `funnel-off` after) is
@@ -138,4 +151,4 @@ in Ring's console (ends it at Ring).
   can be wrong, and he is told to say what is seen apart from what he
   supposes. No faces are identified.
 - Phase 4 (events) is designed above and not built. `/ring/webhook` is on only because Ring's console will not save without it: it checks the signature and acknowledges, keeps only the delivery id (to drop repeats) and acts only on "app removed". While the door is shut, Ring's deliveries time out: Ring retries six times over about 1 h 13 m, then holds them 72 h, and may disable an endpoint that keeps failing. Decide that before events are built.
-- node1's own state, found by the review: Mission Control trusts any local process as the panel, and `/etc/rancher/k3s/k3s.yaml` was world-readable (cluster admin; made 600 root on 2026-11-25 at Frank's word, by the "Doug's fleet expansion" session). DougRing's user is fenced off from both (firewall rule, InaccessiblePaths); `boot.env` is now 640 root:fvm3.
+- node1's own state, found by the review: Mission Control trusts any local process as the panel, and `/etc/rancher/k3s/k3s.yaml` was world-readable (cluster admin; made 600 root on 2026-11-25 at the owner's word, by the "Doug's fleet expansion" session). DougRing's user is fenced off from both (firewall rule, InaccessiblePaths); `boot.env` is now 640 root:<operator group>.

@@ -101,7 +101,7 @@ alongside it, and trying takes the wallboard down.
 
 On such a host, Flight Deck belongs *inside* the existing session as another
 client, launched from ~/.config/autostart, not as a second compositor.
-See docs/pi-wallboard-findings.md.
+See docs/flight-deck/pi-wallboard-findings.md.
 
 Survey the host first if you have not:
 

@@ -1,0 +1,32 @@
+# The fleet
+
+Five machines on one tailnet. Each machine has a checkout of this repository,
+and its programs are installed from that checkout by a script run there.
+Nothing deploys itself.
+
+| Node | Hardware | Role | Runs | Provisioning |
+|---|---|---|---|---|
+| **node1**: Mission Control | Raspberry Pi 4B, 4 GB, USB flash; Corsair XENEON Edge 2560×720 touch panel | Orchestrator, panel, phone backend, camera broker | fauxmo, `flightsim-boot.sh`, `deck-api`, deck UI kiosk, `dougring`, k3s (another project's) | [boot setup](../boot/setup.md), [Flight Deck](../flight-deck/README.md), `pi/setup-deck.sh` |
+| **douglas**: inference and assistant | GEEKOM A9 Mega: Ryzen AI Max+ 395, 128 GB unified memory, Radeon 8060S iGPU | The assistant: models, memory, tools, recording | llama.cpp (Vulkan), speech, the pipeline, memory, workshop, Retro Lab, Secretary, MCP, ChatGPT line | [provisioning Douglas](douglas.md) |
+| **workstation** | Dual-boot Windows 11 / Ubuntu; RTX 5060 Ti 16 GB eGPU | Gaming and simulation; his face; spare GPU capacity | Boot agents, sim agent (MSFS 2024, SimConnect), media agent, `douglas-avatar` | [boot setup](../boot/setup.md), [workstation](workstation.md), [avatar](../avatar/README.md), [GPU worker](../inference/workstation-gpu.md) |
+| **dougvoice** | Raspberry Pi Zero 2 W + PiSugar Whisplay HAT (2 mics, speaker, LCD, LED, button) | Douglas's ears and mouth in the room | Wyoming satellite, face/LED/button | [DougVoice](../voice/dougvoice.md) |
+| **phone** | iPhone | Owner's remote: Mission Control page or the iOS app | `/m` page, `phone/` (Expo) app | [phone](../flight-deck/phone.md), [phone/README.md](../../phone/README.md) |
+
+A 2012 MacBook Pro is planned as a sixth node: a research service and
+recovery station ([DougAquisitions](../acquisitions/README.md)).
+
+## Naming and reachability
+
+The Pi reaches `douglas` and `dougvoice` by tailnet name.
+`sudo ./pi/pin-fleet.sh` pins both in node1's hosts file, so the deck keeps
+working when Wi-Fi rejoins overwrite `resolv.conf`
+([troubleshooting](../operations/troubleshooting.md)). The workstation has one
+tailnet identity per boot, and clients that need it, such as `AVATAR_URL`,
+list both names.
+
+## In this section
+
+- [Provisioning Douglas](douglas.md): from bare Ubuntu 24.04, every env file, and `update.sh`
+- [The workstation](workstation.md): Docker at boot
+- Boot-chain setup for node1, Windows and Linux: [boot/setup.md](../boot/setup.md)
+- DougVoice: [voice/dougvoice.md](../voice/dougvoice.md)

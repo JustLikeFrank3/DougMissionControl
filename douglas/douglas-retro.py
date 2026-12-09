@@ -2,8 +2,8 @@
 """douglas-retro: Retro Lab. Old drives, floppies and cartridges, read once
 into an archive that is never changed afterwards, and what is known of them.
 
-Runs ON DOUGLAS as its own user. Stdlib only. See docs/RETRO-LAB-PLAN.md for
-where this is going and docs/adr/ for why it is built this way; this file is
+Runs ON DOUGLAS as its own user. Stdlib only. See docs/recovery/plan.md for
+where this is going and docs/architecture/decisions/ for why it is built this way; this file is
 milestone 1: the archive, the catalogue, the jobs, imaging a drive, and
 saying what is on an image.
 

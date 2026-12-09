@@ -330,7 +330,7 @@ POLL_BUSY = float(cfg("DECK_POLL_BUSY", "2"))
 # The pre-existing jobContext wallboard. Flight Deck displays it and owns
 # none of it — no dashboards are provisioned, no metrics are stored, and the
 # playlist selection below reproduces wallboard-kiosk.sh's semantics rather
-# than inventing new ones. See docs/pi-wallboard-findings.md.
+# than inventing new ones. See docs/flight-deck/pi-wallboard-findings.md.
 # 127.0.0.1, not "localhost": on Debian localhost resolves to ::1 first, and
 # k3s's ServiceLB publishes Grafana's hostPort on IPv4 only — so urllib
 # connected to ::1 and got nothing while curl's happy-eyeballs fell back.

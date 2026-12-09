@@ -53,7 +53,7 @@ off)
 webhooks-on|webhooks-off)
     # Signed events from Ring are checked and acknowledged; only "the app was
     # removed" is acted on (the tokens are dropped). Nothing else happens on
-    # an event until events are built (docs/DOUGRING.md, phase 4).
+    # an event until events are built (docs/agent/dougring.md, phase 4).
     d=/etc/systemd/system/dougring.service.d
     if [ "$1" = webhooks-on ]; then
         install -d -m 755 "$d"

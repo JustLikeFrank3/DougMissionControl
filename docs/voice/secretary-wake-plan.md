@@ -1,6 +1,6 @@
 # Secretary Mode and "Hey Douglas" — discovery and plan
 
-The Linux avatar installer and real-service benchmarks are complete. The integrated release still needs deployment on Douglas and node1, real microphone and display acceptance, and measured GPU arbitration. The [integration handoff](DOUGLAS-INTEGRATION-HANDOFF.md) records PR #24, the approved decisions and the remaining steps.
+The Linux avatar installer and real-service benchmarks are complete. The integrated release still needs deployment on Douglas and node1, real microphone and display acceptance, and measured GPU arbitration. The [integration handoff](../roadmap/integration-handoff.md) records PR #24, the approved decisions and the remaining steps.
 
 Sources: this repository at `08f7651`, read on 3 December 2026; and the
 packages the setup scripts install, fetched from PyPI and read
@@ -43,7 +43,7 @@ of "Sequence" say what each is; "As built" under the wake word and the
 audio state says where the building departed from the plan; and "What is
 built, and what that shows" has a row for each. The owner subsequently approved the recommended D1–D6 defaults, including the red recording light on DougVoice.
 
-**Linux workstation results.** The patched Ditto renderer completed all 45 service benchmark turns on the RTX 5060 Ti. Median first frame and speed were 149 ms and 34.9 fps for short replies. A repeat with one seed matched all 105 frames in the operator’s test. Panel and phone playback and Windows seeded comparison are still open. [Measurements and raw runs](../avatar/README.md#linux-service-benchmarks)
+**Linux workstation results.** The patched Ditto renderer completed all 45 service benchmark turns on the RTX 5060 Ti. Median first frame and speed were 149 ms and 34.9 fps for short replies. A repeat with one seed matched all 105 frames in the operator’s test. Panel and phone playback and Windows seeded comparison are still open. [Measurements and raw runs](../../avatar/README.md#linux-service-benchmarks)
 
 ## What the brief assumed, and what is so
 
@@ -53,8 +53,8 @@ built, and what that shows" has a row for each. The owner subsequently approved 
 | Wake word is new work | Half of it exists and half of what exists does not work. `dougvoice-wake` runs openWakeWord on the Pi with a stock word (`ok_nabu`). But `douglas-voice.py` has no handler for a detection and no voice-activity detection: `satellite_event` acts on `audio-chunk` and `played` only, and audio is kept only in `listening`, which only `/ptt` sets. The README's "the turn then ends on Douglas's voice-activity detection" describes code that is not there. As the code reads (it was not run), a detection in wake mode opens nothing. |
 | Raspberry Pi nodes do wake-word detection | Possible on the Zero, with four gaps in the satellite as installed (1.0.0, the only version on PyPI): **no pre-roll** in wake mode (the ring buffer exists only in its VAD mode), **no cooldown**, **no muting of the microphone while he speaks**, and a `detection` sent by the server does not open the stream, so the panel's and the phone's push-to-talk stop working (the README already says so). Detection on Douglas, against the stream DougVoice already sends, has none of the four. See "Wake word". |
 | RTX 5060 Ti for transcription and diarization | The card serves the Linux face. Real GPU transcription, measured workload admission and restoration of the displaced face remain release gates. |
-| Linux GPU configuration | The workstation ran the installer under Ubuntu 26.04 and Secure Boot with driver 595.99.02. Both the Ditto patch and the resolved Linux package lock are in the repository. [Linux setup](../avatar/README.md#under-linux) |
-| The workstation is one place on the network | One machine with a tailnet identity for each boot, `dougwindows` and `linuxmachine`: Tailscale's identity belongs to the installed system. deck-api already tells them apart by which agent answers (`:9107` Windows, `:9108` Linux). Whoever sends work has to try both and be told by the answer which it has. |
+| Linux GPU configuration | The workstation ran the installer under Ubuntu 26.04 and Secure Boot with driver 595.99.02. Both the Ditto patch and the resolved Linux package lock are in the repository. [Linux setup](../../avatar/README.md#under-linux) |
+| The workstation is one place on the network | One machine with a tailnet identity for each boot, one per boot (for example `ws-windows` and `ws-linux`): Tailscale's identity belongs to the installed system. deck-api already tells them apart by which agent answers (`:9107` Windows, `:9108` Linux). Whoever sends work has to try both and be told by the answer which it has. |
 | Always on, so always available | Always on is not always answering. A change of system is a minute or two with nothing there. Under Windows nothing of the face starts until someone signs in, at the earliest. And the card is shared with whatever the owner is doing at that desk. So the CPU on Douglas stays as the way through, as the correction itself asks, and the worker says when it is not to be used. |
 | Avatar animation is a job to schedule | It is not queued work. It is a stream with a third of a second to its first picture and 26.1 pictures a second against the 25 that speech needs (`avatar/README.md`): about one picture a second to spare. Anything else on the card while he speaks puts it behind. So "unified" means one arbiter and one door, not one queue: the face takes the card at once, and everything else stops for it. |
 | "Douglas AMD workstation" summarizes | Yes: Douglas (GEEKOM A9 Mega, Ryzen AI Max+ 395, 128 GB). The model is asked for by alias (`LLM_MODEL=douglas`) and its real name is read from `/v1/models`, so nothing new needs to name Nemotron or anything else. Two limits are real whatever the model: a slot holds about 16,000 tokens (`-c 32768 --parallel 2`), so an hour's transcript (about 12,000 tokens) does not fit beside instructions and is summarized in parts; and there are two slots, one of which the house keeps warm. |
@@ -309,16 +309,16 @@ cuDNN wheels; the model is fetched once, at setup, and engines run with
 the hub switched off, so a job fetches nothing and nothing is sent to
 anyone.
 
-**Linux avatar.** The workstation fetched its checkpoints and built its own TensorRT engines for the pinned Ditto revision and patch. The operator ran the real service in its systemd unit. The remaining renderer comparison requires the same WAV, seed and portrait on Windows. [Workstation results](../avatar/README.md#linux-service-benchmarks)
+**Linux avatar.** The workstation fetched its checkpoints and built its own TensorRT engines for the pinned Ditto revision and patch. The operator ran the real service in its systemd unit. The remaining renderer comparison requires the same WAV, seed and portrait on Windows. [Workstation results](../../avatar/README.md#linux-service-benchmarks)
 
 **As built** (`avatar/setup-linux.sh`, `avatar/douglas-avatar.service`,
-`avatar/bench/frames.py`, and `X-Seed` in the service), on the workstation. The [Linux runbook](../avatar/README.md#under-linux) covers the installed service.
+`avatar/bench/frames.py`, and `X-Seed` in the service), on the workstation. The [Linux runbook](../../avatar/README.md#under-linux) covers the installed service.
 
 1. *Driver.* The operator recorded NVIDIA 595.99.02 with Secure Boot enabled.
 2. *Python 3.10*: the system's where it has one; where it has none, a
    build of 3.10.20 (python-build-standalone, release 20260718) fetched
    from its release and taken only if its SHA-256 is the one the installer
-   carries. On this host system Python is 3.14. The installer recorded its separate environment in the committed [Linux lock](../avatar/requirements-ditto-linux.lock.txt).
+   carries. On this host system Python is 3.14. The installer recorded its separate environment in the committed [Linux lock](../../avatar/requirements-ditto-linux.lock.txt).
 3. *Ditto and the changes.* The patch and the commit it is against
    (`c3e47ee`) are in `avatar/patches/`, and that folder's note says what
    the patch holds: nothing in it is Windows' own. The installer clones
@@ -346,7 +346,7 @@ anyone.
    That was seen here, with the stand-in renderer and no `ffmpeg` on the
    PATH, and not on the workstation; if the journal there says a loop
    could not be written, the distribution's is one command away.
-6. *The benches.* The service runs cover short turns, long replies and interruption. The workstation operator reported 105/105 identical frames from repeating a seeded real render on Linux. The remaining comparison needs Windows repeatability and the same input on each boot. [Service results](../avatar/README.md#linux-service-benchmarks)
+6. *The benches.* The service runs cover short turns, long replies and interruption. The workstation operator reported 105/105 identical frames from repeating a seeded real render on Linux. The remaining comparison needs Windows repeatability and the same input on each boot. [Service results](../../avatar/README.md#linux-service-benchmarks)
 
 And what the six steps did not foresee:
 
@@ -354,7 +354,7 @@ And what the six steps did not foresee:
   `douglas-avatar.service`, under a user of its own (`douglas-avatar`)
   that can write one folder, reached from that machine and the tailnet
   only, and unable to read the GPU worker's settings or either token
-  file. The installer starts the service for a readiness check. The owner approved Linux boot startup ahead of the workstation LLM. Configure and verify that ordering on the installed machine. [Startup and recovery](../avatar/README.md#linux-gpu-startup-and-recovery)
+  file. The installer starts the service for a readiness check. The owner approved Linux boot startup ahead of the workstation LLM. Configure and verify that ordering on the installed machine. [Startup and recovery](../../avatar/README.md#linux-gpu-startup-and-recovery)
 - **The worker is told where the face is.** Where the GPU worker is
   installed on that system and its `gpu.env` names no face, the installer
   writes `GPU_FACE_URL` and `GPU_FACE_TOKEN` there, so that the worker
@@ -448,7 +448,7 @@ measured before this is offered (see the sequence).
    explicit reversals to an unambiguous earlier decision. A short executive summary selects evidence from
    across the meeting. The page and PDF group the full findings by category. Unverified ranges and
    transcription gaps produce an incomplete-synopsis warning. The private ledger keeps numeric coverage,
-   inference usage and stage timings alongside the job. [Coverage investigation and evaluation](SECRETARY-SYNOPSIS.md)
+   inference usage and stage timings alongside the job. [Coverage investigation and evaluation](secretary-synopsis.md)
 
 **What needs a yes.** Nothing leaves the session by itself. Candidate
 memories and suggested reminders are a list in the session, kept there as
@@ -827,7 +827,7 @@ confirmed or moved then, in the open.
    scoring.
 5. **A phone in a pocket cannot record from a web page.** Background
    recording is the app's, and the app needs a Mac to build.
-6. **Competing Linux GPU allocations.** The workstation LLM held 14.6 GB at boot and the face needed 3.5 GB. Make the model on demand, verify avatar startup, then measure secretary transcription admission, unload and restoration before enabling both workloads. [Runbook](../avatar/README.md#linux-gpu-startup-and-recovery)
+6. **Competing Linux GPU allocations.** The workstation LLM held 14.6 GB at boot and the face needed 3.5 GB. Make the model on demand, verify avatar startup, then measure secretary transcription admission, unload and restoration before enabling both workloads. [Runbook](../../avatar/README.md#linux-gpu-startup-and-recovery)
 7. **No echo cancellation** on the Whisplay; replies may come from the
    workstation's speakers.
 8. **node1 trusts any local process as the panel**, so consent on a screen
@@ -840,14 +840,14 @@ confirmed or moved then, in the open.
     sign-in is not to be switched on for this; if it does not work, the
     worker under Windows is there from the first sign-in and the plan says
     so, and the CPU on Douglas carries the time before.
-11. **Windows Application Control.** Event 3077 blocked the CUDA driver binding after the earlier optional `nvrtc` block. Use the static portrait and voice until a compatible renderer passes under the current policy. Windows transcription also requires its own test. [Windows options](../avatar/README.md#windows-application-control)
+11. **Windows Application Control.** Event 3077 blocked the CUDA driver binding after the earlier optional `nvrtc` block. Use the static portrait and voice until a compatible renderer passes under the current policy. Windows transcription also requires its own test. [Windows options](../../avatar/README.md#windows-application-control)
 12. **Under Windows the card is shared** with the desktop, the simulator
     and games. The rule is settled (D9): background work gives way by
     itself, work someone waits for goes to the CPU, the face stays the
     owner's to start and stop. What is not settled is the numbers: no
     threshold is set until the contention has been measured on the card.
     The names in `GPU_YIELD_TO` are to be checked against `tasklist`.
-13. **Discovery.** The tailnet names are `dougwindows` and `linuxmachine`. Each client’s live `AVATAR_URL` held a single address. Configure both names, verify failover after a change of boot, and confirm the GPU worker presents one logical identity.
+13. **Discovery.** The tailnet names are one per boot (for example `ws-windows` and `ws-linux`). Each client’s live `AVATAR_URL` held a single address. Configure both names, verify failover after a change of boot, and confirm the GPU worker presents one logical identity.
 
 ### Probes
 
@@ -963,7 +963,7 @@ The table records what the tests exercise and which hardware checks remain open.
 | `tools/gpu-bench.py` | Its arithmetic, and a whole run against the real worker with a scripted card | Every number it exists to produce |
 | The card on the screens | The agent, deck-api and the screens' logic by their tests; and the whole chain run by hand here (worker, compute, agent, deck-api, a browser): the panel and the phone page looked at, both switches thrown from the phone, the workstation taken away and brought back as the other system | The panel itself and a real phone |
 | Ditto patch | The Linux installer applied the exported patch to the pinned checkout. The resulting real renderer completed the service trials. | Windows under the current Application Control policy. |
-| Linux avatar service | The operator ran the installer, built twelve engines in about 90 seconds and used CUDA inside the systemd unit. All 45 service benchmark turns completed. [Measurements and raw runs](../avatar/README.md#linux-service-benchmarks) | Boot priority, service restoration, real phone and panel playback. |
+| Linux avatar service | The operator ran the installer, built twelve engines in about 90 seconds and used CUDA inside the systemd unit. All 45 service benchmark turns completed. [Measurements and raw runs](../../avatar/README.md#linux-service-benchmarks) | Boot priority, service restoration, real phone and panel playback. |
 | Seeded render | The operator reported 105/105 identical frames when rendering the same input twice on Linux. | Windows repeatability and cross-platform comparison. |
 | His face found under either system (`AVATAR_URL` with both names; deck-api and the voice pipeline) | By their tests, against stand-ins for the face on one machine: every request to the address in use; one that cannot be reached moves the next asking to the next and is not asked twice; an HTTP error moves nothing; one address behaves as before | The workstation's two real names on the tailnet; how long node1 and Douglas wait for the one that is not up; a restart into the other system with a screen showing his face |
 | `douglas-secretary`: sessions, pieces, keeping, deleting, the doors | The real service, with the real `douglas-compute` beside it: consent refused and given, one at a time, pieces in every order, pauses and gaps, a client gone and back, the service killed in mid-meeting, each door refusing the other's questions, no title and no word in a journal | The unit under real systemd and its sandbox; the disk it is kept on; a meeting of real length |

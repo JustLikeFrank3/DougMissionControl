@@ -459,7 +459,7 @@ Run where this was written, a Linux container with no card:
 - The patch the workstation wrote is in `patches/`; what was checked of it
   here is in that folder's own note.
 
-On the Linux workstation the operator completed the installer, engine build and real-renderer trials described above. The open hardware checks are end-to-end playback, wake and secretary coexistence, GPU admission and recovery, cold boot, client failover and Windows visual parity. [Integration handoff](../docs/DOUGLAS-INTEGRATION-HANDOFF.md)
+On the Linux workstation the operator completed the installer, engine build and real-renderer trials described above. The open hardware checks are end-to-end playback, wake and secretary coexistence, GPU admission and recovery, cold boot, client failover and Windows visual parity. [Integration handoff](../docs/roadmap/integration-handoff.md)
 
 ### node1
 
@@ -507,7 +507,7 @@ or leave both and keep the two switches off. Any one is enough.
 
 - **Playback timing.** The phone starts the audio and schedules optional frame work separately. It selects frames by the media player's playback clock. House mirrors receive the clock and playback end through the existing frame stream.
 - **Interruption.** Pausing or cutting in closes the local jaw, releases the frame buffer and cancels optional work. DougVoice also follows Wyoming interruption events and refreshes its house playback cue while speaking.
-- **Expressions.** The operational state selects the pose. The approval queue, Secretary recorder and microphone contribute independent visible signals. The state table and palette are in [DESIGN.md](../docs/DESIGN.md#expressions-and-operational-signals).
+- **Expressions.** The operational state selects the pose. The approval queue, Secretary recorder and microphone contribute independent visible signals. The state table and palette are in [DESIGN.md](../docs/flight-deck/design.md#expressions-and-operational-signals).
 - **Flight Deck.** The portrait docks while approvals and meetings need the existing controls. Critical notices keep priority. The owner can dismiss the face or select classic, auto or always.
 - **Reduced motion.** System settings, the Flight Deck still preference and DougVoice's still setting retain the portrait and status marks.
 - **What is kept**: nothing. Sound is held while it is drawn; a house turn's

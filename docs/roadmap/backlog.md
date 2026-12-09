@@ -1,7 +1,7 @@
 # Douglas: the backlog
 
 What is not done, what was put off, and what waits for the owner to say.
-Built and running: `docs/DOUGLAS-ASSISTANT-PLAN.md` and the README. Nothing
+Built and running: [the assistant plan](assistant-plan.md) and the [documentation](../README.md). Nothing
 here is needed for what runs today to be safe to use; anything that was would
 be under "Blocking" below.
 
@@ -40,7 +40,7 @@ that blocked, and they are fixed: see "From the review" at the end.
   Mission Control, and never tried in the room.
 - **The house (phase 6).** Not without being asked for by name.
 
-## Finding memories by their sense (docs/DOUGLAS-MEMORY-SEARCH.md)
+## Finding memories by their sense (docs/memory/search-by-sense.md)
 
 - **Camera observations.** The schema, expiry and labels are ready, and
   storing them is off (`MEMORY_OBSERVATIONS=0`). Switch it on only with

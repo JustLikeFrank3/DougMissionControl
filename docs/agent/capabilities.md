@@ -1,5 +1,30 @@
 # What Douglas can do, as it is found
 
+**Status:** Deployed. See the [status legend](../README.md#status-legend).
+
+**What he can do, as it is found.** He used to know what he could do from
+paragraphs written into his instructions and from a tool he had to call, and
+on ChatGPT's line the tool does not run: asked there about Retro Lab the
+week it was merged, he did not know of it. Now the pipeline keeps a list
+(`douglas/douglas_capabilities.py`), made every minute, off the path of any
+conversation, from what it has registered as tools, what the agent says is
+installed and running, what Retro Lab says of its own parts, and the build
+that `update.sh` wrote down. Each capability carries five readings that are
+true or not by themselves: implemented, installed here, available now,
+covered by the software tests, verified on real hardware. A short account
+of it is in his instructions on every line (what works, what is not set up,
+what needs hardware that is not connected, what is not built, what needs a
+yes, what changed lately), and an `abilities` tool says the rest. What a
+line may *run* is as it was, and is refused in one place whatever the model
+asks for; what he *knows* is the same on all of them. A tool that is
+registered is known at the next round with nothing else written; a change
+is believed once it has held for two rounds, written down, and told to a
+conversation that was going on. When the list cannot be kept he says that,
+and goes on. His memory can be looked into more closely too, by him and by
+`douglas-mcp`: one note with where it came from, what goes with it, what was
+noted when, and notes that may be at odds. The whole of it, with why he did
+not know before and how to add a capability, is below.
+
 ## Memory and jobContext in conversation
 
 The authenticated phone and Flight Deck share an owner conversation. Douglas can recall an approved memory, find an earlier exchange, or consult jobContext in the normal chat. Career exchanges use temporary session state. A career write requires approval of the displayed change. The Memory view can resume a pending Markdown import and approve selected entries or categories.
@@ -124,7 +149,7 @@ it: a turn reads only the words the last round put together.
 | `tools` | a capability for every tool the pipeline has registered, and for every one it knows of and was not set up with | `TOOLS`, as `offer_tools()` leaves it; the owner's switches; the tool's unit in the agent's vitals |
 | `lines` | the chat page's, the editor's and ChatGPT's lines | whether each has a token |
 | `vitals` | the model server and the graphics processor | `douglas-agent`'s vitals socket |
-| `retro` | Retro Lab's parts: what is ready, what wants a program or a drive, what is not built, how far each is proven | its own `capabilities` answer ([ADR 0005](adr/0005-capabilities-are-probed.md), [ADR 0009](adr/0009-what-is-proven.md)) |
+| `retro` | Retro Lab's parts: what is ready, what wants a program or a drive, what is not built, how far each is proven | its own `capabilities` answer ([ADR 0005](../architecture/decisions/0005-capabilities-are-probed.md), [ADR 0009](../architecture/decisions/0009-what-is-proven.md)) |
 | `face` | his face: that he has one, where this program was told of it | `AVATAR_URL` in the pipeline's own settings |
 | facts | the build installed, the model loaded, the machines in the fleet | `/opt/douglas/BUILD`, vitals, Mission Control's fleet view |
 
@@ -275,7 +300,7 @@ ChatGPT's. On the two lines where a yes does not count (`webui`, `editor`)
 the program asks him once, as the read-back goes out, whether to page; on
 the others he is not asked. The owner's switch for it is with the rest. The
 whole of it is under "A page: a doorbell, not a key" in the
-[README](../README.md).
+[README](../../README.md).
 
 One page is not his to ask for. When a turn of his in an editor's agent
 mode has handed the editor calls and the editor has not come back, the
@@ -459,7 +484,7 @@ pipeline from a checkout against the real model, with a world that is
 changed between questions; `--live`, on Douglas once deployed, asks through
 his real lines and holds the answers against the list his running pipeline
 wrote. Three runs of `--bench`, with what each found and every answer, are
-in [`docs/evals/`](evals/): 65 of 78 answers agreed with what was so before
+in [`docs/evaluation/benchmarks/`](../evaluation/benchmarks): 65 of 78 answers agreed with what was so before
 what they showed was fixed, 77 of 81 after, and 19 of 21 when the ones that
 had missed were asked again.
 
@@ -470,7 +495,7 @@ had missed were asked again.
   `douglas-eval.py --live` was run through his real chat-page, editor and
   ChatGPT lines: 25 of 30 answers agreed with the list his running pipeline
   had written. What the five showed is in
-  [`docs/evals/`](evals/README.md), and two of them were faults of this,
+  [`docs/evaluation/benchmarks/`](../evaluation/benchmarks/README.md), and two of them were faults of this,
   put right since. `douglas-mcp`, ChatGPT's connector as a program, Open
   WebUI's own page, the panel and the phone were not asked that day.
 - **No hardware.** No drive, cartridge reader or old machine was connected

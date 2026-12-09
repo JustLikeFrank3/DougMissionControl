@@ -3,7 +3,7 @@
 Every requirement of the Project Retro Lab specification, section by
 section, with what was built for it and how far that has been shown to
 work. Written before the pull request, from the code and the tests as
-they stand; `docs/RETRO-LAB-PLAN.md` is the plan, `docs/adr/` the
+they stand; `docs/recovery/plan.md` is the plan, `docs/architecture/decisions/` the
 decisions, and this is the audit.
 
 ## The four ways a thing can have been shown
@@ -275,7 +275,7 @@ Playwright against the whole chain), and anything on iOS.
 | Workflow | Where it stands |
 |---|---|
 | **Vintage Macintosh recovery** | Every step is built and passes on the reference volumes with a stand-in drive: identified, imaged with a map, partition scheme and filesystem read, files recovered with forks and metadata, documents converted and indexed, the school paper found by words or by sense with its provenance. **Waits on:** the IDE adapter and the drive (P), and a ClarisWorks or MacWrite file through the real converter. This is the first physical test |
-| **Amiga restoration** | Import, identification, cataloguing and recovery pass on amitools' disks. A profile is chosen, FS-UAE starts on a stage, Douglas sees the screen, Frank can type, point and use a joystick. **Waits on:** a Kickstart ROM and a real Workbench disk for step 5, "the image boots" |
+| **Amiga restoration** | Import, identification, cataloguing and recovery pass on amitools' disks. A profile is chosen, FS-UAE starts on a stage, Douglas sees the screen, the owner can type, point and use a joystick. **Waits on:** a Kickstart ROM and a real Workbench disk for step 5, "the image boots" |
 | **Nintendo cartridge preservation** | Reader to library passes against a stand-in Retrode. Launching from Mission Control, playing, and the save in the emulator pass with real RetroArch on a cartridge the test makes. **Waits on:** a reader and a cartridge |
 | **Natural-language operation** | Every operation in the list is one call of the tool and answers correctly. **Waits on:** the real model, measured by `tools/retro-eval.py` after deployment |
 
@@ -321,4 +321,4 @@ recovered configuration, workers' resource use in Mission Control.
    `douglas/fixtures/mac/`, run the tests.
 4. The Performa's drive, through the IDE adapter. Then `attest`.
 5. Ask Douglas what he finds missing, with the tools he then has; it goes
-   in `docs/DOUGLAS-BACKLOG.md`.
+   in `docs/roadmap/backlog.md`.

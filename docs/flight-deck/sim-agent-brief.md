@@ -8,7 +8,7 @@ assumes no prior context.
 ## What exists already
 
 **Flight Deck** is a 2560 × 720 Corsair XENEON Edge touch panel on a Raspberry
-Pi 4B (`Node1`, user `fvm3`), running as a Wayland client under the Pi's
+Pi 4B (`node1`), running as a Wayland client under the Pi's
 existing labwc session. It has five surfaces — DECK, EVALS, NAV, SIM, SCREENS —
 behind a persistent 72 px navigation strip. All but SIM work today.
 
@@ -21,13 +21,13 @@ answering on :9109. **This brief builds the thing that answers.**
 Repo: `JustLikeFrank3/DougMissionControl`, branch `main` — that is where
 the Pi-side work lives. (An older `claude/multi-os-boot-dashboard-5qgfio`
 branch still exists on the remote but is well behind; do not build against it.)
-Design notes in `docs/DESIGN.md`.
+Design notes in `docs/flight-deck/design.md`.
 
 | Host | Address | Runs |
 |---|---|---|
-| Pi (`Node1`) | `192.168.68.51` LAN · `192.168.101.2` direct link | `deck-api` on :8088, the panel, k3s + Prometheus + Grafana (jobContext's, untouched) |
-| Workstation, Windows | `192.168.71.50` (static — see the WOL note in the README) | `boot-agent.ps1` on :9107, GPU exporter on :9106, MSFS 2024 |
-| Workstation, Linux | `192.168.101.1` direct link | exporter on :9105/metrics |
+| Pi (`Node1`) | `192.168.1.51` LAN · `192.168.100.2` direct link | `deck-api` on :8088, the panel, k3s + Prometheus + Grafana (jobContext's, untouched) |
+| Workstation, Windows | `192.168.1.50` (static — see step 5 of [boot setup](../boot/setup.md)) | `boot-agent.ps1` on :9107, GPU exporter on :9106, MSFS 2024 |
+| Workstation, Linux | `192.168.100.1` direct link | exporter on :9105/metrics |
 
 The workstation dual-boots. The Pi is the always-on node.
 
