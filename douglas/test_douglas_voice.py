@@ -12,6 +12,7 @@ import base64
 import email.utils
 import importlib.util
 import re
+import contextlib
 import io
 import json
 import os
@@ -2279,6 +2280,40 @@ check("a search he asks for himself in such a conversation is not made: he is to
        "Not searched. The person's records have been read in this conversation, and while they are part of it you cannot "
        "make a search of your own. Tell the person that, and that it will work again in a new conversation, which they "
        "can start by saying \"new conversation\"."))
+print("-- every decision about a lookup outside is written down, as one line of JSON, and never its words --")
+
+
+def search_lines(run):
+    """What a turn wrote down about lookups outside, as the records it printed."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        got = run()
+    return got, [json.loads(line[len("search "):]) for line in out.getvalue().splitlines() if line.startswith("search ")]
+
+
+mark = journal.tell()        # these turns are for this record alone: the journal's own checks below count without them
+_, ev = search_lines(lambda: now_says("What else should I know?", goes_on=True))
+refusal = next((e for e in ev if e["decision"] == "refused"), {})
+check("his own search refused after the records were read is written down: which tool, which rule, by whom, on which "
+      "line, and what was asked as a hash and a length",
+      ({k: refusal.get(k) for k in ("tool", "rule", "by", "line")}, sorted(refusal.get("asked") or {}),
+       (refusal.get("asked") or {}).get("len")),
+      ({"tool": "search", "rule": "records_read", "by": "model", "line": "phone"}, ["len", "sha"],
+       len("the flooded server room calm")))
+check("and the classifier's no is written down too", [e["rule"] for e in ev if e["decision"] == "not_wanted"],
+      ["classifier_web"])
+check("the words searched for appear nowhere in it", "flooded" in json.dumps(ev), False)
+voice.CONVO["private"] = False
+NOW["script"], NOW["answer"]["web"] = script, {"query": "sony xm6 review"}
+_, ev = search_lines(lambda: now_says("Is the XM6 worth buying? What do the reviews say?"))
+check("the program's search: wanted by the classifier, then run, with how many results and how long, and by whom",
+      [(e["decision"], e.get("rule"), e.get("by"), e.get("outcome"), e.get("results"), "ms" in e) for e in ev],
+      [("wanted", "classifier_web", None, None, None, False), ("ran", "", "program", "results", 1, True)])
+NOW["script"], NOW["answer"]["web"] = own, None
+voice.CONVO["private"] = True
+NOW["calls"].clear()
+journal.seek(mark)
+journal.truncate()
 voice.TOOLS["reddit"] = (lambda query="", subreddit="", thread="": (NOW["calls"].append(("reddit", query)), "What people on Reddit wrote.")[1],
                          "Search Reddit.", {"query": {"type": "string"}}, [])
 check("nor a search of Reddit, and the program's own is still let through",

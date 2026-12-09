@@ -144,9 +144,11 @@ class OwnerConversation:
                 original = str(said[-1] if said else "").casefold()
                 if (v.re.search(r"\b(?:uncle|aunt|family|my (?:friend|relative|child|parent|partner|colleague))\b",original)
                         and not v.re.search(r"\b(?:public|online|web|internet|wikipedia)\b",original)):
+                    v.search_event("refused",name,query,"owner_family_word",theirs)
                     return "Use local evidence for this personal question."
                 if not isinstance(query,dict) or any(str(value).strip().casefold() not in original
                                                     for value in query.values() if value):
+                    v.search_event("refused",name,query,"owner_not_verbatim",theirs)
                     return "Use the exact public search terms supplied by the person."
             return run_tool(name,args,quiet,theirs)
         v.run_tool = scoped_tool
