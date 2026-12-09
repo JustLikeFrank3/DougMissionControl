@@ -12,7 +12,7 @@ import { drawAllSparks } from './js/spark.js';
 import { dspPoll } from './js/screens.js';
 import { npPoll } from './js/media.js';
 import { douglasPoll, wireDouglas, paintDouglasTile } from './js/douglas.js';
-import { wireDeckFace, deckFaceNotices } from './js/deckface.js';
+import { wireDeckFace, deckFaceNotices, deckFaceSaw } from './js/deckface.js';
 import { navNotices } from './js/notices.js';
 import { vizPoll } from './js/viz.js';
 import { wireIdle, idlePoll, paintIdle } from './js/idle.js';
@@ -373,6 +373,10 @@ import { warningPoll } from './js/warnings.js';
     paintDouglasTile(dgl);
     var open = navNotices(dgl.notices);
     deckFaceNotices(!!open && open.critical);       // a critical notice has the screen before his face
+    // Something on the deck changed (a machine came or went, a notice came
+    // in): his face may look over at it. Only what is already on the panel.
+    deckFaceSaw([mini.up, mobile.up, dgl.up, (s.voice || {}).up].map(function (u) { return u ? 1 : 0; }).join('') +
+                '/' + (open ? open.text : ''));
 
     // DougVoice: Douglas's ears and mouth. The satellite row is whether it
     // is listening for Douglas, which is the only job it has.

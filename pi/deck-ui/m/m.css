@@ -137,7 +137,7 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .av[hidden] { display: none; }
 .av > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
           transition: opacity .16s linear; }
-.av .av-loop, .av .av-speak { opacity: 0; }
+.av .av-loop, .av .av-live, .av .av-speak { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .av > * { transition: none; } }
 
 .log { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto;
@@ -531,4 +531,4 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 
 /* Preserve canonical robot proportions; letterbox with its charcoal backdrop. */
 .av { background: #373737; }
-.av .av-still, .av .av-loop, .av .av-speak { object-fit: contain; }
+.av .av-still, .av .av-loop, .av .av-live, .av .av-speak { object-fit: contain; }

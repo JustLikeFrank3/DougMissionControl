@@ -581,6 +581,28 @@ def avatar_motion():
     return {}
 
 
+FACE_EXPRESSIONS = ("amused", "exasperated", "curious", "satisfied", "excited")
+
+
+def job_word(job, now: float) -> str:
+    """How his workshop job stands, in one word, for a face: "running";
+    "done" or "failed" for a few seconds after it ends; else nothing. A job
+    stopped, or finished with only part of what was asked, is nothing."""
+    if not job:
+        return ""
+    if job.get("running"):
+        return "running"
+    ended = job.get("ended")
+    report = job.get("report") or {}
+    if not isinstance(ended, (int, float)) or not 0 <= now - ended < 4:
+        return ""
+    if report.get("state") == "done" and report.get("outcome") == "complete":
+        return "done"
+    if report.get("state") == "failed" or report.get("outcome") == "unmet":
+        return "failed"
+    return ""
+
+
 def voice_brief() -> dict:
     """What the pipeline is doing in one word, and whether something of his
     is waiting for a yes. For a screen that only has to follow him (his
@@ -615,6 +637,8 @@ def voice_brief() -> dict:
                        if w else None,
             **({"avatar_error": True} if v.get("avatar_error") else {}),
             **({"completed": True} if v.get("avatar_completed") else {}),
+            **({"job": job_word(v.get("job"), time.time())} if job_word(v.get("job"), time.time()) else {}),
+            **({"expression": v["expression"]} if v.get("expression") in FACE_EXPRESSIONS else {}),
             **({"muted": True} if (v.get("audio") or {}).get("muted") is True else {}),
             **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
             **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
@@ -641,8 +665,12 @@ def voice_state() -> dict:
     ended = (job or {}).get("ended")
     completed = (job and not job["running"] and report.get("state") == "done"
                  and report.get("outcome") == "complete" and ended and 0 <= now - ended < 4)
+    expression, until = v.get("expression"), v.get("expression_until")
     return {"state": str(v.get("state") or "absent"),
             **({"avatar_completed": True} if completed else {}),
+            # How a face may be set for a moment: one known word, briefly.
+            **({"expression": expression} if expression in FACE_EXPRESSIONS and isinstance(until, (int, float))
+               and now < until <= now + 15 else {}),
             **({"avatar_error": True} if isinstance(error_until, (int, float)) and now < error_until <= now + 4 else {}),
             # Which line the turn in hand came in on, as a short word or
             # nothing: for a screen in the house to tell a turn it is part

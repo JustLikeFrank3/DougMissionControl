@@ -21,7 +21,10 @@
    button under it says which way it is being used and changes it.
 
    While it is on it asks deck-api one small thing, what he is doing, in
-   one word: twice a second during a turn, every two seconds otherwise.
+   one word: twice a second during a turn, every 0.7 s while his face is
+   showing, every two seconds otherwise. Between those answers he moves by
+   himself (demeanor.js), and a press of the talk button has him look up
+   at once, before any answer.
    The workstation being off, gaming, or not set up is not an error: the
    layer is simply not there and nothing waits for it. */
 
@@ -30,6 +33,7 @@ import { createAvatar, presentation, deckMode, deckShows, stillAway } from './av
 
 var KEY = 'deck-avatar', STILL_KEY = 'deck-avatar-still';
 var IDLE_MS = 2000, BUSY_MS = 500, STATUS_MS = 15000;
+var SEEN_MS = 700;      // idle, with his face on screen: the wake word should not wait two seconds to show
 var LABEL = { classic: 'FACE · OFF', auto: 'FACE · AUTO', always: 'FACE · ALWAYS' };
 var SAYS = { listening: 'LISTENING', thinking: 'THINKING', speaking: 'SPEAKING', approval: 'AWAITING APPROVAL', error: 'ERROR', sleeping: 'SLEEPING', completed: 'TASK COMPLETE', offline: 'OFFLINE', idle: '' };
 
@@ -85,7 +89,8 @@ function paint() {
 
 function pace() {
   var want = mode === 'classic' || !(status && status.up) ? 0
-    : voice && voice.state !== 'idle' && voice.state !== 'absent' ? BUSY_MS : IDLE_MS;
+    : voice && voice.state !== 'idle' && voice.state !== 'absent' ? BUSY_MS
+    : last !== 'off' ? SEEN_MS : IDLE_MS;
   if (want === timerMs) return;
   if (timer) { clearInterval(timer); timer = null; }
   timerMs = want;
@@ -126,6 +131,17 @@ function start() {
   if (!statusTimer) statusTimer = setInterval(check, STATUS_MS);
 }
 
+/* What the deck shows changed (a machine came or went, a notice came in):
+   deck.js hands a short summary of it here every frame. A change, after the
+   first, is something his face may look over at. */
+var sawLast = null;
+export function deckFaceSaw(summary) {
+  if (summary === sawLast) return;
+  var first = sawLast === null;
+  sawLast = summary;
+  if (!first && face) face.event('notice');
+}
+
 /* A critical notice has the screen first: deck.js hands the frame's count
    of them here, as it hands it to the top bar. */
 export function deckFaceNotices(critical) {
@@ -146,6 +162,8 @@ export function wireDeckFace() {
   }
   $('dgl-face-mode').addEventListener('click', cycle);
   $('deckface-mode').addEventListener('click', cycle);
+  // Pressed to talk: he looks up at once, before deck-api has heard of it.
+  $('dgl-ptt').addEventListener('pointerdown', function () { if (face) face.event('addressed'); });
   $('deckface').addEventListener('click', function () {      // put away: see stillAway
     var st = state();
     dismissed = true;

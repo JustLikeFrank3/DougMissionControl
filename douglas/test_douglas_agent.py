@@ -144,6 +144,31 @@ for state, outcome, age, want in (("done","complete",1,True), ("done","partial",
     check("completion uses a fresh successful ledger outcome", bool(agent.voice_brief().get("completed")), want)
 
 
+now = time.time()
+check("how a job stands for a face, in one word: running; done or failed for a few seconds after it ends; "
+      "a job stopped or only partly done is nothing",
+      [agent.job_word(j, now) for j in (
+          {"running": True}, {"running": False, "ended": now - 1, "report": {"state": "done", "outcome": "complete"}},
+          {"running": False, "ended": now - 1, "report": {"state": "failed"}},
+          {"running": False, "ended": now - 1, "report": {"state": "done", "outcome": "unmet"}},
+          {"running": False, "ended": now - 1, "report": {"state": "stopped"}},
+          {"running": False, "ended": now - 1, "report": {"state": "done", "outcome": "partial"}},
+          {"running": False, "ended": now - 9, "report": {"state": "failed"}}, None)],
+      ["running", "done", "failed", "failed", "", "", "", ""])
+
+
+def brief_expression(word, until):
+    with open(voice_file, "w") as f:
+        json.dump({"state": "idle", "ts": time.time(), "expression": word, "expression_until": until}, f)
+    return agent.voice_brief().get("expression")
+
+
+check("a cue for his face is one known word, and only while it lasts (never past 15 s ahead)",
+      [brief_expression(w, time.time() + u) for w, u in
+       (("amused", 5), ("amused", -1), ("amused", 60), ("furious", 5), ("<amused>", 5), (["amused"], 5))],
+      ["amused", None, None, None, None, None])
+
+
 motion_file = voice_file + ".motion"
 for age, steps, valid in ((.03,"08",True),(.20,"08",False),(0,"09",False)):
     with open(motion_file,"w") as f:

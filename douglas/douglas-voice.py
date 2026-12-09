@@ -614,6 +614,11 @@ MIC_PIECE_S = 20.0                  # a meeting's sound is handed over this much
 MIC_PIECES_HELD = 30                # and this many pieces wait here, in memory, for a door that is shut
 
 STATES = ("idle", "listening", "thinking", "speaking")
+# How his face may be set for a moment, when something says so: a word from
+# this list and nothing else, for a few seconds. A screen's face plays it (or
+# not); nothing else reads it. Expressions, not claims of feeling.
+EXPRESSIONS = ("amused", "exasperated", "curious", "satisfied", "excited")
+EXPRESSION_MOST_S = 15.0
 VIAS = ("voice", "chat", "deck", "phone", API_VIA, EDITOR_VIA, CHATGPT_VIA, OPS_VIA)
 # Lines on which it is not the owner speaking: whoever looks after the
 # machine, and ChatGPT. They are answered. Nothing they say is noted down,
@@ -639,6 +644,8 @@ class StateFile:
         self.satellite = False
         self.last_turn: float | None = None
         self.avatar_error_until = 0.0
+        self.expression = ""            # a word from EXPRESSIONS, until expression_until
+        self.expression_until = 0.0
         self.eyes = False               # a vision model is configured
         self.shot = 0                   # the long side of a photo he can use, if more than a screen sends
         self.heard: dict | None = None  # the last time it listened: how long, how loud, how many words
@@ -655,7 +662,21 @@ class StateFile:
         return {**more, "state": self.state, "line": self.line, "satellite": self.satellite, "eyes": self.eyes,
                 "shot": self.shot,
                 "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard,
-                **({"avatar_error_until": self.avatar_error_until} if self.avatar_error_until > time.time() else {})}
+                **({"avatar_error_until": self.avatar_error_until} if self.avatar_error_until > time.time() else {}),
+                **({"expression": self.expression, "expression_until": self.expression_until}
+                   if self.expression and self.expression_until > time.time() else {})}
+
+    def express(self, word: str, seconds: float = 8.0) -> bool:
+        """Let a face be set this way for a few seconds: one of EXPRESSIONS,
+        or nothing happens. For a cue the reply itself carries; nothing here
+        asks a model for one."""
+        if word not in EXPRESSIONS:
+            return False
+        with self._lock:
+            self.expression = word
+            self.expression_until = time.time() + max(1.0, min(float(seconds), EXPRESSION_MOST_S))
+            self._write()
+        return True
 
     def update(self, **kw) -> None:
         """Change any of state / line / satellite / last_turn; writes if

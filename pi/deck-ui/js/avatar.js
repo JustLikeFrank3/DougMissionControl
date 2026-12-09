@@ -11,16 +11,26 @@
    missing or cut off costs the voice nothing, and what is left on screen is
    him not speaking, or the still portrait.
 
-   Three layers, bottom to top: the still (always there), a short loop of
-   him idle / listening / thinking (an MP4, muted, played round), and a
-   canvas of speaking frames that is only opaque while he speaks.
+   Layers, bottom to top: the still (always there), a short loop of him
+   idle / listening / thinking (an MP4, muted, played round), the live
+   layer, and a canvas of speaking frames that is only opaque while he
+   speaks. For the robot, where this screen has WebGL, the live layer
+   takes the loops' place: demeanor.js decides how he looks about him and
+   robotface.js draws it from the still, here, with no workstation and no
+   model. It is drawn only while it is seen, and only when something in it
+   has moved; his speaking frames always cover it.
 
    The first half of this file is pure and is what tests/test_deck_ui.mjs
    covers; the second half is the DOM around it. */
 
+import { createDemeanor, poseDistance } from './demeanor.js';
+import { createRobotFace } from './robotface.js';
+
 export var PREROLL_FRAMES = 3;     // frames in hand before the voice is started
 export var PREROLL_MAX_MS = 700;   // and the longest the voice is kept waiting for them
 export var DECODE_AHEAD = 6;       // frames decoded past the one showing
+export var LIVE_FPS = 30;          // the live layer's most frames a second
+export var LIVE_STILL = 0.5;       // a pose that moved less than this is not drawn again
 var HOUSE_CLOCK = 0xFFFFFFFF;      // a record that carries a time, not a picture
 
 /* ── pure ──────────────────────────────────────────────────────────── */
@@ -180,24 +190,85 @@ export function createAvatar(opts) {
   root.classList.add('av');
   root.innerHTML = '<img class="av-still" alt="Douglas">' +
     '<video class="av-loop" muted loop playsinline preload="auto"></video>' +
+    '<canvas class="av-live"></canvas>' +
     '<canvas class="av-speak"></canvas><span class="av-lights" aria-hidden="true"></span>' +
     '<span class="av-status" role="status"></span>' ;
   var still = root.querySelector('.av-still');
   var loop = root.querySelector('.av-loop');
   var canvas = root.querySelector('.av-speak');
+  var liveCanvas = root.querySelector('.av-live');
   var ctx;
   try { ctx = canvas.getContext('2d'); } catch (e) { /* the still and video are independent */ }
   loop.muted = true;                       // never a sound from here, whatever the file holds
   loop.defaultMuted = true;
 
-  var state = 'off', loops = [], up = false, look = '';
+  var state = 'off', loops = [], up = false, look = '', identity = '';
+  var mood = createDemeanor({ now: performance.now() / 1000 });
+  var live = null, liveBroken = !!opts.noLive, liveRaf = 0, lastPose = null, lastStep = 0, signals = {};
+  var drawn = 0;                           // frames the live layer has drawn, for the bench
   var epoch = 0;                           // every stop and every new speech advances it
   var cur = null;                          // the speech showing now
   var raf = 0;
 
   function show(el, on) { el.style.opacity = on ? '1' : '0'; }
 
+  /* -- the live layer ------------------------------------------------ */
+
+  function liveCan() { return !reduced && !liveBroken && identity === 'robot'; }
+  function liveSeen() {
+    return liveCan() && state !== 'off' && !root.hidden && !(typeof document !== 'undefined' && document.hidden);
+  }
+  function context() {
+    var s = signals || {};
+    mood.setContext({ state: state, pending: !!s.pending, recorder: s.recorder || '', job: s.job || '',
+                      quiet: !!s.quiet, muted: !!s.muted, cue: s.cue || '' });
+  }
+  function liveStart() {
+    if (!liveRaf && liveSeen()) liveRaf = requestAnimationFrame(liveTick);
+    if (!liveSeen()) show(liveCanvas, false);
+  }
+  function liveTick(ts) {
+    liveRaf = 0;
+    if (!liveSeen()) { show(liveCanvas, false); return; }
+    liveRaf = requestAnimationFrame(liveTick);
+    if (ts - lastStep < 1000 / LIVE_FPS - 3) return;
+    lastStep = ts;
+    var p = mood.step(ts / 1000);
+    if (cur && cur.shown >= 0) return;                       // his speaking frames are over it
+    if (!still.complete || !still.naturalWidth) return;      // nothing to draw from yet
+    if (!live) { warm(); if (!live) return; }
+    if (liveCanvas.style.opacity === '1' && poseDistance(p, lastPose) < LIVE_STILL) return;
+    if (live.draw(p)) { lastPose = p; drawn++; show(liveCanvas, true); }
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', liveStart);
+  }
+  /* This screen cannot draw him (no WebGL, or it was lost): the loops, as
+     before. */
+  function fallBack() {
+    liveBroken = true;
+    live = null;
+    show(liveCanvas, false);
+    if (state !== 'off') setLoop(state === 'speaking' ? 'idle' : state);
+  }
+  /* The shader is built and the picture handed to the graphics card as soon
+     as the still has come, so that the first look of a turn is not the one
+     that waits for it (measured: a quarter of a second on the workstation). */
+  function warm() {
+    if (live || !liveCan() || !still.naturalWidth) return;
+    live = createRobotFace(liveCanvas, still, { onLost: fallBack });
+    if (!live) { fallBack(); return; }
+    live.draw(mood.step(performance.now() / 1000));
+  }
+  if (still.addEventListener) still.addEventListener('load', warm);
+
   function setLoop(name) {
+    if (liveCan()) {                       // drawn here instead: no loop fetched or played
+      show(loop, false);
+      try { loop.pause(); } catch (e) { /* not playing */ }
+      liveStart();
+      return;
+    }
     if (reduced || loops.indexOf(name) < 0) {
       show(loop, false);
       try { loop.pause(); } catch (e) { /* not playing */ }
@@ -219,6 +290,8 @@ export function createAvatar(opts) {
 
   function setSignals(s) {
     s = s || {};
+    signals = s;
+    context();
     root.classList.toggle('av-pending', !!s.pending);
     var words = [s.recorder === 'recording' ? '● REC' : s.recorder === 'paused' ? 'REC PAUSED' : '',
       s.muted ? 'MIC MUTED' : '', s.pending ? 'APPROVAL' : '', state === 'offline' ? 'OFFLINE' : ''].filter(Boolean);
@@ -234,6 +307,7 @@ export function createAvatar(opts) {
     state = next;
     root.dataset.state = next;
     root.hidden = next === 'off';
+    context();
     if (next === 'off') { stop(); loop.pause(); return; }
     if (next === 'offline') stop(true);
     if (!still.getAttribute('src')) still.src = api(byLook('/api/avatar/portrait', look));
@@ -246,10 +320,13 @@ export function createAvatar(opts) {
     if (!st) { up = false; loops = []; stop(true); show(loop, false); loop.pause(); return; }
     up = !!(st && st.up && st.animated !== false);
     loops = (st && st.loops) || [];
+    identity = (st && st.identity) || '';
     var now = (st && st.look) || '';
     if (now !== look) {                    // a different portrait: what is on screen is the old one
       look = now;
       loop.dataset.name = '';
+      if (live) live.reload();
+      lastPose = null;
       if (state !== 'off') still.src = api(byLook('/api/avatar/portrait', look));
       else still.removeAttribute('src');
     }
@@ -413,14 +490,25 @@ export function createAvatar(opts) {
     motionPreference.addEventListener('change', function () {
       reduced = !!opts.still || motionPreference.matches;
       root.classList.toggle('av-reduced', reduced);
-      if (reduced) stop(true);
+      if (reduced) { stop(true); show(liveCanvas, false); }
       setLoop(state === 'speaking' ? 'idle' : state);
     });
   }
 
+  /* Something this screen saw for itself: 'addressed' (the talk button
+     pressed), 'notice' (something new on the deck), 'touch'. */
+  function event(name, detail) {
+    var did = mood.event(name, detail);
+    liveStart();
+    return did;
+  }
+
   return {
     setState: setState, setSignals: setSignals, setStatus: setStatus, speak: speak, mirror: mirror, stop: stop,
+    event: event,
     get state() { return state; },
+    get live() { return { on: liveCan() && !!live, seen: liveSeen(), drawn: drawn, mood: mood.mood, pose: lastPose,
+                          expression: mood.expression }; },
     get speaking() { return !!cur; },
     get mirroring() { return !!(cur && cur.house); },
     /* For the fixture page: how the speech showing now is getting on. */

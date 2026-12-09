@@ -519,6 +519,66 @@ or leave both and keep the two switches off. Any one is enough.
   offered under Linux"). No screen sends it, and without it every drawing
   is as it was: its own. Anything that is not such a number is refused.
 
+## Between words (the robot)
+
+When he is not speaking, a screen with WebGL draws the robot itself:
+`pi/deck-ui/js/demeanor.js` decides how he carries himself and
+`pi/deck-ui/js/robotface.js` draws it from the still in one shader pass. It
+replaces the idle / listening / thinking / approval / error / sleeping /
+completed loops on that screen, and needs neither the workstation nor any
+model. The speaking frames are unchanged and always drawn over it. A screen
+without WebGL, a legacy portrait, or "reduce motion" gets the loops or the
+still as before.
+
+- **Layers**: mood (from what the screen is told), a short expression on top
+  (amused, exasperated, curious, satisfied, excited), gaze with the head
+  following, blinks, mechanical fidgets with cooldowns, antennas on springs.
+  Random choices are weighted and seeded; some stretches he simply sits still.
+- **Idle**: attentive for 25 s after anything happens, neutral until 3.5 min,
+  then increasingly bored, resting from 14 min (`PACE`). Being addressed
+  (state `listening`, or the talk button pressed on the panel) brings him to
+  attention within about 0.2 s of the screen knowing, from anything.
+- **What drives it**: the state word, the approval and recorder flags, a
+  workshop job running / done / failed, the deck's own machines and notices
+  changing, and an optional cue: one of the five expression words, which
+  `douglas-voice`'s `StateFile.express()` can set for up to 15 s and which
+  douglas-agent and deck-api pass on only if it is one of them. Nothing sets
+  it yet; nothing asks a model for one.
+- **Cost**: it steps at most 30 times a second, draws only when the pose has
+  visibly moved, and stops when the face is off, hidden or the page is not
+  visible. The shader is built when the still loads, not at the first look.
+- **The eyes**: the eyeballs are at x .381 / .616, y .495 on the portrait (the
+  Python renderer's .392 / .605 are the irises, which look slightly inward);
+  the gaze warp, shutters and glow are centred there.
+- **The brows and mouth** (8 December 2026, made bigger after the first look
+  on the panel): a brow sits on its eye's ring (brow y .37–.445, ring from
+  .435), so lifting it alone uncovers the ring and copies it. Each brow goes up
+  as one piece, evenly across its whole ring, and the band from it down to the
+  iris (.425–.462) stretches; values past ±1.2 are clipped. The mouth's line
+  (corners .385 / .62 at y .65) is bent as a whole, corners up and the middle
+  held, not lifted at two points. Every warp's gain stays below where its
+  slope reaches 1, the point at which the picture would fold over itself.
+
+Measured 7 December 2026, `pi/deck-ui/avatar-ambient.html?bench=30`, 460 px
+face, headless Chrome 150 on the workstation, against the 34 s idle loop the
+robot renderer makes (512 px, 25 fps):
+
+| Chrome CPU, % of one core | still only | the idle loop (before) | live (after) |
+|---|---|---|---|
+| RTX 5060 Ti (ANGLE / GL) | 3.8 | 10.7 | 4.2 |
+| software GL (SwiftShader) | 14.5 | 122.9 | 59.0 |
+
+Page frame time p99 was 16.8 ms in every case; the live face drew 3–5 frames
+a second on average (it is still most of the time). Before the shader was
+built ahead, its first draw took 250 ms.
+
+**Not measured**: anything on the panel itself. A second, headless Chromium
+on node1 would not get the Pi's GPU (EGL wants a display) and would not load
+a page without one, so frame rate, GPU load, temperature and memory on the Pi
+4 are still to do, on the panel. The kiosk was sampled once beforehand
+(whatever it was showing, 2 minutes): Chromium 77 % of a core, its GPU
+process 33 %, 59 °C, not throttled.
+
 ## Where this differs from the spec
 
 - **Frames over HTTP, not WebRTC.** Timestamped JPEGs on a canvas, matched

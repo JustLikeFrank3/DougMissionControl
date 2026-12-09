@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flight Deck — his face between words</title>
+<!-- Douglas's face as the panel draws it when he is not speaking, with no
+     Douglas, no deck-api and no workstation: the still from assets/, the
+     live layer (demeanor.js + robotface.js) moving it here. The buttons put
+     him in each state, hand him the signals the deck would, and send the
+     events the deck sees itself. Nothing is asked of anybody.
+
+     ?bench=SECONDS&mode=live|loop|still  runs one measurement and writes it
+     into #result as JSON (frames a second the page managed, frames the face
+     drew, script time a frame). mode=loop plays &src= (an MP4 of a loop, as
+     the workstation makes them) the way the panel did before; still draws
+     nothing. ?fast=N runs his clock N times faster, to see an evening's
+     boredom in a minute. -->
+<style>
+  :root { --bg:#0b0f15; --pan:#131a24; --ln:#232e3e; --fg:#e2e9f2; --mut:#7f8da2; --cy:#56cfe1; --am:#e6a339;
+          --mono: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:12px; background:var(--bg); color:var(--fg); font-family:var(--mono); font-size:13px; }
+  main { display:grid; grid-template-columns: 460px 1fr; gap:14px; align-items:start; }
+  .av { position:relative; width:460px; aspect-ratio:1; border-radius:10px; overflow:hidden; background:#373737; }
+  .av[hidden] { display:block; visibility:hidden; }
+  .av > * { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transition:opacity .16s linear; }
+  .av .av-loop, .av .av-live, .av .av-speak { opacity:0; }
+  .av .av-status:empty { display:none; }
+  .av .av-status { inset:3% auto auto 50%; width:auto; height:auto; transform:translateX(-50%); color:#f27172; font-size:11px; }
+  .row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .row b { width:100%; color:var(--mut); font-weight:normal; font-size:11px; letter-spacing:.1em; }
+  button { background:var(--pan); color:var(--cy); border:1px solid var(--ln); border-radius:6px; padding:7px 10px; font:inherit; cursor:pointer; }
+  button.on { border-color:var(--cy); background:#183040; }
+  pre { margin:0; white-space:pre-wrap; color:var(--am); }
+  video.base { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+</style>
+</head>
+<body>
+<main>
+  <div id="face"></div>
+  <div>
+    <div class="row" id="states"><b>STATE (WHAT THE DECK IS TOLD)</b>
+      <button data-s="idle">IDLE</button><button data-s="listening">LISTENING</button><button data-s="thinking">THINKING</button>
+      <button data-s="speaking">SPEAKING</button><button data-s="approval">APPROVAL</button><button data-s="completed">COMPLETED</button>
+      <button data-s="error">ERROR</button><button data-s="sleeping">SLEEPING</button><button data-s="offline">OFFLINE</button>
+    </div>
+    <div class="row" id="signals"><b>SIGNALS</b>
+      <button data-g="job=running">JOB RUNNING</button><button data-g="job=done">JOB DONE</button><button data-g="job=failed">JOB FAILED</button>
+      <button data-g="recorder=recording">SECRETARY RECORDING</button><button data-g="clear">CLEAR</button>
+    </div>
+    <div class="row" id="events"><b>EVENTS AND CUES</b>
+      <button data-e="addressed">ADDRESSED</button><button data-e="notice">FLEET NOTICE</button>
+      <button data-e="amused">AMUSED</button><button data-e="exasperated">EXASPERATED</button><button data-e="curious">CURIOUS</button>
+      <button data-e="satisfied">SATISFIED</button><button data-e="excited">EXCITED</button>
+    </div>
+    <div class="row" id="clock"><b>HIS CLOCK</b>
+      <button data-f="1">×1</button><button data-f="10">×10</button><button data-f="60">×60</button>
+    </div>
+    <pre id="read"></pre>
+    <pre id="result"></pre>
+  </div>
+</main>
+<script type="module">
+import { createAvatar } from './js/avatar.js';
+const q = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const bench = +q.get('bench') || 0, mode = q.get('mode') || 'live';
+let fast = +q.get('fast') || 1;
+
+// His clock, faster on request: the page's own performance.now() is what
+// avatar.js steps him with, so it is the one sped up.
+const realNow = performance.now.bind(performance);
+const t0 = realNow();
+let base = t0, baseReal = t0;            // changing speed carries on from where his clock is
+performance.now = () => base + (realNow() - baseReal) * fast;
+function setFast(f) { base = performance.now(); baseReal = realNow(); fast = f; }
+const realRaf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = cb => realRaf(ts => cb(performance.now()));
+
+let face = null;
+if (mode !== 'loop') {
+  face = createAvatar({ root: $('face'), api: p => p.startsWith('/api/avatar/portrait') ? 'assets/douglas-robot.jpg' : p,
+                        noLive: mode === 'still' });
+  face.setStatus({ configured: true, up: true, identity: 'robot', animated: false, renderer: 'static', loops: [] });
+  face.setState('idle');
+} else {
+  $('face').className = 'av';
+  $('face').innerHTML = '<img class="av-still" src="assets/douglas-robot.jpg"><video class="base" muted loop playsinline autoplay src="' +
+    (q.get('src') || 'loop-idle.mp4') + '"></video>';
+}
+
+let sig = {};
+function signals() { face && face.setSignals(sig); }
+document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('on', x === b));
+  face.setState(b.dataset.s);
+});
+document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+  if (b.dataset.g === 'clear') sig = {};
+  else { const [k, v] = b.dataset.g.split('='); sig[k] = v; }
+  signals();
+});
+document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => face.event(b.dataset.e));
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => setFast(+b.dataset.f));
+
+// What he is up to, read twice a second.
+let frames = 0, last = realNow(), fps = 0;
+(function count() { frames++; realRaf(count); })();
+setInterval(() => {
+  const n = realNow();
+  fps = frames * 1000 / (n - last); frames = 0; last = n;
+  if (face) {
+    const l = face.live;
+    $('read').textContent = `lids ${l.pose ? l.pose.lidL.toFixed(2)+"/"+l.pose.lidR.toFixed(2)+" dim "+l.pose.dim.toFixed(2) : "-"} · mood ${l.mood}${l.expression ? ' · ' + l.expression : ''}\nlive ${l.on ? 'on' : 'off'} · drawn ${l.drawn}` +
+      ` · page ${fps.toFixed(0)} fps · clock ×${fast}\nidle for ${((performance.now() - t0) / 1000).toFixed(0)} s of his time`;
+  }
+}, 500);
+
+// One measurement: how often the page got a frame, how many the face drew,
+// and how long each frame's script took.
+if (bench) {
+  const gaps = [];
+  let prev = 0, end = realNow() + bench * 1000, drawn0 = face ? face.live.drawn : 0;
+  const start = realNow();
+  (function m(ts) {
+    if (prev) gaps.push(ts - prev);
+    prev = ts;
+    if (ts < end) realRaf(m);
+    else {
+      gaps.sort((a, b) => a - b);
+      const sec = (realNow() - start) / 1000;
+      const out = { mode, seconds: +sec.toFixed(1), page_fps: +(gaps.length / sec).toFixed(1),
+        frame_ms_p50: +gaps[Math.floor(gaps.length * .5)].toFixed(1), frame_ms_p99: +gaps[Math.floor(gaps.length * .99)].toFixed(1),
+        frame_ms_max: +gaps[gaps.length - 1].toFixed(1),
+        face_draws_per_s: face ? +((face.live.drawn - drawn0) / sec).toFixed(1) : null,
+        live: face ? face.live.on : false, mood: face ? face.live.mood : '' };
+      $('result').textContent = JSON.stringify(out);
+      document.title = 'DONE ' + JSON.stringify(out);
+    }
+  })(realNow());
+}
+</script>
+</body>
+</html>

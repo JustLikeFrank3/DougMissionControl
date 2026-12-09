@@ -218,6 +218,20 @@ real_lines, d.FACE_LINES = d.FACE_LINES, frozenset({"voice"})
 check("which lines the face is for is the owner's setting", [face_for(l)["quiet"] for l in ("voice", "phone")],
       [False, True])
 d.FACE_LINES = real_lines
+def face_with(**more):
+    VOICE["says"] = dict({"state": "idle", "pending": False}, **more)
+    d._avatar_state.update(at=0.0, got=None)
+    return json.loads(call("/api/avatar/state")[2])
+
+
+check("how his workshop job stands and a cue for his face are one known word each, passed on as they are",
+      [(face_with(job=j, expression=e).get("job"), face_with(job=j, expression=e).get("cue"))
+       for j, e in (("running", "amused"), ("done", "curious"), ("failed", "exasperated"))],
+      [("running", "amused"), ("done", "curious"), ("failed", "exasperated")])
+check("anything else is nothing: no other word, no text, no shape it might hide something in",
+      [face_with(job=j, expression=e) for j, e in (("finished", "furious"), ("Running", "<b>amused</b>"),
+                                                     ({"running": True}, ["amused"]), (1, None))],
+      [{"state": "idle", "pending": False, "quiet": False}] * 4)
 VOICE["says"] = {"state": "dancing"}
 d._avatar_state.update(at=0.0, got=None)
 check("a state that is not one is no state", json.loads(call("/api/avatar/state")[2]), {"state": "absent", "pending": False})

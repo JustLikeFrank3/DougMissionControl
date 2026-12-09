@@ -106,6 +106,16 @@ check("which line the turn in hand is on is written with it", (on_disk()["state"
       ("thinking", "editor"))
 st.update(state="speaking")
 check("and stays while the turn goes on", on_disk()["line"], "editor")
+check("a word for his face is one of a few, and nothing else is written",
+      [st.express(w) for w in ("amused", "furious", "<amused>", "")], [True, False, False, False])
+check("written with a time it ends, never more than fifteen seconds ahead",
+      (on_disk()["expression"], 0 < on_disk()["expression_until"] - time.time() <= 15,
+       agent.voice_brief().get("expression")), ("amused", True, "amused"))
+st.express("curious", 600)
+check("however long it is asked for", on_disk()["expression_until"] - time.time() <= 15, True)
+st.expression_until = time.time() - 1
+st.heartbeat()
+check("and gone from the file once it has", "expression" in on_disk(), False)
 st.update(state="idle")
 check("between turns there is no line", (on_disk()["state"], on_disk()["line"]), ("idle", ""))
 st.update(state="thinking", line="nonsense")
