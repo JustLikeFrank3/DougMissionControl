@@ -27,3 +27,4 @@ avatar/avatar.env
 avatar/cache/
 avatar/bench/results/*.mp4
 avatar/bench/results/*.jpg
+screenshots-all/

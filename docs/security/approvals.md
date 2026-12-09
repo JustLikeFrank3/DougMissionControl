@@ -16,9 +16,17 @@ screens as a line of his and is in the record of what he did, with which
 screen it came from. It travels the owner's path and no other: the deck's
 token to the Pi, the agent's to Douglas, the pipeline's own to the pipeline.
 
-![TOOLS](../img/douglas-tools.png)
+![TOOLS tab on the panel: each thing Douglas could use (memory, the machines at home, the Ring cameras, Retro Lab, his own machine, weather, news, Wikipedia, web pages, web search, looking at, drawing and editing pictures) with an ON switch, and Reddit search shown as not set up](../assets/douglas/tools.png)
 
-![WHAT HE MAY USE](../img/douglas-phone-tools.png)
+*TOOLS on the running panel, 8 December 2026: everything he may use is on
+except Reddit search, which is not set up. A tap switches one off; switching
+it on again takes a hold.*
+
+<img src="../assets/mobile/douglas-phone-tools.png" alt="WHAT HE MAY USE on the phone page: the same switches, with web search off and showing OFF · HOLD" width="374">
+
+*The same switches on the phone page, rendered from the real UI against
+made-up settings (24 November 2026), with web search switched off to show
+the held switch.*
 
 That is also where a yes for the chat page comes from. Asked there for
 something that needs one, he reads it back as anywhere, and says that a yes

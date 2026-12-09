@@ -6,22 +6,33 @@ Five surfaces behind a persistent 72 px strip, all of them live at once —
 nothing is unmounted when you look away, because reloading the Grafana frame
 would restart the playlist every time you glance at DECK.
 
-These are rendered from the real `deck-ui` at true panel pixels by
-`tools/screenshots.mjs`, against a scripted state frame. They are what the
-panel looks like, not a mock-up, and they can be regenerated after any change.
+Two kinds of picture are on this page, and each caption says which it is.
+DECK, SCREENS, DOUGLAS and IDLE are **live captures** of the running panel,
+taken at true panel pixels on 8 December 2026 with the network addresses and
+personal names covered. NAV, SIM and AUDIO only have something to show while
+the simulator is flying or music is playing, so those three are **rendered**
+from the real `deck-ui` by `tools/screenshots.mjs` against a scripted state
+frame: the layout is the panel's own, the numbers are made up. The full list
+is in the [asset catalogue](../assets/README.md).
 
 **DECK** — the boot you just asked for, while it happens. Phase track,
 rolling GPU telemetry, the fleet, and an ABORT that only appears with a boot
 in flight.
 
-![DECK](../img/deck.png)
+![DECK surface: no boot in flight, the workstation up on Linux, GPU temperature, utilisation and VRAM tiles with a rolling temperature chart, the event log, and six fleet cards (Doug Dualboot, Doug Prime, Douglas, MiniDoug4 offline, DougMobile, DougVoice)](../assets/flight-deck/deck.png)
+
+*DECK at rest. Live capture from the running panel, 8 December 2026; IP addresses covered. MiniDoug4 really is
+off, and its card says so instead of showing stale numbers.*
 
 **NAV** — a moving map from the sim agent's observed position. Waypoint
 search hits real OpenStreetMap data, plans are saved on the Pi, and the trail
 is where the aircraft has actually been. Pinch to zoom; FIT hands framing back
 to the auto-fit.
 
-![NAV](../img/nav.png)
+![NAV surface: a moving map of central Florida with a three-waypoint flight plan from Orlando Executive and the aircraft's position and trail](../assets/flight-deck/nav.png)
+
+*NAV, rendered from the real UI against a scripted flight (`tools/screenshots.mjs`).
+A live capture needs the simulator running on Windows.*
 
 **SIM** — observed aircraft state and the controls that command it. The panel
 never draws the commanded state: a tap shows PENDING over the last *observed*
@@ -33,7 +44,10 @@ target — set AP SPD to 165 with no mode engaged and the throttle never moves �
 so the tile says *FLYING THIS BUG* or *BUG ONLY · MODE OFF* rather than leaving
 a number sitting there looking authoritative.
 
-![SIM](../img/sim.png)
+![SIM surface: a Beechcraft Baron's observed readouts (airspeed, altitude, heading, vertical speed, RPM, fuel) and tiles for gear, flaps, lights, autopilot modes, radios and transponder](../assets/flight-deck/sim.png)
+
+*SIM, rendered from the real UI against a scripted aircraft state
+(`tools/screenshots.mjs`). A live capture needs the simulator running on Windows.*
 
 **SCREENS** — one card per monitor, named by its position on the desk, with a
 button per input the panel declares. DDC/CI over whichever OS is booted:
@@ -47,7 +61,10 @@ written for two identical HPs mentions no DisplayPort, and without that rule
 the panel could move a third monitor to HDMI with no button anywhere to bring
 it back.
 
-![SCREENS](../img/screens.png)
+![SCREENS surface: four monitor cards (an unnamed i2c panel, two HP M32f, a Samsung Odyssey G91F) each with its current input and a button per input](../assets/flight-deck/screens.png)
+
+*SCREENS. Live capture from the running panel, 8 December 2026, with four monitors answering over DDC from the
+Linux boot. The first card has no name because that monitor does not report one.*
 
 **AUDIO** — what is playing, and what it actually sounds like. The spectrum is
 measured on the workstation by the sim agent's WASAPI loopback capture, because
@@ -60,7 +77,11 @@ draws flat bars, and no capture session says so in words. A visualiser driven by
 track position would be the same class of lie as drawing a commanded gear
 position, which this panel refuses to do anywhere else.
 
-![AUDIO](../img/audio.png)
+![AUDIO surface: now playing with album art and transport buttons above a 64-band spectrum](../assets/flight-deck/audio.png)
+
+*AUDIO, rendered from the real UI against a scripted track and spectrum
+(`tools/screenshots.mjs`). With nothing playing, the live surface reads "no
+source" and draws flat bars.*
 
 **DOUGLAS** — the AI, on its own box. Push-to-talk on the left, the
 conversation in the middle, and on the right what Douglas is spending: GPU,
@@ -81,7 +102,12 @@ CHATGPT, not YOU.
 Reachable from the strip or by tapping the DOUGLAS line under DECK's boot
 tiles.
 
-![DOUGLAS](../img/douglas.png)
+![DOUGLAS surface: HOLD TO TALK on the left; the conversation in the middle, where Douglas says he does not know a name he was asked about and answers two date and time questions; on the right GPU, model memory, generate and prompt rates, CPU, RAM, APU temperature and power for the Nemotron model server](../assets/douglas/panel.png)
+
+*DOUGLAS. Live capture from the running panel, 8 December 2026; a personal name covered. The exchange at the top
+is a real one: asked about a person he had no record of, he said so
+instead of inventing someone. The idle meters (0 tok/s, 7 W) are what the
+model server reads between turns.*
 
 ## The resting state
 
@@ -98,7 +124,9 @@ rather than red, powering the workstation off through whichever OS is up
 (`/shutdown` on either boot agent). It hides during a boot, ABORT hides
 outside one, so the two never appear together and each keeps the full width.
 
-![IDLE](../img/idle.png)
+![IDLE surface: a large clock and date, four boot tiles (Flight Sim, Squadrons, Windows, Linux) and six fleet status chips](../assets/flight-deck/idle.png)
+
+*IDLE. Live capture from the running panel, 8 December 2026.*
 
 **jobContext** — the pre-existing Grafana wallboard, framed as-is. Flight Deck
 provisions no dashboards, stores no eval data, and contributes only the strip,

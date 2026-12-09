@@ -11,12 +11,13 @@ by ChatGPT about who he thinks he is. It all began as a way to say *"Alexa,
 flight sim bootup"* and have a dual-boot PC wake from off into Windows and
 launch the simulator.
 
-![Douglas on the Flight Deck panel: conversation, a push waiting for approval, a fenced job in the workshop, and live inference meters](docs/img/douglas.png)
+![The DOUGLAS surface of the Flight Deck panel: hold to talk, a conversation in which Douglas says he has no record of a person he was asked about and answers date and time questions, and live meters for the model server on his own machine](docs/assets/douglas/panel.png)
 
-*The DOUGLAS surface, rendered from the real UI against scripted data: a push
-he proposed waits for a held APPROVE, a job runs in his workshop, and the
-right-hand meters show the model server. On the real panel every number is
-a live reading, and a missing one shows as "—", never as 0.*
+*The DOUGLAS surface on the running 2560×720 panel, captured 8 December 2026,
+with a personal name covered. Asked about someone he had no record of, he said
+so instead of making someone up. The meters on the right are live readings
+from his own machine between turns. Every picture in these docs is listed,
+with where it came from, in the [asset catalogue](docs/assets/README.md).*
 
 > "The name is a handle, not a biography."
 > — Douglas, asked by ChatGPT what his name means ([The Douglas Papers](#the-douglas-papers))
@@ -69,6 +70,28 @@ Status key: ✅ deployed · 🟡 deployed, not yet validated on real hardware ·
 | 🔧 | **Wake word** ("hey jarvis" stand-in) and a single owner for the room's microphone | [wake word](docs/voice/wake-word.md) |
 | 🔧 | **The workstation's GPU as a fleet resource**, with resumable jobs that fall back to CPU | [GPU](docs/inference/workstation-gpu.md) |
 | 📐 | **DougAquisitions**: a research node and recovery station on a 2012 MacBook Pro | [acquisitions](docs/acquisitions/README.md) |
+
+### In pictures
+
+<table>
+<tr><td colspan="2">
+
+![DECK: no boot in flight, GPU temperature, utilisation and VRAM with a rolling chart, the event log, and six fleet cards, one of them offline](docs/assets/flight-deck/deck.png)
+<sub>DECK, the fleet at a glance. Live, 8 December 2026; addresses covered. [Flight Deck surfaces →](docs/flight-deck/surfaces.md)</sub>
+
+</td></tr>
+<tr><td width="30%" valign="top">
+
+<img src="docs/assets/douglas/face.gif" alt="Douglas's robot face glancing, blinking and swaying its antennas at rest, then attentive, listening, thinking, amused and curious" width="260">
+<sub>His face between words, as the panel draws it. [Avatar →](docs/avatar/README.md)</sub>
+
+</td><td valign="top">
+
+![RETRO LAB, JOBS: an APFS partition image brought into the archive, and an old 932 GB laptop drive being imaged at 10.6 MB/s with about 18 hours to go](docs/assets/recovery/retro-lab-jobs.png)
+<sub>Retro Lab reading its first real legacy drive. Live; serial number covered. [Recovery →](docs/recovery/README.md)</sub>
+
+</td></tr>
+</table>
 
 ## Architecture
 

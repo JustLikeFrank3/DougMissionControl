@@ -12,6 +12,10 @@ the phone list them, the one last spoken in first, each named after what was
 first said in it: a touch opens one, NAME names it, a hold deletes it. After
 a restart the one last spoken in is in front of him again.
 
+![CHATS tab on the panel: NEW CONVERSATION, and one kept conversation named after its first line, "What is 2 plus 3? Please reply with the number only.", with 13 exchanges from the phone and buttons to bring it in front of him, name it, or hold to delete it](../assets/douglas/chats.png)
+
+*CHATS on the running panel, 8 December 2026.*
+
 What belongs to a conversation stays with it: the repository it is about,
 and that the owner's records were read in it, which closes the web for that
 conversation and no other. A job reports to the conversation it was asked
