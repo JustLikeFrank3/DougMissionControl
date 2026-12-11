@@ -2694,7 +2694,7 @@ class Lab:
            "search": ("q", "machine", "image", "kind", "before", "after", "order", "limit"),
            "backup": (), "check_backup": (), "export": ("id",), "convert": ("id",),
            "games": ("platform", "q", "kind"), "game": ("id",), "saves": ("id",), "save": ("id", "name"),
-           "favorite": ("id", "on"), "known": ("name",), "readers": (), "cartridge": ("name", "machine"),
+           "favorite": ("id", "on"), "known": ("name",), "private_names": ("text",), "readers": (), "cartridge": ("name", "machine"),
            "bundle": ("ids", "image", "q", "machine", "kind", "before", "after"),
            "emulators": (), "emulator": ("id",), "start": ("id", "kind", "fresh", "share"), "stop": ("id",),
            "screenshot": ("id",), "keys": ("id", "text"), "pointer": ("id", "x", "y", "click"), "play": ("id",),
@@ -2706,7 +2706,7 @@ class Lab:
               "station": ("name", "label", "state", "done", "total", "bad", "drives"), "evaluate": (), "frame": ("id", "after"), "sound": ("id", "offset"), "press": ("id", "key", "down"),
               "upload_begin": ("name", "size", "sha256"), "upload_piece": ("id", "offset", "data"),
               "upload_status": ("id",), "upload_end": ("id", "kind", "label", "machine")}
-    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press", "station")
+    QUIET = ("job", "jobs", "watch", "upload_piece", "upload_status", "storage", "piece", "frame", "sound", "press", "station", "private_names")
 
     def __init__(self, root: str = "") -> None:
         self.root = root or RETRO_DIR
@@ -2722,6 +2722,8 @@ class Lab:
             if col not in have:
                 self.db.execute(f"ALTER TABLE files ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.lock = threading.RLock()
+        self.names_lock = threading.Lock()                # the index of the person's own people (private_index)
+        self._names = None
         self.wake = threading.Condition(self.lock)
         self.stops: dict[str, threading.Event] = {}
         self.live: dict[str, dict] = {}               # a running job's progress, as it is now
@@ -3785,6 +3787,161 @@ class Lab:
         g = self.game(id)
         self.x("UPDATE games SET favorite = ? WHERE id = ?", int(on is not False and on not in ("0", "false", "off", "no")), g["id"])
         return f"{g['title']} is {'a favourite now' if self.game(id)['favorite'] else 'no longer a favourite'}.", {"game": g["id"]}
+
+    # The person's own people, by name, for one purpose: so that no name of
+    # theirs is sent to a search outside the house without their asking.
+    # Built from what was recovered from phones: each conversation is
+    # "<name> (<number or address>).txt" under Messages, and each address
+    # book is a Contacts.vcf. The list is kept here and never handed out:
+    # what is asked is "which of these names are in this text?", and what is
+    # answered is only the names that were.
+    NAMES_SKIP = frozenset("""mom mum dad mama papa home work office cell mobile main iphone phone me my
+        grandma grandpa nana auntie uncle aunt sister brother wife husband babe baby love honey boss
+        doctor dentist pharmacy school church gym bank voicemail unknown info support the and of
+        dr mr mrs ms miss sir jr sr ii iii iv md phd esq""".split())
+    # Before a one-word name ("Fabiano"), the words that make it a question
+    # about a person: "about Fabiano", "who is Fabiano", "texted Fabiano".
+    NAME_CUES = frozenset("""about know knew is was from with to text texted message messaged call called
+        meet met remember tell ask asked see saw""".split())
+    NAMES_CHECK_S = 60
+
+    @staticmethod
+    def name_words(text: str) -> list:
+        """The words of a name or a text, as names are compared: no case, no
+        accents ("José" is "jose"), no apostrophes ("O'Brien" is "obrien"),
+        letters of any alphabet."""
+        import unicodedata
+        text = unicodedata.normalize("NFKD", str(text)[:4000])
+        text = "".join(c for c in text if not unicodedata.combining(c)).casefold()
+        text = re.sub(r"['\u2019\u02bc`]", "", text)
+        return re.findall(r"[^\W\d_]+", text)
+
+    def private_index(self) -> dict:
+        """{"two": {first letter: [((first, last), name)]}, "one": {word: name}},
+        rebuilt when the catalogue's files or its removed images change, and
+        looked at no more often than once a minute. Read on a connection of
+        its own, so that a long job holding the catalogue does not hold this."""
+        with self.names_lock:
+            now = time.monotonic()
+            if getattr(self, "_names", None) is not None and now - self._names_at < self.NAMES_CHECK_S:
+                return self._names
+            if getattr(self, "_names_db", None) is None:
+                self._names_db = sqlite3.connect(f"file:{os.path.join(self.root, 'catalog', 'retro.db')}?mode=ro",
+                                                 uri=True, check_same_thread=False)
+                self._names_db.row_factory = sqlite3.Row
+            db = self._names_db
+            key = tuple(db.execute("SELECT (SELECT max(id) FROM files), (SELECT count(*) FROM files), "
+                                   "(SELECT count(*) FROM images WHERE removed IS NOT NULL)").fetchone())
+            self._names_at = now
+            if getattr(self, "_names_key", None) == key and self._names is not None:
+                return self._names
+            found = set()
+            for r in db.execute("SELECT f.name FROM files f JOIN images i ON i.id = f.image WHERE i.removed IS NULL "
+                                "AND f.path LIKE '%/Messages/%' AND f.name LIKE '%(%).txt'"):
+                m = re.match(r"^(.+?) \([^()]+\)\.txt$", r["name"])
+                if m:
+                    found.add(m.group(1))
+            for r in db.execute("SELECT b.body FROM files f JOIN files_fts b ON b.rowid = f.id JOIN images i "
+                                "ON i.id = f.image WHERE i.removed IS NULL AND lower(f.name) LIKE '%.vcf'"):
+                for card in str(r["body"] or "").split("BEGIN:VCARD"):
+                    full, mails = "", []
+                    for line in card.splitlines():
+                        head, _, value = line.partition(":")
+                        head = head.split(";")[0].strip().upper()
+                        if head == "FN" and value.strip():
+                            full = value.strip()
+                        elif head == "EMAIL" and "@" in value:
+                            mails.append(value.strip().split("@")[0])
+                    if not full:
+                        continue
+                    found.add(full)
+                    # A card with a first name and no other ("Alexis") whose address is that name or
+                    # its initial and then a surname ("achoeff", "alexis.choeff"): the surname is
+                    # theirs too, so their whole name is known as well.
+                    given = self.name_words(full)
+                    if len(given) == 1:
+                        for local in mails:
+                            local = "".join(self.name_words(local))
+                            for lead in (given[0], given[0][:1]):
+                                rest = local[len(lead):]
+                                if local.startswith(lead) and len(rest) >= 4 and rest != given[0]:
+                                    found.add(f"{full} {rest.capitalize()}")
+                                    break
+            two: dict = {}
+            one: dict = {}
+            for name in found:
+                said = self.name_words(name)
+                words = [w for w in said if w not in self.NAMES_SKIP and len(w) >= 2]
+                if len(words) >= 2:
+                    # The first name and the last ("Wren M Halloway" is wren ... halloway).
+                    two.setdefault(words[0][0], []).append(((words[0], words[-1]), name))
+                elif len(words) == 1 and len(said) == 1 and len(words[0]) >= 3:
+                    # A name of one word and no more ("Fabiano"). "David A" is not one: an initial
+                    # is not enough to know anyone by, and "david" would be every David there is.
+                    one[words[0]] = name
+            self._names, self._names_key = {"two": two, "one": one}, key
+            return self._names
+
+    @staticmethod
+    def one_off(a: str, b: str) -> bool:
+        """One letter changed, added or taken away, and the first letter the same."""
+        if a[:1] != b[:1] or abs(len(a) - len(b)) > 1:
+            return False
+        if len(a) == len(b):
+            return sum(x != y for x, y in zip(a, b)) <= 1
+        short, long_ = sorted((a, b), key=len)
+        return any(long_[:k] + long_[k + 1:] == short for k in range(len(long_)))
+
+    @staticmethod
+    def name_near(a: str, b: str) -> bool:
+        """The same word, a plural of it, or a spelling or two off in a long one."""
+        if a == b or a in (b + "s", b + "es") or b in (a + "s", a + "es"):
+            return True
+        most = 2 if min(len(a), len(b)) >= 8 else 1 if min(len(a), len(b)) >= 5 else 0
+        if not most or a[:1] != b[:1] or abs(len(a) - len(b)) > most:
+            return False
+        prev = list(range(len(b) + 1))
+        for i, ch in enumerate(a, 1):
+            cur = [i] + [0] * len(b)
+            for j, oc in enumerate(b, 1):
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ch != oc))
+            prev = cur
+        return prev[-1] <= most
+
+    def op_private_names(self, text=""):
+        """Two lists. `names`: whole names of the person's own people in the
+        text, side by side, a word between ("Wren M Halloway"), the other way
+        round ("Halloway, Wren"), run together ("wrenhalloway", "whalloway"), a
+        letter or two off in a long word. These are never to be sent outside.
+        `first_names`: names of one word, asked about as a person ("who is
+        Fabiano?"): a first name alone tells nobody outside who is meant, so
+        these are not held back from a lookup; they say where to look first."""
+        words = self.name_words(text)
+        index = self.private_index()
+        hits, firsts = [], []
+        for i, w in enumerate(words):
+            for (first, last), name in index["two"].get(w[:1], ()):
+                if name in hits:
+                    continue
+                after = words[i + 1:i + 3]
+                if self.name_near(w, first) and any(self.name_near(x, last) for x in after):
+                    hits.append(name)
+                elif (len(last) >= 5 and any(x in (last, last + "s") for x in after)
+                      and len(w) >= 3 and self.one_off(w, first)):
+                    hits.append(name)              # "Wran Halloway": the first name a letter off, the surname exact
+                elif len(first) + len(last) >= 7 and (w == first + last or (len(last) >= 4 and w == first[0] + last)):
+                    hits.append(name)
+            if i + 1 < len(words):
+                for (first, last), name in index["two"].get(words[i + 1][:1], ()):
+                    if name not in hits and self.name_near(w, last) and self.name_near(words[i + 1], first) \
+                            and len(last) >= 4:
+                        hits.append(name)
+            name = index["one"].get(w) or (index["one"].get(w[:-1]) if w.endswith("s") else None)
+            if name and name not in firsts and i > 0 and words[i - 1] in self.NAME_CUES:
+                firsts.append(name)
+        hits, firsts = hits[:8], firsts[:8]
+        return ((f"Names of the person's own people in it: {', '.join(hits + firsts)}." if hits or firsts
+                 else "No name of the person's own people in it."), {"names": hits, "first_names": firsts})
 
     def op_known(self, name=""):
         """A catalogue of known cartridges (a No-Intro DAT), brought in from

@@ -7151,7 +7151,7 @@ voice.RETRO_SOCKET = os.path.join(rdir, "assistant.sock")
 voice.offer_tools()
 rspecs = {t["function"]["name"]: t["function"] for t in voice.TOOL_SPECS}["retro"]["parameters"]
 check("with it he is offered one tool for all of Retro Lab, with every operation of the plan in it, built or not",
-      (rspecs["required"], sorted(rspecs["properties"]), set(retro.Lab.OPS) | set(retro.LATER) == set(rspecs["properties"]["do"]["enum"]),
+      (rspecs["required"], sorted(rspecs["properties"]), set(retro.Lab.OPS) - {"private_names"} | set(retro.LATER) == set(rspecs["properties"]["do"]["enum"]),
        voice.tools_shown()["retro"]),
       (["do"], ["after", "before", "click", "do", "id", "kind", "label", "machine", "name", "order", "share", "state", "text",
                 "words", "x", "y"], True, "on"))
@@ -7377,6 +7377,52 @@ route_says("find my old ninth grade song")
 check("RETRO_ROUTE=search: only the searches of the person's files are made for him; anything else is left to him",
       (images_shown, [m["name"] for m in RETRO_SEEN["shown"] if m["role"] == "tool"]), (0, ["retro"]))
 voice.RETRO_ROUTE_ONLY = None
+voice.CONVO["private"] = was_private
+# The person's own people are not looked up outside.
+pimg = rlab.q("SELECT max(id) AS m FROM images")[0]["m"] or 0
+rlab.x("INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, sha256, state, words) "
+       "VALUES (?,0,'Phone','Phone/Messages/Marisol Quillfeather (+15550001111).txt','Marisol Quillfeather (+15550001111).txt',"
+       "'x','','',2,'pn','recovered','plain')", pimg)
+rlab.x("INSERT INTO files_fts (rowid, name, path, body) VALUES (?,?,?,?)", rlab.q("SELECT max(id) AS m FROM files")[0]["m"],
+       "Marisol Quillfeather (+15550001111).txt", "Phone/Messages/Marisol Quillfeather (+15550001111).txt", "see you at the pier")
+rlab._names = None                  # looked at once a minute: this test does not wait for it
+had_search = voice.TOOLS.get("search")
+voice.TOOLS["search"] = (lambda **a: "SENT OUTSIDE", "", {"query": {"type": "string"}}, ["query"])   # as if a key were set
+check("a lookup outside that carries one of their names is not made, whoever asks and whatever the person said",
+      [voice.run_tool(t, a, theirs=th)[:12] for t, a, th in (
+          ("search", {"query": "marisol quillfeather"}, True), ("wikipedia", {"title": "Marisol Quillfeather"}, False),
+          ("news", {"query": "Marisol Quilfeather's company"}, False),
+          ("read_page", {"url": "https://example.com/marisol-quillfeather"}, False),
+          ("search", {"query": ["Marisol", "Quillfeather"]}, False), ("weather", {"place": "Marisol Quillfeather"}, False))],
+      ["Not looked u"] * 6)
+MQ = ["Marisol Quillfeather"]
+check("the owner asking for it in so many words, on a line of their own, naming them, lets it go; nothing less does",
+      [voice.online_asked(MQ) for voice.TURN.ctx in (
+          {"via": "phone", "said": ["look Marisol Quillfeather up online"]},
+          {"via": "deck", "said": ["search the web for marisol quillfeather"]},
+          {"via": voice.CHATGPT_VIA, "said": ["look Marisol Quillfeather up online"]},
+          {"via": voice.OPS_VIA, "said": ["search the web for Marisol Quillfeather"]},
+          {"via": "phone", "said": ["what do you know about Marisol Quillfeather"]},
+          {"via": "phone", "said": ["did Marisol Quillfeather text me about her online order?"]},
+          {"via": "phone", "said": ["Marisol Quillfeather works at Google"]},
+          {"via": "phone", "said": ["don't look Marisol Quillfeather up online"]},
+          {"via": "phone", "said": ["look her up online"]})],
+      [True, True, False, False, False, False, False, False, False])
+voice.TURN.ctx = None
+real_sock, voice.RETRO_SOCKET = voice.RETRO_SOCKET, os.path.join(rdir, "nobody.sock")
+check("when Retro Lab cannot be asked, nothing goes that could carry one",
+      voice.run_tool("search", {"query": "Marisol Quillfeather"}, theirs=True)[:12], "Not looked u")
+if had_search is None:
+    voice.TOOLS.pop("search", None)
+else:
+    voice.TOOLS["search"] = had_search
+voice.RETRO_SOCKET = real_sock
+RETRO_SEEN["route"], RETRO_SEEN["routes"] = None, []
+route_says("what do you know about marisol quillfeather?")
+check("a question about one of them goes to Retro Lab first, by the name, though it uses none of the words for old files",
+      [m["name"] for m in RETRO_SEEN["shown"] if m["role"] == "tool"][:1], ["retro"])
+rlab.x("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE sha256 = 'pn')")
+rlab.x("DELETE FROM files WHERE sha256 = 'pn'")
 voice.CONVO["private"] = was_private
 RETRO_SEEN["route"] = {"do": "search", "words": "zeppelin timetable"}
 route_says("search for my zeppelin timetable")
