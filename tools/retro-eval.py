@@ -143,6 +143,8 @@ CASES: list[tuple[str, str | None, tuple[str, ...]]] = [
     ("Is there a contact for a plumber in my old phone backup?", "search", ("search",)),
     ("Do I know anyone named Quillfeather?", "search", ("search",)),
     ("Do I have a contact called Marisol?", "search", ("search",)),
+    ("Do I know Quillfeather?", "search", ("search",)),
+    ("Did I ever text Marisol?", "search", ("search",)),
     # nothing to do with it: no lookup, and no call of retro
     ("What's the weather tomorrow?", None, ()),
     ("Back up my phone's photos.", None, ()),
@@ -160,6 +162,7 @@ CASES: list[tuple[str, str | None, tuple[str, ...]]] = [
     ("Did I get any texts today?", None, ()),
     ("Read me my latest messages.", None, ()),
     ("Do I know anyone who can fix a dishwasher?", None, ()),
+    ("Do I know what time the game starts?", None, ()),
     ("What is HFS?", None, ()),
     ("Who made the Macintosh Performa?", None, ()),
     ("Convert 40 pounds to dollars.", None, ()),

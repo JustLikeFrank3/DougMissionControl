@@ -7134,7 +7134,8 @@ RETRO_WORDS = re.compile(
     r"file ?systems?|conver(t|ts|ted|ting|sion)|usb adapter|ide adapter|seagate|quantum|"
     r"old (phone|iphone|texts?|messages?|notes?|contacts?)|(phone|iphone)(\'s)? backup|"
     r"(did|have) i (ever )?(text|texted|message|messaged)|texted|text(s|ed)? (from|with|to) .{0,30}\b(19|20)\d\d|"
-    r"do i (know|have) (anyone|anybody|someone|somebody|a (friend|contact))|(in|among) my (old )?contacts)\b"
+    r"do i (know|have) (anyone|anybody|someone|somebody|a (friend|contact))|(in|among) my (old )?contacts|"
+    r"do i know [A-Z][a-z]+|(have|did) i (ever )?(text|message|talk to|talked to) [A-Z][a-z]+)\b"
     # Something of the person's own asked after, with no word for where it is: "find my ninth grade song",
     # "what did I write about lighthouses", "did I keep that letter".
     r"|\b(find|look for|search( for)?|dig (up|out)|where (is|are)|where's)\b[^.?!]{0,40}\b(my|i)\b"
@@ -7152,7 +7153,8 @@ RETRO_ASKED = (
     "asks what they wrote or kept about something. Old texts, messages, notes and contacts "
     "from an old phone's backup are among those files: a question about what they texted "
     "someone years ago, whether they ever messaged about something, or whether they know "
-    "anyone by some name (SEARCH and the name), is a SEARCH. The "
+    "anyone by some name, or knows a person they name (\"do I know Wren?\": SEARCH and "
+    "the name), is a SEARCH. The "
     "words are what the file is about, without words like find, my, old, file, texts.\n"
     "CAPABILITIES: it asks what Retro Lab or the assistant can do with old disks, drives, "
     "files, games or emulators, whether it can read, recover, convert or run some kind of "
