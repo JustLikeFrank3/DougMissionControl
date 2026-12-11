@@ -7118,14 +7118,22 @@ def retro_lab(op: str, **args) -> dict:
 #
 # It is off until it has been measured on the model that is to use it
 # (tools/retro-eval.py, run on Douglas): RETRO_ROUTE=on in voice.env.
-RETRO_ROUTE = E("RETRO_ROUTE", "off").strip().lower() in ("on", "1", "true", "yes")
+# RETRO_ROUTE=search turns on only its searches of the person's recovered files: measured on
+# 2026-12-11 (tools/retro-eval.py --router), right for 15 of 15 such questions and a search for 2 of
+# 71 others, where the whole router was right 83% of the time and reached for Retro Lab for 29% of
+# messages about something else. A search that finds nothing leaves the turn as it was.
+_RETRO_ROUTE = E("RETRO_ROUTE", "off").strip().lower()
+RETRO_ROUTE = _RETRO_ROUTE in ("on", "1", "true", "yes", "search")
+RETRO_ROUTE_ONLY = ("search",) if _RETRO_ROUTE == "search" else None
 RETRO_WORDS = re.compile(
     r"\b(retro ?lab|archiv(e|es|ed|ing)|floppy|floppies|disk(ette)?s?|drives?|disk images?|imag(e|es|ed|ing)|cartridges?|"
     r"roms?|emulat(e|es|ed|or|ors|ing|ion)|macintosh|performa|power ?mac|quadra|classic mac|mac os|system 7|amigas?|"
     r"workbench|kickstart|commodore|hfs\+?|apfs|filevault|ddrescue|recover(y|ed|ing|s)?|old (files?|documents?|papers?|"
     r"essays?|pictures?|photos?|games?|computers?|machines?|disks?|drives?|mac|pc)|vintage|game ?boy|nintendo|snes|nes|"
     r"genesis|sega|saves?|save files?|games?|play|backup|backed up|resource forks?|clarisworks|macwrite|"
-    r"file ?systems?|conver(t|ts|ted|ting|sion)|usb adapter|ide adapter|seagate|quantum)\b"
+    r"file ?systems?|conver(t|ts|ted|ting|sion)|usb adapter|ide adapter|seagate|quantum|"
+    r"old (phone|iphone|texts?|messages?|notes?|contacts?)|(phone|iphone)(\'s)? backup|"
+    r"(did|have) i (ever )?(text|texted|message|messaged)|texted|text(s|ed)? (from|with|to) .{0,30}\b(19|20)\d\d)\b"
     # Something of the person's own asked after, with no word for where it is: "find my ninth grade song",
     # "what did I write about lighthouses", "did I keep that letter".
     r"|\b(find|look for|search( for)?|dig (up|out)|where (is|are)|where's)\b[^.?!]{0,40}\b(my|i)\b"
@@ -7140,8 +7148,10 @@ RETRO_ASKED = (
     "answer with one line and nothing else, one of these:\n"
     "SEARCH and the words to look for: it asks to find, look for or show a file, a paper, a "
     "letter, a picture, a song or anything else among the person's old recovered files, or "
-    "asks what they wrote or kept about something. The words are what the file is about, "
-    "without words like find, my, old, file.\n"
+    "asks what they wrote or kept about something. Old texts, messages, notes and contacts "
+    "from an old phone's backup are among those files: a question about what they texted "
+    "someone years ago, or whether they ever messaged about something, is a SEARCH. The "
+    "words are what the file is about, without words like find, my, old, file, texts.\n"
     "CAPABILITIES: it asks what Retro Lab or the assistant can do with old disks, drives, "
     "files, games or emulators, whether it can read, recover, convert or run some kind of "
     "thing, or why something cannot be done.\n"
@@ -7162,7 +7172,8 @@ RETRO_ASKED = (
     "what is on a running machine's screen.\n"
     "HISTORY: it asks what was done in Retro Lab lately.\n"
     "NONE: it is about something else, or needs nothing looked up there. A message about "
-    "today's computers, about backing up a phone, or about a film or a book is NONE.")
+    "today's computers, about backing up a phone now, about sending a text now or reading "
+    "today's messages, or about a film or a book is NONE.")
 RETRO_ROUTES = {"SEARCH": "search", "CAPABILITIES": "capabilities", "PROOF": "proof", "FILESYSTEMS": "compatibility",
                 "DEVICES": "devices", "IMAGES": "images", "JOBS": "jobs", "STORAGE": "storage", "GAMES": "games",
                 "MACHINES": "emulators", "HISTORY": "history"}
@@ -11448,6 +11459,8 @@ class Pipeline:
                 before = next((str(m.get("content") or "").split("\n\n[", 1)[0]
                                for m in reversed(self.history) if m.get("role") == "user"), "")
                 want = (self.retroed or retro_wanted)(asked, before=before)
+                if want and RETRO_ROUTE_ONLY and want.get("do") not in RETRO_ROUTE_ONLY:
+                    want = None
                 if want:
                     began = time.time()
                     call = {"id": "retro", "type": "function", "function": {

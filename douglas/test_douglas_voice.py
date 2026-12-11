@@ -7368,6 +7368,16 @@ route_says("find my old ninth grade song")
 check("a search of the person's own old files is made here and not on the web, and the conversation is private from then on",
       ([m["name"] for m in RETRO_SEEN["shown"] if m["role"] == "tool"], voice.CONVO["private"]), (["retro"], True))
 voice.CONVO["private"] = was_private
+voice.RETRO_ROUTE_ONLY = ("search",)
+RETRO_SEEN["route"], RETRO_SEEN["routes"] = {"do": "images"}, []
+route_says("which disk images are in the archive?")
+images_shown = [m["role"] for m in RETRO_SEEN["shown"]].count("tool")
+RETRO_SEEN["route"] = {"do": "search", "words": "ninth grade song"}
+route_says("find my old ninth grade song")
+check("RETRO_ROUTE=search: only the searches of the person's files are made for him; anything else is left to him",
+      (images_shown, [m["name"] for m in RETRO_SEEN["shown"] if m["role"] == "tool"]), (0, ["retro"]))
+voice.RETRO_ROUTE_ONLY = None
+voice.CONVO["private"] = was_private
 RETRO_SEEN["route"] = {"do": "search", "words": "zeppelin timetable"}
 route_says("search for my zeppelin timetable")
 check("a search that finds nothing of the person's has read nothing of theirs: the turn goes on as if unasked, and is no more private",
