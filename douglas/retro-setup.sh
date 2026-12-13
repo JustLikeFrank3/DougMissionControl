@@ -47,12 +47,16 @@ voice=/etc/douglas/voice.env
 agent=/etc/douglas/agent.env
 envval() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n1 | sed 's/^"\(.*\)"$/\1/'; }
 dropin() { echo "/etc/systemd/system/$1.service.d/retro.conf"; }
+# needrestart (run by the nightly unattended upgrade) restarts any service using an
+# updated library; a restart kills an imaging job mid-read. Leave this one alone.
+nrconf=/etc/needrestart/conf.d/douglas-retro.conf
 
 if [ "${1:-on}" = off ]; then
     systemctl disable --now $units douglas-retro-eval.path 2>/dev/null || true
     rm -rf /etc/systemd/system/douglas-retro-eval.service /etc/systemd/system/douglas-retro-eval.path \
            /etc/systemd/system/douglas-retro-eval.service.d /etc/systemd/system/douglas-retro-eval.path.d \
            /opt/douglas/retro-eval.py
+    rm -f "$nrconf"
     rm -f "$(dropin douglas-voice)" "$(dropin douglas-agent)"
     rmdir /etc/systemd/system/douglas-voice.service.d /etc/systemd/system/douglas-agent.service.d 2>/dev/null || true
     if [ -f "$agent" ] && grep -q '^RETRO_OWNER_SOCKET=' "$agent"; then
@@ -226,6 +230,12 @@ for pair in douglas-voice:douglas-retro-assistant douglas-agent:douglas-retro-ow
     printf '# Written by retro-setup.sh: this unit may open its door to douglas-retro.\n[Service]\nSupplementaryGroups=%s\n' \
         "${pair##*:}" > "$(dropin "${pair%%:*}")"
 done
+if [ -d /etc/needrestart ]; then
+    install -d -m 755 "$(dirname "$nrconf")"
+    printf '%s\n' '# Written by retro-setup.sh: never restart Retro Lab for a library update, it' \
+        '# would kill an imaging job. It takes new libraries at its next manual restart.' \
+        '$nrconf{override_rc}{qr(^douglas-retro\.service$)} = 0;' > "$nrconf"
+fi
 systemctl daemon-reload
 systemctl enable $units >/dev/null 2>&1
 # A door cannot be remade while the service behind it is up.
