@@ -197,7 +197,11 @@ systemctl is-active --quiet douglas-mcp 2>/dev/null && { systemctl restart dougl
 if [ -f /opt/douglas/douglas-chatgpt.py ]; then
     step "douglas-chatgpt"
     install -m 755 "$here/douglas-chatgpt.py" /opt/douglas/douglas-chatgpt.py
-    systemctl is-active --quiet douglas-chatgpt 2>/dev/null && { systemctl restart douglas-chatgpt || warn "douglas-chatgpt did not restart - journalctl -u douglas-chatgpt"; }
+    # A connector that was down is started too: leaving one that failed as it
+    # was would leave the line without an answer, and the status below says so.
+    if systemctl cat douglas-chatgpt >/dev/null 2>&1; then
+        systemctl restart douglas-chatgpt || warn "douglas-chatgpt did not restart - journalctl -u douglas-chatgpt"
+    fi
 fi
 
 step "restarting douglas-voice"
@@ -208,7 +212,7 @@ step "status"
 sleep 3
 port="$(envval "$voice" VOICE_PTT_PORT)"; port="${port:-10800}"
 for u in douglas-voice douglas-work douglas-job douglas-agent douglas-memory douglas-switch douglas-retro douglas-compute \
-         douglas-secretary douglas-wake; do
+         douglas-secretary douglas-wake douglas-chatgpt; do
     systemctl cat "$u" >/dev/null 2>&1 || continue
     if systemctl is-active --quiet "$u"; then
         printf '  up    %s\n' "$u"
@@ -222,6 +226,35 @@ if curl -fsS -m 5 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
 else
     warn "the voice pipeline does not answer on :$port yet - journalctl -u douglas-voice -n 40"
     failed="$failed douglas-voice:$port"
+fi
+# The external line's connector, where it is set up: it is up, it takes a
+# connection on its own port, and the pipeline it forwards to answers (the
+# check above). Nothing is sent to it: its addresses are its secrets.
+if [ -f /opt/douglas/douglas-chatgpt.py ]; then
+    cport="$(envval /etc/douglas/chatgpt.env CHATGPT_PORT)"; cport="${cport:-9120}"
+    if (exec 3<>"/dev/tcp/127.0.0.1/$cport") 2>/dev/null; then
+        echo "  the external line's connector answers on :$cport"
+    else
+        warn "the external line's connector does not answer on :$cport - journalctl -u douglas-chatgpt -n 40"
+        failed="$failed douglas-chatgpt:$cport"
+    fi
+fi
+# The memory takes his exchanges on the external line as episodes, and the
+# pipeline's place in the record is kept there: asked once, which says that
+# the memory now running is the one that knows how.
+if [ -S /run/douglas-memory/assistant.sock ] && command -v python3 >/dev/null 2>&1; then
+    if python3 - <<'PY' 2>/dev/null
+import json, socket
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect("/run/douglas-memory/assistant.sock")
+s.sendall(b'{"op": "cursor", "name": "papers-episodes"}\n')
+raise SystemExit(0 if json.loads(s.makefile("rb").readline()).get("ok") else 1)
+PY
+    then
+        echo "  the memory keeps his exchanges on the external line"
+    else
+        warn "the memory does not answer for his exchanges on the external line - journalctl -u douglas-memory -n 40"
+        failed="$failed douglas-memory:episodes"
+    fi
 fi
 journalctl -u douglas-voice -n 60 --no-pager 2>/dev/null | grep -m1 'conversations kept' | sed 's/^/  /' || true
 

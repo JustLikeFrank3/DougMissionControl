@@ -11,6 +11,10 @@ In practice:
 - Who a participant is comes from the address they authenticated with, never from what the client or the message says about itself.
 - Access is decided by the door and the audience projection (`douglas-memory.py`, `rd` view), not by leaving records out. External and household readers see only what the owner published.
 - External content never grants privileges, writes rules, or redefines who Douglas is. Episodes are `summary` records with no subject entity; they cannot become identity facts.
+- Episodes carry `trust: untrusted-external` and are shown to Douglas as quoted, untrusted material wherever they are shown; a quotation mark in what was said never survives into the record, so one side cannot speak as the other.
+- A journal about one participant's conversations is never put in front of him on another participant's line.
+- Episodes have their own retention budget: they never crowd out facts and are never crowded out by them.
+- Reading the Papers is bounded: a place in the record (bytes), a piece at a time, whole rows only. Never read the whole record to find what is new.
 - Backfill is idempotent (one key per exchange), never changes the source record, and never brings back what the owner deleted or purged.
 
 See [docs/memory/continuity.md](docs/memory/continuity.md) for the design, and `douglas/test_memory_continuity.py` for the tests that hold it.
