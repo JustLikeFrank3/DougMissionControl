@@ -208,6 +208,20 @@ step "restarting douglas-voice"
 systemctl restart douglas-voice || { warn "douglas-voice did not start - journalctl -u douglas-voice"; failed="$failed douglas-voice"; }
 systemctl is-active --quiet douglas-tts 2>/dev/null && { systemctl restart douglas-tts || warn "douglas-tts did not restart"; }
 
+# Several of the installers above each restart douglas-agent (and a few other
+# units), and systemd refuses a unit that is started more than five times in ten
+# seconds: the last start is refused ("start-limit-hit") and the unit is left
+# stopped though nothing is wrong with it. Whatever is in that state is cleared
+# and started once more, here, after the last restart, before its state is read.
+for u in douglas-agent douglas-memory douglas-retro douglas-compute douglas-secretary douglas-switch douglas-work \
+         douglas-job douglas-chatgpt; do
+    if systemctl is-failed --quiet "$u" 2>/dev/null; then
+        echo "  $u was left failed by the restarts above: cleared and started again"
+        systemctl reset-failed "$u" 2>/dev/null
+        systemctl start "$u" 2>/dev/null || true
+    fi
+done
+
 step "status"
 sleep 3
 port="$(envval "$voice" VOICE_PTT_PORT)"; port="${port:-10800}"

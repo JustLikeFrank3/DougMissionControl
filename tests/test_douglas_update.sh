@@ -147,4 +147,12 @@ assert subprocess.run(["bash", "-c", check, "x", str(open_port)]).returncode == 
 assert subprocess.run(["bash", "-c", check, "x", str(closed)]).returncode != 0
 PY
 
+# Units the installers' restarts left in start-limit-hit are cleared and started again before the
+# status is read (douglas-agent is restarted by most of them), and only those that are failed.
+grep -q 'systemctl reset-failed "\$u"' "$up" || fail "update.sh does not clear a unit the restarts left failed"
+grep -q 'is-failed --quiet "\$u"' "$up" || fail "update.sh clears units that are not failed"
+[ "$(grep -n 'reset-failed' "$up" | head -1 | cut -d: -f1)" -lt "$(grep -n '^step "status"' "$up" | cut -d: -f1)" ] \
+    || fail "update.sh reads the units' state before it clears them"
+grep -q 'douglas-agent douglas-memory' "$up" || fail "douglas-agent is not among the units cleared"
+
 echo "douglas update tests passed"
