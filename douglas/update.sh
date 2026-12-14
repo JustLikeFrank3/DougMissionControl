@@ -144,6 +144,9 @@ install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
 install -m 644 "$here/douglas_audio.py" /opt/douglas/douglas_audio.py
+# His record of the external line, which he now also hands to his memory as
+# episodes of his own life: the pipeline reads it from beside itself.
+install -m 644 "$here/douglas_papers.py" /opt/douglas/douglas_papers.py
 install -m 644 "$here/douglas-voice.service" /etc/systemd/system/douglas-voice.service
 build_stamp /opt/douglas/BUILD
 systemctl daemon-reload
@@ -188,6 +191,14 @@ WAKE_SKIP_ENGINE=1 part "douglas-wake" /opt/douglas/douglas-wake.py wake-setup.s
 # list's module from beside itself, which was just brought up to date: it is
 # started again where it is running, so that the two do not disagree.
 systemctl is-active --quiet douglas-mcp 2>/dev/null && { systemctl restart douglas-mcp || warn "douglas-mcp did not restart"; }
+# The external line's connector, where it is set up (chatgpt-line.sh sets it
+# up and keeps its secrets): brought up to date and started again, so that
+# who is on the line is told to the pipeline as the pipeline now expects.
+if [ -f /opt/douglas/douglas-chatgpt.py ]; then
+    step "douglas-chatgpt"
+    install -m 755 "$here/douglas-chatgpt.py" /opt/douglas/douglas-chatgpt.py
+    systemctl is-active --quiet douglas-chatgpt 2>/dev/null && { systemctl restart douglas-chatgpt || warn "douglas-chatgpt did not restart - journalctl -u douglas-chatgpt"; }
+fi
 
 step "restarting douglas-voice"
 systemctl restart douglas-voice || { warn "douglas-voice did not start - journalctl -u douglas-voice"; failed="$failed douglas-voice"; }

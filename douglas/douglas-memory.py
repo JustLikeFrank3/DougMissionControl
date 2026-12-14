@@ -18,9 +18,11 @@ Three doors, three kinds of caller, told apart by which door they can open
     assistant.sock   the voice pipeline. It may ask what bears on a message
                      (recall) or what it is surest of (known: a dozen things,
                      not the lot), note something down (remember), hand in what
-                     a finished conversation came to (consolidate), mark a
-                     memory as forgotten (forget), and write to the log of
-                     what Douglas did (log). It may also look closer at what
+                     a finished conversation came to (consolidate), hand in
+                     his own exchanges on an external line as episodes of
+                     his own life (episodes), mark a memory as forgotten
+                     (forget), and write to the log of what Douglas did
+                     (log). It may also look closer at what
                      it was handed: one memory with where it came from and
                      what it replaced (record), what goes with it (related),
                      what was noted when (timeline), and what may be at odds
@@ -1433,8 +1435,8 @@ class Store:
             except (TypeError, ValueError):
                 began = ended = 0.0
             if began > 0 and (
-                    self.db.execute("SELECT 1 FROM memories WHERE status = 'deleted' AND created BETWEEN ? AND ?",
-                                    (began, ended)).fetchone()
+                    self.db.execute("SELECT 1 FROM memories WHERE status = 'deleted' AND created BETWEEN ? AND ? "
+                                    "AND predicate IS NOT ?", (began, ended, EPISODE_PREDICATE)).fetchone()
                     or self.db.execute("SELECT 1 FROM history WHERE action = 'purged' AND "
                                        "CAST(after AS REAL) BETWEEN ? AND ?", (began, ended)).fetchone()):
                 counts["dropped"] += len(items) if isinstance(items, list) else 0
@@ -1463,6 +1465,93 @@ class Store:
             self.trim()
         return counts
 
+    def episodes(self, items, who: str = "douglas") -> dict:
+        """Douglas's own exchanges on an external line (ChatGPT's connector,
+        or another AI connected the same way), kept as episodes of his own
+        life: one memory for each exchange, in which who said what stays
+        exactly as it was said. The other side is named (object_entity) and
+        is never taken for the owner, nor anything it said for Douglas's own
+        word about himself (no subject_entity, so it is no identity fact).
+
+        Each is private to the owner until the owner says otherwise
+        (audience owner, unreviewed): an external line cannot read it back,
+        the household cannot, and nothing on a line decides where it goes.
+        It is marked as recorded, not as a capture, so no later capture
+        replaces it and it replaces nothing. Kept with the line, the
+        participant, the conversation and the time it came from
+        (provenance), and the whole exchange word for word (narrative).
+
+        Idempotent: each exchange is handed in under a key made of the line,
+        its conversation, its time and its words, written down as a
+        conversation of its own. One handed in again is passed over, and so
+        is one whose memory was since deleted or purged: deleting it is the
+        last word, and going through the papers again does not bring it back.
+        What looks like a secret is not kept, and is not looked at again."""
+        counts = {"kept": 0, "already": 0, "withheld": 0, "dropped": 0}
+        for item in (items if isinstance(items, list) else [])[:200]:
+            try:
+                line = str(item.get("line") or "")
+                if line not in EXTERNAL_LINES:
+                    raise Problem("Not an external line.")
+                participant = str(item.get("participant") or "")
+                participant = participant if participant in PARTICIPANTS else "external"
+                at = float(item.get("at"))
+                asked, answered = item.get("asked"), item.get("answered")
+                if not (at > 0 and isinstance(asked, str) and isinstance(answered, str)
+                        and asked.strip() and answered.strip()):
+                    raise Problem("Not an exchange.")
+            except (AttributeError, TypeError, ValueError, Problem):
+                counts["dropped"] += 1
+                continue
+            conversation = clean(item.get("conversation"), 64)
+            key = "ext:" + hashlib.sha256("\x1f".join(
+                (line, conversation, f"{at:.6f}", asked, answered)).encode()).hexdigest()[:32]
+            label = PARTICIPANTS[participant]
+            day = time.strftime("%d %B %Y", time.localtime(at)).lstrip("0")
+            with self.tx():
+                if self.db.execute("SELECT 1 FROM conversations WHERE id = ?", (key,)).fetchone():
+                    counts["already"] += 1
+                    continue
+                withheld = any(SECRET.search(t) for t in (asked, answered))
+                kept = 0
+                if not withheld:
+                    q = clean(asked, 160)
+                    a = clean(answered, 420)
+                    who_said = label[0].upper() + label[1:]
+                    text = clean(f"On {day}, in a conversation with {label} on its external connector line, "
+                                 f"{who_said} said: \"{q}\" Douglas answered: \"{a}\"", 1200)
+                    subject = clean(f"{who_said} conversation, {day}: " + " ".join(words(asked)[:6]), SUBJECT_MAX)
+                    exchange = (f"{who_said} said: {clean(asked, 8000)}\n"
+                                f"Douglas answered: {clean(answered, 8000)}")
+                    provenance = json.dumps({"line": line, "participant": participant,
+                                             "conversation": conversation, "at": at,
+                                             "model": clean(item.get("model"), 80), "key": key,
+                                             "record": "douglas-papers"}, sort_keys=True)
+                    cur = self.db.execute(
+                        "INSERT INTO memories (kind, subject, subject_key, text, source, confidence, via, "
+                        "conversation, model, created, updated, predicate, object_entity, evidence, narrative, "
+                        "provenance, temporal, durable, audience, sensitivity, verified) "
+                        "VALUES ('summary',?,?,?,'observed',?,?,?,?,?,?,?,?,?,?,?,'historical',1,'owner',"
+                        "'unreviewed','recorded')",
+                        (subject, key_of(subject), text, SURE["observed"], clean(line, 20),
+                         clean(conversation, 40), clean(item.get("model"), 80), at, at, EPISODE_PREDICATE,
+                         participant, clean(answered, 1200), exchange, provenance))
+                    new = cur.lastrowid
+                    if participant != "external":
+                        self.db.execute("INSERT OR IGNORE INTO entities VALUES(?,?)", (participant, label))
+                    # Found by every word of the exchange, not only by the words kept in its text.
+                    self.index(new, subject, exchange)
+                    self.note(new, who, "kept", after=text)
+                    kept = 1
+                self.db.execute(
+                    "INSERT INTO conversations (id, started, ended, via, turns, consolidated, model, kept) "
+                    "VALUES (?,?,?,?,1,?,?,?)", (key, at, at, clean(line, 20), time.time(),
+                                                 clean(item.get("model"), 80), kept))
+                counts["kept" if kept else "withheld"] += 1
+        if counts["kept"]:
+            self.wake.set()
+        return counts
+
     def trim(self) -> None:
         """Keep the memory to a size: past the most it holds, the active
         memories least sure and longest unused are marked as let go (not
@@ -1478,13 +1567,22 @@ class Store:
                 self.note(r["id"], "memory", "let go for room", before=r["text"])
 
     def state(self, name: str, value=None):
-        if name != "cursor:transcript":
-            raise Problem("There is one thing kept here: where the record of what was said has been read to.")
-        if value is not None:
+        # Two things are kept here: where the record of what was said has
+        # been read to (a number of bytes), and how far his own exchanges on
+        # the external line have been handed in as episodes (a moment).
+        if name not in ("cursor:transcript", "cursor:papers-episodes"):
+            raise Problem("There are two things kept here: where the record of what was said has been read to, "
+                          "and how far his exchanges on the external line have been kept.")
+        if value is not None and name == "cursor:transcript":
             if not (isinstance(value, dict) and isinstance(value.get("offset"), int)
                     and not isinstance(value["offset"], bool) and value["offset"] >= 0):
                 raise Problem("That is a place in the record: a number of bytes, and nothing else.")
             value = {"offset": value["offset"]}
+        elif value is not None:
+            at = value.get("at") if isinstance(value, dict) else None
+            if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e11:
+                raise Problem("That is a moment: a number of seconds, as a clock counts them, and nothing else.")
+            value = {"at": float(at)}
         with self.tx():
             if value is not None:
                 self.db.execute("INSERT INTO state (name, value) VALUES (?,?) ON CONFLICT(name) DO UPDATE "
@@ -1839,6 +1937,12 @@ def whole(value, most: int, least: int = 0) -> int:
 
 
 LOOKS = ("record", "related", "timeline", "conflicts")
+# Who may be on the other side of an external line, as the line's own
+# connector names them (never as a message says it is). Anyone else is
+# "external": an unnamed AI, not the owner and not Douglas.
+PARTICIPANTS = {"chatgpt": "ChatGPT", "claude": "Claude", "external": "an external AI"}
+EXTERNAL_LINES = ("chatgpt",)
+EPISODE_PREDICATE = "external_exchange"
 
 
 class Desk:
@@ -1906,6 +2010,11 @@ class Desk:
         if op == "consolidate":
             conv = r.get("conversation") if isinstance(r.get("conversation"), dict) else {}
             return s.consolidate(conv, r.get("items"), str(r.get("model") or ""), "douglas")
+        if op == "episodes":
+            # His own exchanges on an external line, from his own record of
+            # them. Only through this door, and never for an external turn:
+            # call() refuses a write to anyone reading as external.
+            return s.episodes(r.get("items"), "douglas")
         if op == "tasks":
             with s.rlock:
                 rows = s.rd.execute("SELECT * FROM memories WHERE status = 'active' AND kind = 'task' AND "
