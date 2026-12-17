@@ -120,9 +120,10 @@ html, body {
    share the last row, leaving the footer in view on the 720px panel. */
 .right { padding: 16px 20px; border-left: 1px solid var(--ln);
          display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
-         grid-template-rows: auto 1.35fr 1fr 1fr auto; gap: 10px;
+         grid-template-rows: auto 1.3fr 1fr 1.15fr auto; gap: 10px;
          min-height: 0; overflow: hidden; }
 .right > .host { grid-column: span 2; }
+.fleet-peer .h-rows { gap: 3px; }
 .right > .fleet-peer { grid-column: span 3; }
 .right .lbl, .right .bar { grid-column: 1 / -1; }
 

@@ -49,6 +49,22 @@ export function machineLine(m, now) {
   if (!m || !m.up) return { text: '', bad: false };
   var r = m.reports || {}, host = r.host || r, bits = [];
   function add(v, unit, lead) { if (v != null && isFinite(v)) bits.push((lead || '') + Math.round(v) + unit); }
+  if (m.id === 'dougacq') {
+    add(r.memory_pct, '%', 'RAM ');
+    add(r.battery_pct, '%', 'battery ');
+    add(r.ssd_ok, '/2 SSDs passed');
+    if (r.ssd_failed) add(r.ssd_failed, ' failed');
+    if (r.recovery) bits.push('recovery');
+    if (r.research) bits.push('research');
+  } else if (m.id === 'dougsilentpartner') {
+    add(r.raw_tb, ' TB raw');
+    add(r.drive_c, ' °C', 'max ');
+    add(r.testing, ' testing');
+    if (r.warnings) add(r.warnings, r.warnings === 1 ? ' SMART warning' : ' SMART warnings');
+    if (r.test_errors) add(r.test_errors, r.test_errors === 1 ? ' test error' : ' test errors');
+    if (r.skipped) add(r.skipped, ' skipped');
+    if (r.degraded) bits.push('degraded');
+  }
   add(host.temp_c, ' °C');
   add(host.power_w, ' W');
   add(r.gpu_temp_c, ' °C', 'GPU ');
@@ -59,7 +75,7 @@ export function machineLine(m, now) {
   var svc = 'services' in m ? servicesLine(m.services) : { text: '', bad: false };
   if (svc.text) bits.push(svc.text);
   if (m.as_of && now - m.as_of > STALE_S && bits.length) bits.push(fmtAgo(m.as_of, now) + ' old');
-  return { text: bits.join(' · '), bad: svc.bad };
+  return { text: bits.join(' · '), bad: svc.bad || !!(r.ssd_failed || r.degraded || r.test_errors || r.warnings || r.skipped) };
 }
 
 /* ── the workstation's card ─────────────────────────────────────────────── */

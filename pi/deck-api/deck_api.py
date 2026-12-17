@@ -776,6 +776,25 @@ def address_gone(host: str) -> None:
             _addr_kept[host]["at"] = -1e9
 
 
+def peer_sample(key: str) -> dict:
+    """Local timer output only. Never forward arbitrary strings to fleet readers."""
+    try:
+        sample = json.loads((Path("/run/deck-peers") / key).read_text())
+        at, values = sample["as_of"], sample["reports"]
+        if type(at) not in (int, float) or not 0 <= time.time() - at <= 90:
+            return {}
+        allowed = ("temp_c memory_pct battery_pct ssd_ok ssd_failed research recovery"
+                   if key == "dougacq" else
+                   "raw_tb drives drive_c arrays degraded syncing skipped testing warnings test_errors io_mbps")
+        report = {k: values[k] for k in allowed.split()
+                  if type(values.get(k)) in (int, float) and 0 <= values[k] <= 1000000}
+        if key == "dougacq" and values.get("battery") in ("charging", "discharging", "full", "not charging"):
+            report["battery"] = values["battery"]
+        return {"reports": report, "as_of": at} if report else {}
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        return {}
+
+
 def fetch_peer(key: str, host: str) -> dict:
     """SSH proves reachability too. A ping alone says nothing about the service."""
     at = address_of(host)
@@ -783,7 +802,7 @@ def fetch_peer(key: str, host: str) -> dict:
     up = ssh or (bool(at) and pingable(at))
     if at and not up:
         address_gone(host)
-    return {"up": up, "ssh": ssh,
+    return {**(peer_sample(key) if ssh else {}), "up": up, "ssh": ssh,
             "last_alive": time.time() if up else DECK.state[key]["last_alive"]}
 
 
@@ -2641,7 +2660,8 @@ def _fleet_made() -> dict:
                 doors={"ssh": s["mini"]["ssh"], "screen sharing": s["mini"]["screen"]}),
         machine("mobile", s["mobile"]["up"], s["mobile"]["last_alive"],
                 doors={"ssh": s["mobile"]["ssh"], "screen sharing": s["mobile"]["screen"]}),
-        *(machine(key, s[key]["up"], s[key]["last_alive"], doors={"ssh": s[key]["ssh"]})
+        *(machine(key, s[key]["up"], s[key]["last_alive"], doors={"ssh": s[key]["ssh"]},
+                  reports=s[key].get("reports", {}), as_of=s[key].get("as_of"))
           for key in FLEET_PEERS),
     ]
     if d["up"] and DOUGLAS_AGENT_TOKEN:
@@ -2658,7 +2678,7 @@ def _fleet_made() -> dict:
     view = {"ts": now, "machines": machines, "events": events,
             "deck": {"version": s["version"].get("mtime"), "ui": s["version"].get("ui"),
                      "panel_showing": s["surface"]["active"]},
-            "not_reported": "DOUGVOICE, MINIDOUG4, DOUGMOBILE, OLD MAN DOUGLAS and SILENT PARTNER say only whether they answer; "
+            "not_reported": "DOUGVOICE, MINIDOUG4 and DOUGMOBILE say only whether they answer; "
                             "the workstation reports only while an exporter on it is running."}
     _fleet_kept.update(at=time.monotonic(), value=view)
     return view

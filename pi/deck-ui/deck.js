@@ -358,7 +358,31 @@ import { warningPoll } from './js/warnings.js';
       var pill = $(key + '-pill');
       pill.textContent = !s[key] ? '—' : peer.up ? 'ONLINE' : 'OFFLINE';
       pill.className = 'h-pill ' + (peer.up ? 'ok' : 'off');
-      rows($(key + '-rows'), [
+      var r = peer.up && peer.reports;
+      if (r && (r.ssd_failed || r.test_errors || r.warnings || r.degraded || r.skipped)) {
+        pill.textContent = 'CHECK';
+        pill.className = 'h-pill busy';
+      }
+      if (r && key === 'dougacq') {
+        var jobs = [r.research && 'research', r.recovery && 'recovery'].filter(Boolean);
+        rows($(key + '-rows'), [
+          ['cpu / memory', (r.temp_c ?? '—') + ' °C · ' + (r.memory_pct ?? '—') + '% used'],
+          ['battery', r.battery_pct == null ? '—' : r.battery_pct + '% ' + (r.battery || '')],
+          ['SSD SMART', r.ssd_ok == null ? '—' : r.ssd_ok + '/2 passed' +
+            (r.ssd_failed ? ' · ' + r.ssd_failed + ' failed' : r.ssd_ok < 2 ? ' · incomplete' : '')],
+          ['jobs', jobs.join(' · ') || 'none detected']
+        ]);
+      } else if (r) {
+        rows($(key + '-rows'), [
+          ['storage', (r.drives ?? '—') + ' disks · ' + (r.raw_tb ?? '—') + ' TB raw'],
+          ['hottest / SMART', (r.drive_c == null ? '—' : r.drive_c + ' °C') +
+            (r.warnings == null ? ' · no recent scan' : ' · ' + r.warnings + (r.warnings === 1 ? ' warning' : ' warnings'))],
+          ['tests', (r.testing == null ? (r.warnings == null ? 'unknown' : 'last scan') : r.testing + ' active') +
+            (r.test_errors ? ' · ' + r.test_errors + (r.test_errors === 1 ? ' error' : ' errors') : '') + (r.skipped ? ' · ' + r.skipped + ' skipped' : '')],
+          ['array / I/O', (r.arrays ? (r.degraded ? 'degraded' : r.syncing ? 'syncing' : 'MD healthy') : 'no MD array') +
+            ' · ' + (r.io_mbps ?? '—') + ' MB/s']
+        ]);
+      } else rows($(key + '-rows'), [
         ['ssh', !peer.up ? '—' : peer.ssh ? 'answering' : 'no answer'],
         ['last seen', peer.up ? 'now' : fmtAgo(peer.last_alive)]
       ]);

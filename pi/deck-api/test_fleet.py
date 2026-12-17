@@ -83,9 +83,17 @@ check("which answer, and when each last did: never a guess",
       [(m["id"], m["up"], None if m["seen"] is None else round(now - m["seen"])) for m in f["machines"][1:]],
       [("workstation", True, 2), ("douglas", True, 1), ("dougvoice", True, 4), ("mini", False, 7200),
        ("mobile", False, None), ("dougacq", True, 3), ("dougsilentpartner", False, 12)])
-check("the archive and research machines report only SSH reachability",
+check("the archive and research machines have only one service door",
       [by[k]["doors"] for k in d.FLEET_PEERS], [{"ssh": True}, {"ssh": False}])
 
+with patch.object(d.Path, "read_text") as sample:
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {"memory_pct": 7, "path": "private",
+                                      "battery": "private", "temp_c": "bad"}})
+    check("only numeric peer readings and known states", d.peer_sample("dougacq")["reports"], {"memory_pct": 7})
+    sample.return_value = json.dumps({"as_of": time.time() - 100, "reports": {"memory_pct": 7}})
+    check("no stale readings", d.peer_sample("dougacq"), {})
+    sample.return_value = "{"
+    check("broken file does not break polling", d.peer_sample("dougacq"), {})
 with patch.object(d, "address_of", return_value="192.0.2.7") as resolve, \
      patch.object(d, "tcp_open", return_value=True) as ssh, \
      patch.object(d, "pingable", return_value=False) as ping, patch.object(d, "address_gone") as gone:
