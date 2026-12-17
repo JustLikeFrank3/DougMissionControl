@@ -7192,12 +7192,12 @@ RETRO_TOOL = (
     "is asked the same way, and the answer says that part is not built yet.")
 
 
-def retro_lab(op: str, **args) -> dict:
+def retro_lab(op: str, wait: float = 0, **args) -> dict:
     """One question to douglas-retro, and its answer. Whatever goes wrong on
     the way is an answer too, in words he can pass on: that the service did
     not answer, which is not that the thing cannot be done."""
     s = socket.socket(socket.AF_UNIX)
-    s.settimeout(RETRO_TIMEOUT_S)
+    s.settimeout(wait or RETRO_TIMEOUT_S)
     try:
         s.connect(RETRO_SOCKET)
         s.sendall(json.dumps(dict({k: v for k, v in args.items() if v not in (None, "")}, op=op)).encode() + b"\n")
@@ -7227,14 +7227,24 @@ def retro_lab(op: str, **args) -> dict:
 #
 # It is off until it has been measured on the model that is to use it
 # (tools/retro-eval.py, run on Douglas): RETRO_ROUTE=on in voice.env.
-RETRO_ROUTE = E("RETRO_ROUTE", "off").strip().lower() in ("on", "1", "true", "yes")
+# RETRO_ROUTE=search turns on only its searches of the person's recovered files: measured on
+# 2026-12-11 (tools/retro-eval.py --router), right for 15 of 15 such questions and a search for 2 of
+# 71 others, where the whole router was right 83% of the time and reached for Retro Lab for 29% of
+# messages about something else. A search that finds nothing leaves the turn as it was.
+_RETRO_ROUTE = E("RETRO_ROUTE", "off").strip().lower()
+RETRO_ROUTE = _RETRO_ROUTE in ("on", "1", "true", "yes", "search")
+RETRO_ROUTE_ONLY = ("search",) if _RETRO_ROUTE == "search" else None
 RETRO_WORDS = re.compile(
     r"\b(retro ?lab|archiv(e|es|ed|ing)|floppy|floppies|disk(ette)?s?|drives?|disk images?|imag(e|es|ed|ing)|cartridges?|"
     r"roms?|emulat(e|es|ed|or|ors|ing|ion)|macintosh|performa|power ?mac|quadra|classic mac|mac os|system 7|amigas?|"
     r"workbench|kickstart|commodore|hfs\+?|apfs|filevault|ddrescue|recover(y|ed|ing|s)?|old (files?|documents?|papers?|"
     r"essays?|pictures?|photos?|games?|computers?|machines?|disks?|drives?|mac|pc)|vintage|game ?boy|nintendo|snes|nes|"
     r"genesis|sega|saves?|save files?|games?|play|backup|backed up|resource forks?|clarisworks|macwrite|"
-    r"file ?systems?|conver(t|ts|ted|ting|sion)|usb adapter|ide adapter|seagate|quantum)\b"
+    r"file ?systems?|conver(t|ts|ted|ting|sion)|usb adapter|ide adapter|seagate|quantum|"
+    r"old (phone|iphone|texts?|messages?|notes?|contacts?)|(phone|iphone)(\'s)? backup|"
+    r"(did|have) i (ever )?(text|texted|message|messaged)|texted|text(s|ed)? (from|with|to) .{0,30}\b(19|20)\d\d|"
+    r"do i (know|have) (anyone|anybody|someone|somebody|a (friend|contact))|(in|among) my (old )?contacts|"
+    r"do i know [A-Z][a-z]+|(have|did) i (ever )?(text|message|talk to|talked to) [A-Z][a-z]+)\b"
     # Something of the person's own asked after, with no word for where it is: "find my ninth grade song",
     # "what did I write about lighthouses", "did I keep that letter".
     r"|\b(find|look for|search( for)?|dig (up|out)|where (is|are)|where's)\b[^.?!]{0,40}\b(my|i)\b"
@@ -7249,8 +7259,12 @@ RETRO_ASKED = (
     "answer with one line and nothing else, one of these:\n"
     "SEARCH and the words to look for: it asks to find, look for or show a file, a paper, a "
     "letter, a picture, a song or anything else among the person's old recovered files, or "
-    "asks what they wrote or kept about something. The words are what the file is about, "
-    "without words like find, my, old, file.\n"
+    "asks what they wrote or kept about something. Old texts, messages, notes and contacts "
+    "from an old phone's backup are among those files: a question about what they texted "
+    "someone years ago, whether they ever messaged about something, or whether they know "
+    "anyone by some name, or knows a person they name (\"do I know Wren?\": SEARCH and "
+    "the name), is a SEARCH. The "
+    "words are what the file is about, without words like find, my, old, file, texts.\n"
     "CAPABILITIES: it asks what Retro Lab or the assistant can do with old disks, drives, "
     "files, games or emulators, whether it can read, recover, convert or run some kind of "
     "thing, or why something cannot be done.\n"
@@ -7271,7 +7285,8 @@ RETRO_ASKED = (
     "what is on a running machine's screen.\n"
     "HISTORY: it asks what was done in Retro Lab lately.\n"
     "NONE: it is about something else, or needs nothing looked up there. A message about "
-    "today's computers, about backing up a phone, or about a film or a book is NONE.")
+    "today's computers, about backing up a phone now, about sending a text now or reading "
+    "today's messages, or about a film or a book is NONE.")
 RETRO_ROUTES = {"SEARCH": "search", "CAPABILITIES": "capabilities", "PROOF": "proof", "FILESYSTEMS": "compatibility",
                 "DEVICES": "devices", "IMAGES": "images", "JOBS": "jobs", "STORAGE": "storage", "GAMES": "games",
                 "MACHINES": "emulators", "HISTORY": "history"}
@@ -8735,6 +8750,53 @@ def search_event(decision: str, name: str, args=None, rule: str = "", theirs=Non
     print("search " + json.dumps(rec, ensure_ascii=False, sort_keys=True), flush=True)
 
 
+# The person's own people are not looked up outside the house. A name that
+# is on Retro Lab's index of them (their contacts, the people in their old
+# texts) is not sent to a search, an encyclopedia, a news search or a page,
+# whoever asked for the lookup, the program or he himself, and whether or
+# not the person said the name: "what do you know about <name>" is a
+# question for what is kept here. Only the owner, on a line of their own,
+# asking for it in so many words ("look her up online") lets it go, for that
+# message. When Retro Lab cannot be asked, nothing goes that could carry one.
+NAMED_OUTSIDE = ("search", "reddit", "read_page", "wikipedia", "news", "weather")
+# "Look her up online", "search the web for Wren Halloway", "google him": a
+# request, in so many words, for a look outside. Not "her online order", not
+# "she works at Google", not "don't look it up online".
+ONLINE_ASKED = re.compile(r"\b(?:(?:look|search|check)\b[^.?!]{0,40}?\b(?:up\s+)?(?:online|on\s+the\s+(?:web|internet))"
+                          r"|search\s+the\s+(?:web|internet)|google\s+(?:him|her|them|it|that|this|[A-Za-z]+\s+[A-Za-z]+)"
+                          r"|web\s+search\s+(?:for|on))\b", re.I)
+NOT_ONLINE = re.compile(r"\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\b[^.?!]{0,25}$", re.I)
+NAMES_TIMEOUT_S = 3.0
+
+
+def private_names(text: str, firsts: bool = False) -> list | None:
+    """The whole names of the person's own people in this text, as Retro Lab
+    knows them (with firsts, the one-word names asked about as a person as
+    well); [] when there are none or there is no Retro Lab here; None when it
+    could not be asked."""
+    if not RETRO_SOCKET or not str(text).strip():
+        return []
+    got = retro_lab("private_names", wait=NAMES_TIMEOUT_S, text=str(text)[:4000])
+    if not got.get("ok") or not isinstance(got.get("names"), list):
+        return None
+    return [str(n) for n in (got["names"] + (got.get("first_names") or [] if firsts else []))][:8]
+
+
+def online_asked(named: list) -> bool:
+    """Whether the owner, on a line of their own, asked in this message in so
+    many words for a look outside, and named everyone in `named` as they did."""
+    ctx = getattr(TURN, "ctx", None) or {}
+    via = ctx.get("via") or ""
+    if not via or via in NOT_THE_OWNER or via in APART:
+        return False
+    said = str((ctx.get("said") or [""])[-1])
+    asked = ONLINE_ASKED.search(said)
+    if not asked or NOT_ONLINE.search(said[:asked.start()]):
+        return False
+    theirs = private_names(said)
+    return bool(theirs) and set(named) <= set(theirs)
+
+
 def run_tool(name: str, args, quiet: bool = False, theirs: bool = False) -> str:
     started = time.monotonic()
     try:
@@ -8782,6 +8844,22 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
         if name in OUTSIDE:
             search_event("refused", name, args, "switched_off", theirs)
         return SWITCHED_OFF.format(name=name)
+    # No lookup outside carries the name of one of the person's own people
+    # (see private_names), the program's or his own, said by the person or not.
+    if name in NAMED_OUTSIDE and isinstance(args, dict):
+        named = private_names(json.dumps(args, ensure_ascii=False))
+        if named is None:
+            log(f"tool {name} refused: Retro Lab could not say whether it carried a private name")
+            search_event("refused", name, None, "private_name_unchecked", theirs)
+            return ("Not looked up. Whether it carried the name of someone the person knows could not be "
+                    "checked just now, so it was not sent. Answer from what you know here, and say so.")
+        if named and not online_asked(named):
+            log(f"tool {name} refused: it carried a name of the person's own people")
+            search_event("refused", name, None, "private_name", theirs)
+            return (f"Not looked up. {', '.join(named)} is someone in the person's own contacts or old texts, "
+                    "and their name is not sent to any service outside the house unless the person asks for "
+                    "that in so many words. Answer from Retro Lab and your memory. If the person wants them "
+                    "looked up online too, they can ask you to look them up online.")
     fn, _desc, props, _need = TOOLS[name]
     ctx = getattr(TURN, "ctx", None)
     if ctx is not None:
@@ -11548,15 +11626,25 @@ class Pipeline:
                     looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
                               {"role": "tool", "tool_call_id": "repo", "name": "repo",
                                "content": found}]
+            # Someone of the person's own, by name: Retro Lab first, and the
+            # web search below is not made for this message (see private_names).
+            named = (private_names(asked, firsts=True) or []) if (
+                TOOLS_ON and RETRO_ROUTE and "retro" in TOOLS and ctx.get("via") not in NO_TOOLS and not ctx["sent"]
+                and not looked) else []
+            ctx["private_names"] = named
             if (TOOLS_ON and RETRO_ROUTE and "retro" in TOOLS and not ctx["sent"] and not looked
-                    and RETRO_WORDS.search(asked)):
+                    and (RETRO_WORDS.search(asked) or named)):
                 # Retro Lab: what the message needs looked up there is asked
                 # as a question of its own and looked up here. It comes
                 # before the web: a question about the person's old files is
                 # not one to send to a search engine.
                 before = next((str(m.get("content") or "").split("\n\n[", 1)[0]
                                for m in reversed(self.history) if m.get("role") == "user"), "")
-                want = (self.retroed or retro_wanted)(asked, before=before)
+                want = (self.retroed or retro_wanted)(asked, before=before) if RETRO_WORDS.search(asked) else None
+                if want and RETRO_ROUTE_ONLY and want.get("do") not in RETRO_ROUTE_ONLY:
+                    want = None
+                if not want and named:
+                    want = {"do": "search", "words": named[0]}
                 if want:
                     began = time.time()
                     call = {"id": "retro", "type": "function", "function": {
@@ -11619,6 +11707,10 @@ class Pipeline:
                         # the person's own records, whatever word it uses:
                         # those come first, and he is held to looking there.
                         search_event("not_asked", kind, None, "records_named")
+                        continue
+                    if kind in ("search", "reddit", "news") and ctx.get("private_names") and not online_asked(ctx["private_names"]):
+                        # "What do you know about <one of theirs>?" is for what is kept here.
+                        search_event("not_asked", kind, None, "private_name")
                         continue
                     if kind in ("search", "reddit") and PERSONAL.search(asked) and not PUBLIC.search(asked):
                         # "Who is my uncle?" is for what he knows, not the web.

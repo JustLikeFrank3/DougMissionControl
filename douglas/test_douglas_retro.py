@@ -1098,6 +1098,36 @@ check("and so can duplicates of one kind, across images; what is not a kind is s
       (all(h["type"].strip() in [t.strip() for t in retro.KIND_TYPES["music"]] for h in ask(op="search", kind="duplicate music", limit=50)["hits"]),
        ask(op="search", kind="duplicate nonsense")["text"][:40]), (True, "A kind is one of: documents, code, pictu"))
 lab.x("DELETE FROM files WHERE sha256 = 'c0de'")
+
+# The person's own people, by name: from a phone's conversations and its address book.
+for name, body in (("Marisol Quillfeather (+15550001111).txt", "hi"), ("Fabiano (+15550002222).txt", "hey"),
+                   ("David A (+15550003333).txt", "yo"), ("Mom (+15550004444).txt", "call me"),
+                   ("Ysmé O'Dowd-Varga (+15550006666).txt", "ok"), ("Dr. Tamsin J Weatherby (+15550007777).txt", "ok"),
+                   ("Contacts.vcf", "BEGIN:VCARD\nFN:Orlaith Brannigan\nTEL:+15550005555\nEND:VCARD\n"
+                                    "BEGIN:VCARD\nN:;Ysolde;;;\nFN:Ysolde\nEMAIL:ywhitlock@example.com\nEND:VCARD\n")):
+    lab.x("INSERT INTO files (image, part, volume, path, name, rel, type, creator, data_len, sha256, state, words) "
+          "VALUES (?,0,'Phone',?,?,'x','','',2,'pn','recovered','plain')", plus_id, "Phone/Messages/" + name, name)
+    fid = lab.q("SELECT max(id) AS m FROM files")[0]["m"]
+    lab.x("INSERT INTO files_fts (rowid, name, path, body) VALUES (?,?,?,?)", fid, name, "Phone/Messages/" + name, body)
+lab._names = None
+pn = lambda text: ask(op="private_names", text=text)["names"]
+check("a whole name from the person's old texts or address book is found in a lookup's words, however it is written",
+      [pn(t) for t in ("Marisol Quillfeather", "what do you know about marisol quillfeather's job", "Marisol Quilfeather",
+                       "orlaith brannigan dublin", "https://example.com/marisol-quillfeather", "Ysolde Whitlock",
+                       "Marisol R. Quillfeather", "Quillfeather, Marisol", "marisolquillfeather@gmail.com",
+                       "Ysme ODowd Varga", "Tamsin Weatherby obituary", "Marisol Quillfether", "Marisel Quillfeather")],
+      [["Marisol Quillfeather"]] * 3 + [["Orlaith Brannigan"], ["Marisol Quillfeather"], ["Ysolde Whitlock"]]
+      + [["Marisol Quillfeather"]] * 3 + [["Ysmé O'Dowd-Varga"], ["Dr. Tamsin J Weatherby"]] + [["Marisol Quillfeather"]] * 2)
+check("and not a first name alone, a surname alone, an initial, a family word, or someone else's whole name",
+      [pn(t) for t in ("Marisol", "Quillfeather", "David Bowie songs", "mom", "Fabiano", "Fabiano Caruana chess",
+                       "Ysolde Smith", "Paris weather", "will it rain")], [[]] * 9)
+check("a name of one word is a place to look first when asked about as a person, and nothing more",
+      [ask(op="private_names", text=t)["first_names"] for t in ("who is Fabiano?", "did I text fabiano", "Fabiano obituary",
+                                                                  "Fabiano Caruana")], [["Fabiano"], ["Fabiano"], [], []])
+check("it is the assistant's to ask, and the list itself is never handed out", ("private_names" in retro.Lab.OPS,
+      sorted(ask(op="private_names", text="x"))), (True, ["first_names", "names", "ok", "text"]))
+lab.x("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE sha256 = 'pn')")
+lab.x("DELETE FROM files WHERE sha256 = 'pn'")
 os.unlink(lab.path("recovered", str(plus_id), "hello.c"))
 
 print("== an HFS+ volume of the Mac OS X kind: what it compressed, its links, its extended attributes")

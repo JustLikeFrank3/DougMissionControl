@@ -35,24 +35,51 @@
 # It restarts douglas-agent (which holds nothing) and does not restart
 # douglas-voice, which is how he learns of the tool: do that when nobody is
 # talking to him (sudo systemctl restart douglas-voice). A job that is under
-# way is picked up again by the service when it starts. Idempotent. `off`
+# way is picked up again by the service when it starts, but this script will
+# not restart it while a job is running (FORCE=1 to anyway). Idempotent. `off`
 # stops and disables it all and takes the tool away from him; the archive
 # stays where it is.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)"; exit 1; }
+
+# Not while a job is running, unless told to (FORCE=1). A restart does pick a
+# job up again, but from the start of the step it was on: the second read of a
+# failing drive, hours in, began again from nothing on 2026-12-14 because a
+# deploy (update.sh) ran this script. Nothing is installed or restarted here.
+retro_db="$(sed -n 's/^RETRO_DIR=//p' /etc/douglas/retro.env 2>/dev/null | tail -n1 | sed 's/^"\(.*\)"$/\1/')"
+retro_db="${retro_db:-/srv/retro-lab}/catalog/retro.db"
+if [ "${FORCE:-0}" != 1 ] && [ -f "$retro_db" ] && systemctl is-active --quiet douglas-retro.service; then
+    running="$(python3 -I - "$retro_db" <<'EOF' || true
+import sqlite3, sys
+c = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=10)
+for i, k, w in c.execute("SELECT id, kind, what FROM jobs WHERE state = 'running'"):
+    print(f"  {k} {i}: {w}")
+EOF
+)"
+    if [ -n "$running" ]; then
+        echo "Retro Lab has a job running, and a restart would send it back to the start of its step:"
+        echo "$running"
+        echo "Retro Lab is left as it is (not updated, not restarted). Run again when it is done, or with FORCE=1."
+        exit 1
+    fi
+fi
 units="douglas-retro-assistant.socket douglas-retro-owner.socket douglas-retro.service"
 voice=/etc/douglas/voice.env
 agent=/etc/douglas/agent.env
 envval() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n1 | sed 's/^"\(.*\)"$/\1/'; }
 dropin() { echo "/etc/systemd/system/$1.service.d/retro.conf"; }
+# needrestart (run by the nightly unattended upgrade) restarts any service using an
+# updated library; a restart kills an imaging job mid-read. Leave this one alone.
+nrconf=/etc/needrestart/conf.d/douglas-retro.conf
 
 if [ "${1:-on}" = off ]; then
     systemctl disable --now $units douglas-retro-eval.path 2>/dev/null || true
     rm -rf /etc/systemd/system/douglas-retro-eval.service /etc/systemd/system/douglas-retro-eval.path \
            /etc/systemd/system/douglas-retro-eval.service.d /etc/systemd/system/douglas-retro-eval.path.d \
            /opt/douglas/retro-eval.py
+    rm -f "$nrconf"
     rm -f "$(dropin douglas-voice)" "$(dropin douglas-agent)"
     rmdir /etc/systemd/system/douglas-voice.service.d /etc/systemd/system/douglas-agent.service.d 2>/dev/null || true
     if [ -f "$agent" ] && grep -q '^RETRO_OWNER_SOCKET=' "$agent"; then
@@ -226,6 +253,12 @@ for pair in douglas-voice:douglas-retro-assistant douglas-agent:douglas-retro-ow
     printf '# Written by retro-setup.sh: this unit may open its door to douglas-retro.\n[Service]\nSupplementaryGroups=%s\n' \
         "${pair##*:}" > "$(dropin "${pair%%:*}")"
 done
+if [ -d /etc/needrestart ]; then
+    install -d -m 755 "$(dirname "$nrconf")"
+    printf '%s\n' '# Written by retro-setup.sh: never restart Retro Lab for a library update, it' \
+        '# would kill an imaging job. It takes new libraries at its next manual restart.' \
+        '$nrconf{override_rc}{qr(^douglas-retro\.service$)} = 0;' > "$nrconf"
+fi
 systemctl daemon-reload
 systemctl enable $units >/dev/null 2>&1
 # A door cannot be remade while the service behind it is up.

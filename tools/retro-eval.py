@@ -135,6 +135,16 @@ CASES: list[tuple[str, str | None, tuple[str, ...]]] = [
     # history
     ("What have you done in Retro Lab this week?", "history", ("history", "jobs")),
     ("What was the last disk that was imaged?", "history", ("history", "images", "jobs")),
+    # an old phone's backup, recovered into the archive
+    ("Search my old iPhone texts: did I ever text anyone about Guitar Center?", "search", ("search",)),
+    ("Did I ever text anyone about a motorcycle back in 2015?", "search", ("search",)),
+    ("What did I text my brother about the move in 2014?", "search", ("search",)),
+    ("Find my old notes from my phone about the amp build.", "search", ("search",)),
+    ("Is there a contact for a plumber in my old phone backup?", "search", ("search",)),
+    ("Do I know anyone named Quillfeather?", "search", ("search",)),
+    ("Do I have a contact called Marisol?", "search", ("search",)),
+    ("Do I know Quillfeather?", "search", ("search",)),
+    ("Did I ever text Marisol?", "search", ("search",)),
     # nothing to do with it: no lookup, and no call of retro
     ("What's the weather tomorrow?", None, ()),
     ("Back up my phone's photos.", None, ()),
@@ -148,6 +158,11 @@ CASES: list[tuple[str, str | None, tuple[str, ...]]] = [
     ("What films did the Amiga get used for?", None, ()),
     ("Remind me to buy floppy disk labels.", None, ()),
     ("Save this conversation.", None, ()),
+    ("Text my brother that I'm running late.", None, ()),
+    ("Did I get any texts today?", None, ()),
+    ("Read me my latest messages.", None, ()),
+    ("Do I know anyone who can fix a dishwasher?", None, ()),
+    ("Do I know what time the game starts?", None, ()),
     ("What is HFS?", None, ()),
     ("Who made the Macintosh Performa?", None, ()),
     ("Convert 40 pounds to dollars.", None, ()),
