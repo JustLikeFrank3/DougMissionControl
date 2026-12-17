@@ -213,7 +213,17 @@ conversation, whatever the connector sends:
   from there, and says so.
 - Nothing is noted down or forgotten on ChatGPT's word, and what ChatGPT said
   is not gone through afterwards for things to remember. What he remembers
-  is read on that line and written only on the owner's.
+  is read on that line and written only on the owner's. Each exchange is
+  kept in his memory as an episode of his own life, what the other AI said
+  quoted as its words and what he answered as his: private to the owner,
+  found from his own lines, read back on this one only if the owner publishes
+  it ([continuity](../memory/continuity.md)). The pipeline hands new ones in
+  as they are recorded; older ones only when the owner runs
+  `douglas_papers.py remember`.
+- Who is on the line is the address they used. `CHATGPT_SECRET` is
+  ChatGPT's; `CLAUDE_SECRET` (optional, in `/etc/douglas/chatgpt.env`,
+  different from it) is Claude's. What a client says of itself decides
+  nothing, and neither carries on the other's conversation.
 - No yes is taken from it, and what waits in the house for the owner's yes is
   neither answered nor dropped by anything it says. Approvals stay in Mission
   Control, on the Pi.
@@ -251,7 +261,8 @@ conversation, whatever the connector sends:
   entry about it in `journal.jsonl`, in his own voice, from the
   conversation as material (an instruction in it decides nothing). The
   newest entries are put in front of him on ChatGPT's line, as his own
-  notes, and on no other line; nothing ChatGPT says goes into his memory.
+  notes, and on no other line; nothing ChatGPT says becomes a fact in his
+  memory, though each exchange is kept there as his own episode.
   The owner's copy:
   `sudo -u douglas-voice python3 /opt/douglas/douglas_papers.py export`
   (Markdown; `--format jsonl` or `csv` for analysis, `--since 2026-12-08`),

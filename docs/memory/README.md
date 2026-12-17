@@ -227,15 +227,17 @@ nothing recalls it; it goes when that memory is purged.
 
 *What it does not do.* It does not embed anything: recall is by words, and a
 memory that shares none with the message is not found (he can be asked what he
-remembers, which lists what he is surest of). The ChatGPT connector and Open
-WebUI talk to the model server directly and have no memory, as they have no
-tools. He hears whoever is in the room: what is said to him by voice is kept as
+remembers, which lists what he is surest of). Open WebUI talks to the model
+server directly and has no memory, as it has no tools. What he says on the
+external connector line (ChatGPT, Claude) is kept as episodes of his own life,
+private to the owner: see [continuity](continuity.md). He hears whoever is in the room: what is said to him by voice is kept as
 said, though it cannot change what the owner wrote down. And the conversations
 from before the memory existed have not been gone through.
 
 ## In this section
 
 - [Search by sense](search-by-sense.md): EmbeddingGemma vectors plus FTS5, fused by RRF
+- [Continuity across lines](continuity.md): his own exchanges on the external line kept as episodes, attribution kept exact
 - [Identity and release facts](identity.md)
 - Who may read or change what: [security](../security/README.md)
 - How memory figures in the Douglas Papers: [research](../research/README.md)
