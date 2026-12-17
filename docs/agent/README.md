@@ -37,6 +37,7 @@ search", and 72 of 72 for memory requests. The figures are on each page.
 |---|---|---|---|
 | Conversations | Several kept conversations, resumed after restarts, summarised past the context window | Deployed | [conversations](conversations.md) |
 | Lookups and search | Weather, news, Wikipedia, read a page, Brave web search, Reddit | Deployed; Reddit awaiting API approval | [research](../acquisitions/research.md) |
+| Shopping research | Owner-only product, listing, price and fit research with jobs and watches | Optional service | [Doug Shopping](../acquisitions/shopping.md) |
 | Owner's records | Read the owner's jobContext MCP server; writes only on a yes | Deployed | [owner records](owner-records.md) |
 | Workshop | Clone GitHub repos, answer from code, fix issues as fenced jobs, push on a yes | Deployed; no real push made yet | [workshop](workshop.md) |
 | Vision | See photos, zoom into the part asked about, draw (FLUX.1 schnell), edit (FLUX.1 Kontext) | Deployed | [vision](vision.md) |

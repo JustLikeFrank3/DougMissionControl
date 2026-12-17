@@ -1,0 +1,28 @@
+[Unit]
+Description=Doug Shopping product research worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/douglas/shopping-worker.env
+StateDirectory=doug-shopping
+StateDirectoryMode=0700
+WorkingDirectory=/opt/douglas
+ExecStart=/usr/bin/python3 -m shopping.mcp
+Restart=on-failure
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TasksMax=40
+MemoryMax=256M
+CPUWeight=20
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

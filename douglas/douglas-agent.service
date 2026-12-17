@@ -9,6 +9,7 @@ Wants=douglas-agent-vitals.socket
 [Service]
 EnvironmentFile=/etc/douglas/agent.env
 EnvironmentFile=-/etc/douglas/private-jobcontext.env
+EnvironmentFile=-/etc/douglas/shopping-client.env
 EnvironmentFile=-/etc/douglas/owner-capabilities.env
 Environment=DOUGLAS_OWNER_CHAT_DIR=/var/lib/douglas-owner-chat
 StateDirectory=douglas-owner-chat
