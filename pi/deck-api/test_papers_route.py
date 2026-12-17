@@ -76,6 +76,15 @@ try:
         assert relayed[-1] == ("conversation", op), relayed[-1]
     assert post({"op": "papers_rewrite"}, **owner)[0] == 400              # only these, not anything papers-like
     assert len(relayed) == 3
+    # The reader: the list of conversations, and one to read. Owner's credential alone, as the others.
+    for op in ({"op": "papers_conversations"}, {"op": "papers_conversation", "id": "yLGK2_wtjGUJu285"}):
+        before = len(relayed)
+        assert post(op)[0] == 403 and post(op, Authorization="Bearer someone-else")[0] == 403, op
+        assert len(relayed) == before
+        code, got = post(op, **owner)
+        assert code == 200 and got["ok"], (op, code, got)
+        assert relayed[-1] == ("conversation", {**op, "via": "phone"} if "via" in relayed[-1][1] else op), relayed[-1]
+    assert len(relayed) == 5
     # Save to workstation: the transcript into the Downloads of whichever system is up.
     assert post({"op": "papers_save"})[0] == 403 and not saved
     for system, token in (("linux", "linux-token"), ("windows", "win-token")):

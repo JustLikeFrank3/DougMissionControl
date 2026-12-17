@@ -22,7 +22,8 @@ import { Heard, MeetingsCard, RecMark } from './src/cards/Meetings';
 import { MemoryCard } from './src/cards/Memory';
 import { NoticesCard } from './src/cards/Notices';
 import { RetroCard } from './src/cards/Retro';
-import { ChatsCard, PapersCard, SwitchesCard } from './src/cards/Owner';
+import { ChatsCard, SwitchesCard } from './src/cards/Owner';
+import { PapersPage } from './src/cards/Papers';
 import { PushCard } from './src/cards/Push';
 import { EventsCard, FleetCard, NowPlayingCard } from './src/cards/Small';
 import { WorkstationCard } from './src/cards/Workstation';
@@ -236,7 +237,8 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
         ) : null}
         {page === 'notices' ? <NoticesCard /> : null}
         {page === 'memory' ? <MemoryCard alone /> : null}
-        {page === 'chats' ? <><ChatsCard alone chats={voice ? voice.chats || null : null} changed={dgl.refresh} /><PapersCard /></> : null}
+        {page === 'chats' ? <ChatsCard alone chats={voice ? voice.chats || null : null} changed={dgl.refresh} /> : null}
+        {page === 'papers' ? <PapersPage /> : null}
         {page === 'tools' ? <SwitchesCard alone tools={voice ? voice.tools || null : null} changed={dgl.refresh} /> : null}
         {page === 'cameras' ? <CamerasCard alone /> : null}
         {page === 'retro' ? <RetroCard /> : null}

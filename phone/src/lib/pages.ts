@@ -10,7 +10,7 @@ import { pageState } from './owner';
 import { meetingsPill } from './secretary';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
+export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'papers' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
 export type Tone = '' | 'ok' | 'busy' | 'bad' | 'acc';
 export type Page = { id: PageId; title: string; says: string };
 
@@ -22,7 +22,8 @@ export const PAGES: Page[] = [
   { id: 'meetings', title: 'MEETINGS', says: 'record one, and read what was said and decided' },
   { id: 'notices', title: 'NOTICES', says: 'what the watch on Douglas has raised' },
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
-  { id: 'chats', title: 'CONVERSATIONS', says: 'the ones kept, and the Douglas Papers' },
+  { id: 'chats', title: 'CONVERSATIONS', says: 'the ones kept' },
+  { id: 'papers', title: 'DOUGLAS PAPERS', says: 'what he and ChatGPT or Claude said, and his journal' },
   { id: 'tools', title: 'WHAT HE MAY USE', says: 'a switch for each of his tools' },
   { id: 'cameras', title: 'CAMERAS', says: 'the Ring cameras, and who looked' },
   { id: 'retro', title: 'RETRO LAB', says: 'old drives read into the archive, and the jobs' },
