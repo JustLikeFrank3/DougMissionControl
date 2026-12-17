@@ -126,4 +126,33 @@ if [ "$(id -u)" -eq 0 ] && [ ! -f /etc/douglas/voice.env ]; then
     "$line" >/dev/null 2>&1 && fail "editor-line.sh ran on a machine Douglas is not set up on"
 fi
 
+# The external line's connector is part of what "up" means after an update: it is one of the
+# units whose state is read, a connection to its own port is tried, a connector that was
+# stopped is started rather than left, and the memory is asked whether it takes his exchanges.
+grep -Eq 'douglas-wake +douglas-chatgpt' "$up" || fail "update.sh does not read the connector's state with the others"
+grep -q '/dev/tcp/127.0.0.1/\$cport' "$up" || fail "update.sh does not try a connection to the connector's port"
+grep -q 'CHATGPT_PORT' "$up" || fail "update.sh does not read the connector's port"
+grep -q 'douglas-chatgpt:\$cport' "$up" || fail "a connector that does not answer does not fail the update"
+grep -q 'papers-episodes' "$up" || fail "update.sh does not ask the memory about his exchanges on the external line"
+if grep -Eq 'is-active --quiet douglas-chatgpt .*&& *\{ *systemctl restart' "$up"; then
+    fail "a connector that is down is left down: only an active one is restarted"
+fi
+# The check of the port works as written: a listener is seen, and a closed port is not.
+python3 - <<'PY' || fail "the connection check does not tell a listener from a closed port"
+import socket, subprocess, sys
+srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1); open_port = srv.getsockname()[1]
+shut = socket.socket(); shut.bind(("127.0.0.1", 0)); closed = shut.getsockname()[1]; shut.close()
+check = '(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null'
+assert subprocess.run(["bash", "-c", check, "x", str(open_port)]).returncode == 0
+assert subprocess.run(["bash", "-c", check, "x", str(closed)]).returncode != 0
+PY
+
+# Units the installers' restarts left in start-limit-hit are cleared and started again before the
+# status is read (douglas-agent is restarted by most of them), and only those that are failed.
+grep -q 'systemctl reset-failed "\$u"' "$up" || fail "update.sh does not clear a unit the restarts left failed"
+grep -q 'is-failed --quiet "\$u"' "$up" || fail "update.sh clears units that are not failed"
+[ "$(grep -n 'reset-failed' "$up" | head -1 | cut -d: -f1)" -lt "$(grep -n '^step "status"' "$up" | cut -d: -f1)" ] \
+    || fail "update.sh reads the units' state before it clears them"
+grep -q 'douglas-agent douglas-memory' "$up" || fail "douglas-agent is not among the units cleared"
+
 echo "douglas update tests passed"

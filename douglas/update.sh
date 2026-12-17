@@ -144,6 +144,9 @@ install -m 755 "$here/douglas-voice.py" /opt/douglas/douglas-voice.py
 install -m 755 "$here/douglas-tts.py" /opt/douglas/douglas-tts.py
 install -m 644 "$here/douglas_capabilities.py" /opt/douglas/douglas_capabilities.py
 install -m 644 "$here/douglas_audio.py" /opt/douglas/douglas_audio.py
+# His record of the external line, which he now also hands to his memory as
+# episodes of his own life: the pipeline reads it from beside itself.
+install -m 644 "$here/douglas_papers.py" /opt/douglas/douglas_papers.py
 install -m 644 "$here/douglas-voice.service" /etc/systemd/system/douglas-voice.service
 build_stamp /opt/douglas/BUILD
 systemctl daemon-reload
@@ -188,16 +191,42 @@ WAKE_SKIP_ENGINE=1 part "douglas-wake" /opt/douglas/douglas-wake.py wake-setup.s
 # list's module from beside itself, which was just brought up to date: it is
 # started again where it is running, so that the two do not disagree.
 systemctl is-active --quiet douglas-mcp 2>/dev/null && { systemctl restart douglas-mcp || warn "douglas-mcp did not restart"; }
+# The external line's connector, where it is set up (chatgpt-line.sh sets it
+# up and keeps its secrets): brought up to date and started again, so that
+# who is on the line is told to the pipeline as the pipeline now expects.
+if [ -f /opt/douglas/douglas-chatgpt.py ]; then
+    step "douglas-chatgpt"
+    install -m 755 "$here/douglas-chatgpt.py" /opt/douglas/douglas-chatgpt.py
+    # A connector that was down is started too: leaving one that failed as it
+    # was would leave the line without an answer, and the status below says so.
+    if systemctl cat douglas-chatgpt >/dev/null 2>&1; then
+        systemctl restart douglas-chatgpt || warn "douglas-chatgpt did not restart - journalctl -u douglas-chatgpt"
+    fi
+fi
 
 step "restarting douglas-voice"
 systemctl restart douglas-voice || { warn "douglas-voice did not start - journalctl -u douglas-voice"; failed="$failed douglas-voice"; }
 systemctl is-active --quiet douglas-tts 2>/dev/null && { systemctl restart douglas-tts || warn "douglas-tts did not restart"; }
 
+# Several of the installers above each restart douglas-agent (and a few other
+# units), and systemd refuses a unit that is started more than five times in ten
+# seconds: the last start is refused ("start-limit-hit") and the unit is left
+# stopped though nothing is wrong with it. Whatever is in that state is cleared
+# and started once more, here, after the last restart, before its state is read.
+for u in douglas-agent douglas-memory douglas-retro douglas-compute douglas-secretary douglas-switch douglas-work \
+         douglas-job douglas-chatgpt; do
+    if systemctl is-failed --quiet "$u" 2>/dev/null; then
+        echo "  $u was left failed by the restarts above: cleared and started again"
+        systemctl reset-failed "$u" 2>/dev/null
+        systemctl start "$u" 2>/dev/null || true
+    fi
+done
+
 step "status"
 sleep 3
 port="$(envval "$voice" VOICE_PTT_PORT)"; port="${port:-10800}"
 for u in douglas-voice douglas-work douglas-job douglas-agent douglas-memory douglas-switch douglas-retro douglas-compute \
-         douglas-secretary douglas-wake; do
+         douglas-secretary douglas-wake douglas-chatgpt; do
     systemctl cat "$u" >/dev/null 2>&1 || continue
     if systemctl is-active --quiet "$u"; then
         printf '  up    %s\n' "$u"
@@ -211,6 +240,35 @@ if curl -fsS -m 5 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
 else
     warn "the voice pipeline does not answer on :$port yet - journalctl -u douglas-voice -n 40"
     failed="$failed douglas-voice:$port"
+fi
+# The external line's connector, where it is set up: it is up, it takes a
+# connection on its own port, and the pipeline it forwards to answers (the
+# check above). Nothing is sent to it: its addresses are its secrets.
+if [ -f /opt/douglas/douglas-chatgpt.py ]; then
+    cport="$(envval /etc/douglas/chatgpt.env CHATGPT_PORT)"; cport="${cport:-9120}"
+    if (exec 3<>"/dev/tcp/127.0.0.1/$cport") 2>/dev/null; then
+        echo "  the external line's connector answers on :$cport"
+    else
+        warn "the external line's connector does not answer on :$cport - journalctl -u douglas-chatgpt -n 40"
+        failed="$failed douglas-chatgpt:$cport"
+    fi
+fi
+# The memory takes his exchanges on the external line as episodes, and the
+# pipeline's place in the record is kept there: asked once, which says that
+# the memory now running is the one that knows how.
+if [ -S /run/douglas-memory/assistant.sock ] && command -v python3 >/dev/null 2>&1; then
+    if python3 - <<'PY' 2>/dev/null
+import json, socket
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect("/run/douglas-memory/assistant.sock")
+s.sendall(b'{"op": "cursor", "name": "papers-episodes"}\n')
+raise SystemExit(0 if json.loads(s.makefile("rb").readline()).get("ok") else 1)
+PY
+    then
+        echo "  the memory keeps his exchanges on the external line"
+    else
+        warn "the memory does not answer for his exchanges on the external line - journalctl -u douglas-memory -n 40"
+        failed="$failed douglas-memory:episodes"
+    fi
 fi
 journalctl -u douglas-voice -n 60 --no-pager 2>/dev/null | grep -m1 'conversations kept' | sed 's/^/  /' || true
 

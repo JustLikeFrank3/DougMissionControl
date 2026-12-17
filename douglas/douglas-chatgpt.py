@@ -28,6 +28,16 @@ The connector URL is https://<douglas's ts.net name>/<secret>/mcp,
 with "No authentication": the secret in the path is the key, and any
 other path gets a bare 404. Change CHATGPT_SECRET to revoke it.
 
+Each participant has an address of its own. CHATGPT_SECRET's is ChatGPT's;
+CLAUDE_SECRET (optional) gives Claude a second one, for a custom connector
+in Claude. Which address was used is how this program knows who is on the
+other side, and it tells the pipeline so (metadata.participant): Douglas is
+told who he is talking with, and his record of the exchange says who said
+it. Nothing the client says of itself (its clientInfo, a message saying who
+it is) decides that, and the address decides nothing else: both have the
+same restricted line. Give each client its own address, or what one says is
+filed as the other's. Revoke one by changing or removing its secret.
+
 What ChatGPT gets is a conversation with Douglas's built-in persona and
 nothing else: no tools (no lookups, no jobContext, no drawing, no eyes),
 none of the instruction files in /etc/douglas/instructions.d (they are
@@ -41,6 +51,8 @@ GPU. Every exchange is written to the journal so the owner can read it:
 
 Config (EnvironmentFile=/etc/douglas/chatgpt.env):
     CHATGPT_SECRET      required, at least 24 characters
+    CLAUDE_SECRET       optional, at least 24 characters, not CHATGPT_SECRET:
+                        Claude's own address on the same line
     CHATGPT_PORT        default 9120, bound to 127.0.0.1
     LLM_URL             default http://127.0.0.1:8081
     CHATGPT_PER_HOUR    default 60
@@ -63,6 +75,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 E = os.environ.get
 SECRET = E("CHATGPT_SECRET", "")
+CLAUDE_SECRET = E("CLAUDE_SECRET", "")
+# Who is on the other side, by which address they used. The display names are
+# what Douglas is told and what his record says.
+PARTICIPANTS = {"chatgpt": "ChatGPT", "claude": "Claude"}
+MAKERS = {"chatgpt": "OpenAI", "claude": "Anthropic"}
 PORT = int(E("CHATGPT_PORT", "9120"))
 LLM_URL = E("LLM_URL", "http://127.0.0.1:8081").rstrip("/")
 LLM_MODEL = E("LLM_MODEL", "douglas")
@@ -179,13 +196,15 @@ class Said(Exception):
     busy, or that the message is not one he takes."""
 
 
-def through_douglas(messages: list[dict], conversation: str = "") -> str:
+def through_douglas(messages: list[dict], conversation: str = "", participant: str = "chatgpt") -> str:
     """One message to Douglas himself, over the pipeline's line. The
     conversation so far goes with it: on this line he keeps none of his own.
-    Its id goes too, for the Douglas Papers to file the exchange under."""
-    body = {"model": "douglas", "messages": messages, "stream": False}
+    Its id goes too, for the Douglas Papers to file the exchange under, and
+    who sent it, by the address it came to."""
+    body = {"model": "douglas", "messages": messages, "stream": False,
+            "metadata": {"participant": participant if participant in PARTICIPANTS else "chatgpt"}}
     if conversation:
-        body["metadata"] = {"conversation": conversation}
+        body["metadata"]["conversation"] = conversation
     req = urllib.request.Request(f"{LINE_URL}/chat/completions",
                                  data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + LINE_TOKEN})
@@ -233,14 +252,14 @@ class Sessions:
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.data: dict[str, dict] = {}          # MCP session -> {"seen", "conversation"}
-        self.convs: dict[str, dict] = {}         # conversation_id -> {"seen", "turns"}
+        self.data: dict[str, dict] = {}          # MCP session -> {"seen", "conversation", "participant"}
+        self.convs: dict[str, dict] = {}         # conversation_id -> {"seen", "turns", "participant"}
 
-    def new(self) -> str:
+    def new(self, participant: str = "chatgpt") -> str:
         sid = secrets.token_urlsafe(24)
         with self.lock:
             self._prune()
-            self.data[sid] = {"seen": time.time(), "conversation": None}
+            self.data[sid] = {"seen": time.time(), "conversation": None, "participant": participant}
         return sid
 
     def _prune(self) -> None:
@@ -251,29 +270,34 @@ class Sessions:
             while len(table) >= SESSIONS_MAX:
                 del table[min(table, key=lambda k: table[k]["seen"])]
 
-    def conversation(self, sid: str | None, wanted=None, fresh: bool = False) -> tuple[str, list[dict], str]:
+    def conversation(self, sid: str | None, wanted=None, fresh: bool = False,
+                     participant: str = "chatgpt") -> tuple[str, list[dict], str]:
         """The conversation a message belongs to: its id, its turns so far, and
         how it was found ("given", "session", "new", or "expired" when the id
-        given is not one this line still has)."""
+        given is not one this line still has). Only one of this participant's
+        own: one AI never carries on, or is shown, another's conversation."""
         with self.lock:
             now = time.time()
             session = self.data.get(sid or "")
+            if session is not None and session.get("participant", "chatgpt") != participant:
+                session = None
+            mine = {k: v for k, v in self.convs.items() if v.get("participant", "chatgpt") == participant}
             how, cid = "new", None
             if not fresh and isinstance(wanted, str) and wanted:
-                if wanted in self.convs:
+                if wanted in mine:
                     how, cid = "given", wanted
                 else:
                     how = "expired"
-            elif not fresh and session is not None and session["conversation"] in self.convs:
+            elif not fresh and session is not None and session["conversation"] in mine:
                 how, cid = "session", session["conversation"]
-            elif not fresh and CARRY_ON_S > 0 and self.convs:
-                latest = max(self.convs, key=lambda k: self.convs[k]["seen"])
-                if now - self.convs[latest]["seen"] <= CARRY_ON_S:
+            elif not fresh and CARRY_ON_S > 0 and mine:
+                latest = max(mine, key=lambda k: mine[k]["seen"])
+                if now - mine[latest]["seen"] <= CARRY_ON_S:
                     how, cid = "latest", latest
             if cid is None:
                 self._prune()
                 cid = secrets.token_urlsafe(18)
-                self.convs[cid] = {"seen": now, "turns": []}
+                self.convs[cid] = {"seen": now, "turns": [], "participant": participant}
             self.convs[cid]["seen"] = now
             if session is not None:
                 session["seen"], session["conversation"] = now, cid
@@ -283,9 +307,10 @@ class Sessions:
         with self.lock:
             return bool(sid) and sid in self.data
 
-    def end(self, sid: str | None) -> None:
+    def end(self, sid: str | None, participant: str = "chatgpt") -> None:
         with self.lock:
-            self.data.pop(sid or "", None)
+            if (self.data.get(sid or "") or {}).get("participant", "chatgpt") == participant:
+                self.data.pop(sid or "", None)
 
 
 SESSIONS = Sessions()
@@ -304,8 +329,9 @@ def over_limit(now: float | None = None) -> bool:
         return False
 
 
-def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
+def ask(sid: str | None, args: dict, llm=complete, *, participant: str = "chatgpt") -> tuple[str, bool]:
     """Douglas's reply to one message, and whether it is an error."""
+    participant = participant if participant in PARTICIPANTS else "chatgpt"
     message = args.get("message")
     if not isinstance(message, str) or not message.strip():
         return "message is required.", True
@@ -324,15 +350,15 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
     if not ONE_AT_A_TIME.acquire(timeout=WAIT_S):
         return "Douglas is busy with another question. Try again in a minute.", True
     began = time.time()
-    cid, turns, how = SESSIONS.conversation(sid, wanted, bool(args.get("new_conversation")))
+    cid, turns, how = SESSIONS.conversation(sid, wanted, bool(args.get("new_conversation")), participant)
     try:
         if himself:
             # His own instructions and memory are the pipeline's to add: what
             # goes is this session's conversation and the message.
             said = [*turns, {"role": "user", "content": message}]
-            reply = unthought(through_douglas(said, cid) if llm is complete else llm(said))
+            reply = unthought(through_douglas(said, cid, participant) if llm is complete else llm(said))
         else:
-            reply = unthought(llm([{"role": "system", "content": PERSONA}, *turns,
+            reply = unthought(llm([{"role": "system", "content": persona(participant)}, *turns,
                                    {"role": "user", "content": message}]))
     except Said as e:
         return str(e), True
@@ -350,17 +376,25 @@ def ask(sid: str | None, args: dict, llm=complete) -> tuple[str, bool]:
     if himself:
         # What was said is in his own record, where the owner reads it. Here: that there was an exchange,
         # and how much of its conversation went with it.
-        log(f"chatgpt and douglas: {len(message)} characters asked, {len(reply)} answered, "
+        log(f"{participant} and douglas: {len(message)} characters asked, {len(reply)} answered, "
             f"{time.time() - began:.1f} s; conversation {how}, {carried} earlier messages carried")
     else:
-        log(f"chatgpt: {message}\ndouglas: {reply}")
+        log(f"{participant}: {message}\ndouglas: {reply}")
     if how == "expired":
         reply += ("\n\n(The conversation_id given is not one this line still has, so this began a new "
                   "conversation: earlier messages were not in front of him.)")
     return reply + f"\n\n[conversation_id: {cid}]", False
 
 
-def rpc(msg, sid: str | None) -> tuple[dict | None, str | None]:
+def persona(participant: str) -> str:
+    """The bare model's persona, naming whoever is on the other side."""
+    if participant == "chatgpt":
+        return PERSONA
+    return PERSONA.replace("ChatGPT, another AI made by OpenAI",
+                           f"{PARTICIPANTS[participant]}, another AI made by {MAKERS[participant]}")
+
+
+def rpc(msg, sid: str | None, participant: str = "chatgpt") -> tuple[dict | None, str | None]:
     """One JSON-RPC message: its response (None for a notification), and a
     new session id when it was initialize."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
@@ -376,7 +410,7 @@ def rpc(msg, sid: str | None) -> tuple[dict | None, str | None]:
 
     if method == "initialize":
         want = params.get("protocolVersion") if isinstance(params, dict) else None
-        new = SESSIONS.new()
+        new = SESSIONS.new(participant)
         return ok({"protocolVersion": want if want in VERSIONS else VERSIONS[0],
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": "douglas", "title": "Douglas", "version": "1.0"},
@@ -395,7 +429,7 @@ def rpc(msg, sid: str | None) -> tuple[dict | None, str | None]:
         log("tools/call from the client: session " + ("known" if SESSIONS.known(sid) else "unknown" if sid else "absent")
             + "; arguments " + ",".join(sorted(k for k in (args or {}) if isinstance(k, str))[:8])
             + "; _meta " + (",".join(sorted(str(k)[:40] for k in meta)[:12]) if isinstance(meta, dict) else "none"))
-        text, err = ask(sid, args if isinstance(args, dict) else {})
+        text, err = ask(sid, args if isinstance(args, dict) else {}, participant=participant)
         return ok({"content": [{"type": "text", "text": text}], "isError": err}), None
     if method in ("resources/list", "prompts/list"):
         return ok({method.split("/")[0]: []}), None
@@ -421,24 +455,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _ours(self) -> bool:
-        path = self.path.split("?", 1)[0].rstrip("/")
-        if secrets.compare_digest(path.encode(), f"/{SECRET}/mcp".encode()):
-            return True
-        self._send(404)
-        return False
+    def _ours(self) -> str | None:
+        """Whose address this request came to, or None (and a bare 404)."""
+        path = self.path.split("?", 1)[0].rstrip("/").encode()
+        found = None
+        for participant, secret in (("chatgpt", SECRET), ("claude", CLAUDE_SECRET)):
+            # Every secret is compared, so how long this takes says nothing of which.
+            if secret and secrets.compare_digest(path, f"/{secret}/mcp".encode()) and found is None:
+                found = participant
+        if found is None:
+            self._send(404)
+        return found
 
     def do_GET(self):  # noqa: N802
         if self._ours():
             self._send(405, headers={"Allow": "POST, DELETE"})
 
     def do_DELETE(self):  # noqa: N802
-        if self._ours():
-            SESSIONS.end(self.headers.get("Mcp-Session-Id"))
+        participant = self._ours()
+        if participant:
+            SESSIONS.end(self.headers.get("Mcp-Session-Id"), participant)
             self._send(200)
 
     def do_POST(self):  # noqa: N802
-        if not self._ours():
+        participant = self._ours()
+        if not participant:
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -457,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
         batch = isinstance(body, list)
         out, new = [], None
         for m in (body if batch else [body]):
-            r, s = rpc(m, sid)
+            r, s = rpc(m, sid, participant)
             new = new or s
             if r is not None:
                 out.append(r)
@@ -471,6 +512,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     if len(SECRET) < 24 or not re.fullmatch(r"[A-Za-z0-9_-]+", SECRET):
         sys.exit("CHATGPT_SECRET must be at least 24 URL-safe characters")
+    if CLAUDE_SECRET and (len(CLAUDE_SECRET) < 24 or not re.fullmatch(r"[A-Za-z0-9_-]+", CLAUDE_SECRET)
+                          or CLAUDE_SECRET == SECRET):
+        sys.exit("CLAUDE_SECRET must be at least 24 URL-safe characters, and not CHATGPT_SECRET")
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
     log(f"douglas-chatgpt on 127.0.0.1:{PORT}, talking to "
