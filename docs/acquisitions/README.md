@@ -9,6 +9,7 @@ old media in.
 | Web search (Brave Search API), run by the program before he answers | Deployed; met the real service in November 2026 | [research](research.md) |
 | Reddit search (official API, app-only) | Built and tested against a stand-in; waiting for Reddit to approve API access | [research](research.md) |
 | Imaging a drive on another machine into Retro Lab (`tools/retro-acquire.py`) | Deployed with Retro Lab; not yet used on real legacy hardware | [recovery](../recovery/README.md), [ADR 0019](../architecture/decisions/0019-acquisition-from-another-machine.md) |
+| Doug Shopping research worker for the 2012 MacBook Pro | Built and tested with recorded providers | [deployment](shopping.md) |
 | **DougAquisitions**: a dedicated research node and recovery station | **Planned** | below |
 
 ## The rules that apply to every lookup

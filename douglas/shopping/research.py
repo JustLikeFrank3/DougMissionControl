@@ -1,6 +1,7 @@
 """Bounded research using trusted query templates and evidence from actual retrievals."""
 import re
 import resource
+import sys
 import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -499,6 +500,9 @@ class Research:
         problem = timed_out or any(a["status"] not in ("ok", "no_matches") for a in attempts)
         coverage = ("incomplete" if problem or unresolved and sources else "evidence_found" if sources else
                     "incomplete" if not attempts or image or request.url else "no_matches")
+        peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if sys.platform == "darwin":
+            peak_rss //= 1024  # Darwin reports bytes and Linux reports KiB.
         return {"coverage": coverage, "timed_out": timed_out, "mode": request.mode, "product_query": product, "compare_to": other,
                 "region": request.region, "currency": currency, "identity": identity_status,
                 "confidence": "high" if identity_status == "verified" else "medium" if identity_status == "probable" else "low",
@@ -520,7 +524,7 @@ class Research:
                             "retrieval_ms": sum(a["ms"] for a in attempts if a["action"] == "retrieve"),
                             "vision_ms": sum(a["ms"] for a in attempts if a["action"] == "vision"),
                             "worker_text_model_calls": 0, "worker_cpu_ms": round((time.thread_time() - cpu)*1000),
-                            "worker_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}}
+                            "worker_peak_rss_kib": peak_rss}}
 
 
 def urlsplit_safe(url):

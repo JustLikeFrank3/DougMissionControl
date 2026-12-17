@@ -14,7 +14,7 @@ from unittest.mock import patch
 import douglas_attribution
 import douglas_shopping
 from shopping.contract import Budget, Invalid, Request, public_url
-from shopping.mcp import answer
+from shopping.mcp import answer, worker_settings
 from shopping.research import Research
 from shopping.service import Store
 from shopping.sources import Failure, parse_page, unique_public_ip
@@ -190,6 +190,15 @@ class ServiceFixtures(unittest.TestCase):
         return answer(self.store, {"jsonrpc":"2.0","id":1,"method":method,"params":params})
     def shopping(self, name, **args):
         return self.rpc("tools/call",name="shopping_" + name,arguments=args)["result"]["structuredContent"]
+    def test_worker_settings_are_private_and_not_evaluated(self):
+        config = Path(self.dir.name) / "worker.env"
+        config.write_text("# Worker configuration\nSEARCH_KEY=$(some command)\n")
+        config.chmod(0o600)
+        self.assertEqual(worker_settings(config), {"SEARCH_KEY": "$(some command)"})
+        config.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "must be private"):
+            worker_settings(config)
+
     def test_mcp_tools_async_and_cancel(self):
         tools = self.rpc("tools/list")["result"]["tools"]
         self.assertEqual(len(tools), 6)

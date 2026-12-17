@@ -5,10 +5,10 @@ Wants=network-online.target
 
 [Service]
 DynamicUser=yes
-EnvironmentFile=/etc/douglas/shopping-worker.env
+EnvironmentFile=/etc/doug-shopping/worker.env
 StateDirectory=doug-shopping
 StateDirectoryMode=0700
-WorkingDirectory=/opt/douglas
+WorkingDirectory=/opt/doug-shopping
 ExecStart=/usr/bin/python3 -m shopping.mcp
 Restart=on-failure
 UMask=0077

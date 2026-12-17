@@ -2332,7 +2332,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
         if path not in ("/ptt", "/say", "/hear", "/conversation", "/jobcontext", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
-                        "/compute", "/secretary", "/shopping", "/mute", "/voice-preset"):
+                        "/compute", "/secretary", "/mute", "/voice-preset"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
@@ -2344,11 +2344,6 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
-        if path == "/shopping":
-            if not self._memory_owner():
-                return self._send(403, {"ok": False, "error": "Owner credential required."})
-            import douglas_shopping
-            return self._send(200, douglas_shopping.panel(body if isinstance(body, dict) else {}))
         if path == "/conversation":
             if not self._memory_owner():
                 return self._send(403, {"ok": False, "text": "Owner credential required."})

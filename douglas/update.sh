@@ -169,7 +169,6 @@ part "douglas-work" /opt/douglas/douglas-work.py work-setup.sh
 if [ -f /opt/douglas/douglas-agent.py ]; then
     install -m 644 "$here/douglas_private_chat.py" /opt/douglas/douglas_private_chat.py
 fi
-part "doug-shopping" /etc/systemd/system/doug-shopping.service shopping-setup.sh
 part "douglas-agent" /opt/douglas/douglas-agent.py setup.sh
 part "douglas-memory" /opt/douglas/douglas-memory.py memory-setup.sh
 part "douglas-switch" /opt/douglas/douglas-switch.py switch-setup.sh

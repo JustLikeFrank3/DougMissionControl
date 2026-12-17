@@ -3279,7 +3279,7 @@ def relay_owner_chat(body, name="conversation"):
         return 503, {"ok":False,"text":"Douglas is unavailable."}
     key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/{name}?token={DOUGLAS_AGENT_TOKEN}"
-    result = _ws_json(url, body, timeout=3 if name=="shopping" else 150, most=10_000_000 if name=="conversation" else 256_000,
+    result = _ws_json(url, body, timeout=150, most=10_000_000 if name=="conversation" else 256_000,
                       headers={"X-Memory-Owner":key})
     if not isinstance(result,dict):
         return 502, {"ok":False,"text":"Douglas did not answer. Check before retrying a change."}
@@ -4067,24 +4067,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._owner_completion()
         if url.path == "/api/douglas/panel-device":
             return self._panel_device()
-        if url.path == "/api/douglas/shopping":
-            if not self._owner_bearer() and not self._paired_panel():
-                self._drop_body()
-                return self._json(403, {"ok": False, "error": "Owner credential required."})
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                length = 0
-            if not 0 < length <= 2048 or self.headers.get_content_type() != "application/json":
-                self.close_connection = True
-                return self._json(400, {"ok": False, "error": "Invalid shopping request."})
-            body = self._body()
-            if not isinstance(body, dict) or body.get("op") not in ("status", "cancel", "watches", "stop_watch"):
-                return self._json(400, {"ok": False, "error": "Unknown shopping operation."})
-            code, result = relay_owner_chat({k: body[k] for k in ("op", "id") if k in body}, "shopping")
-            if not (self._owner_bearer() or self._paired_panel()):
-                return self._json(403, {"ok": False, "error": "Owner credential required."})
-            return self._json(code, result)
         if url.path in ("/api/douglas/jobcontext", "/api/douglas/conversation"):
             conversation = url.path.endswith("/conversation")
             if not self._owner_bearer() and not self._paired_panel():

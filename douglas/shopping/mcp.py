@@ -1,10 +1,13 @@
 """Stateless JSON Streamable HTTP MCP for the owner-side shopping client."""
+import argparse
 import hmac
 import json
 import os
 import signal
+import stat
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .contract import MAX_IMAGE, OUTPUT_SCHEMA, TOOLS, Invalid
@@ -107,7 +110,35 @@ def server(address, token, store):
     return http
 
 
+WORKER_SETTINGS = {"DOUG_SHOPPING_TOKEN", "SEARCH_KEY", "DOUG_SHOPPING_VISION_URL",
+                   "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST"}
+
+
+def worker_settings(path):
+    """Read a private KEY=value file for the launchd job without evaluating shell code."""
+    settings = {}
+    with path.open(encoding="utf-8") as config:
+        if stat.S_IMODE(os.fstat(config.fileno()).st_mode) & 0o077:
+            raise ValueError("Worker configuration must be private (mode 0600).")
+        for number, line in enumerate(config, 1):
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            name, separator, value = line.strip().partition("=")
+            if not separator or name not in WORKER_SETTINGS or "\x00" in value:
+                raise ValueError(f"Invalid worker configuration on line {number}.")
+            settings[name] = value
+    return settings
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Start the Doug Shopping research worker.")
+    parser.add_argument("--env-file", type=Path, help="Read private worker settings from this KEY=value file.")
+    args = parser.parse_args()
+    if args.env_file:
+        try:
+            os.environ.update(worker_settings(args.env_file))
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise SystemExit(f"Could not read worker configuration: {exc}") from None
     token = os.environ.get("DOUG_SHOPPING_TOKEN", "")
     if len(token) < 24:
         raise SystemExit("Set DOUG_SHOPPING_TOKEN before starting.")

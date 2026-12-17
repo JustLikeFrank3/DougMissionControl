@@ -28,7 +28,6 @@ import { memoryView, didView } from './memory.js';
 import { servicesLine, diskPct, cardView } from './fleet.js';
 import { noticesView, navNotices } from './notices.js';
 import { retroView } from './retro.js';
-import { shoppingView } from './shopping.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
@@ -106,12 +105,11 @@ function paintRec() {
 
 /* ── surface poll ─────────────────────────────────────────────────────── */
 
-let ownerChat, ownerButton, ownerAttachment, shopping;
+let ownerChat, ownerButton;
 function syncConversation() {
   if (!ownerChat) return;
   const unlocked = memory.owner.active(), active = tab === 'convo';
   ownerButton.hidden = !active;
-  ownerAttachment.hidden = !active || !unlocked;
   ownerButton.textContent = unlocked ? 'Lock owner conversation' : 'Unlock owner conversation';
   ownerChat.root.hidden = !active || !unlocked;
   $('dgl-log').hidden = !active || unlocked;
@@ -120,7 +118,6 @@ function syncConversation() {
 export function douglasPoll(on) {
   if (!on && surfaceOn && keyboardOpen()) closeKeyboard();     // leaving the surface
   surfaceOn = on;
-  shopping?.show(on && tab === 'shopping');
   repoll();
 }
 
@@ -165,8 +162,6 @@ function showTab(name) {
   $('dgl-mt').hidden = name !== 'mt';
   $('dgl-ntc').hidden = name !== 'ntc';
   $('dgl-rl').hidden = name !== 'rl';
-  $('dgl-shopping').hidden = name !== 'shopping';
-  shopping?.show(surfaceOn && name === 'shopping');
   $('dgl-sw').hidden = name !== 'sw';
   $('dgl-ch').hidden = name !== 'ch';
   $('dgl-cam').hidden = name !== 'cam';
@@ -185,7 +180,6 @@ function isBusy(d) {
 
 function tick() {
   syncConversation();
-  shopping?.refresh();
   ownerChat?.refresh();
   getJSON('/api/douglas').then(function (d) {
     paint(d);
@@ -406,41 +400,11 @@ export function wireDouglas() {
     type: function (title, text, save) { openKeyboard(title, save, text); },
   });
   ownerChat = ownerConversation(memory.owner.request, 'deck');
-  shopping = shoppingView($('dgl-shopping'), memory.owner, () => {
-    showTab('mem');
-    memory.owner.focus(() => showTab('shopping'));
-  });
   ownerChat.root.className = 'dgl-log';
   $('dgl-log').after(ownerChat.root);
   ownerButton = document.createElement('button');
   ownerButton.type = 'button'; ownerButton.className = 'mem-chip';
   $('dgl-askbar').before(ownerButton);
-  const upload = document.createElement('input');
-  upload.type = 'file'; upload.accept = 'image/jpeg,image/png';
-  upload.hidden = true; upload.setAttribute('aria-label', 'Attach product photo');
-  ownerButton.after(upload);
-  const attach = document.createElement('button');
-  attach.type = 'button'; attach.className = 'mem-chip'; attach.textContent = 'Attach photo';
-  attach.hidden = true; upload.after(attach);
-  attach.onclick = () => upload.click();
-  upload.onchange = () => {
-    const file = upload.files?.[0];
-    upload.value = '';
-    if (!file || !memory.owner.active()) return;
-    if (file.size > 2_500_000 || !['image/jpeg', 'image/png'].includes(file.type)) {
-      attach.textContent = 'Choose a JPEG or PNG under 2.5 MB';
-      return;
-    }
-    attach.textContent = 'Attach photo';
-    const reader = new FileReader();
-    reader.onload = () => openKeyboard('Ask about this photo', text => {
-      if (!memory.owner.active()) return 'Owner sign-in required.';
-      return ownerChat.send({text, image:String(reader.result).split(',', 2)[1]})
-        .then(r => r?.ok ? null : r?.text || 'Owner conversation unavailable.');
-    });
-    reader.readAsDataURL(file);
-  };
-  ownerAttachment = attach;
   ownerButton.onclick = () => {
     if (memory.owner.active()) { ownerChat.clear(); memory.owner.lock(); }
     else { showTab('mem'); memory.owner.focus(() => showTab('convo')); }
