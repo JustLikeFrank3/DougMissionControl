@@ -1,0 +1,256 @@
+"""Single-process asynchronous job store and watch scheduler."""
+import base64
+import json
+import os
+import sqlite3
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+
+from .contract import TOOLS, Budget, Invalid, Request, label, public_url, validate
+from .sources import image_type
+
+ACTIVE = ("queued", "running")
+DEADLINE = 75
+MAX_ACTIVE = 12
+MAX_WATCHES = 24
+HISTORY = 100
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Store:
+    def __init__(self, directory, research):
+        path = Path(directory)
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.guard = threading.RLock()
+        self.db = sqlite3.connect(path / "shopping.sqlite3", check_same_thread=False)
+        os.chmod(path / "shopping.sqlite3", 0o600)
+        self.db.row_factory = sqlite3.Row
+        self.research = research
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="shopping")
+        self.stopping = threading.Event()
+        self.running = {}
+        self.futures = {}
+        with self.db:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY, state TEXT, stage TEXT, request TEXT,
+                    created REAL, started REAL, ended REAL, attempts TEXT DEFAULT '[]',
+                    result TEXT, error TEXT, watch TEXT
+                );
+                CREATE TABLE IF NOT EXISTS watches (
+                    id TEXT PRIMARY KEY, product TEXT, region TEXT, currency TEXT,
+                    target REAL, interval_hours INTEGER, state TEXT, next_check REAL,
+                    last_job TEXT, last_result TEXT
+                );
+            """)
+            self.db.execute("""UPDATE jobs SET state='interrupted', stage='interrupted', ended=?,
+                               error='worker_restarted' WHERE state IN ('queued','running')""", (time.time(),))
+        self.clock = threading.Thread(target=self.schedule, daemon=True, name="shopping-watches")
+        self.clock.start()
+
+    def close(self):
+        self.stopping.set()
+        self.clock.join()
+        with self.guard:
+            for signal in self.running.values():
+                signal.set()
+        self.pool.shutdown(wait=True)
+        self.db.close()
+
+    def job(self, row, detailed=False):
+        request = json.loads(row["request"])
+        return {key: row[key] for key in ("id", "state", "stage", "created", "started", "ended", "error", "watch")} | {
+            "mode": request["mode"], "product": request["product"], "compare_to": request["compare_to"],
+            "elapsed_ms": round(((row["ended"] or time.time()) - row["created"]) * 1000),
+            "attempts": json.loads(row["attempts"]),
+            **({"result": json.loads(row["result"] or "null")} if detailed else {}),
+        }
+
+    def row(self, ident):
+        return self.db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone()
+
+    def active_count(self):
+        return self.db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+
+    def enqueue(self, request, raw=b"", watch=None, next_check=None):
+        with self.guard:
+            if self.active_count() >= MAX_ACTIVE:
+                return {"ok": False, "error": "queue_full"}
+            ident = uuid.uuid4().hex
+            with self.db:
+                self.db.execute("INSERT INTO jobs(id,state,stage,request,created,watch) VALUES(?,?,?,?,?,?)",
+                                (ident, "queued", "queued", json.dumps(asdict(request)), time.time(), watch))
+                if watch:
+                    self.db.execute("UPDATE watches SET last_job=?, next_check=? WHERE id=?", (ident, next_check, watch))
+                self.prune()
+            signal = self.running[ident] = threading.Event()
+            self.futures[ident] = self.pool.submit(self.work, ident, request, raw, signal)
+            return {"ok": True, "job": self.job(self.row(ident))}
+
+    def prune(self):
+        self.db.execute("""DELETE FROM jobs WHERE id IN (
+            SELECT id FROM jobs WHERE state NOT IN ('queued','running') AND id NOT IN (
+                SELECT last_job FROM watches WHERE last_job IS NOT NULL)
+            ORDER BY created DESC LIMIT -1 OFFSET ?)""", (HISTORY,))
+        self.db.execute("""DELETE FROM watches WHERE id IN (
+            SELECT id FROM watches WHERE state='cancelled' ORDER BY next_check DESC LIMIT -1 OFFSET ?)""",
+                        (MAX_WATCHES,))
+
+    def work(self, ident, request, raw, signal):
+        try:
+            with self.guard, self.db:
+                if signal.is_set():
+                    return
+                self.db.execute("UPDATE jobs SET state='running',stage='planning',started=? WHERE id=?",
+                                (time.time(), ident))
+            deadline = time.monotonic() + DEADLINE
+
+            def checkpoint():
+                if signal.is_set() or self.stopping.is_set():
+                    raise Cancelled()
+                if time.monotonic() >= deadline:
+                    raise Budget()
+
+            def progress(stage, attempts):
+                checkpoint()
+                with self.guard, self.db:
+                    self.db.execute("UPDATE jobs SET stage=?,attempts=? WHERE id=? AND state='running'",
+                                    (stage, json.dumps(attempts), ident))
+
+            try:
+                result = self.research.run(request, raw, progress, checkpoint)
+                state, error = "completed", None
+                if result.get("timed_out"):
+                    state, error = "incomplete", "time_budget_exhausted"
+            except Cancelled:
+                result, state, error = None, "cancelled", None
+            except Budget:
+                result, state, error = None, "incomplete", "time_budget_exhausted"
+            except Exception as exc:
+                # Keep provider strings and request data out of logs.
+                print(f"doug-shopping worker failure ({type(exc).__name__})", flush=True)
+                result, state, error = None, "failed", "tool_execution_failure"
+            with self.guard, self.db:
+                if self.row(ident)["state"] != "running":
+                    return
+                if signal.is_set():
+                    result, state, error = None, "cancelled", None
+                self.db.execute("UPDATE jobs SET state=?,stage=?,ended=?,result=?,error=?,attempts=COALESCE(?,attempts) WHERE id=?",
+                                (state, state, time.time(), json.dumps(result) if result else None, error,
+                                 json.dumps(result["attempts"]) if result else None, ident))
+                self.record_watch(ident, state, result)
+        finally:
+            with self.guard:
+                self.running.pop(ident, None)
+                self.futures.pop(ident, None)
+
+    def record_watch(self, ident, state, result):
+        watch = self.db.execute("SELECT * FROM watches WHERE last_job=? AND state='active'", (ident,)).fetchone()
+        if not watch:
+            return
+        usable = [o for o in (result or {}).get("offers", []) if o["kind"] == "asking"
+                  and o["currency"] == watch["currency"] and o["availability"] in ("InStock", "LimitedAvailability")]
+        models = {offer["model"] for offer in usable if offer["model"]}
+        exact = [offer for offer in usable if offer["model"]] if len(models) == 1 else []
+        best = min(exact, key=lambda o: o["price"], default=None)
+        coverage = "ambiguous_model" if usable and not exact else (result or {}).get("coverage", state)
+        latest = {"job": ident, "at": time.time(), "coverage": coverage,
+                  "offer": best, "matched": bool(best and best["price"] <= watch["target"])}
+        self.db.execute("UPDATE watches SET last_result=? WHERE id=?", (json.dumps(latest), watch["id"]))
+
+    def cancel_job(self, ident):
+        row = self.row(ident)
+        if not row:
+            return {"ok": False, "error": "job_not_found"}
+        if row["state"] in ACTIVE:
+            if ident in self.running:
+                self.running[ident].set()
+                if self.futures[ident].cancel():
+                    self.futures.pop(ident)
+                    self.running.pop(ident)
+            self.db.execute("UPDATE jobs SET state='cancelled',stage='cancelled',ended=? WHERE id=?", (time.time(), ident))
+        return {"ok": True, "job": self.job(self.row(ident))}
+
+    def watch_rows(self):
+        rows = self.db.execute("SELECT * FROM watches ORDER BY state, next_check LIMIT ?", (2 * MAX_WATCHES,))
+        return [dict(row) | {"last_result": json.loads(row["last_result"] or "null")} for row in rows]
+
+    def schedule(self):
+        while not self.stopping.wait(2):
+            with self.guard:
+                # Watches share the worker, with room left for owner requests.
+                if self.active_count() >= 2:
+                    continue
+                row = self.db.execute("""SELECT * FROM watches
+                    WHERE state='active' AND next_check<=? AND (last_job IS NULL OR NOT EXISTS (
+                        SELECT 1 FROM jobs WHERE id=last_job AND state IN ('queued','running')))
+                    ORDER BY next_check LIMIT 1""", (time.time(),)).fetchone()
+                if not row:
+                    continue
+                self.enqueue(Request(mode="availability", product=row["product"], region=row["region"],
+                                     currency=row["currency"]), watch=row["id"],
+                             next_check=time.time() + row["interval_hours"] * 3600)
+
+    def dispatch(self, name, args):
+        if not isinstance(name, str) or name not in TOOLS:
+            raise Invalid("Unknown shopping tool.")
+        validate(args, TOOLS[name][1])
+        if name == "shopping_research":
+            fields = dict(args)
+            for key in ("product", "compare_to", "url"):
+                if key in fields:
+                    fields[key] = (public_url if key == "url" else label)(fields[key])
+            try:
+                raw = base64.b64decode(fields.pop("image", ""), validate=True)
+            except ValueError:
+                raise Invalid("Invalid base64 image.") from None
+            if raw:
+                image_type(raw)
+            if not any(fields.get(key) for key in ("product", "url", "visual_hint")) and not raw:
+                raise Invalid("Supply a product, public URL or image.")
+            if fields.get("mode") == "compare" and not fields.get("compare_to"):
+                raise Invalid("Provide both products for a comparison.")
+            return self.enqueue(Request(**fields), raw)
+        with self.guard, self.db:
+            if name == "shopping_research_status":
+                if "id" in args:
+                    row = self.row(args["id"])
+                    return {"ok": True, "job": self.job(row, True)} if row else {"ok": False, "error": "job_not_found"}
+                rows = self.db.execute("""SELECT * FROM jobs ORDER BY
+                    CASE WHEN state IN ('queued','running') THEN 0 ELSE 1 END, created DESC LIMIT 24""")
+                return {"ok": True, "jobs": [self.job(row) for row in rows]}
+            if name == "shopping_cancel_research":
+                return self.cancel_job(args["id"])
+            if name == "shopping_list_watches":
+                return {"ok": True, "watches": self.watch_rows()}
+            if name == "shopping_cancel_watch":
+                row = self.db.execute("SELECT last_job FROM watches WHERE id=?", (args["id"],)).fetchone()
+                if not row:
+                    return {"ok": False, "error": "watch_not_found"}
+                self.db.execute("UPDATE watches SET state='cancelled',next_check=? WHERE id=?",
+                                (time.time(), args["id"]))
+                if row["last_job"]:
+                    self.cancel_job(row["last_job"])
+                return {"ok": True, "id": args["id"]}
+            product = label(args["product"])
+            region, currency, target = (args[key] for key in ("region", "currency", "target"))
+            interval = args.get("interval_hours", 24)
+            same = self.db.execute("""SELECT id FROM watches WHERE state='active' AND product=? COLLATE NOCASE
+                                    AND region=? AND currency=? AND target=? AND interval_hours=?""",
+                                   (product, region, currency, target, interval)).fetchone()
+            if same:
+                return {"ok": True, "id": same["id"]}
+            if self.db.execute("SELECT count(*) FROM watches WHERE state='active'").fetchone()[0] >= MAX_WATCHES:
+                return {"ok": False, "error": "watch_limit"}
+            ident = uuid.uuid4().hex
+            self.db.execute("INSERT INTO watches VALUES(?,?,?,?,?,?,?,?,NULL,NULL)",
+                            (ident, product, region, currency, target, interval, "active", time.time()))
+            self.prune()
+            return {"ok": True, "id": ident}

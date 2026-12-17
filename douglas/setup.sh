@@ -38,6 +38,10 @@ install -m 755 "$here/douglas-agent.py" /opt/douglas/douglas-agent.py
 install -m 644 "$here/douglas_knowledge.py" /opt/douglas/douglas_knowledge.py
 install -m 644 "$here/douglas_papers.py" /opt/douglas/douglas_papers.py
 install -m 644 "$here/douglas_private_chat.py" /opt/douglas/douglas_private_chat.py
+install -m 644 "$here/douglas_shopping.py" /opt/douglas/douglas_shopping.py
+for f in __init__.py contract.py; do
+    install -D -m 644 "$here/shopping/$f" "/opt/douglas/shopping/$f"
+done
 install -m 644 "$here/douglas-agent.service" /etc/systemd/system/douglas-agent.service
 install -m 644 "$here/douglas-agent-vitals.socket" /etc/systemd/system/douglas-agent-vitals.socket
 

@@ -13,6 +13,14 @@ import time
 from pathlib import Path
 
 
+def _as_tool_args(args):
+    try:
+        value = json.loads(args) if isinstance(args, str) else args
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
 def load_runtime():
     spec = importlib.util.spec_from_file_location("private_voice", Path(__file__).with_name("douglas-voice.py"))
     voice = importlib.util.module_from_spec(spec)
@@ -134,14 +142,32 @@ class OwnerConversation:
             return provider(*args, **kwargs)
         v.tool_jobcontext = career_record
         run_tool = v.run_tool
+        self.shopping_turn = lambda text, image=False: False
         def scoped_tool(name, args, quiet=False, theirs=False):
             ctx=getattr(v.TURN,"ctx",None) or {}
             if ctx.get("screen_readonly") and name not in v.knowledge.READS:
                 return "Only a scoped local memory read is authorized for this room question."
             # What may go out to a service outside is decided where every line's lookups are: by what
             # would leave (egress in douglas-voice.py), not by whether the owner said it letter for letter.
+            if name == "shopping" and (self.volatile or not getattr(v.TURN, "shopping_owner", False)):
+                return "Shopping requires an authenticated, non-temporary owner conversation."
+            if name == "shopping" and ctx:
+                ctx["shopping_owner"] = True
+                ctx["shopping_turn"] = True
+            if ctx.get("shopping_turn") and name not in ("shopping", "look", "memory", *v.knowledge.READS):
+                return "Shopping uses the research worker and scoped local memory reads."
+            if ctx.get("shopping_turn") and name == "memory":
+                action = str(_as_tool_args(args).get("do", "")).strip().lower()
+                if action not in (*v.MEMORY_LOOKS, "recall", "tasks"):
+                    return "A shopping inquiry does not record a purchase or preference."
             return run_tool(name,args,quiet,theirs)
         v.run_tool = scoped_tool
+        if os.environ.get("DOUG_SHOPPING_URL"):
+            import douglas_shopping
+            if douglas_shopping.configured():
+                v.TOOLS["shopping"] = douglas_shopping.definition(v)
+                self.shopping_turn = douglas_shopping.shopping_turn
+                v.shopping_turn = self.shopping_turn
         v.offer_tools()
         # The Secretary gives the model up to anyone talking to Douglas, and it learns that from the voice
         # pipeline's state file. An owner turn never shows there, by design, so this is what tells it: one
@@ -468,8 +494,10 @@ class OwnerConversation:
                 self.v.TURN.speaker = None if body.get("room_source") else names.get(self.v.OWNER.casefold())
                 previous = next((m["text"] for m in reversed(self.history()) if m["role"]=="user"), "")
                 try:
+                    self.v.TURN.shopping_owner = not body.get("room_source")
                     ok, answer = self.pipe.ask(text,via,image)
-                    if ok and not self.volatile and not text.rstrip().endswith("?") and not text.lower().startswith("remember"):
+                    if (ok and not self.volatile and not self.shopping_turn(text, bool(image)) and
+                            not text.rstrip().endswith("?") and not text.lower().startswith("remember")):
                         _, claims = self.v.attributed(text, previous)
                         for claim in claims:
                             if claim.get("predicate") in ("conversation_style","prefers","recounted") and claim.get("source_entity"):
@@ -479,6 +507,7 @@ class OwnerConversation:
                                     self.v.knowledge_metric("passive_memory",ok=False,queue_full=True)
                 finally:
                     self.v.TURN.speaker = None
+                    self.v.TURN.shopping_owner = False
             result = dict(self.view(), ok=ok, text=answer)
             if ok and op=="turn" and body.get("audio"):
                 try:
