@@ -116,15 +116,14 @@ html, body {
          min-height: 0; overflow: hidden; }
 .mid   { padding: 16px 22px; border-left: 1px solid var(--ln);
          display: flex; flex-direction: column; gap: 11px; }
-/* Six hosts, three by two — the same formation as the idle screen's fleet.
-   A grid rather than a flex stack: stacked, the fourth card already pushed
-   the live/window bar off the bottom of the 720px panel, and a third row
-   would halve every card. Width is what this column has to spare. The label
-   and the bar span all columns; the cards fill the two equal rows. */
+/* Keep the top two rows in their original order. The two long names
+   share the last row, leaving the footer in view on the 720px panel. */
 .right { padding: 16px 20px; border-left: 1px solid var(--ln);
-         display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-         grid-template-rows: auto 1fr 1fr auto; gap: 10px;
+         display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+         grid-template-rows: auto 1.35fr 1fr 1fr auto; gap: 10px;
          min-height: 0; overflow: hidden; }
+.right > .host { grid-column: span 2; }
+.right > .fleet-peer { grid-column: span 3; }
 .right .lbl, .right .bar { grid-column: 1 / -1; }
 
 /* ── EVALS ─────────────────────────────────────────────────────────────── */
@@ -321,9 +320,6 @@ html, body {
 
 /* ── right ─────────────────────────────────────────────────────────────── */
 
-/* Three host cards share what is left after the label and the status bar.
-   flex-basis 0 makes them divide the space rather than each demanding its
-   content height and pushing the bar off the bottom. */
 .host {
   background: var(--pan); border: 1px solid var(--ln); padding: 14px 16px;
   flex: 1 1 0; min-height: 0; overflow: hidden;
@@ -753,10 +749,7 @@ html, body {
             cursor: pointer; }
 .idletile.arming { border-color: var(--acc); color: var(--fg); }
 .idletile:disabled { opacity: .35; cursor: default; }
-/* Six hosts, three by two. A single row was fine at three names; at four it
-   read as a queue, and this panel has width to spare but no height for a
-   vertical list under the tiles. */
-.idle-fleet { display: grid; grid-template-columns: repeat(3, 270px);
+.idle-fleet { display: grid; grid-template-columns: repeat(4, 270px);
               gap: 14px; margin-top: 14px; }
 .idle-host { display: flex; align-items: center; gap: 10px; font-size: 14px;
              letter-spacing: .14em; color: var(--mut);

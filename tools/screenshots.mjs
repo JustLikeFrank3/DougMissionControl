@@ -63,6 +63,8 @@ const FRAME = {
               { name: 'WALT DISNEY WORLD', lat: 28.385, lon: -81.564 },
               { name: 'LAKELAND LINDER', lat: 27.988, lon: -82.018 } ],
   mini: { up: true, ssh: true, screen: false, ip: '192.168.68.68', last_alive: now - 4 },
+  dougacq: { up: true, ssh: true, last_alive: now - 2 },
+  dougsilentpartner: { up: true, ssh: true, last_alive: now - 2 },
   mobile: { up: false, ssh: false, screen: false, host: 'DougMobile.local', last_alive: now - 5400 },
   douglas: { up: true, ssh: true, chat: true, stt: true, tts: true, host: 'douglas',
              model: { state: 'running', name: 'nemotron-3.5-super-vl' }, last_alive: now - 2 },

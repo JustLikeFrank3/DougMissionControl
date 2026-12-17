@@ -78,6 +78,10 @@ export function fleetRows(s: any, fleet: any, now: number): FleetRow[] {
     ['DOUGVOICE', voice.up ? (voice.satellite ? 'listening' : 'up · satellite down') : 'off', !!voice.up, false,
      'dougvoice'],
   ];
+  if (s.dougacq) rows.push(['OLD MAN DOUGLAS', s.dougacq.up
+    ? (s.dougacq.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougacq.up, false, 'dougacq']);
+  if (s.dougsilentpartner) rows.push(['SILENT PARTNER', s.dougsilentpartner.up
+    ? (s.dougsilentpartner.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougsilentpartner.up, false, 'dougsilentpartner']);
   const machines: any[] = fleet && Array.isArray(fleet.machines) ? fleet.machines : [];
   return rows.map((r) => {
     const m = machines.filter((x) => x && x.id === r[4])[0];

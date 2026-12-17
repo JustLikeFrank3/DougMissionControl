@@ -353,6 +353,17 @@ import { warningPoll } from './js/warnings.js';
       ['last seen', mobile.up ? 'now' : fmtAgo(mobile.last_alive)]
     ]);
 
+    ['dougacq', 'dougsilentpartner'].forEach(function (key) {
+      var peer = s[key] || {};
+      var pill = $(key + '-pill');
+      pill.textContent = !s[key] ? '—' : peer.up ? 'ONLINE' : 'OFFLINE';
+      pill.className = 'h-pill ' + (peer.up ? 'ok' : 'off');
+      rows($(key + '-rows'), [
+        ['ssh', !peer.up ? '—' : peer.ssh ? 'answering' : 'no answer'],
+        ['last seen', peer.up ? 'now' : fmtAgo(peer.last_alive)]
+      ]);
+    });
+
     // Douglas: always-on, so a dark Douglas is red. The model row is the
     // model server's own answer; the doors are what DougVoice and the phone
     // need open.
@@ -375,7 +386,8 @@ import { warningPoll } from './js/warnings.js';
     deckFaceNotices(!!open && open.critical);       // a critical notice has the screen before his face
     // Something on the deck changed (a machine came or went, a notice came
     // in): his face may look over at it. Only what is already on the panel.
-    deckFaceSaw([mini.up, mobile.up, dgl.up, (s.voice || {}).up].map(function (u) { return u ? 1 : 0; }).join('') +
+    deckFaceSaw([mini.up, mobile.up, dgl.up, (s.voice || {}).up,
+      (s.dougacq || {}).up, (s.dougsilentpartner || {}).up].map(function (u) { return u ? 1 : 0; }).join('') +
                 '/' + (open ? open.text : ''));
 
     // DougVoice: Douglas's ears and mouth. The satellite row is whether it

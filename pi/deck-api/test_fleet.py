@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The fleet as a reading, and the token that opens it and nothing else. No Pi,
 no Douglas and no other machine needed: the state is set by hand."""
+from unittest.mock import patch
 import json, os, pathlib, re, subprocess, sys, threading, time, urllib.error, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 os.environ.update({"DEFAULT_SURFACE": "evals", "DECK_TOKEN": "the-deck-token",
@@ -55,6 +56,8 @@ def set_state(s):
     s["telemetry"] = {"ts": now - 3, "source": "windows", "ws": {"gpu_temp_c": 47, "gpu_util_pct": 12}, "pi": {}}
     s["pi"] = {"temp_c": 44.2, "load": 0.41, "mem_pct": 38, "uptime": 86400 * 9, "cpu_pct": 7}
     s["mini"].update(up=False, ssh=False, screen=False, ip="192.0.2.68", last_alive=now - 7200)
+    s["dougacq"].update(up=True, ssh=True, last_alive=now - 3)
+    s["dougsilentpartner"].update(up=False, ssh=False, last_alive=now - 12)
     s["mobile"].update(up=False, host="DougMobile.local", last_alive=None)
     s["douglas"].update(up=True, chat=True, stt=True, tts=False, host="douglas", last_alive=now - 1,
                         model={"state": "running", "name": "a-model"})
@@ -74,11 +77,31 @@ by = {m["id"]: m for m in f["machines"]}
 check("every machine, by a name and with what it is for",
       [(m["id"], m["name"], bool(m["role"])) for m in f["machines"]],
       [("node1", "DOUG PRIME", True), ("workstation", "DOUG DUALBOOT", True), ("douglas", "DOUGLAS", True),
-       ("dougvoice", "DOUGVOICE", True), ("mini", "MINIDOUG4", True), ("mobile", "DOUGMOBILE", True)])
+       ("dougvoice", "DOUGVOICE", True), ("mini", "MINIDOUG4", True), ("mobile", "DOUGMOBILE", True),
+       ("dougacq", "OLD MAN DOUGLAS", True), ("dougsilentpartner", "SILENT PARTNER", True)])
 check("which answer, and when each last did: never a guess",
       [(m["id"], m["up"], None if m["seen"] is None else round(now - m["seen"])) for m in f["machines"][1:]],
       [("workstation", True, 2), ("douglas", True, 1), ("dougvoice", True, 4), ("mini", False, 7200),
-       ("mobile", False, None)])
+       ("mobile", False, None), ("dougacq", True, 3), ("dougsilentpartner", False, 12)])
+check("the archive and research machines report only SSH reachability",
+      [by[k]["doors"] for k in d.FLEET_PEERS], [{"ssh": True}, {"ssh": False}])
+
+with patch.object(d, "address_of", return_value="192.0.2.7") as resolve, \
+     patch.object(d, "tcp_open", return_value=True) as ssh, \
+     patch.object(d, "pingable", return_value=False) as ping, patch.object(d, "address_gone") as gone:
+    def peer():
+        return d.fetch_peer("dougacq", d.FLEET_PEERS["dougacq"])
+    live = peer()
+    check("SSH answers without ping", (live["up"], live["ssh"], ping.called), (True, True, False))
+    ssh.return_value = False
+    ping.return_value = True
+    live = peer()
+    check("host answers but SSH does not", (live["up"], live["ssh"]), (True, False))
+    ping.return_value = False
+    check("offline keeps the previous contact", peer(), {"up": False, "ssh": False, "last_alive": now - 3})
+    gone.assert_called_once_with(d.FLEET_PEERS["dougacq"])
+    resolve.return_value = ""
+    check("unresolved stays offline", peer()["up"], False)
 check("the workstation: which system is up, and its numbers with the moment they were read. Since when is "
       "not said of a state nobody saw begin: only how long it has been watched",
       (by["workstation"]["state"], by["workstation"]["since"], round(now - by["workstation"]["watched_since"]),

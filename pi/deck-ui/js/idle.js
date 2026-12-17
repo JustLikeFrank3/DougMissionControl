@@ -41,6 +41,7 @@ export function paintIdle(s) {
   var mobile = (s && s.mobile) || {};
   var douglas = (s && s.douglas) || {};
   var voice = (s && s.voice) || {};
+  var acq = (s && s.dougacq) || {}, archive = (s && s.dougsilentpartner) || {};
   var boot = (s && s.boot) || {};
 
   // The tiles lock during a boot exactly as DECK's do - one action at a time
@@ -49,7 +50,7 @@ export function paintIdle(s) {
     t.disabled = !!boot.in_flight;
   });
 
-  // Six cards, three by two. Green only when up, muted when off - "off" is
+  // Eight hosts, four by two. Green only when up, muted when off - "off" is
   // this screen's normal, not a warning.
   var rows = [
     ['workstation', ws.os === 'off' ? 'off' : (ws.os || 'unknown'),
@@ -65,6 +66,8 @@ export function paintIdle(s) {
       : (douglas.model || {}).state === 'loading' ? 'loading' : 'no model',
      !!douglas.up],
     ['dougvoice', voice.up ? 'up' : 'off', !!voice.up],
+    ['old man douglas', acq.up ? 'up' : 'off', !!acq.up],
+    ['silent partner', archive.up ? 'up' : 'off', !!archive.up],
   ];
   var el = $('idle-fleet');
   el.innerHTML = '';
