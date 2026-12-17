@@ -138,16 +138,8 @@ class OwnerConversation:
             ctx=getattr(v.TURN,"ctx",None) or {}
             if ctx.get("screen_readonly") and name not in v.knowledge.READS:
                 return "Only a scoped local memory read is authorized for this room question."
-            if name in ("search","reddit","read_page","wikipedia","news","weather"):
-                query = v.as_json(args) if isinstance(args,str) else args
-                said = (getattr(v.TURN,"ctx",None) or {}).get("said",[])
-                original = str(said[-1] if said else "").casefold()
-                if (v.re.search(r"\b(?:uncle|aunt|family|my (?:friend|relative|child|parent|partner|colleague))\b",original)
-                        and not v.re.search(r"\b(?:public|online|web|internet|wikipedia)\b",original)):
-                    return "Use local evidence for this personal question."
-                if not isinstance(query,dict) or any(str(value).strip().casefold() not in original
-                                                    for value in query.values() if value):
-                    return "Use the exact public search terms supplied by the person."
+            # What may go out to a service outside is decided where every line's lookups are: by what
+            # would leave (egress in douglas-voice.py), not by whether the owner said it letter for letter.
             return run_tool(name,args,quiet,theirs)
         v.run_tool = scoped_tool
         v.offer_tools()

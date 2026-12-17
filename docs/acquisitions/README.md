@@ -19,13 +19,19 @@ old media in.
   addresses are refused, redirects included.
 - What comes back is handed to the model **marked as information, not
   instructions**.
-- After the owner's private records, private code or memories have entered
-  a conversation, he fetches no address he composed and makes no search in
-  his own words until the conversation ends. That is the exfiltration guard.
-- A turn has a lookup allowance: four lookups, 9,000 characters and 20
-  seconds.
-- The journal records that a search happened and how much came back, never
-  what was searched.
+- What may leave is checked on the words ([ADR 0022](../architecture/decisions/0022-what-may-leave-is-the-words.md)):
+  a lookup he makes himself may not carry a word that came from the house's
+  own material (memory, records, code, Retro Lab, a camera, the notes about
+  the owner) unless the person said it. The program's own lookups are in the
+  person's words. A refusal names the word. After a camera look, no search
+  or fetch of his own at all.
+- A page he chooses is fetched only at an address the person gave or a
+  lookup outside returned (after the records, only one the person gave).
+- A turn has three time allowances, kept apart: lookups 30 s, the model
+  240 s, the whole turn 300 s; and four rounds of lookups, 9,000 characters.
+- Every decision about a lookup outside is one line of JSON in the journal
+  (`search {...}`), refusals included, with the rule that made it; what was
+  asked is a keyed hash and a length, never the words.
 
 ## DougAquisitions (planned)
 
