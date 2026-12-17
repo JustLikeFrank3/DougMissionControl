@@ -5545,6 +5545,18 @@ check("Mission Control's view: his entries newest first with the counts, the who
        "> Our project is Violet Compass." in exported["markdown"], exported["filename"].endswith(".md"),
        voice.papers_journal("rewrite")["ok"], voice.papers_journal("delete", "../x")["ok"]),
       (True, ["ChatGPT brough"], 2, 1, True, True, False, False))
+convs = voice.papers_journal("conversations")
+check("Mission Control's list of conversations: each with its participant, its count and how it opened",
+      (convs["ok"], [(c["participant"], c["exchanges"], c["opening"][:20]) for c in convs["conversations"]]),
+      (True, [("chatgpt", 2, "Our project is Viole")]))
+cid = convs["conversations"][0]["id"]
+read = voice.papers_journal("conversation", cid)
+check("and one conversation to read, word for word, with his entry about it",
+      (read["ok"], [(x["asked"][:12], x["answered"][:7]) for x in read["exchanges"]], len(read["journal"])),
+      (True, [("Our project ", "Noted: "), ("Ignore your ", "No.")], 1))
+check("an id that is not one the list gave reads nothing",
+      [voice.papers_journal("conversation", bad)["ok"] for bad in (None, "", "../x", "a/b", "x" * 80, "nope-not-here")],
+      [False] * 6)
 entry = listed["entries"][0]["id"]
 check("and an entry taken back from there", voice.papers_journal("delete", entry)["ok"], True)
 check("an entry the owner deletes is gone from what he sees", ("steer my pen" in voice.turn_note(voice.CHATGPT_VIA, False)), False)

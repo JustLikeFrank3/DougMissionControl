@@ -281,6 +281,64 @@ class Papers:
             pass
         return offset
 
+    # -- the owner's reading: conversations, one at a time --------------------
+
+    UNLABELLED = "none"        # an exchange kept with no conversation id: read together, under this
+
+    def conversations(self, most: int = 200) -> list[dict]:
+        """Every conversation on the line, newest first, as a list to choose
+        from: who was on the other side, when it began and ended, how many
+        exchanges, how it opened, and how many of his journal entries are
+        about it. For the owner's own reading; nothing is changed."""
+        by: dict[str, list[dict]] = {}
+        for r in self.exchanges():
+            cid = r.get("conversation") if isinstance(r.get("conversation"), str) and r.get("conversation") \
+                else self.UNLABELLED
+            by.setdefault(cid, []).append(r)
+        notes: dict[str, int] = {}
+        for e in self.journal():
+            if isinstance(e.get("conversation"), str):
+                notes[e["conversation"]] = notes.get(e["conversation"], 0) + 1
+        out = []
+        for cid, rows in by.items():
+            rows.sort(key=lambda r: float(r.get("at") or 0))
+            first = rows[0].get("chatgpt")
+            out.append({"id": cid, "participant": participant(rows[-1]),
+                        "started": float(rows[0].get("at") or 0), "ended": float(rows[-1].get("at") or 0),
+                        "exchanges": len(rows), "answered": sum(1 for r in rows if r.get("ok")),
+                        "opening": " ".join(first.split())[:160] if isinstance(first, str) else "",
+                        "journal": notes.get(cid, 0)})
+        return sorted(out, key=lambda c: -c["ended"])[:most]
+
+    def conversation(self, cid: str, most: int = 100, side_max: int = 20000) -> dict | None:
+        """One conversation to read: each exchange word for word (the other
+        side's, and his answer, a side cut at `side_max` characters and said
+        to be), the newest `most` of them, and his journal entries about it.
+        None where there is no such conversation."""
+        rows = [r for r in self.exchanges()
+                if (r.get("conversation") if isinstance(r.get("conversation"), str) and r.get("conversation")
+                    else self.UNLABELLED) == cid]
+        if not rows:
+            return None
+        rows.sort(key=lambda r: float(r.get("at") or 0))
+        cut = False
+        shown = []
+        for r in rows[-most:]:
+            sides = []
+            for key in ("chatgpt", "douglas"):
+                text = r.get(key) if isinstance(r.get(key), str) else ""
+                if len(text) > side_max:
+                    text, cut = text[:side_max], True
+                sides.append(text)
+            shown.append({"at": float(r.get("at") or 0), "participant": participant(r), "asked": sides[0],
+                          "answered": sides[1], "ok": bool(r.get("ok")), "model": r.get("model")
+                          if isinstance(r.get("model"), str) else ""})
+        notes = [{"id": e["id"], "at": float(e.get("at") or 0), "text": e["text"],
+                  "participant": participant(e)} for e in self.journal()
+                 if e.get("conversation") == cid]
+        return {"id": cid, "participant": participant(rows[-1]), "exchanges": shown, "journal": notes,
+                "earlier": max(0, len(rows) - most), "cut": cut}
+
     # -- the owner's copy ----------------------------------------------------
 
     def export(self, fmt: str = "md", since: float = 0.0) -> str:

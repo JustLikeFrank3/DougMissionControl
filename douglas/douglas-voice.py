@@ -2118,6 +2118,15 @@ def papers_journal(action, jid=None) -> dict:
     if action == "export":
         return {"ok": True, "markdown": PAPERS.export("md"),
                 "filename": time.strftime("douglas-papers-%Y-%m-%d.md")}
+    if action == "conversations":
+        return {"ok": True, "conversations": PAPERS.conversations()}
+    if action == "conversation":
+        # One conversation to read, by the id the list gave. Nothing else is
+        # taken for one: an id is as the connector makes them, or "none".
+        if not (isinstance(jid, str) and (jid == PAPERS.UNLABELLED or papers_module.ID.fullmatch(jid))):
+            return {"ok": False, "text": "Which conversation?"}
+        got = PAPERS.conversation(jid)
+        return {"ok": True, **got} if got else {"ok": False, "text": "That conversation is not in the Papers."}
     if action != "list":
         return {"ok": False, "text": "Unknown journal action."}
     entries = PAPERS.journal()[::-1][:200]

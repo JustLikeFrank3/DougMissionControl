@@ -101,6 +101,15 @@ and a per-call breakdown by phase (`conversation`, `memory_decision`,
   connected to decides, never what the client says.
 - The owner can read, export (Markdown, JSONL, CSV) and delete journal
   entries from Mission Control or the command line. Nobody else can.
+- The phone app has a **Douglas Papers** page, opened from the menu: the
+  conversations on the external line newest first (who was on the other side,
+  when, how many exchanges), each one opened to read word for word, the other
+  side's words under its own name and then his, with his journal entries about
+  it; and the journal, one entry taken back with a hold. A conversation shows
+  its newest 100 exchanges, each side up to 20,000 characters, and says so
+  when it has cut either; the export has all of it. Reading changes nothing,
+  and it goes through the same owner-only route as the export
+  (`papers_conversations`, `papers_conversation` on `/api/douglas/conversation`).
 
 ![The Douglas Papers panel in Mission Control, opened under the owner's conversation: Save to workstation and Download here buttons, the count "12 exchanges in 3 conversations · 3 journal entries", and the date of the first journal entry, 8 Dec 2026, 09:34](../assets/research/papers.png)
 
