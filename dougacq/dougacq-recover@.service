@@ -1,0 +1,15 @@
+[Unit]
+Description=Read a named USB disk for Retro Lab
+RequiresMountsFor=/srv/recovery
+After=tailscaled.service
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 -I /opt/dougacq/recover.py %I
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/recovery
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077

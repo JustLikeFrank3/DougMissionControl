@@ -9,7 +9,7 @@ old media in.
 | Web search (Brave Search API), run by the program before he answers | Deployed; met the real service in November 2026 | [research](research.md) |
 | Reddit search (official API, app-only) | Built and tested against a stand-in; waiting for Reddit to approve API access | [research](research.md) |
 | Imaging a drive on another machine into Retro Lab (`tools/retro-acquire.py`) | Deployed with Retro Lab; not yet used on real legacy hardware | [recovery](../recovery/README.md), [ADR 0019](../architecture/decisions/0019-acquisition-from-another-machine.md) |
-| **DougAquisitions**: a dedicated research node and recovery station | **Planned** | below |
+| **DougAquisitions**: a dedicated research node and recovery station | Research live, recovery tested with synthetic media | [Operations](../../dougacq/README.md) |
 
 ## The rules that apply to every lookup
 
@@ -33,17 +33,14 @@ old media in.
   (`search {...}`), refusals included, with the rule that made it; what was
   asked is a keyed hash and a length, never the words.
 
-## DougAquisitions (planned)
+## DougAcq
 
-A 2012 MacBook Pro is to become a fleet node with two jobs:
+Old Man Douglas, the 2012 MacBook Pro, handles approved web searches and
+text-page requests for Douglas. The voice and private chat services use the
+same lookup gate. Douglas still decides what to say and what to remember.
+The dedicated Brave key lives in the MacBook's protected service configuration.
 
-1. **An external research service** that Douglas delegates to, for example
-   comparing products before a purchase. Douglas stays the one who talks,
-   remembers and recommends. The research node gathers material.
-2. **A recovery station** on its own drive, imaging old media into
-   [Retro Lab](../recovery/README.md) through the existing acquisition path.
-
-The discovery and plan (hardware inventory, why Douglas's research has fallen
-short, and a proposed storage layout) are written but not yet merged. Nothing
-on the MacBook has been formatted, and nothing will be until the storage
-layout is approved.
+The recovery job runs on demand from the primary Ubuntu installation.
+The second SSD provides a mounted buffer at /srv/recovery. A scoped
+receiver on Douglas verifies the transfer before asking Retro Lab to import
+it. See the [operator guide](../../dougacq/README.md) for limits and tests.

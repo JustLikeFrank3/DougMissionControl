@@ -2592,11 +2592,42 @@ def passage(snippet, title: str = "", forum: bool = False) -> str:
 SEARCH_RESULTS = "Web search results for "
 
 
+def acquisition(name, **args):
+    """Called only inside the existing gated lookup. No turn history is sent."""
+    token = E("DOUGACQ_TOKEN", "")
+    if not token:
+        return None
+    import http.client
+    conn = http.client.HTTPConnection(E("DOUGACQ_HOST", "100.81.21.99"), 9136, timeout=TOOL_TIMEOUT_S)
+    try:
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": name, "arguments": args}}
+        conn.request("POST", "/mcp", json.dumps(msg), {"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError
+        result = json.loads(response.read(65536))["result"]
+        text = result["content"][0]["text"]
+        if not isinstance(text, str):
+            raise ValueError
+        TURN.search_endpoint = "dougacq/" + name
+        return text[:RESULT_MAX]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, http.client.HTTPException):
+        log("DougAcq unavailable, using local search" if name == "search" else "DougAcq page unavailable")
+        return None
+    finally:
+        conn.close()
+
+
 def tool_search(query: str = "") -> str:
     """A web search: the best few pages for the query, with what each says."""
     query = " ".join(str(query or "").split())[:300]
     if not query:
         return "Nothing was searched for: say what to search for."
+    remote = acquisition("search", query=query)
+    if remote is not None:
+        return remote
     key, started = {"X-Subscription-Token": SEARCH_KEY}, time.time()
     found = dates = None
     try:
@@ -2798,6 +2829,8 @@ def tool_read_page(url: str, find: str = "") -> str:
     url, find = str(url).strip(), " ".join(str(find or "").split())
     if not is_public(url):
         return "That address is not on the public internet, so it was not fetched."
+    if E("DOUGACQ_TOKEN") and not (EYES_URL and re.search(r"\.(png|jpe?g|webp|gif)(?:[?#]|$)", url, re.I)):
+        return acquisition("fetch", url=url, find=find) or "The page lookup failed: DougAcq is unavailable."
     body, cs, kind = http_get(url, MAX_IMAGE_BYTES)
     if kind.startswith("image/"):
         if not EYES_URL:

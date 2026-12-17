@@ -1,0 +1,25 @@
+[Unit]
+Description=DougAcq public research
+After=tailscaled.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+User=dougacq-research
+StateDirectory=dougacq-research
+StateDirectoryMode=0700
+EnvironmentFile=/etc/dougacq/research.env
+ExecStart=/usr/bin/python3 -Es /opt/dougacq/research.py
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+MemoryMax=1500M
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

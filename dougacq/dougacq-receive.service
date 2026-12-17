@@ -1,0 +1,23 @@
+[Unit]
+Description=DougAcq scoped Retro Lab upload
+After=tailscaled.service douglas-retro.service
+StartLimitIntervalSec=0
+[Service]
+User=douglas-agent
+SupplementaryGroups=douglas-retro-owner
+EnvironmentFile=/etc/dougacq/receive.env
+StateDirectory=dougacq-upload
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -Es /opt/dougacq/receive.py
+Restart=on-failure
+RestartSec=10
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET
+MemoryMax=1G
+UMask=0077
+[Install]
+WantedBy=multi-user.target
