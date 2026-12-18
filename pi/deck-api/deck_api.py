@@ -115,6 +115,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import hashlib
 import json
@@ -239,6 +240,9 @@ MAC_LAN = cfg("MAC_LAN", "192.168.68.68")
 # "off" is also what a closed lid reports — that is the truth of a laptop,
 # not a fault, so nothing alarms on it.
 MOBILE_HOST = cfg("MOBILE_HOST", "DougMobile.local")
+# Resolve the tailnet names rather than following a reused LAN lease.
+FLEET_PEERS = {"dougacq": cfg("DOUGACQ_HOST", "dougacq"),
+               "dougsilentpartner": cfg("DOUGSILENTPARTNER_HOST", "dougsilentpartner")}
 # Douglas — the AI. A headless GEEKOM A9 Mega that does nothing but host the
 # assistants, reached by its Tailscale MagicDNS name so the same address works
 # from this Pi, the phone and DougVoice alike (this Pi must be on the tailnet
@@ -450,6 +454,7 @@ class Deck:
             # has no address worth pinning.
             "mobile": {"up": False, "ssh": False, "screen": False,
                        "host": MOBILE_HOST, "last_alive": None},
+            **{key: {"up": False, "ssh": False, "last_alive": None} for key in FLEET_PEERS},
             # Douglas: liveness, its service doors, and what the model
             # server says it is doing. `model.state` is absent while Douglas
             # itself cannot be reached — absent is not "stopped".
@@ -769,6 +774,36 @@ def address_gone(host: str) -> None:
     with _addr_lock:
         if host in _addr_kept:
             _addr_kept[host]["at"] = -1e9
+
+
+def peer_sample(key: str) -> dict:
+    """Local timer output only. Never forward arbitrary strings to fleet readers."""
+    try:
+        sample = json.loads((Path("/run/deck-peers") / key).read_text())
+        at, values = sample["as_of"], sample["reports"]
+        if type(at) not in (int, float) or not 0 <= time.time() - at <= 90:
+            return {}
+        allowed = ("temp_c memory_pct battery_pct ssd_ok ssd_failed research recovery"
+                   if key == "dougacq" else
+                   "raw_tb drives drive_c arrays degraded syncing skipped testing warnings test_errors io_mbps")
+        report = {k: values[k] for k in allowed.split()
+                  if type(values.get(k)) in (int, float) and 0 <= values[k] <= 1000000}
+        if key == "dougacq" and values.get("battery") in ("charging", "discharging", "full", "not charging"):
+            report["battery"] = values["battery"]
+        return {"reports": report, "as_of": at} if report else {}
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        return {}
+
+
+def fetch_peer(key: str, host: str) -> dict:
+    """SSH proves reachability too. A ping alone says nothing about the service."""
+    at = address_of(host)
+    ssh = bool(at) and tcp_open(at, 22, timeout=0.6)
+    up = ssh or (bool(at) and pingable(at))
+    if at and not up:
+        address_gone(host)
+    return {**(peer_sample(key) if ssh else {}), "up": up, "ssh": ssh,
+            "last_alive": time.time() if up else DECK.state[key]["last_alive"]}
 
 
 def fetch_mobile() -> dict:
@@ -1632,8 +1667,13 @@ def linux_seen() -> bool:
     return False
 
 
+_peer_pool = ThreadPoolExecutor(max_workers=len(FLEET_PEERS), thread_name_prefix="fleet")
+
+
 def poll_once(prev_os):
     """One probe cycle. Returns the OS it saw, for the next cycle to diff."""
+    # Overlap the two independent checks with the existing probe cycle.
+    peers = {key: _peer_pool.submit(fetch_peer, key, host) for key, host in FLEET_PEERS.items()}
     agent = tcp_ok(WS_LAN, AGENT_PORT)
     win = agent or http_ok(f"http://{WS_LAN}:{WIN_PORT}/")
     lin = linux_seen() if not win else False
@@ -1656,6 +1696,7 @@ def poll_once(prev_os):
     douglas = fetch_douglas()
     voice = fetch_voice()
     who_is_gone(douglas, voice)
+    readings = {key: job.result() for key, job in peers.items()}
 
     def apply(s):
         w = s["workstation"]
@@ -1669,6 +1710,7 @@ def poll_once(prev_os):
         s["sim"] = sim_link
         s["mini"] = mini
         s["mobile"] = mobile
+        s.update(readings)
         s["douglas"] = douglas
         s["voice"] = voice
         s["pi"] = read_pi_metrics()
@@ -2509,6 +2551,8 @@ FLEET_ROLES = {
     "dougvoice": ("DOUGVOICE", "Raspberry Pi Zero: the microphone and speaker in the room"),
     "mini": ("MINIDOUG4", "Mac mini"),
     "mobile": ("DOUGMOBILE", "MacBook: comes and goes"),
+    "dougacq": ("OLD MAN DOUGLAS", "DougAcquisitions: 2012 MacBook Pro for research and recovery"),
+    "dougsilentpartner": ("SILENT PARTNER", "Mac Pro archive server"),
 }
 # What is taken out of an event's text before a reader sees it: where a
 # machine is (an address of either kind, a hardware address, a name on the
@@ -2616,6 +2660,9 @@ def _fleet_made() -> dict:
                 doors={"ssh": s["mini"]["ssh"], "screen sharing": s["mini"]["screen"]}),
         machine("mobile", s["mobile"]["up"], s["mobile"]["last_alive"],
                 doors={"ssh": s["mobile"]["ssh"], "screen sharing": s["mobile"]["screen"]}),
+        *(machine(key, s[key]["up"], s[key]["last_alive"], doors={"ssh": s[key]["ssh"]},
+                  reports=s[key].get("reports", {}), as_of=s[key].get("as_of"))
+          for key in FLEET_PEERS),
     ]
     if d["up"] and DOUGLAS_AGENT_TOKEN:
         # His machine's own account of itself, where it gives one. Only its
