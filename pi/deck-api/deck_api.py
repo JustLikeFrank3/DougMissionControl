@@ -3279,7 +3279,7 @@ def relay_owner_chat(body, name="conversation"):
         return 503, {"ok":False,"text":"Douglas is unavailable."}
     key = hmac.digest(DECK_TOKEN.encode(), b"douglas-owner-memory-v1", "sha256").hex()
     url = f"http://{DOUGLAS_HOST}:{DOUGLAS_AGENT_PORT}/{name}?token={DOUGLAS_AGENT_TOKEN}"
-    result = _ws_json(url, body, timeout=150, most=10_000_000 if name=="conversation" else 256_000,
+    result = _ws_json(url, body, timeout=150, most=10_000_000 if name=="conversation" else 20_000_000 if name=="gallery" else 256_000,
                       headers={"X-Memory-Owner":key})
     if not isinstance(result,dict):
         return 502, {"ok":False,"text":"Douglas did not answer. Check before retrying a change."}
@@ -3287,6 +3287,33 @@ def relay_owner_chat(body, name="conversation"):
 
 
 SAVE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.md")
+
+# The PhotoLab gallery (douglas-gallery on Douglas): the pictures he made,
+# kept. The owner's, like his conversation, and asked for the same way: what
+# may be asked is this list, and handing a picture in is not on it.
+GALLERY_OPS = ("list", "get", "update", "collect", "collection_new", "collection_rename", "collection_delete",
+               "delete", "restore", "purge", "stats")
+GALLERY_ART = re.compile(r"g-[0-9a-f]{16}")
+
+
+def gallery_image(ident, size):
+    """One artwork's picture from the gallery: (status, bytes or a dict
+    saying why not, its type, a file name for it)."""
+    if not isinstance(ident, str) or not GALLERY_ART.fullmatch(ident):
+        return 400, {"ok": False, "text": "That is not an artwork."}, "", ""
+    code, got = relay_owner_chat({"op": "image", "id": ident, "size": "thumb" if size == "thumb" else "full"},
+                                 "gallery")
+    if code != 200 or not got.get("ok"):
+        return (code if code != 200 else 404), {"ok": False, "text": str(got.get("text") or "No picture.")[:200]}, "", ""
+    kind = got.get("kind")
+    try:
+        data = base64.b64decode(str(got.get("picture") or ""), validate=True)
+    except ValueError:
+        data = b""
+    ok = (kind == "image/jpeg" and data[:3] == b"\xff\xd8\xff") or (kind == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n")
+    if not ok:
+        return 502, {"ok": False, "text": "What Douglas sent back is not a picture."}, "", ""
+    return 200, data, kind, f"photolab-{ident}.{'png' if kind == 'image/png' else 'jpg'}"
 
 
 def save_to_workstation(name, text):
@@ -4009,6 +4036,19 @@ class Handler(BaseHTTPRequestHandler):
                                            (query.get("limit") or [""])[0], (query.get("chat") or [""])[0])
             return self._json(code, out)
 
+        # A picture from the gallery: the owner's, by the owner's credential
+        # in a header (or the paired panel), never a token in the address.
+        if path == "/api/douglas/gallery/image":
+            if not self._owner_bearer() and not self._paired_panel():
+                return self._json(403, {"ok": False, "text": "Owner credential required."})
+            code, out, kind, name = gallery_image((query.get("id") or [""])[0], (query.get("size") or ["full"])[0])
+            if not isinstance(out, bytes):
+                return self._json(code, out)
+            more = {"X-Content-Type-Options": "nosniff"}
+            if (query.get("download") or [""])[0] == "1":
+                more["Content-Disposition"] = f'attachment; filename="{name}"'
+            return self._send(200, out, kind, more)
+
         # A picture he drew, for the line of his it came with.
         if path == "/api/douglas/picture":
             if not self._authorised(query):
@@ -4067,6 +4107,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._owner_completion()
         if url.path == "/api/douglas/panel-device":
             return self._panel_device()
+        if url.path == "/api/douglas/gallery":
+            if not self._owner_bearer() and not self._paired_panel():
+                self._drop_body()
+                return self._json(403, {"ok": False, "text": "Owner credential required."})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if not 0 < length <= 16384:
+                self.close_connection = True
+                return self._json(413, {"ok": False, "text": "Gallery request too large."})
+            body = self._body() or {}
+            if not isinstance(body, dict) or body.get("op") not in GALLERY_OPS:
+                return self._json(400, {"ok": False, "text": "Unknown gallery operation."})
+            panel = not self._owner_bearer()
+            code, result = relay_owner_chat(body, "gallery")
+            if panel and not self._paired_panel():
+                return self._json(403, {"ok": False, "text": "Owner session locked."})
+            return self._json(code, result)
+
         if url.path in ("/api/douglas/jobcontext", "/api/douglas/conversation"):
             conversation = url.path.endswith("/conversation")
             if not self._owner_bearer() and not self._paired_panel():

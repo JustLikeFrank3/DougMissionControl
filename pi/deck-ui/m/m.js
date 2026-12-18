@@ -18,6 +18,7 @@ import { memoryView, didView } from '../js/memory.js';
 import { machineLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
 import { retroView } from '../js/retro.js';
+import { galleryView } from '../js/gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cardPanel } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
@@ -54,7 +55,9 @@ function request(path, opts, ms) {
   var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
   if (ctl) opts.signal = ctl.signal;
   function done(v) { clearTimeout(timer); return v; }
-  const memoryRequest = ['/api/douglas/memory','/api/douglas/jobcontext','/api/douglas/conversation'].includes(path.split('?')[0]);
+  // The owner's own routes take the token as a header: their check does not read it from the address.
+  const memoryRequest = ['/api/douglas/memory','/api/douglas/jobcontext','/api/douglas/conversation',
+                         '/api/douglas/gallery','/api/douglas/gallery/image'].includes(path.split('?')[0]);
   if (memoryRequest && token) opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + token });
   return fetch(memoryRequest ? path : api(path), opts).then(function (r) {
     if (r.status === 403) { showGate(); return null; }
@@ -1420,6 +1423,40 @@ $('rl-head').addEventListener('click', function () {
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
 });
 function tickRetro() { if (rlOpen) retro.refresh(); else retro.glance(); }
+
+// ── PhotoLab ─────────────────────────────────────────────────────────────
+// Every picture Douglas has made. It is the owner's: the token goes as a
+// header, never in the address, and a picture is fetched as bytes the same
+// way and lives in this page only while the card is open.
+function galleryImage(id, size) {
+  if (!token) return Promise.resolve(null);
+  var ctl = window.AbortController ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function () { ctl.abort(); }, 60000) : 0;
+  return fetch('/api/douglas/gallery/image?id=' + encodeURIComponent(id) + '&size=' + encodeURIComponent(size), {
+    headers: { Authorization: 'Bearer ' + token }, signal: ctl ? ctl.signal : undefined,
+  }).then(function (r) {
+    return r.ok && /^image\//.test(r.headers.get('Content-Type') || '') ? r.blob() : null;
+  }).then(function (b) { clearTimeout(timer); return b; }, function () { clearTimeout(timer); return null; });
+}
+var gallery = null, plOpen = false;
+try {
+  gallery = galleryView($('pl'), {
+    request: function (body) { return post('/api/douglas/gallery', body); },
+    image: galleryImage, count: $('pl-count'), compact: true,
+  });
+  $('pl-head').addEventListener('click', function () {
+    plOpen = $('pl-body').hidden;
+    $('pl-body').hidden = !plOpen;
+    $('pl-head').setAttribute('aria-expanded', plOpen ? 'true' : 'false');
+    if (!plOpen) gallery.close();             // closed: no picture of his is kept in this page
+    every('pl', plOpen ? 20000 : 120000, tickGallery);
+  });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && gallery) gallery.close(); });
+} catch (err) {
+  gallery = null;                             // a gallery that will not start is a card with nothing in it
+  try { console.error('PhotoLab did not start:', err); } catch (ignored) { }
+}
+function tickGallery() { if (!gallery) return; if (plOpen) gallery.refresh(); else gallery.glance(); }
 $('sw-head').addEventListener('click', function () {
   var open = $('sw-body').hidden;
   $('sw-body').hidden = !open;
@@ -1468,6 +1505,7 @@ function pollAll(on) {
   every('fleet', 15000, tickFleet);
   every('ntc', 15000, tickNotices);
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
+  every('pl', plOpen ? 20000 : 120000, tickGallery);
   every('cam', 15000, tickCam);
   if (mtOpen) every('mt', 5000, tickMeetings);
 }

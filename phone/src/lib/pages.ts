@@ -6,11 +6,12 @@
    beyond the live frame and Douglas's state. */
 
 import { douglasHead } from './ask';
+import { galleryPill, galleryTone } from './gallery';
 import { pageState } from './owner';
 import { meetingsPill } from './secretary';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'papers' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
+export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'papers' | 'photolab' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
 export type Tone = '' | 'ok' | 'busy' | 'bad' | 'acc';
 export type Page = { id: PageId; title: string; says: string };
 
@@ -24,6 +25,7 @@ export const PAGES: Page[] = [
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
   { id: 'chats', title: 'CONVERSATIONS', says: 'the ones kept' },
   { id: 'papers', title: 'DOUGLAS PAPERS', says: 'what he and ChatGPT or Claude said, and his journal' },
+  { id: 'photolab', title: 'PHOTOLAB', says: 'the pictures he made, kept, and how each was made' },
   { id: 'tools', title: 'WHAT HE MAY USE', says: 'a switch for each of his tools' },
   { id: 'cameras', title: 'CAMERAS', says: 'the Ring cameras, and who looked' },
   { id: 'retro', title: 'RETRO LAB', says: 'old drives read into the archive, and the jobs' },
@@ -176,6 +178,12 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
   if (id === 'chats') {
     const chats = d && d.agent && d.voice ? d.voice.chats : null;
     return chats ? { text: (chats.kept || 0) + ' KEPT', tone: '' } : null;
+  }
+  if (id === 'photolab') {
+    // Not installed on Douglas, or not read yet: nothing to say of it.
+    const lab = d && d.agent ? d.photolab : null;
+    const text = lab ? galleryPill(lab) : '';
+    return text ? { text, tone: galleryTone(lab) } : null;
   }
   return null;
 }

@@ -23,6 +23,7 @@ import { MemoryCard } from './src/cards/Memory';
 import { NoticesCard } from './src/cards/Notices';
 import { RetroCard } from './src/cards/Retro';
 import { ChatsCard, SwitchesCard } from './src/cards/Owner';
+import { PhotoLabPage } from './src/cards/Gallery';
 import { PapersPage } from './src/cards/Papers';
 import { PushCard } from './src/cards/Push';
 import { EventsCard, FleetCard, NowPlayingCard } from './src/cards/Small';
@@ -239,6 +240,7 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
         {page === 'memory' ? <MemoryCard alone /> : null}
         {page === 'chats' ? <ChatsCard alone chats={voice ? voice.chats || null : null} changed={dgl.refresh} /> : null}
         {page === 'papers' ? <PapersPage /> : null}
+        {page === 'photolab' ? <PhotoLabPage /> : null}
         {page === 'tools' ? <SwitchesCard alone tools={voice ? voice.tools || null : null} changed={dgl.refresh} /> : null}
         {page === 'cameras' ? <CamerasCard alone /> : null}
         {page === 'retro' ? <RetroCard /> : null}

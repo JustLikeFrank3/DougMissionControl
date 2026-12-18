@@ -28,6 +28,7 @@ import { memoryView, didView } from './memory.js';
 import { servicesLine, diskPct, cardView } from './fleet.js';
 import { noticesView, navNotices } from './notices.js';
 import { retroView } from './retro.js';
+import { galleryView } from './gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
@@ -47,7 +48,7 @@ function talkSay(msg, ms) {
 }
 
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
-var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
+var tab = 'convo', memory = null, did = null, notices = null, retro = null, gallery = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
 var meetings = null, rec = { cur: null, at: 0, timer: null };
 
@@ -144,6 +145,8 @@ function tickMemory() {
   if (tab === 'mt' && meetings) meetings.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
   if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
+  // PhotoLab is the owner's: off its tab no picture of his is kept in this page, only the count.
+  if (gallery) { if (tab === 'pl') gallery.refresh(); else { gallery.close(); gallery.glance(); } }
 }
 
 function memoryPoll(on) {
@@ -162,6 +165,7 @@ function showTab(name) {
   $('dgl-mt').hidden = name !== 'mt';
   $('dgl-ntc').hidden = name !== 'ntc';
   $('dgl-rl').hidden = name !== 'rl';
+  if ($('dgl-pl')) $('dgl-pl').hidden = name !== 'pl';
   $('dgl-sw').hidden = name !== 'sw';
   $('dgl-ch').hidden = name !== 'ch';
   $('dgl-cam').hidden = name !== 'cam';
@@ -453,6 +457,25 @@ export function wireDouglas() {
                                    countClass: 'ntc-n', upload: false,
                                    stream: function (path) { return path; },     // a running machine, live: this panel needs no token
                                    type: function (title, text, save) { openKeyboard(title, save, text); } });
+  // PhotoLab: every picture he has made, kept on Douglas. It is the owner's,
+  // so it is asked for the way his conversation is: with the token that was
+  // typed, or as the panel that was paired. A picture comes as bytes by the
+  // same way. Guarded: a gallery that will not start is a tab with nothing
+  // in it, not a surface that does not wire.
+  try {
+    gallery = galleryView($('dgl-pl'), {
+      request: function (body) { return memory.owner.request('/api/douglas/gallery', body); },
+      image: function (id, size) {
+        return memory.owner.blob('/api/douglas/gallery/image?id=' + encodeURIComponent(id) +
+                                 '&size=' + encodeURIComponent(size));
+      },
+      count: $('dgl-pl-count'),
+      type: function (title, text, save) { openKeyboard(title, save, text); },
+    });
+  } catch (err) {
+    gallery = null;
+    try { console.error('PhotoLab did not start:', err); } catch (ignored) { }
+  }
   notices = noticesView($('dgl-ntc'), { get: getJSON, post: post, count: $('dgl-ntc-count'),
                                         countClass: 'ntc-n', over: 8 });
   convo = convoLog($('dgl-log'), {

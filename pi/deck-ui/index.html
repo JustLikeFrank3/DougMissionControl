@@ -6,6 +6,7 @@
 <title>Flight Deck</title>
 <link rel="stylesheet" href="deck.css">
 <link rel="stylesheet" href="memory-review.css">
+<link rel="stylesheet" href="gallery.css">
 </head>
 <body>
 <div id="fit">
@@ -562,6 +563,7 @@
             <button data-tab="mem">MEMORY <small id="dgl-mem-count"></small></button>
             <button data-tab="mt">MEETINGS <small id="dgl-mt-count"></small></button>
             <button data-tab="rl">RETRO LAB <small id="dgl-rl-count"></small></button>
+            <button data-tab="pl">PHOTOLAB <small id="dgl-pl-count"></small></button>
             <button data-tab="did">WHAT HE DID</button>
           </div>
           <div id="dgl-apv" hidden></div>
@@ -583,6 +585,9 @@
           <!-- Retro Lab: the archive of old drives on Douglas, the drives
                connected to him, and the jobs. js/retro.js. -->
           <div class="dgl-ntc" id="dgl-rl" hidden></div>
+          <!-- PhotoLab: every picture Douglas has made, kept on Douglas
+               with how it was made. The owner's. js/gallery.js. -->
+          <div class="dgl-ntc" id="dgl-pl" hidden></div>
           <div class="dgl-did" id="dgl-did" hidden></div>
         </div>
 
