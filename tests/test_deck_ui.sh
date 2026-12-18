@@ -8,4 +8,6 @@ if ! command -v node >/dev/null 2>&1; then
     echo "SKIP: deck-ui unit tests need node (not installed here)"
     exit 0
 fi
-exec node "$here/test_deck_ui.mjs"
+node "$here/test_deck_ui.mjs"
+# The owner's conversation, with a stand-in for the page it is drawn in.
+exec node "$here/test_owner_conversation_ui.mjs"

@@ -4741,7 +4741,15 @@ PICTURE_PROMISE = re.compile(
     r"\bon its way\b|\bcoming (right )?up\b"
     r"|\b(i'll|i will|i'm|i am)\s+(now\s+)?(edit|chang|draw|redraw|sketch|paint|swap|redo)\w*"
     r"|\b(editing|changing|drawing|redrawing|swapping)\b.{0,40}\b(now|picture|image|photo|it)\b"
-    r"|\bhere(?:'s| is)\b.{0,40}\b(picture|sketch|drawing|image|edit)\b", re.I)
+    r"|\bhere(?:'s| is)\b.{0,40}\b(picture|sketch|drawing|image|edit)\b"
+    # Said on 2026-12-17 of a picture no tool had been called for: "The picture
+    # job has started. [...] It should appear on your screens shortly."
+    r"|\b(picture|image|painting|drawing|sketch|portrait|illustration|edit)(\s+job)?\s+(has|is|was|has been)\s+"
+    r"((now|already|just)\s+)?(started|begun|under\s?way|queued|in progress|in the works"
+    r"|being\s+(generated|created|rendered|painted|made|drawn|prepared|processed))\b"
+    r"|\b(i|i['\u2019]ve|i have|we['\u2019]ve)\s+((now|already|just)\s+)?(started|begun|queued|kicked off|sent off)\s+"
+    r"(the|a|an|that|this|your)\s+(\w+\s+){0,2}(picture|image|painting|drawing|sketch|portrait|illustration|edit)\b"
+    r"|\b(should|will)\s+(appear|show up|pop up|arrive)\b.{0,25}\bon your (screens?|phone|deck|display)\b", re.I)
 PICTURE_WORDS = re.compile(r"\b(pictures?|images?|photos?|sketch\w*|draw\w*|paint\w*|edit\w*)\b", re.I)
 NOT_STARTED = ("[You said a picture is on its way, but you called neither draw nor edit, so "
                "nothing has been started. If the person asked for a picture or for a change "
@@ -12097,7 +12105,11 @@ class Pipeline:
                     elif prev and m.get("role")=="assistant" and not m.get("tool_calls"):
                         self.chat["dialogue"].append({"question":prev,"answer":str(m.get("content","")),"at":None})
                         prev=""
-            self.chat["dialogue"].append({"question":said.split("\n\n[",1)[0],"answer":reply,"at":time.time(),"started":(ctx or {}).get("began",time.time()),"speaker":getattr(TURN,"speaker",None)})
+            self.chat["dialogue"].append({"question":said.split("\n\n[",1)[0],"answer":reply,"at":time.time(),"started":(ctx or {}).get("began",time.time()),"speaker":getattr(TURN,"speaker",None),
+                                          # The picture he made in it, by its id: the owner's conversation is drawn
+                                          # from these exchanges and from no transcript, so without it there is no
+                                          # picture on the owner's screens, whatever his reply says.
+                                          **({"image":image} if image else {})})
         self.history = (self.history + [{"role": "user", "content": said}] + list(trace or [])
                         + [{"role": "assistant", "content": reply}])
         def size() -> int:

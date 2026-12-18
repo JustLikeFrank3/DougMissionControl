@@ -240,6 +240,28 @@ class OwnerFixtures(unittest.TestCase):
             words_of=lambda s:set(s.casefold().split()), COMMON=set(), near=lambda *_:False, egress=lambda *_:"",
             private_names=lambda s, **kwargs: ["Frank"] if "Frank" in s else [],
             addresses_in=lambda _:set(), attribution=douglas_attribution, E=lambda *_:"", OWNER="Frank")
+    def test_a_picture_that_is_asked_for_is_not_shopping(self):
+        # What was sent on 2026-12-17: read as shopping for the one word, the turn had no draw tool, and
+        # the reply said a picture job had started when none had.
+        turn = douglas_shopping.shopping_turn
+        self.assertFalse(turn("Generate a retro-futuristic oil painting of Old Man Doug, a grumpy elderly robot "
+                              "sitting behind a cluttered procurement desk, refusing to purchase a heated steering "
+                              "wheel. Hang an employee-of-the-month plaque behind him."))
+        for ask in ("Draw me a picture of a man who cannot decide what to buy",
+                    "Could you please paint a portrait of a seller at a marketplace?",
+                    "Douglas, make a cartoon of me checking the price of a visor",
+                    "please create an image of a shop with everything in stock"):
+            self.assertFalse(turn(ask), ask)
+        # And what is shopping stays shopping: a thing to buy that has a picture word in it, a picture
+        # that came with a question about a product, a question that only mentions drawing.
+        for ask in ("I would like to buy an oil painting of a robot",
+                    "What is the price of this drawing tablet?",
+                    "Is this poster worth buying? Make a guess. What does a seller ask for it?",
+                    "Find the listing for the picture frame I looked at",
+                    "Can you find a seller for that sketch pad and say what it would cost to purchase?"):
+            self.assertTrue(turn(ask), ask)
+        self.assertTrue(turn("What model is this and what does it cost?", True))
+        self.assertTrue(turn("https://example.com/products/heated-steering-wheel"))
     def test_preference_attribution_and_egress(self):
         said = "Find a bracelet for my friend's Seiko SRPE51"
         voice = self.voice(said)
