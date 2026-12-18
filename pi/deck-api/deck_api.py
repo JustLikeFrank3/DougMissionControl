@@ -776,6 +776,24 @@ def address_gone(host: str) -> None:
             _addr_kept[host]["at"] = -1e9
 
 
+# What Old Man Douglas reports of himself and of his acquisitions work: the
+# laptop's health, and the job counts his own collector reads from the two
+# workers' ledgers (tools/peer-health/acq.py). Numbers, and a word only from
+# these lists: what a job is about never leaves his machine this way.
+ACQ_NUMBERS = ("temp_c memory_pct battery_pct ssd_ok ssd_failed research recovery "
+               "cpu_pct load cores disk_pct recovery_pct up_h svc_shopping svc_research "
+               "jobs_running jobs_queued jobs_done_24h jobs_incomplete_24h jobs_failed_24h jobs_cancelled_24h "
+               "jobs_kept job_s wait_s last_ago_s last_s job_avg_s watches watches_matched "
+               "searches refusals failures prices")
+ACQ_WORDS = {
+    "battery": ("charging", "discharging", "full", "not charging"),
+    "job_mode": ("identify", "research", "listings", "prices", "compatibility", "listing", "value", "compare",
+                 "availability"),
+    "job_stage": ("queued", "planning", "search", "retrieve", "vision"),
+    "last_state": ("completed", "incomplete", "failed", "cancelled", "interrupted"),
+}
+
+
 def peer_sample(key: str) -> dict:
     """Local timer output only. Never forward arbitrary strings to fleet readers."""
     try:
@@ -783,13 +801,14 @@ def peer_sample(key: str) -> dict:
         at, values = sample["as_of"], sample["reports"]
         if type(at) not in (int, float) or not 0 <= time.time() - at <= 90:
             return {}
-        allowed = ("temp_c memory_pct battery_pct ssd_ok ssd_failed research recovery"
-                   if key == "dougacq" else
+        allowed = (ACQ_NUMBERS if key == "dougacq" else
                    "raw_tb drives drive_c arrays degraded syncing skipped testing warnings test_errors io_mbps")
         report = {k: values[k] for k in allowed.split()
                   if type(values.get(k)) in (int, float) and 0 <= values[k] <= 1000000}
-        if key == "dougacq" and values.get("battery") in ("charging", "discharging", "full", "not charging"):
-            report["battery"] = values["battery"]
+        # A word is passed on only when it is one of a short list this file keeps.
+        for k, known in (ACQ_WORDS.items() if key == "dougacq" else ()):
+            if values.get(k) in known:
+                report[k] = values[k]
         return {"reports": report, "as_of": at} if report else {}
     except (OSError, TypeError, ValueError, KeyError, AttributeError):
         return {}

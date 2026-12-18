@@ -1,6 +1,6 @@
 [Timer]
 OnBootSec=20s
-OnUnitInactiveSec=30s
+OnUnitInactiveSec=10s
 AccuracySec=2s
 
 [Install]

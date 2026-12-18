@@ -1,5 +1,6 @@
 """Read local Linux telemetry for the deck. No network input or command arguments."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -33,6 +34,44 @@ def laptop():
     smart = Path('/run/deck-ssd.json')
     if smart.exists() and time.time() - smart.stat().st_mtime < 700:
         r.update(json.loads(smart.read_text()))
+    # The job counts, from the root loop that may read the two ledgers (acq.py). One that
+    # has stopped writing is left out: an old count of running jobs is worse than none.
+    acq = Path('/run/deck-acq/now.json')
+    try:
+        if time.time() - acq.stat().st_mtime < 30:
+            r.update(json.loads(acq.read_text()))
+    except (OSError, ValueError):
+        pass
+    r.update(machine())
+    return r
+
+
+def busy():
+    fields = [int(n) for n in read('/proc/stat').splitlines()[0].split()[1:9]]
+    return sum(fields), fields[3] + fields[4]
+
+
+def machine():
+    """How hard the laptop is working, and how full it is."""
+    r = {'cores': os.cpu_count()}
+    try:
+        total, idle = busy()
+        time.sleep(.25)
+        after, idle_after = busy()
+        if after > total:
+            r['cpu_pct'] = round(100 * (1 - (idle_after - idle) / (after - total)))
+        r['load'] = float(read('/proc/loadavg').split()[0])
+        r['up_h'] = round(float(read('/proc/uptime').split()[0]) / 3600, 1)
+    except (ValueError, IndexError):
+        pass
+    for key, mount in (('disk_pct', '/'), ('recovery_pct', '/srv/recovery')):
+        try:
+            if key == 'disk_pct' or os.path.ismount(mount):
+                fs = os.statvfs(mount)
+                used = fs.f_blocks - fs.f_bfree           # as df counts it: of what a user may fill
+                r[key] = round(100 * used / (used + fs.f_bavail))
+        except (OSError, ZeroDivisionError):
+            pass
     return r
 
 

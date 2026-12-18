@@ -20,6 +20,10 @@ What the app has that the page does not:
   from any app opens the app on a sheet with what was shared and a note,
   filled in with "What can you tell me about this?". SEND puts it through the
   same queue as a typed question.
+- **Addresses that open.** A web address in something Douglas wrote in the
+  chat (the sources Old Man Doug brings back for him) can be tapped and
+  opens in the browser: `http` and `https` only, and the address shown is
+  the one opened.
 - **Notifications with the app closed**: a new warning or critical notice, a
   change of Douglas's waiting for a yes, a machine that has stopped
   answering.

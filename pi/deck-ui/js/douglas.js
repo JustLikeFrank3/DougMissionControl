@@ -32,6 +32,7 @@ import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cu
 import { camerasView } from './cameras.js';
 import { convoLog, whoLabel } from './convo.js';
 import { meetingsView, recMark, micView } from './secretary.js';
+import { acqView, labView } from './crew.js';
 
 var POLL_MS = 2000, POLL_FAST_MS = 500;   // fast while talking: state moves
 var timer = null, timerMs = 0, last = null, pressed = false, convo = null, surfaceOn = false;
@@ -50,6 +51,10 @@ var MEM_MS = 20000;                       // his memory moves by the minute, not
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
 var meetings = null, rec = { cur: null, at: 0, timer: null };
+// Whose readings fill the right-hand column: his own ('douglas'), Old Man
+// Doug's ('acq') or the workstation's card's ('lab'). The live frame is
+// kept for the last two, which do not come from his agent.
+var who = 'douglas', frame = null;
 
 /* ── DECK status line + nav subtitle (SSE frame) ──────────────────────── */
 
@@ -92,6 +97,14 @@ export function paintDouglasTile(dgl) {
     nav.parentNode.classList.toggle('alert', state !== 'running' || !!ntc || !!waiting);
     nav.parentNode.classList.toggle('grave', !!ntc && ntc.critical);
   }
+}
+
+/* The two machines that work for him, from each live frame: what each is
+   doing is said on its button whichever of the three is being read, and
+   the one being read is drawn again without waiting for his agent. */
+export function paintDouglasCrew(s) {
+  frame = s || null;
+  if (surfaceOn) paintSys(last && last.agent ? last : null);
 }
 
 function paintRec() {
@@ -310,12 +323,32 @@ function paintSys(d) {
   var host = (d && d.host) || {}, gpu = (d && d.gpu) || {}, llm = (d && d.llm) || {};
   $('dgl-model').textContent = d && llm.model ? llm.model.toUpperCase()
     : d ? (llm.state === 'loading' ? 'LOADING' : 'NO MODEL') : '—';
+  // His two helpers: what each is doing, on its button. One this deck does
+  // not know of has no button, and the column goes back to his own readings.
+  var now = Date.now() / 1000;
+  var acq = acqView(frame && frame.dougacq, now), lab = frame ? labView(frame, d ? d.compute || null : null, now) : null;
+  crewButton('acq', acq);
+  crewButton('lab', lab);
+  if (lab) $('dgl-lab-n').textContent = lab.name;
+  if ((who === 'acq' && !acq) || (who === 'lab' && !lab)) who = 'douglas';
+  [].forEach.call($('dgl-who').children, function (b) { b.classList.toggle('on', b.dataset.who === who); });
+  var crew = who === 'acq' ? acq : who === 'lab' ? lab : null;
+  $('dgl-who-t').hidden = !crew;
+  $('dgl-trend').hidden = who !== 'lab';
+  if (crew) {
+    $('dgl-who-title').textContent = crew.title;
+    $('dgl-who-pill').textContent = crew.pill.text;
+    $('dgl-who-pill').className = 'h-pill ' + (crew.pill.cls || 'off');
+    paintMeters(crew.meters);
+    paintRows(crew.rows);
+    return;
+  }
 
   // Unified memory: on this APU the model lives in GTT as much as in the
   // carved-out VRAM, so the honest "how full is Douglas" is the sum.
   var gUsed = (gpu.vram_used_bytes || 0) + (gpu.gtt_used_bytes || 0);
   var gTot = (gpu.vram_total_bytes || 0) + (gpu.gtt_total_bytes || 0);
-  var meters = [
+  paintMeters([
     ['GPU', num(gpu.busy_pct, 0), '%', gpu.busy_pct],
     ['MODEL MEMORY', gTot ? num(gb(gUsed), 1) : null,
      gTot ? '/ ' + Math.round(gb(gTot)) + ' GB' : 'GB',
@@ -328,7 +361,50 @@ function paintSys(d) {
      host.mem_total_bytes ? 100 * host.mem_used_bytes / host.mem_total_bytes : null],
     ['APU TEMP', num(host.temp_c, 0), '°C', null],
     ['POWER', num(host.power_w, 0), 'W', null],
-  ];
+  ].map(function (m) { return { k: m[0], v: m[1], u: m[2], pct: m[3], hot: m[3] > 90 }; }));
+
+  // His services and his disk, as his own machine reads them: the same
+  // reading he is given when asked how he is. An agent from before it could
+  // tell has no such field, and the row is a dash, not "none".
+  var svc = d && 'units' in d ? servicesLine(d.units) : null;
+  var disk = d && d.disks && d.disks[0], full = diskPct(disk);
+  // The workstation's card, as douglas-compute keeps it, in a row or two:
+  // which system the workstation is in and whether the card is to be had,
+  // and what is being done with it. The whole of it, and its switches, are
+  // under TOOLS. No such part where that is not installed, and no row.
+  var cv = cardView(d ? d.compute : null);
+  // Colour is state: a service that should be up and is not is a fault,
+  // and so is a card that is not meant to be away.
+  paintRows([
+    { k: 'requests', v: d ? (llm.processing != null ? llm.processing + ' active' : '—') +
+      (llm.deferred ? ' · ' + llm.deferred + ' queued' : '') +
+      (llm.slots ? ' · ' + (llm.busy_slots != null ? llm.busy_slots + ' of ' : '') + llm.slots + ' slots' : '')
+      : '—' },
+    { k: 'context', v: d && llm.ctx ? llm.ctx.toLocaleString() + ' tokens' : '—' },
+    { k: 'services', v: svc && svc.text ? svc.text : '—', bad: !!(svc && svc.bad) },
+    { k: 'disk', v: full != null ? full + ' % of ' + Math.round(gb(disk.total_bytes)) + ' GB used' : '—' },
+    { k: 'up', v: d && host.uptime_s ? fmtAgo(Date.now() / 1000 - host.uptime_s).replace(/ ago$/, '') : '—' },
+  ].concat(cv ? cv.short : []));
+}
+
+/* A helper's button: its name and, under it, what it is doing, in the
+   colour of its state. Hidden for one this deck has never heard of. */
+function crewButton(id, v) {
+  var b = $('dgl-who-' + id);
+  b.hidden = !v;
+  b.dataset.state = v ? v.pill.cls || 'off' : 'off';
+  $('dgl-' + id + '-s').textContent = v ? v.says : '—';
+}
+
+/* Rows of { k, v, bad }: a row that is wrong is red. */
+function paintRows(list) {
+  rows($('dgl-sys-rows'), list.map(function (r) { return [r.k, r.v]; }));
+  list.forEach(function (r, i) { $('dgl-sys-rows').children[i].classList.toggle('bad', !!r.bad); });
+}
+
+/* Tiles of { k, v, u, pct, hot }: v null is a dash, and a tile with no pct
+   has no bar. */
+function paintMeters(meters) {
   var box = $('dgl-meters');
   if (box.children.length !== meters.length) {
     box.innerHTML = '';
@@ -342,49 +418,23 @@ function paintSys(d) {
   }
   meters.forEach(function (row, i) {
     var m = box.children[i];
-    m.querySelector('.k').textContent = row[0];
+    m.querySelector('.k').textContent = row.k;
     var v = m.querySelector('.v');
-    v.classList.toggle('stale', row[1] == null);
+    v.classList.toggle('stale', row.v == null);
     v.innerHTML = '';
-    v.appendChild(document.createTextNode(row[1] == null ? '—' : row[1]));
+    v.appendChild(document.createTextNode(row.v == null ? '—' : row.v));
     var u = document.createElement('span');
     u.className = 'u';
-    u.textContent = row[2];
+    u.textContent = row.u;
     v.appendChild(u);
     var bar = m.querySelector('.mb');
-    bar.hidden = row[3] == null;
-    if (row[3] != null) {
-      var pct = Math.max(0, Math.min(100, row[3]));
+    bar.hidden = row.pct == null;
+    if (row.pct != null) {
+      var pct = Math.max(0, Math.min(100, row.pct));
       bar.firstChild.style.width = pct + '%';
-      bar.firstChild.classList.toggle('hot', pct > 90);
+      bar.firstChild.classList.toggle('hot', !!row.hot);
     }
   });
-
-  // His services and his disk, as his own machine reads them: the same
-  // reading he is given when asked how he is. An agent from before it could
-  // tell has no such field, and the row is a dash, not "none".
-  var svc = d && 'units' in d ? servicesLine(d.units) : null;
-  var disk = d && d.disks && d.disks[0], full = diskPct(disk);
-  // The workstation's card, as douglas-compute keeps it, in a row or two:
-  // which system the workstation is in and whether the card is to be had,
-  // and what is being done with it. The whole of it, and its switches, are
-  // under TOOLS. No such part where that is not installed, and no row.
-  var cv = cardView(d ? d.compute : null);
-  rows($('dgl-sys-rows'), [
-    ['requests', d ? (llm.processing != null ? llm.processing + ' active' : '—') +
-      (llm.deferred ? ' · ' + llm.deferred + ' queued' : '') +
-      (llm.slots ? ' · ' + (llm.busy_slots != null ? llm.busy_slots + ' of ' : '') + llm.slots + ' slots' : '')
-      : '—'],
-    ['context', d && llm.ctx ? llm.ctx.toLocaleString() + ' tokens' : '—'],
-    ['services', svc && svc.text ? svc.text : '—'],
-    ['disk', full != null ? full + ' % of ' + Math.round(gb(disk.total_bytes)) + ' GB used' : '—'],
-    ['up', d && host.uptime_s ? fmtAgo(Date.now() / 1000 - host.uptime_s).replace(/ ago$/, '') : '—'],
-  ].concat(cv ? cv.short.map(function (r) { return [r.k, r.v]; }) : []));
-  // Colour is state: a service that should be up and is not is a fault,
-  // and so is a card that is not meant to be away.
-  var srow = $('dgl-sys-rows').children[2];
-  if (srow) srow.classList.toggle('bad', !!(svc && svc.bad));
-  if (cv) cv.short.forEach(function (r, i) { $('dgl-sys-rows').children[5 + i].classList.toggle('bad', !!r.bad); });
 }
 
 /* ── push-to-talk ─────────────────────────────────────────────────────── */
@@ -464,6 +514,13 @@ export function wireDouglas() {
   });
   [].forEach.call($('dgl-tabs').children, function (b) {
     b.addEventListener('click', function () { showTab(b.dataset.tab); });
+  });
+  // Whose readings the right-hand column shows: his, or one of his helpers'.
+  [].forEach.call($('dgl-who').children, function (b) {
+    b.addEventListener('click', function () {
+      who = b.dataset.who;
+      paintSys(last && last.agent ? last : null);
+    });
   });
 
   function note(msg, sticky) {

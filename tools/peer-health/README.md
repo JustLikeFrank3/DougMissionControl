@@ -1,6 +1,6 @@
 # Deck peer monitoring
 
-Node1 runs deck-peers.timer every 30 seconds as a separate collector. Install
+Node1 runs deck-peers.timer every 10 seconds as a separate collector. Install
 collect.py as /usr/local/lib/deck-collect.py and the matching service and
 timer in /etc/systemd/system. The service runs as fvm3. The deck reads only
 allowlisted values from /run/deck-peers and drops reports older than 90 seconds
@@ -20,7 +20,21 @@ Run systemctl daemon-reload and enable --now the applicable timer on each
 collector host. Check the two report files on Node1 and /api/fleet.
 Remove the dedicated public key lines to revoke access.
 
-The laptop measures the hottest coretemp reading, memory used and BAT0.
+On dougacq, install acq.py root-owned at /usr/local/lib/deck-acq.py and
+deck-acq.service in /etc/systemd/system, then enable --now the service. It
+is a loop, every five seconds, that counts the jobs in the two workers'
+ledgers (the shopping worker's and the lookup service's), which only root
+may read: how many are running and waiting, how the last day's ended, how
+long they take, the lookups counted, the watches kept, and whether the two
+workers are up. It opens the ledgers read-only and may write nowhere but
+/run/deck-acq. What it writes is numbers, and of a job only its kind, its
+stage and how it ended, each from a fixed list: never a product, a query, a
+price or an address. report.py passes that file on while it is fresh, and
+deck-api keeps its own list of what it will take (ACQ_NUMBERS, ACQ_WORDS).
+Stop the service to return to the laptop's health alone.
+
+The laptop measures the hottest coretemp reading, memory used and BAT0,
+its processor's load, how full its two drives are and how long it has been up.
 SMART health covers sda and sdb every five minutes. Sleeping or unreadable
 disks give incomplete coverage. Job detection uses Linux process names
 (truncated to 15 characters), including ddrescue, photorec and testdisk.

@@ -11,7 +11,7 @@ import { buildTrack, renderTrack,
 import { drawAllSparks } from './js/spark.js';
 import { dspPoll } from './js/screens.js';
 import { npPoll } from './js/media.js';
-import { douglasPoll, wireDouglas, paintDouglasTile } from './js/douglas.js';
+import { douglasPoll, wireDouglas, paintDouglasTile, paintDouglasCrew } from './js/douglas.js';
 import { wireDeckFace, deckFaceNotices, deckFaceSaw } from './js/deckface.js';
 import { navNotices } from './js/notices.js';
 import { vizPoll } from './js/viz.js';
@@ -406,6 +406,7 @@ import { warningPoll } from './js/warnings.js';
       ['last seen', dgl.up ? 'now' : fmtAgo(dgl.last_alive)]
     ]);
     paintDouglasTile(dgl);
+    paintDouglasCrew(s);
     var open = navNotices(dgl.notices);
     deckFaceNotices(!!open && open.critical);       // a critical notice has the screen before his face
     // Something on the deck changed (a machine came or went, a notice came

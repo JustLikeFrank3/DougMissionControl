@@ -16,7 +16,10 @@ px; see "The name was not in the picture" in [vision](../agent/vision.md)). Ask 
 instead (snow on the roof, the whole thing as a watercolour) and the edited
 picture arrives a minute or two later as a line of its own. A picture he
 draws or edits shows under his line, here and on the panel; a tap fills the
-screen with it. Same SSE frame, same endpoints, same rules as the panel.
+screen with it. Same SSE frame, same endpoints, same rules as the panel. Under Douglas's
+meters are a line each for Old Man Doug (his acquisitions) and PhotoLab (the
+workstation's card while it makes his pictures), opened by a tap: the same
+readings as the panel's, here and in the app.
 
 <img src="../assets/mobile/douglas-phone.png" alt="The phone page's DOUGLAS view: model and meters, a push waiting for a held approval with its commit and test result, a job under way in the workshop, the conversation, a field to ask with a camera button, and HOLD TO TALK" width="374">
 

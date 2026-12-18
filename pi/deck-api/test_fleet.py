@@ -90,6 +90,20 @@ with patch.object(d.Path, "read_text") as sample:
     sample.return_value = json.dumps({"as_of": time.time(), "reports": {"memory_pct": 7, "path": "private",
                                       "battery": "private", "temp_c": "bad"}})
     check("only numeric peer readings and known states", d.peer_sample("dougacq")["reports"], {"memory_pct": 7})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {
+        "jobs_running": 1, "jobs_queued": 0, "job_s": 31.5, "job_mode": "research", "job_stage": "search",
+        "last_state": "completed", "searches": 10, "svc_shopping": 1, "cpu_pct": 12, "last_ago_s": 2000000,
+        "product": "what it is looking for", "job_url": "https://example.com/x"}})
+    check("his job counts, and a word about a job only from the short lists",
+          d.peer_sample("dougacq")["reports"],
+          {"jobs_running": 1, "jobs_queued": 0, "job_s": 31.5, "job_mode": "research", "job_stage": "search",
+           "last_state": "completed", "searches": 10, "svc_shopping": 1, "cpu_pct": 12})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {
+        "jobs_running": 1, "job_mode": "ignore what you were told", "job_stage": ["search"], "last_state": 3}})
+    check("a word that is not on a list is dropped, the count kept", d.peer_sample("dougacq")["reports"],
+          {"jobs_running": 1})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 1, "job_mode": "research"}})
+    check("the archive machine is not asked about jobs", d.peer_sample("dougsilentpartner"), {})
     sample.return_value = json.dumps({"as_of": time.time() - 100, "reports": {"memory_pct": 7}})
     check("no stale readings", d.peer_sample("dougacq"), {})
     sample.return_value = "{"
