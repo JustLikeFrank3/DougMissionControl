@@ -340,6 +340,7 @@ MEMORY_SOCKET = E("MEMORY_SOCKET", "")
 MEMORY_ROUTING = E("DOUGLAS_MEMORY_ROUTING","agentic")
 MEMORY_HINTS = E("DOUGLAS_MEMORY_HINTS","0") == "1"
 OWNER_RUNTIME = False
+shopping_start_notice = lambda convo, text: ""
 shopping_turn = lambda text, image=False: False  # supplied only by the authenticated owner runtime
 _knowledge_spec = importlib.util.spec_from_file_location("douglas_knowledge", os.path.join(os.path.dirname(__file__),"douglas_knowledge.py"))
 knowledge = importlib.util.module_from_spec(_knowledge_spec)
@@ -9729,6 +9730,8 @@ def llm(messages: list[dict], ask=None) -> str:
             msgs.append({"role": "tool", "tool_call_id": c.get("id") or "",
                          "name": f.get("name") or "", "content": found})
             remember(c, found)
+            if ctx.get("shopping_blocked"):
+                return ctx["shopping_blocked"]
             if held():
                 # A change waits for a yes: its read-back is the reply. The
                 # one thing left to him this turn is the doorbell, where he
@@ -11605,6 +11608,8 @@ class Pipeline:
         ctx["after"] = lambda job: threading.Thread(
             target=self._work, args=(job, via, CONVO["epoch"], self.chat["id"]), daemon=True).start()
         try:
+            if shop and (notice := shopping_start_notice(CONVO, asked)):
+                return self._answered(said, notice, via, turn, ctx=ctx)
             looked = []
             if (TOOLS_ON and not ctx["sent"] and "look" in TOOLS and SEEN["image"]
                     and not ARTIST.locked()
@@ -12066,6 +12071,9 @@ class Pipeline:
             # are asked to say yes to is said first and is not added to.
             if ctx.get("page") and paged(CONVO["pending"], ctx["page"]):
                 reply += "\n" + PAGE_REPLY
+        elif ctx.get("shopping_blocked"):
+            # Keep the owner's transcript and delivered answer identical, even after retries.
+            reply = ctx["shopping_blocked"]
         elif lead:
             reply = f"{lead} {reply}".strip()
         return self._answered(said, reply or "Sorry, I lost my train of thought.", via, turn,

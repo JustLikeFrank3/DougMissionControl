@@ -139,6 +139,8 @@ class Routes(unittest.TestCase):
                     return {"content":"Hello, Frank."}
                 if messages[-1].get("role") == "tool" and messages[-1]["name"] == "shopping":
                     seen = messages[-1]["content"]
+                    if not seen.removeprefix(v.LOOKED_UP).startswith("{"):
+                        return {"content":"I queued the shopping job."}
                     evidence.append(json.loads(seen.removeprefix(v.LOOKED_UP)))
                     return {"content":"Observed USD 115 asking price." if "findings" in request else "Research delegated."}
                 self.assertTrue(any(spec["function"]["name"] == "shopping" for spec in tools))
@@ -159,7 +161,32 @@ class Routes(unittest.TestCase):
                 return douglas_shopping.call("status", {"id":ident})["job"]
 
             app.pipe.llm = lambda messages: v.llm(messages, ask=model)
-            ask(turn["text"], turn["request_id"])
+            with patch.dict(v.CONVO, {"private":True}), patch.object(app.pipe, "llm") as model_call, \
+                    patch.object(douglas_shopping, "call") as outbound:
+                reply = ask("Find me a photochromic visor for the AGV K6 S.", "shopping-preflight")["text"]
+                self.assertIn("private records", reply)
+                self.assertIn("fresh conversation", reply)
+                model_call.assert_not_called()
+                outbound.assert_not_called()
+            for flag, reason in (("private", "private records"), ("camera", "camera content")):
+                with self.subTest(flag=flag), patch.dict(v.CONVO, {flag:True}), \
+                        patch.object(douglas_shopping, "call") as outbound:
+                    reply = ask(turn["text"], "shopping-blocked-" + flag)["text"]
+                    outbound.assert_not_called()
+                    self.assertFalse(started.is_set())
+                    self.assertIn("didn’t start", reply)
+                    self.assertIn(reason, reply)
+                    self.assertIn("fresh conversation", reply)
+                    self.assertNotIn("queued", reply)
+                    self.assertEqual(app.history()[-1]["text"], reply)
+            with patch.object(app, "volatile", True), patch.object(douglas_shopping, "call") as outbound:
+                reply = ask(turn["text"], "shopping-blocked-temporary")["text"]
+                outbound.assert_not_called()
+                self.assertIn("temporary conversation", reply)
+                self.assertIn("fresh conversation", reply)
+                self.assertNotIn("queued", reply)
+            app.call({"op":"new"})
+            self.assertEqual(ask(turn["text"], turn["request_id"])["text"], "Research delegated.")
             self.assertTrue(started.wait(1))
             ident = evidence[0]["job"]["id"]
             before = time.monotonic()
@@ -174,7 +201,8 @@ class Routes(unittest.TestCase):
                     break
                 time.sleep(.02)
             self.assertEqual(current["state"], "completed")
-            ask("Give me the shopping findings.", "shopping-003")
+            with patch.dict(v.CONVO, {"private":True}):
+                ask("Find me the shopping findings.", "shopping-003")
             self.assertEqual(evidence[-1]["findings"]["offers"][0]["url"], AGV)
             self.assertEqual(evidence[-1]["findings"]["offers"][0]["kind"], "asking")
             image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip+8AAAAASUVORK5CYII="
