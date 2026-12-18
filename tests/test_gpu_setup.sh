@@ -15,8 +15,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 gl="$repo_dir/gpu/setup-linux.sh"
 gw="$repo_dir/gpu/setup-windows.ps1"
 cs="$repo_dir/douglas/compute-setup.sh"
+ps="$repo_dir/douglas/pictures-setup.sh"
 
-for f in "$gl" "$cs"; do bash -n "$f" || fail "$f does not parse"; done
+for f in "$gl" "$cs" "$ps"; do bash -n "$f" || fail "$f does not parse"; done
 
 # ── stand-ins ────────────────────────────────────────────────────────────
 bin="$tmp/bin"; calls="$tmp/calls"; known="$tmp/known"
@@ -122,6 +123,102 @@ try:
     lines = [json.loads(ln) for ln in opener.open(req, timeout=30).read().splitlines()]
     assert lines[0]["t"] == "accepted" and lines[-1]["t"] == "done", lines
     assert [ln["t"] for ln in lines].count("segment") == 2, lines
+finally:
+    p.kill(); p.wait()
+PY
+
+# Pictures: the engine is always installed, and offered only where the
+# installer is told the models are.
+cmp -s "$repo_dir/gpu/engines/image.py" "$opt/engines/image.py" || fail "the image engine was not installed"
+[ ! -e "$opt/bin/sd-server" ] || fail "an image server was installed with no models to draw from"
+grep -Eq '^GPU_(IMAGE_|ENGINES=)' "$opt/gpu.env" && fail "gpu.env has picture lines though nobody gave it models"
+[ ! -e "$R/srv" ] || fail "a models folder was made though nobody gave it models"
+models="$tmp/models"
+mkdir -p "$models/diffusion_models" "$models/text_encoders" "$models/vae"
+echo krea > "$models/diffusion_models/flux1-krea-dev-Q8_0.gguf"
+echo kontext > "$models/diffusion_models/flux1-kontext-dev-Q8_0.gguf"
+echo t5 > "$models/text_encoders/t5xxl-Q8_0.gguf"
+echo vae > "$models/vae/ae.safetensors"
+printf '#!/bin/sh\necho "a stand-in for sd-server"\n' > "$tmp/sd-server-built"
+chmod +x "$tmp/sd-server-built"
+# With an image server already built given, nothing is fetched and nothing is compiled.
+printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' git "$calls" > "$bin/git"
+printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' cmake "$calls" > "$bin/cmake"
+chmod +x "$bin/git" "$bin/cmake"
+run_pictures() {
+    DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 GPU_IMAGE_MODELS="$models" GPU_IMAGE_SD_SERVER="$tmp/sd-server-built" "$gl" "$@"
+}
+out="$(GPU_IMAGE_NEEDS_MIB=12000 run_pictures)"
+grep -q '^pictures: ' <<<"$out" || fail "it did not say that the card now draws: $out"
+cmp -s "$tmp/sd-server-built" "$opt/bin/sd-server" || fail "the image server given was not installed"
+[ "$(stat -c %a "$opt/bin/sd-server")" = 755 ] || fail "the image server cannot be run by the service"
+[ "$(called '^git ')" -eq 0 ] && [ "$(called '^cmake ')" -eq 0 ] || fail "it fetched or compiled though an image server was given"
+d="$R/srv/models/draw"
+for f in diffusion_models/flux1-krea-dev-Q8_0.gguf diffusion_models/flux1-kontext-dev-Q8_0.gguf \
+         text_encoders/t5xxl-Q8_0.gguf vae/ae.safetensors; do
+    [ "$d/$f" -ef "$models/$f" ] || fail "$f is not the same file under a second name (a second copy on one disk)"
+    [ ! -L "$d/$f" ] || fail "$f is a link that leads out of the folder: the image server does not follow those"
+done
+grep -qx 'GPU_IMAGE_SERVER=/opt/douglas-gpu/bin/sd-server' "$opt/gpu.env" || fail "gpu.env does not say where the image server is"
+grep -qx 'GPU_IMAGE_MODEL_DIR=/srv/models/draw' "$opt/gpu.env" || fail "gpu.env does not say where the image models are"
+grep -qx 'GPU_ENGINES=transcribe image' "$opt/gpu.env" || fail "the image engine is not among the engines offered"
+grep -qx 'GPU_ENGINE_IMAGE_NEEDS_MIB=12000' "$opt/gpu.env" || fail "the number given for the card's room was not written"
+grep -qx 'GPU_YIELD_TO=mygame.exe' "$opt/gpu.env" || fail "setting up pictures wrote over the owner's settings"
+grep -qx "GPU_TOKEN=$given" "$opt/gpu.env" || fail "setting up pictures lost the token"
+[ "$(stat -c %a "$opt/gpu.env")" = 640 ] || fail "gpu.env can be read by everyone after pictures were set up"
+# Again: nothing twice. And what the owner then takes out stays out.
+run_pictures >/dev/null
+[ "$(grep -c '^GPU_IMAGE_SERVER=' "$opt/gpu.env")" -eq 1 ] || fail "a second run wrote the picture lines again"
+[ "$(grep -c '^GPU_ENGINES=' "$opt/gpu.env")" -eq 1 ] || fail "a second run named the engines again"
+sed -i 's/^GPU_ENGINES=.*/GPU_ENGINES=transcribe/' "$opt/gpu.env"
+run_gl >/dev/null
+grep -qx 'GPU_ENGINES=transcribe' "$opt/gpu.env" || fail "a later run put back an engine the owner took out"
+sed -i 's/^GPU_ENGINES=.*/GPU_ENGINES=transcribe image/' "$opt/gpu.env"
+DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 GPU_IMAGE_MODELS="$tmp/nowhere" "$gl" >/dev/null 2>&1 \
+    && fail "a models folder that is not there was taken"
+DOUGLAS_SETUP_ROOT="$R" GPU_SKIP_ENGINE=1 GPU_IMAGE_MODELS="$models" GPU_IMAGE_SD_SERVER="$tmp/not-built" "$gl" >/dev/null 2>&1 \
+    && fail "an image server that is not there was taken"
+# No number given, no number written; and engines the owner had named are added to, not replaced.
+P="$tmp/ws-pictures"
+DOUGLAS_SETUP_ROOT="$P" GPU_SKIP_ENGINE=1 "$gl" >/dev/null
+echo "GPU_ENGINES=transcribe other" >> "$P/opt/douglas-gpu/gpu.env"
+DOUGLAS_SETUP_ROOT="$P" GPU_SKIP_ENGINE=1 GPU_IMAGE_MODELS="$models" GPU_IMAGE_SD_SERVER="$tmp/sd-server-built" "$gl" >/dev/null
+grep -q '^GPU_ENGINE_IMAGE_NEEDS_MIB' "$P/opt/douglas-gpu/gpu.env" && fail "the installer set a threshold nobody gave it"
+grep -qx 'GPU_ENGINES=transcribe other image' "$P/opt/douglas-gpu/gpu.env" || fail "the owner's engines were not kept when image was added"
+
+# The installed worker, from its own gpu.env, offers pictures and makes one
+# (with the engine's stand-in: there is no card and no model here).
+python3 - "$opt" "$given" <<'PY' || fail "the installed worker did not offer and make a picture"
+import base64, json, os, socket, subprocess, sys, time, urllib.request
+opt, token = sys.argv[1], sys.argv[2]
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+env = {k: v for k, v in os.environ.items() if not k.startswith("GPU_")}
+env.update(GPU_BIND="127.0.0.1", GPU_PORT=str(port), GPU_CARD="none", GPU_TRANSCRIBE_BACKEND="fake",
+           GPU_TRANSCRIBE_DEVICE="cpu", GPU_TRANSCRIBE_PYTHON=sys.executable, GPU_IMAGE_BACKEND="fake",
+           GPU_STATE=os.path.join(os.path.dirname(opt), "state.json"))
+p = subprocess.Popen([sys.executable, "-I", os.path.join(opt, "douglas-gpu.py")], env=env,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    head = {"Authorization": "Bearer " + token}
+    caps = None
+    for _ in range(100):
+        try:
+            caps = json.loads(opener.open(urllib.request.Request(f"http://127.0.0.1:{port}/capabilities", headers=head),
+                                          timeout=2).read())
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert caps and sorted(caps["kinds"]) == ["draw", "edit", "transcribe"], caps
+    assert caps["kinds"]["draw"]["needs_mib"] == 12000, caps
+    body = json.dumps({"prompt": "a lighthouse", "image": 0}).encode() + b"\n"
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/jobs", data=body, method="POST", headers=dict(
+        head, **{"X-Job": "setup-pic", "X-Kind": "draw", "X-Priority": "interactive",
+                 "X-Params": json.dumps({"size": "256x256"})}))
+    lines = [json.loads(ln) for ln in opener.open(req, timeout=30).read().splitlines()]
+    assert lines[0]["t"] == "accepted" and lines[-1]["t"] == "done", lines
+    pic = [base64.b64decode(ln["picture"]) for ln in lines if ln["t"] == "segment"]
+    assert len(pic) == 1 and pic[0].startswith(b"\x89PNG"), lines
 finally:
     p.kill(); p.wait()
 PY
@@ -253,6 +350,48 @@ if command -v systemd-analyze >/dev/null 2>&1; then
     done
 fi
 
+# ═══ pictures on the card, on Douglas ════════════════════════════════════
+: > "$calls"; : > "$known"
+V="$tmp/pictures"
+run_ps() { DOUGLAS_SETUP_ROOT="$V" "$ps" "$@"; }
+mkdir -p "$V/etc/douglas"
+vd="$V/etc/systemd/system/douglas-voice.service.d/pictures.conf"
+out="$(run_ps 2>&1)" && fail "pictures-setup ran on a machine with no voice.env"
+printf 'VOICE_PTT_TOKEN=not-a-real-token\n' > "$V/etc/douglas/voice.env"
+out="$(run_ps 2>&1)" && fail "pictures-setup ran where douglas-compute is not installed"
+grep -q 'compute-setup.sh' <<<"$out" || fail "it did not say what installs douglas-compute: $out"
+echo "group douglas-compute-consumer" >> "$known"
+out="$(run_ps 2>&1)" && fail "pictures-setup ran for a Douglas with no image model of his own"
+[ ! -e "$vd" ] || fail "a refusal left the pipeline with the door for work"
+printf 'IMAGE_URL=http://127.0.0.1:8083\n' >> "$V/etc/douglas/voice.env"
+out="$(run_ps)"
+grep -qx 'SupplementaryGroups=douglas-compute-consumer' "$vd" || fail "the pipeline was not given the door for work"
+[ "$(grep -c '^SupplementaryGroups=' "$vd")" -eq 1 ] || fail "the pipeline was given more than the one group"
+grep -qx 'IMAGE_CARD=/run/douglas-compute/consumer.sock' "$V/etc/douglas/voice.env" || fail "voice.env does not name the door"
+grep -qx 'VOICE_PTT_TOKEN=not-a-real-token' "$V/etc/douglas/voice.env" || fail "voice.env lost a line of the owner's"
+[ "$(called 'systemctl try-restart douglas-voice')" -eq 1 ] || fail "the pipeline was not restarted"
+[ "$(called 'systemctl daemon-reload')" -eq 1 ] || fail "systemd was not told of the drop-in"
+grep -q 'no token for the worker yet' <<<"$out" || fail "it did not say that the card is not used until the token is there: $out"
+grep -q 'not-a-real-token' <<<"$out" && fail "it printed a secret from voice.env"
+# The program reads what the installer writes.
+grep -q 'E("IMAGE_CARD"' "$repo_dir/douglas/douglas-voice.py" || fail "the pipeline does not read IMAGE_CARD"
+# Again: nothing twice; the owner's own line is kept; and with a token, nothing is said of one.
+sed -i 's|^IMAGE_CARD=.*|IMAGE_CARD=/somewhere/else.sock|' "$V/etc/douglas/voice.env"
+printf 'COMPUTE_GPU_TOKEN=a-worker-token-0123456789\n' > "$V/etc/douglas/compute.env"
+out="$(run_ps)"
+[ "$(grep -c '^IMAGE_CARD=' "$V/etc/douglas/voice.env")" -eq 1 ] || fail "a second run wrote the line again"
+grep -qx 'IMAGE_CARD=/somewhere/else.sock' "$V/etc/douglas/voice.env" || fail "a second run wrote over the owner's line"
+grep -Eq 'token|a-worker-token' <<<"$out" && fail "with a token set it still spoke of one, or printed it: $out"
+# off: both gone, and nothing else.
+run_ps off >/dev/null
+[ ! -e "$vd" ] && [ ! -d "$(dirname "$vd")" ] || fail "off left the drop-in"
+grep -q 'IMAGE_CARD\|for pictures' "$V/etc/douglas/voice.env" && fail "off left the line in voice.env"
+grep -qx 'IMAGE_URL=http://127.0.0.1:8083' "$V/etc/douglas/voice.env" || fail "off took his own image model away"
+run_ps sideways >/dev/null 2>&1 && fail "pictures-setup took an argument it does not know"
+if [ "$(id -u)" -ne 0 ]; then
+    "$ps" >/dev/null 2>&1 && fail "pictures-setup ran without being root"
+fi
+
 # ═══ every setting an installer writes is one the program reads ══════════
 python3 - "$repo_dir" <<'PY' || fail "an installer writes a setting its program does not read"
 import pathlib, re, sys
@@ -285,6 +424,12 @@ for k in sorted(linux | windows):
 # Both systems are given the same settings: it is one worker.
 if linux != windows:
     bad.append(f"the two installers differ: {sorted(linux ^ windows)}")
+# The lines for pictures, written under Linux where it is given the models.
+pictures = keys((root / "gpu/setup-linux.sh").read_text(), "GPU", '<<PICTURES', "\nPICTURES\n")
+assert len(pictures) >= 8, pictures
+for k in sorted(pictures):
+    if not reads(worker, k):
+        bad.append(f"the worker does not read {k}")
 for k in sorted(keys((root / "douglas/compute-setup.sh").read_text(), "COMPUTE", '<<CONF', "\nCONF\n")):
     if f'"{k}"' not in compute:
         bad.append(f"douglas-compute does not read {k}")
@@ -310,4 +455,4 @@ grep -Eqi 'douglas-avatar\.py|start-at-login|Start-Process' "$gw" && fail "the W
 grep -E 'tailscale (up|set|login)' "$gw" | grep -vq 'Write-Host' && fail "it changes Tailscale's settings"
 bash "$repo_dir/tests/test_ps1_encoding.sh" >/dev/null || fail "a PowerShell file is not ASCII"
 
-echo "the GPU worker's and douglas-compute's installers: ok (the Windows one read, not run)"
+echo "the GPU worker's, douglas-compute's and the pictures' installers: ok (the Windows one read, not run)"

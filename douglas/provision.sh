@@ -432,6 +432,10 @@ LLM_MAX_TOKENS=4096
 # he is given; without it he draws but does not edit.
 #IMAGE_URL=http://127.0.0.1:8083
 #IMAGE_EDIT="flux1-kontext diffusion_models/flux1-kontext-dev-Q8_0.gguf"
+# The workstation's card, for pictures: asked first, and the picture made
+# here whenever it says no. Written by pictures-setup.sh, which also gives
+# this unit the group that may open the door.
+#IMAGE_CARD=/run/douglas-compute/consumer.sock
 # The owner's own records, on their jobContext server. JOBCONTEXT_AREAS
 # names the parts he may reach: "stories" is the owner's stories and writing
 # samples and nothing else; unset, he reaches all of it, a job search
