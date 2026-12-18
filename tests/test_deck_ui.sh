@@ -9,5 +9,7 @@ if ! command -v node >/dev/null 2>&1; then
     exit 0
 fi
 node "$here/test_deck_ui.mjs"
+# PhotoLab, the pure part and the view in a stand-in page.
+node "$here/test_gallery_ui.mjs"
 # The owner's conversation, with a stand-in for the page it is drawn in.
 exec node "$here/test_owner_conversation_ui.mjs"

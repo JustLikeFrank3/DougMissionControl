@@ -1409,6 +1409,29 @@ html, body {
 
 .rl-screen { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--ln); background: #000;
   image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+/* PhotoLab (js/gallery.js) on the panel; what it shares with the phone page
+   is in gallery.css. The panel is wide and not tall: one artwork takes the
+   tab's place, the picture at the left and its label and record beside it,
+   so the tabs and this panel's keyboard stay where they are. */
+.glv.viewing > :not(.gl-view) { display: none; }
+.glv .gl-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 36px;
+  align-items: start; }
+.glv .gl-back { grid-column: 1 / -1; justify-self: start; }
+.glv .gl-art { position: sticky; top: 0; }
+.glv .gl-side { max-width: 760px; gap: 14px; }
+.glv .gl-full { max-height: 440px; }
+.glv .gl-wl-t { font-size: 20px; }
+.glv .gl-wl-c { font-size: 15px; }
+.glv .gl-wl-m, .glv .gl-tag { font-size: 12px; }
+.glv .gl-q, .glv .gl-sort { min-height: 48px; font-size: 16px; }
+.glv .gl-cap-t { font-size: 15px; }
+.glv .gl-cap-m { font-size: 12px; }
+.glv .gl-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.glv .gl-mrow { font-size: 14px; }
+.glv .gl-mrow .k { width: 170px; }
+.glv .gl-recovered { font-size: 14px; }
+.glv .mem-acts button { min-width: 170px; }
+.glv .mem-acts button .hold { top: 0; height: auto; opacity: .35; }
 .rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
 .rlv .rl-screen { max-height: 420px; width: auto; }
 .rl-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--cy); border-color: var(--cy); }

@@ -456,9 +456,12 @@ def main() -> None:
                 backend.ready(kind)
                 begun = True
                 with Asking(pipe, backend, a.ask_s):
+                    t1 = time.time()
                     backend.load(kind)
+                    t2 = time.time()
                     pipe.say({"t": "loaded", **backend.loaded})
                     made, steps = backend.make(kind, prompt, picture, w, h, params)
+                    t3 = time.time()
                 form = picture_type(made)
                 if form not in ("image/jpeg", "image/png"):
                     raise Failed("what came back is not a picture")
@@ -467,7 +470,11 @@ def main() -> None:
                 pipe.say({"t": "segment", "picture": base64.b64encode(made).decode(), "format": form[6:],
                           "bytes": len(made)})
                 took = time.time() - t0
+                # How long the model took to come (next to nothing when it was
+                # held already) and how long the picture took, apart: numbers, for
+                # whoever keeps a record of how a picture was made.
                 pipe.say({"t": "done", "pictures": 1, "took_s": round(took, 2), "size": f"{w}x{h}", "steps": steps,
+                          "load_s": round(t2 - t1, 2), "infer_s": round(t3 - t2, 2),
                           **{k: backend.loaded[k] for k in ("model", "device", "backend") if k in backend.loaded}})
                 log(f"{kind}: {w}x{h}, {steps or 'its own'} steps, {len(made)} bytes in {took:.1f} s")
             except Stop:

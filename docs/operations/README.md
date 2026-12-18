@@ -17,7 +17,7 @@ with `sudo` copies its programs into place.
 Each optional subsystem has its own installer with an `off` that removes it
 and keeps its data: `memory-setup.sh`, `work-setup.sh`, `mcp-setup.sh`,
 `switch-setup.sh`, `retro-setup.sh`, `compute-setup.sh`,
-`secretary-setup.sh`, `wake-setup.sh`, `webui-setup.sh`, `editor-line.sh`,
+`secretary-setup.sh`, `gallery-setup.sh`, `wake-setup.sh`, `webui-setup.sh`, `editor-line.sh`,
 `chatgpt-line.sh`, `voice-user.sh`.
 
 ## Monitoring

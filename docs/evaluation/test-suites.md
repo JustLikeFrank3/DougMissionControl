@@ -32,6 +32,14 @@ python3 gpu/test_douglas_gpu.py         # the card's worker: a scripted card and
 python3 gpu/test_image_engine.py        # pictures on the card: the engine, a stand-in image server, and the worker with both
 python3 douglas/test_douglas_compute.py # the ledger for the card, with the real worker run twice over as the workstation's two systems
 python3 gpu/test_gpu_bench.py           # the tool that measures the card: its arithmetic, and a run against the real worker
+python3 douglas/test_douglas_gallery.py # the PhotoLab gallery: the real store and doors, real pictures, a real backup
+python3 douglas/test_gallery_migration.py   # its database from version 1, and one from a newer program refused
+python3 douglas/test_gallery_import.py  # the inventory of what exists, run twice, with a purge in between
+python3 douglas/test_gallery_pictures.py    # the real pipeline's draw, edit and gallery tools against the real gallery, stand-in engines
+python3 douglas/test_gallery_agent.py   # what Mission Control may ask of it, and what is raised when it is away
+python3 pi/deck-api/test_gallery_route.py   # the deck's two routes: the owner's alone
+bash tests/test_gallery_setup.sh        # its installer under a scratch root, and off
+node tests/test_gallery_ui.mjs          # the PhotoLab screen's logic and a stand-in page
 python3 douglas/test_douglas_secretary.py   # Secretary Mode: the real service and the real ledger, a stand-in recogniser and model
 python3 douglas/test_douglas_pdf.py     # the PDF writer: the file taken apart the way a reader takes it
 python3 douglas/test_douglas_audio.py   # who has the house's microphone: the rules, by themselves
