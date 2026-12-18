@@ -13,6 +13,11 @@ import time
 from pathlib import Path
 
 
+# A picture of his, on its way to the owner's screen inside an answer: with what base64 adds it stays
+# under what the relays in front of this take in one answer.
+PICTURE_MAX = 6 * 1024 * 1024
+
+
 def _as_tool_args(args):
     try:
         value = json.loads(args) if isinstance(args, str) else args
@@ -92,6 +97,7 @@ class OwnerConversation:
         self.expiry = None
         self.directory = Path(directory) if directory else None
         self.lock = threading.RLock()
+        self.asking = None               # the thread a turn is being answered on, while it is
         self.results = collections.OrderedDict()
         self.refreshed = 0
         self.touched = time.monotonic()
@@ -194,12 +200,28 @@ class OwnerConversation:
                     os.replace(tmp, beacon)
                 except OSError:
                     pass  # the Secretary takes a file it cannot read as nobody talking
+        def late_picture(image):
+            # A picture that comes after its turn (an edit takes a minute or two and arrives as a line of his
+            # own). There is no transcript here to put that line in: the picture goes on the newest exchange
+            # of the kept conversation, which is what the owner's screens are drawn from. The turn's own
+            # picture is already on its exchange, put there by the pipeline, and is not this function's.
+            if threading.get_ident() == self.asking or not v.PICTURE_ID.fullmatch(image):
+                return
+            with self.lock:
+                kept = self.pipe.chat.get("dialogue") or []
+                if self.volatile or not self.chats or not kept or kept[-1].get("image") == image:
+                    return
+                kept[-1]["image"] = image
+                self.pipe._keep()
         class Output:
             chat = ""
             last = ""
-            def append(self, who, text, via, *unused, **kw):
+            def append(self, who, text, via, *rest, **kw):
                 if who == "douglas":
                     self.last = text
+                    image = rest[0] if rest and isinstance(rest[0], str) else kw.get("image")
+                    if image and isinstance(image, str):
+                        late_picture(image)
         self.output = Output()
         self.chats = None
         if self.directory and keep_history:
@@ -391,6 +413,8 @@ class OwnerConversation:
                 if isinstance(exchange.get("at"),(int,float)):
                     rows[position]["at"] = exchange["at"]
                     rows[position-1]["at"] = exchange.get("started",exchange["at"])
+                if isinstance(exchange.get("image"),str) and self.v.PICTURE_ID.fullmatch(exchange["image"]):
+                    rows[position]["image"] = exchange["image"]      # op "picture" has it
                 position -= 2
         return rows
 
@@ -418,10 +442,24 @@ class OwnerConversation:
                         self.pipe.resume()
                     self.output.last = ""
             op = body.get("op")
-            if op != "history":
+            if op not in ("history","picture"):
                 self.touched = now
             if op == "history":
                 return self.view()
+            if op == "picture":
+                # A picture he made in the owner's conversation, for the owner's screens. It is kept in this
+                # runtime's own folder: the route the house's screens fetch pictures by never reads it, and
+                # this one is behind the owner's credential like every other call here.
+                pid = body.get("id")
+                path = self.v.picture_path(pid) if isinstance(pid,str) else ""
+                try:
+                    data = Path(path).read_bytes() if path and os.path.getsize(path) <= PICTURE_MAX else b""
+                except OSError:
+                    data = b""
+                kind = self.v.picture_type(data)
+                if kind not in ("image/jpeg","image/png"):
+                    return {"ok":False,"text":"That picture is no longer kept."}
+                return {"ok":True,"id":pid,"kind":kind,"picture":base64.b64encode(data).decode("ascii")}
             if op == "new":
                 self.pipe.forget()
                 self.volatile = False
@@ -502,7 +540,11 @@ class OwnerConversation:
                 previous = next((m["text"] for m in reversed(self.history()) if m["role"]=="user"), "")
                 try:
                     self.v.TURN.shopping_owner = not body.get("room_source")
-                    ok, answer = self.pipe.ask(text,via,image)
+                    self.asking = threading.get_ident()
+                    try:
+                        ok, answer = self.pipe.ask(text,via,image)
+                    finally:
+                        self.asking = None
                     if (ok and not self.volatile and not self.shopping_turn(text, bool(image)) and
                             not text.rstrip().endswith("?") and not text.lower().startswith("remember")):
                         _, claims = self.v.attributed(text, previous)

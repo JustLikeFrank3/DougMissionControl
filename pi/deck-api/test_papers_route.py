@@ -98,6 +98,13 @@ try:
     code, got = post({"op": "papers_save"}, **owner)
     assert code == 200 and not got["ok"] and "off" in got["text"], got
     assert len(saved) == 2
+    # A picture he drew in the owner's conversation goes the same way and no other: asked for by the
+    # owner's credential alone, and relayed as it was asked.
+    op, before = {"op": "picture", "id": "p-0123456789ab", "via": "phone"}, len(relayed)
+    assert post(op)[0] == 403 and post(op, Authorization="Bearer someone-else")[0] == 403, op
+    assert len(relayed) == before
+    code, got = post(op, **owner)
+    assert code == 200 and got["ok"] and relayed[-1] == ("conversation", op), (code, got, relayed[-1])
 finally:
     web.shutdown()
     web.server_close()

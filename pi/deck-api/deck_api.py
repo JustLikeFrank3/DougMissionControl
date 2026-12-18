@@ -4080,7 +4080,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._json(413, {"ok": False, "text": "Private request too large."})
             body = self._body() or {}
-            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture",
+            operations = (("turn", "history", "confirm", "new", "resume", "delete", "room_turn", "panel_capture", "picture",
                            "papers_journal", "papers_journal_delete", "papers_export", "papers_save",
                            "papers_conversations", "papers_conversation") if conversation else
                           ("career_chat", "career_confirm", "career_close", "career_status"))

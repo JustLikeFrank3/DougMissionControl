@@ -17,10 +17,21 @@ SHOPPING_TURN = re.compile(
     r"work(?:s)? with|(?:will|does|would) .{1,100} fit|compatible|worth|"
     r"(?:shopping|research|price) (?:job|watch|findings|results?)|watch .{1,60} price)\b", re.I)
 EXPLICIT_MEMORY = re.compile(r"^(?:please )?(?:remember|note down|forget)\b", re.I)
+# A picture that is asked for is not shopping, whatever is in the picture:
+# "paint a robot refusing to purchase a steering wheel" has a shop word in it
+# and nothing to buy. Read as shopping, the turn is shown no draw tool, and
+# all he can do is say that a picture is coming. Such a turn is an ordinary
+# one, in which the shopping tool is still his to call.
+PICTURE_ASK = re.compile(
+    r"^\W*(?:(?:please|hey|ok|okay|now|douglas|doug)\W+)*"
+    r"(?:(?:can|could|would|will) you\W+(?:please\W+)?)?"
+    r"(?:generate|draw|paint|sketch|illustrate|render|make|create|design)\b[^.?!\n]{0,80}?"
+    r"\b(?:pictures?|images?|paintings?|drawings?|sketch(?:es)?|illustrations?|portraits?|posters?|"
+    r"cartoons?|caricatures?|wallpapers?)\b", re.I)
 
 
 def shopping_turn(text, image=False):
-    return not EXPLICIT_MEMORY.search(text) and bool(
+    return not EXPLICIT_MEMORY.search(text) and not PICTURE_ASK.search(text) and bool(
         SHOPPING_TURN.search(text) or image and PRODUCT_TERMS.search(text) or
         re.search(r"https?://[^/\s]+/(?:products?/|dp/|itm/|marketplace/item/)", text, re.I))
 
