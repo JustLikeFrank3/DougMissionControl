@@ -605,9 +605,10 @@ check("the panel's frame is those, the conversation and the short of what he can
       "pipeline has written no list); the vitals are those without them",
       (sorted(set(st) - set(vt)), st["transcript"][0]["text"], "Leeds" in json.dumps(vt), "voice" in vt,
        st["capabilities"], "capabilities" in vt),
-      (["capabilities", "compute", "secretary", "transcript", "voice"], "my sister Ann lives in Leeds", False, False,
-       None, False))
+      (["capabilities", "compute", "photolab", "secretary", "transcript", "voice"], "my sister Ann lives in Leeds",
+       False, False, None, False))
 check("and nothing of the workstation's card, where douglas-compute is not installed", st["compute"], None)
+check("nor of the gallery, where douglas-gallery is not", st["photolab"], None)
 check("nor of meetings, where douglas-secretary is not", st["secretary"], None)
 
 agent.VITALS_SOCKET = os.path.join(tmp, "vitals.sock")
