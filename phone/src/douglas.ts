@@ -38,7 +38,7 @@ type Awaiting = { id: string; since: number; flying: boolean };
 type Speaking = { player: AudioPlayer; file: File };
 
 export type Douglas = {
-  owner: {thread:string; turns:{role:string; text:string}[]; approval:string; readback:string; room?:{id:string;text:string}; threads:{id:string;title:string}[]} | null;
+  owner: {thread:string; turns:{role:string; text:string; image?:string}[]; approval:string; readback:string; room?:{id:string;text:string}; threads:{id:string;title:string}[]} | null;
   conversation: (op:'room_turn'|'resume'|'new'|'delete', target?:string) => Promise<void>;
   confirm: (approve:boolean) => Promise<void>;
   pendingText: string;

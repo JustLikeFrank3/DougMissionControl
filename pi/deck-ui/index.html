@@ -245,6 +245,20 @@
             </div>
             <div class="h-rows" id="voice-rows"></div>
           </div>
+          <div class="host fleet-peer">
+            <div class="h-top">
+              <span class="h-name">OLD MAN DOUGLAS</span>
+              <span class="h-pill" id="dougacq-pill">—</span>
+            </div>
+            <div class="h-rows" id="dougacq-rows"></div>
+          </div>
+          <div class="host fleet-peer">
+            <div class="h-top">
+              <span class="h-name">SILENT PARTNER</span>
+              <span class="h-pill" id="dougsilentpartner-pill">—</span>
+            </div>
+            <div class="h-rows" id="dougsilentpartner-rows"></div>
+          </div>
           <div class="bar">
             <span id="conn">connecting…</span>
             <span id="win">60 min · in memory</span>
@@ -592,8 +606,24 @@
         </div>
 
         <div class="dgl-sys">
-          <div class="lbl">DOUGLAS · <span id="dgl-model">—</span></div>
+          <!-- Whose readings fill this column: his own, or those of one of
+               the two machines that work for him. Old Man Doug does his
+               acquisitions; PhotoLab is the workstation's card while it
+               makes his pictures (EGPU when it does not). js/crew.js. -->
+          <div class="dgl-who" id="dgl-who">
+            <button class="on" data-who="douglas"><b>DOUGLAS</b><small id="dgl-model">—</small></button>
+            <button data-who="acq" id="dgl-who-acq" hidden><b>OLD MAN DOUG</b><small id="dgl-acq-s">—</small></button>
+            <button data-who="lab" id="dgl-who-lab"><b id="dgl-lab-n">PHOTOLAB</b><small id="dgl-lab-s">—</small></button>
+          </div>
+          <div class="lbl dgl-who-t" id="dgl-who-t" hidden><span id="dgl-who-title"></span><span class="h-pill" id="dgl-who-pill">—</span></div>
           <div class="dgl-meters" id="dgl-meters"></div>
+          <!-- The card's last hour, kept in this page's memory like DECK's
+               traces and drawn with them: shown with the card's readings. -->
+          <div class="dgl-trend" id="dgl-trend" hidden>
+            <div class="lbl">CARD LOAD · % · LAST HOUR</div>
+            <svg class="spark wide" viewBox="0 0 736 96" preserveAspectRatio="none"
+                 data-key="ws.gpu_util_pct" data-unit="%" data-lo="0" data-hi="100"></svg>
+          </div>
           <div class="h-rows" id="dgl-sys-rows"></div>
         </div>
 

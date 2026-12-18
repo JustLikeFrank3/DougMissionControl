@@ -1,0 +1,9 @@
+[Service]
+Type=oneshot
+User=fvm3
+RuntimeDirectory=deck-peers
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/deck-collect.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes

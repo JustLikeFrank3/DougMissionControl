@@ -92,7 +92,21 @@ pipeline's observed state, not the press. Everything comes from
 `douglas-agent` via `/api/douglas`, polled only while the surface shows; with
 the agent unreachable every meter reads "—" rather than an idle-looking 0.
 Under the meters, his services (how many are up, by name the ones that are
-not) and his disk. The middle column has three readings, picked at its head:
+not) and his disk. At the head of that column are three buttons, and the
+column shows the readings of the one chosen: Douglas himself, **Old Man
+Doug**, the laptop that does his acquisitions (jobs running, waiting, done
+and failed in the last day, what the job under way is doing and for how
+long, his lookups and watches, and the laptop's own health), or
+**PhotoLab**, which is what the workstation's eGPU is called while it makes
+his pictures: its load, memory and temperature as the deck reads them under
+Linux and under Windows alike, the last hour of its load, and whether it is
+drawing, ready, or not to be had. With a game on the card, or under a system
+where the picture engine does not run, the button reads EGPU and only the
+readings are shown. Each button says what its machine is doing whichever is
+being read. The job counts are numbers and a few listed words, read on Old
+Man Doug by a collector of his own
+([peer-health](../../tools/peer-health/README.md)): what a job is about
+never reaches the deck. The middle column has three readings, picked at its head:
 the conversation, what he remembers, and what he did (see [memory](../memory/README.md));
 correcting a memory opens the on-screen keyboard with its words in it. The
 conversation goes back through the whole record: at the top of it, or on

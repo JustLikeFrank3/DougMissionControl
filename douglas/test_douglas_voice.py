@@ -7011,10 +7011,10 @@ check("what the watch has raised is in the fleet's reading, before the machines,
 voice.memory, voice.MEMORY_SOCKET = real_mem, ""
 got = voice.tool_fleet()
 check("the machines, each in a line: what it is for, whether it answers, when it last did",
-      [l[:l.index(":")] for l in got.split("\n") if l.startswith("- ") and "(" in l[:60]][:6],
+      [l[:l.index(":")] for l in got.split("\n") if l.startswith("- ") and "(" in l[:60]][:8],
       ["- DOUG PRIME (Raspberry Pi 4", "- DOUG DUALBOOT (the dual-boot workstation",
        "- DOUGLAS (the inference machine", "- DOUGVOICE (Raspberry Pi Zero", "- MINIDOUG4 (Mac mini)",
-       "- DOUGMOBILE (MacBook"])
+       "- DOUGMOBILE (MacBook", "- OLD MAN DOUGLAS (DougAcquisitions", "- SILENT PARTNER (Mac Pro archive server)"])
 for want in ("as Mission Control on the Pi saw them 0 seconds ago. These are readings: nothing can be changed",
              "work): off; last answered 5 hours 16 minutes ago.",
              "- MINIDOUG4 (Mac mini): not answering; it has not answered since Mission Control last started.",
@@ -7059,8 +7059,8 @@ check("figures that are not fresh are said to be old, with how old",
       "figures are 6 minutes old).")
 check("his account of himself says which of the other machines answer, so that he cannot think he sees none",
       "you can see every machine at home through Mission Control: right now DOUG PRIME, DOUG DUALBOOT, DOUGLAS, "
-      "DOUGVOICE are up and MINIDOUG4, DOUGMOBILE are not answering (asked about one, you are given what it "
-      "reports)" in voice.tool_self(), True)
+      "DOUGVOICE are up and MINIDOUG4, DOUGMOBILE, OLD MAN DOUGLAS, SILENT PARTNER are not answering (asked about "
+      "one, you are given what it reports)" in voice.tool_self(), True)
 deck.DECK.mutate(lambda s: s["workstation"].update(since_seen=False))
 check("a machine that was already up when the Pi began watching is not said to have been up only since then",
       [l for l in voice.tool_fleet().split("\n") if "DUALBOOT" in l][0].split("Linux for ")[1].split(". ")[0],
