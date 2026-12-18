@@ -23,6 +23,7 @@ import { camerasView } from '../js/cameras.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
 import { meetingsView, createRecorder, openStore, recMark, micView, count as recCount } from '../js/secretary.js';
+import { acqView, labView } from '../js/crew.js';
 
 var $ = function (id) { return document.getElementById(id); };
 var KEY = 'dmc-deck-token';
@@ -256,6 +257,7 @@ function render(s) {
 
   paintFleet(s);
   paintDouglasHead(s.douglas || {});
+  paintCrew();
   paintEvents(s.events || []);
   $('foot').textContent = 'node1' +
     (s.surface && s.surface.active ? ' · panel showing ' + s.surface.active.toUpperCase() : '');
@@ -289,6 +291,10 @@ function paintFleet(s) {
     ['DOUGVOICE', voice.up ? (voice.satellite ? 'listening' : 'up · satellite down') : 'off',
      !!voice.up, false, 'dougvoice'],
   ];
+  if (s.dougacq) rows.push(['OLD MAN DOUGLAS', s.dougacq.up
+    ? (s.dougacq.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougacq.up, false, 'dougacq']);
+  if (s.dougsilentpartner) rows.push(['SILENT PARTNER', s.dougsilentpartner.up
+    ? (s.dougsilentpartner.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougsilentpartner.up, false, 'dougsilentpartner']);
   var el = $('fleet'), now = Date.now() / 1000;
   el.innerHTML = '';
   rows.forEach(function (r) {
@@ -337,6 +343,66 @@ var ask = null;                  // the question on its way: { body, kind, since
 var askTimer = 0;
 var eyes = false;                // has Douglas said he can see? kept through a lost link
 var shot = null;                 // { b64, url }: the photo going with the next question
+
+/* ── the two machines that work for him ─────────────────────────────────
+   A line each under his meters: its name, what it is doing, its state. A
+   tap opens its meters and rows. Drawn again only when something in it has
+   changed, so an open one does not flicker with every frame. */
+function crewBlock(host) {
+  host.innerHTML = '<button type="button" class="crew-head" aria-expanded="false">' +
+    '<span class="crew-n"><b></b><small></small></span><span class="pill"></span></button>' +
+    '<div class="crew-body" hidden><div class="meters"></div><div class="card-rows"></div></div>';
+  var head = host.firstChild, body = host.lastChild, last = '';
+  head.addEventListener('click', function () {
+    body.hidden = !body.hidden;
+    head.setAttribute('aria-expanded', String(!body.hidden));
+  });
+  return function (v) {
+    host.hidden = !v;
+    var key = JSON.stringify(v || null);
+    if (!v || key === last) return;
+    last = key;
+    head.querySelector('b').textContent = v.title;
+    head.querySelector('small').textContent = v.says;
+    var pill = head.querySelector('.pill');
+    pill.textContent = v.pill.text;
+    pill.className = 'pill' + (v.pill.cls ? ' ' + v.pill.cls : '');
+    var box = body.firstChild, list = body.lastChild;
+    box.innerHTML = '';
+    v.meters.forEach(function (r) {
+      var m = document.createElement('div');
+      m.className = 'm';
+      m.innerHTML = '<div class="k"></div><div class="v"></div>';
+      m.querySelector('.k').textContent = r.k;
+      var val = m.querySelector('.v');
+      val.classList.toggle('stale', r.v == null);
+      val.textContent = r.v == null ? '—' : r.v;
+      var u = document.createElement('small');
+      u.textContent = r.us;
+      val.appendChild(u);
+      box.appendChild(m);
+    });
+    list.innerHTML = '';
+    v.rows.forEach(function (r) {
+      var d = document.createElement('div');
+      d.className = 'card-row';
+      d.innerHTML = '<span class="k"></span><span class="v"></span>';
+      d.firstChild.textContent = r.k;
+      d.lastChild.textContent = r.v;
+      d.lastChild.classList.toggle('bad', !!r.bad);
+      list.appendChild(d);
+    });
+  };
+}
+var crewAcq = crewBlock($('crew-acq')), crewLab = crewBlock($('crew-lab'));
+
+/* From the live frame, and again when his own state arrives: the card's
+   readings are the deck's, what the card is doing for him is his to say. */
+function paintCrew() {
+  var now = Date.now() / 1000, d = lastDgl && lastDgl.agent ? lastDgl : null;
+  crewAcq(state ? acqView(state.dougacq, now) : null);
+  crewLab(state ? labView(state, d ? d.compute || null : null, now) : null);
+}
 
 function paintDouglasHead(dgl) {
   var m = dgl.model || {};
@@ -478,6 +544,7 @@ function paintAsk() {
 function paintDouglas(d) {
   lastDgl = d || null;
   paintAsk();
+  paintCrew();
   d = d || {};
   var agent = !!d.agent;
   // What is waiting for a yes, and what he may use: both from his own state.

@@ -4,10 +4,12 @@
 
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Animated, Easing, PanResponder, Platform, Pressable, StyleProp, StyleSheet, Text, TextProps, View,
-  ViewStyle,
+  AccessibilityInfo, Animated, Easing, Linking, PanResponder, Platform, Pressable, StyleProp, StyleSheet, Text, TextProps,
+  View, ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+
+import { linkPieces } from './lib/links';
 
 export const C = {
   bg: '#0b0f15', pan: '#131a24', ln: '#232e3e', fg: '#e2e9f2', mut: '#7f8da2', acc: '#d95bb8',
@@ -30,6 +32,23 @@ export function T(props: TextProps & { tone?: Tone; size?: number; ls?: number }
   return (
     <Text {...rest} style={[{ color: toneColor(tone), fontFamily: MONO, fontSize: size ?? 15, lineHeight: (size ?? 15) * 1.35,
                                letterSpacing: ls ? ls * (size ?? 15) : 0 }, style]} />
+  );
+}
+
+/** Words in which a web address can be tapped: it opens in the browser.
+    The address is drawn as itself, so what is tapped is what is opened
+    (lib/links.ts says which addresses). The rest of the line is as T draws
+    it, and a long press still copies the whole of it. */
+export function Linked({ text, ...rest }: Omit<Parameters<typeof T>[0], 'children'> & { text: string }) {
+  const pieces = linkPieces(text);
+  if (!pieces.some((p) => p.url)) return <T {...rest}>{text}</T>;
+  return (
+    <T {...rest}>
+      {pieces.map((p, i) => (p.url ? (
+        <Text key={i} accessibilityRole="link" style={{ color: C.cy, textDecorationLine: 'underline' }}
+              onPress={() => { Linking.openURL(p.url as string).catch(() => {}); }}>{p.text}</Text>
+      ) : p.text))}
+    </T>
   );
 }
 

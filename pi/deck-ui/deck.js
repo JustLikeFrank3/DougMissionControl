@@ -11,7 +11,7 @@ import { buildTrack, renderTrack,
 import { drawAllSparks } from './js/spark.js';
 import { dspPoll } from './js/screens.js';
 import { npPoll } from './js/media.js';
-import { douglasPoll, wireDouglas, paintDouglasTile } from './js/douglas.js';
+import { douglasPoll, wireDouglas, paintDouglasTile, paintDouglasCrew } from './js/douglas.js';
 import { wireDeckFace, deckFaceNotices, deckFaceSaw } from './js/deckface.js';
 import { navNotices } from './js/notices.js';
 import { vizPoll } from './js/viz.js';
@@ -353,6 +353,41 @@ import { warningPoll } from './js/warnings.js';
       ['last seen', mobile.up ? 'now' : fmtAgo(mobile.last_alive)]
     ]);
 
+    ['dougacq', 'dougsilentpartner'].forEach(function (key) {
+      var peer = s[key] || {};
+      var pill = $(key + '-pill');
+      pill.textContent = !s[key] ? '—' : peer.up ? 'ONLINE' : 'OFFLINE';
+      pill.className = 'h-pill ' + (peer.up ? 'ok' : 'off');
+      var r = peer.up && peer.reports;
+      if (r && (r.ssd_failed || r.test_errors || r.warnings || r.degraded || r.skipped)) {
+        pill.textContent = 'CHECK';
+        pill.className = 'h-pill busy';
+      }
+      if (r && key === 'dougacq') {
+        var jobs = [r.research && 'research', r.recovery && 'recovery'].filter(Boolean);
+        rows($(key + '-rows'), [
+          ['cpu / memory', (r.temp_c ?? '—') + ' °C · ' + (r.memory_pct ?? '—') + '% used'],
+          ['battery', r.battery_pct == null ? '—' : r.battery_pct + '% ' + (r.battery || '')],
+          ['SSD SMART', r.ssd_ok == null ? '—' : r.ssd_ok + '/2 passed' +
+            (r.ssd_failed ? ' · ' + r.ssd_failed + ' failed' : r.ssd_ok < 2 ? ' · incomplete' : '')],
+          ['jobs', jobs.join(' · ') || 'none detected']
+        ]);
+      } else if (r) {
+        rows($(key + '-rows'), [
+          ['storage', (r.drives ?? '—') + ' disks · ' + (r.raw_tb ?? '—') + ' TB raw'],
+          ['hottest / SMART', (r.drive_c == null ? '—' : r.drive_c + ' °C') +
+            (r.warnings == null ? ' · no recent scan' : ' · ' + r.warnings + (r.warnings === 1 ? ' warning' : ' warnings'))],
+          ['tests', (r.testing == null ? (r.warnings == null ? 'unknown' : 'last scan') : r.testing + ' active') +
+            (r.test_errors ? ' · ' + r.test_errors + (r.test_errors === 1 ? ' error' : ' errors') : '') + (r.skipped ? ' · ' + r.skipped + ' skipped' : '')],
+          ['array / I/O', (r.arrays ? (r.degraded ? 'degraded' : r.syncing ? 'syncing' : 'MD healthy') : 'no MD array') +
+            ' · ' + (r.io_mbps ?? '—') + ' MB/s']
+        ]);
+      } else rows($(key + '-rows'), [
+        ['ssh', !peer.up ? '—' : peer.ssh ? 'answering' : 'no answer'],
+        ['last seen', peer.up ? 'now' : fmtAgo(peer.last_alive)]
+      ]);
+    });
+
     // Douglas: always-on, so a dark Douglas is red. The model row is the
     // model server's own answer; the doors are what DougVoice and the phone
     // need open.
@@ -371,11 +406,13 @@ import { warningPoll } from './js/warnings.js';
       ['last seen', dgl.up ? 'now' : fmtAgo(dgl.last_alive)]
     ]);
     paintDouglasTile(dgl);
+    paintDouglasCrew(s);
     var open = navNotices(dgl.notices);
     deckFaceNotices(!!open && open.critical);       // a critical notice has the screen before his face
     // Something on the deck changed (a machine came or went, a notice came
     // in): his face may look over at it. Only what is already on the panel.
-    deckFaceSaw([mini.up, mobile.up, dgl.up, (s.voice || {}).up].map(function (u) { return u ? 1 : 0; }).join('') +
+    deckFaceSaw([mini.up, mobile.up, dgl.up, (s.voice || {}).up,
+      (s.dougacq || {}).up, (s.dougsilentpartner || {}).up].map(function (u) { return u ? 1 : 0; }).join('') +
                 '/' + (open ? open.text : ''));
 
     // DougVoice: Douglas's ears and mouth. The satellite row is whether it

@@ -266,7 +266,7 @@ describe('the words on the cards', () => {
     expect(servicesLine([{ unit: 'a', state: 'failed', restarts: 2 }]))
       .toEqual({ text: '0 of 1 services up · DOWN: a · restarted: a 2×', bad: true, known: true });
   });
-  test('the fleet has its six machines, and Douglas down is a fault', () => {
+  test('older decks keep their six machines, and Douglas down is a fault', () => {
     const rows = fleetRows({ workstation: { os: 'windows' }, mini: { up: false, last_alive: now - 60 },
                              douglas: { up: false, last_alive: now - 120 }, voice: { up: true, satellite: false } },
                            { machines: [{ id: 'workstation', up: true, reports: { host: { power_w: 240 } } }] }, now);
@@ -275,6 +275,13 @@ describe('the words on the cards', () => {
     expect(rows[2].says).toBe('off · seen 60 s');
     expect([rows[4].says, rows[4].bad]).toEqual(['offline · seen 2 m', true]);
     expect(rows[5].says).toBe('up · satellite down');
+  });
+  test('research and archive use the existing fleet rows when reported', () => {
+    const rows = fleetRows({ dougacq: { up: true, ssh: false }, dougsilentpartner: { up: false } }, null, now);
+    expect(rows.slice(6).map(r => [r.name, r.says, r.up])).toEqual([
+      ['OLD MAN DOUGLAS', 'up · ssh down', true], ['SILENT PARTNER', 'off', false],
+    ]);
+    expect(fleetRows({ dougacq: { up: true, ssh: true } }, null, now)[6].says).toBe('up · ssh');
   });
   test('who said a line', () => {
     expect([whoLabel({ who: 'user', via: 'phone' }), whoLabel({ who: 'user', via: 'chatgpt' }), whoLabel({ who: 'douglas' })])

@@ -136,6 +136,12 @@ to be had a picture is made there, and on Douglas, exactly as before,
 whenever it is not. Nothing about what he can do changes when the
 workstation is off, in Windows with no worker, or in a game.
 
+On the deck the card in this role is called **PhotoLab**: the DOUGLAS
+surface, the phone page and the app show its load, memory and temperature
+live under either system, and whether it is drawing, editing, ready or not
+to be had ([surfaces](../flight-deck/surfaces.md)). It is the eGPU again,
+by name, whenever the picture engine cannot have it.
+
 - **The engine** is `gpu/engines/image.py`, kinds `draw` and `edit`. It
   runs stable-diffusion.cpp's `sd-server` (the program `douglas-draw`
   runs, built with CUDA) as a process of its own on a loopback port nobody
