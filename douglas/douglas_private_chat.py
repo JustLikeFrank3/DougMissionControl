@@ -149,8 +149,14 @@ class OwnerConversation:
                 return "Only a scoped local memory read is authorized for this room question."
             # What may go out to a service outside is decided where every line's lookups are: by what
             # would leave (egress in douglas-voice.py), not by whether the owner said it letter for letter.
-            if name == "shopping" and (self.volatile or not getattr(v.TURN, "shopping_owner", False)):
+            if name == "shopping" and not getattr(v.TURN, "shopping_owner", False):
                 return "Shopping requires an authenticated, non-temporary owner conversation."
+            if name == "shopping" and self.volatile:
+                ctx["shopping_blocked"] = (
+                    "I can’t use shopping in this temporary conversation because it may contain private records. "
+                    "Start a fresh conversation and ask again with just the public product details."
+                )
+                return ctx["shopping_blocked"]
             if name == "shopping" and ctx:
                 ctx["shopping_owner"] = True
                 ctx["shopping_turn"] = True
@@ -168,6 +174,7 @@ class OwnerConversation:
                 v.TOOLS["shopping"] = douglas_shopping.definition(v)
                 self.shopping_turn = douglas_shopping.shopping_turn
                 v.shopping_turn = self.shopping_turn
+                v.shopping_start_notice = douglas_shopping.start_notice
         v.offer_tools()
         # The Secretary gives the model up to anyone talking to Douglas, and it learns that from the voice
         # pipeline's state file. An owner turn never shows there, by design, so this is what tells it: one
