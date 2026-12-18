@@ -140,6 +140,36 @@ through, so it covers the card and the local engine alike.
   (`took_s`, `work_s`, `load_s`, `infer_s`, `steps`) in one new column,
   `detail`, until the job is forgotten. Numbers only.
 
+### Fleet Portraits
+
+A picture is filed under `Fleet Portraits` when it is handed in, by what
+was asked. Both the person's own words and the words Douglas gave the image
+model are read, because either may be the one that says it.
+
+- **It names one of the fleet.** Any name with "doug" in it (Douglas,
+  DougVoice, MiniDoug, Old Man Doug, and whichever is named next), or one
+  of the names in `GALLERY_FLEET` for those that have none (the Silent
+  Partner, Mission Control, The Stomach, PhotoLab, Retro Lab). The name he
+  is called by ("Douglas, draw…", "…a cat, Douglas?") is not a subject.
+- **Or it says it is one**: "of your fleet", "the fleet's switch", "the
+  existing fleet portraits", a self-portrait.
+- **Or it is another go at one.** A picture that names nobody follows the
+  picture made just before it in the same conversation, when that one is a
+  fleet portrait no more than half an hour old and what was asked is a bare
+  yes ("Ok.", "Yes please") or a robot described again without his name.
+
+It is decided once, when the picture comes in, and never again: what the
+owner puts in or takes out by hand stays as he left it. A second go that
+went wrong is filed with the portrait it was a go at; taking it out is one
+tap on the artwork.
+
+Found on 2026-12-18, a day after the first import: eleven of twenty-one
+pictures of the fleet had been left out. The rule then read one list of
+names, and only the model's words where there were any, so Mission Control,
+The Stomach, DougGate and the mesh triplets were not on it, and every second
+go ("Yes please", or the switch described again as a robot with eight
+sockets) named nobody.
+
 ### Sameness
 
 A picture is its sha256. Handing in the same bytes twice gives the same
@@ -173,8 +203,7 @@ it in through the owner's door. It can be run any number of times.
 - A picture already in the gallery is left as it is. One that was purged is
   skipped.
 - `--feature <id>` marks one as the featured artwork.
-- An artwork whose prompt names one of the fleet goes into `Fleet
-  Portraits`.
+- A fleet portrait goes into `Fleet Portraits`: see below.
 
 ### The Silent Partner
 

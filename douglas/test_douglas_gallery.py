@@ -240,6 +240,52 @@ open(part, "wb").close()
 g.Store(fresh)
 check("a half-written picture is cleared away at the start", os.path.exists(part), False)
 
+# ── what goes into Fleet Portraits ───────────────────────────────────────
+shelf = g.Desk(g.Store(os.path.join(tmp, "shelf")))
+SHADE = [100]
+
+
+def filed(said, at=None, given=None, chat="c1", door="owner") -> bool:
+    """Hand in a new picture asked for in these words, and say whether it
+    went into Fleet Portraits."""
+    SHADE[0] += 1
+    rec = {"prompt_original": said, "prompt_effective": given, "conversation": chat}
+    got = shelf.call(door, {"op": "register", "picture": b64(png(8, 8, SHADE[0])), "record": rec, "at": at})
+    return "fleet-portraits" in shelf.call("owner", {"op": "get", "id": got["id"]})["item"]["collections"]
+
+
+check("a name nobody listed, of the house's pattern", filed("Douglas, draw a formal oil portrait of DougGate, the fiber gateway"))
+check("a name that is listed", filed("Draw Mission Control at his console"))
+check("one of your fleet, whatever it is called", filed("Draw the Workstation, the engineering specialist of your fleet"))
+check("in the style of the fleet portraits", filed("A brass robot at a bench. Match the existing fleet portraits."))
+check("a picture of himself", filed("Douglas, paint a self-portrait in oils"))
+check("the name he is called by is not a subject", filed("Douglas, draw a lighthouse at dusk"), False)
+check("nor at the end of what was said", filed("Can you draw a cat, Douglas?"), False)
+check("a fleet of ships is not his fleet", filed("Draw a fleet of sailing ships at dawn"), False)
+check("nor is a tree", filed("Draw a Douglas fir in the snow"), False)
+check("nor bread", filed("Draw a sourdough loaf beside a doughnut"), False)
+check("a name that only begins like bread is still a name", filed("Draw DougHub, the dock on the desk"))
+check("his own words say it when the model's do not",
+      filed("Draw a robot with a camera lens for an eye, consistent with the Douglas fleet portraits.",
+            given="A small robot with a camera lens for an eye, classical oil painting"))
+check("and the model's when his own do not", filed("Ok.", given="Old Man Doug at his procurement desk", chat="c9"))
+
+check("a portrait, to begin a sitting", filed("Draw a formal oil portrait of DougOperator, the switch", at=50_000.0, chat="c2"))
+check("a bare yes to another go follows it", filed("Yes please", at=50_120.0, chat="c2"))
+check("so does the robot described again, unnamed",
+      filed("Draw a small friendly robot with eight Ethernet sockets across his chest", at=50_300.0, chat="c2"))
+check("something else asked for in the same sitting does not", filed("Draw a Christmas card with a robin", at=50_400.0, chat="c2"), False)
+check("and nothing follows that", filed("Yes please", at=50_500.0, chat="c2"), False)
+check("a yes that goes on to ask for something else is not bare",
+      (filed("Draw DougVoice at his radio", at=60_000.0, chat="c2"), filed("Ok, now draw a harbour at dawn", at=60_100.0, chat="c2")),
+      (True, False))
+check("a robot long after the portrait is its own picture", filed("Draw a small friendly robot", at=60_000.0 + g.SITTING_S + 200, chat="c2"), False)
+check("nor does one in another conversation follow",
+      (filed("Draw DougGate at his gate", at=70_000.0, chat="c3"), filed("Yes please", at=70_060.0, chat="c4")), (True, False))
+check("nor on the other line",
+      (filed("Draw DougGate again", at=80_000.0, chat="c5"), filed("Yes please", at=80_060.0, chat="c5", door="assistant")),
+      (True, False))
+
 # ── through a real door ──────────────────────────────────────────────────
 run = tempfile.mkdtemp(dir="/tmp")
 srv = g.Server(os.path.join(run, "a.sock"), g.Door)

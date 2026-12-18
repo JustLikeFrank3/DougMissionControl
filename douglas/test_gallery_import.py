@@ -185,6 +185,25 @@ check("a purged picture is left out, and said to be", ("1 purged and left out" i
 check("a deleted one stays deleted", get("p-aaaaaaaaaaa2")["deleted"], True)
 check("and the pictures are all still where they were", snapshot(), was)
 
+# ── another go at a portrait, whichever file comes first ─────────────────
+none, again, talk = (os.path.join(tmp, d) for d in ("none", "again", "talk"))
+for d in (none, again, talk):
+    os.makedirs(d)
+put(again, "p-ccccccccccc1", jpeg(7), 7100.0)      # the second go: first by its name, second by its time
+put(again, "p-ccccccccccc2", jpeg(8), 7000.0)      # the portrait it was another go at
+with open(os.path.join(talk, "0123456789ab.json"), "w") as f:
+    json.dump({"id": "0123456789ab", "via": "phone", "dialogue": [
+        {"question": "Draw a formal oil portrait of DougGate at his gate", "answer": "Done.", "at": 7001.0,
+         "image": "p-ccccccccccc2"},
+        {"question": "Yes please", "answer": "Again.", "at": 7101.0, "image": "p-ccccccccccc1"}]}, f)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    code = imp.main(["x", "--house", none, "--owner", again, "--chats", talk, "--transcript", os.path.join(tmp, "no.jsonl"),
+                     "--ledger", ledger, "--socket", sock])
+check("the second go is filed with its portrait, though its file is listed first",
+      (code, get("p-ccccccccccc2")["collections"], get("p-ccccccccccc1")["collections"]),
+      (0, ["fleet-portraits"], ["fleet-portraits"]))
+
 # ── a gallery that is not there ──────────────────────────────────────────
 srv.shutdown()
 os.unlink(sock)

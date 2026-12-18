@@ -45,8 +45,9 @@ Settings (/etc/douglas/gallery.env):
                          of the archive machine, or another disk. Unset: no
                          backup is made, and the gallery says so.
     GALLERY_THUMB        the long side of a thumbnail, in pixels (512)
-    GALLERY_FLEET        names that put a picture in Fleet Portraits, '|'
-                         between them
+    GALLERY_FLEET        the fleet's names that have no "doug" in them, '|'
+                         between them: a picture asked for by one of them
+                         goes into Fleet Portraits
 """
 from __future__ import annotations
 
@@ -80,8 +81,11 @@ DIR = E("GALLERY_DIR", "/var/lib/douglas-gallery")
 RUN = E("GALLERY_RUN", "/run/douglas-gallery")
 BACKUP_DIR = E("GALLERY_BACKUP_DIR", "")
 THUMB = max(64, min(2048, int(E("GALLERY_THUMB", "512") or 512)))
-FLEET = E("GALLERY_FLEET", "old man doug|silent partner|dougprime|doug prime|minidoug|mini doug|"
-                           "dougvoice|dougacq|dougmobile|photolab|douglas")
+# The fleet's names that do not have "doug" in them. One that does (Douglas,
+# DougVoice, MiniDoug, Old Man Doug, and whichever is named next) needs no
+# place here.
+FLEET = E("GALLERY_FLEET", "silent partner|mission control|the stomach|photolab|retro lab")
+SITTING_S = 30 * 60                      # how long after a portrait another go at it is still that portrait
 
 PICTURE_MAX = 12 * 1024 * 1024           # the most one picture may be, in bytes
 LINE_MAX = 24 * 1024 * 1024              # the most one question may be: a picture, in base64, and its record
@@ -181,15 +185,40 @@ def record_of(given) -> dict:
     return out
 
 
+# How he is called, where it is only that: at the start of what was said, or
+# set off by commas ("…a cat, Douglas?"). His name there is not what the
+# picture is of.
+CALLED = re.compile(r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|thanks|thank\s+you)\W+)*"
+                    r"(?:douglas\b(?!['’]s)\W*|doug\s*[,:.!?;]\W*)"
+                    r"|(?<=[,.!?;])\s*doug(?:las)?\s*(?=[,.!?;]|$)", re.I)
+OF_THE_FLEET = re.compile(
+    r"\b\w*doug(?!h(?:s|y|nuts?|boys?)?\b)\w*\b(?!\s+firs?\b)"   # Douglas, DougVoice, MiniDoug, Old Man Doug: no dough, no fir
+    r"|\bfleet(?:['’]s)?\s+portraits?\b"                    # "the existing fleet portraits"
+    r"|\b(?:your|my|our|the)\s+fleet\b(?!\s+of\b)"          # "of your fleet"; not "the fleet of ships"
+    r"|\bself[-\s]?portraits?\b|\b(?:of|draw|paint|sketch)\s+yourself\b", re.I)
+AGAIN = re.compile(r"^\W*(?:yes|yeah|yep|ok(?:ay)?|sure|please|go\s+ahead|do\s+it|try\s+again|again|once\s+more|"
+                   r"one\s+more|redo)\b", re.I)
+ROBOT = re.compile(r"\brobot(?:s|ic)?\b", re.I)
+
+
 def fleet_named(record: dict) -> bool:
-    """Whether what was asked for is one of the fleet. The words given to
-    the image model where they are known; else the person's own, without the
-    name they called him by."""
-    text = record.get("prompt_effective") or re.sub(
-        r"^\s*(?:hey|ok(?:ay)?|so)?[\s,]*douglas\b[\s,:.!]*", "", record.get("prompt_original") or "", flags=re.I)
+    """Whether what was asked for is one of the fleet: by a name, or as one
+    of "your fleet" or of "the fleet portraits". Both the person's own
+    words, without the name they called him by, and the words given to the
+    image model are read: either may be the one that says it."""
+    text = CALLED.sub(" ", record.get("prompt_original") or "") + "\n" + (record.get("prompt_effective") or "")
     names = [n.strip() for n in FLEET.split("|") if n.strip()]
-    return bool(names and text and re.search(
+    return bool(OF_THE_FLEET.search(text) or names and re.search(
         r"\b(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in names) + r")\b", text, re.I))
+
+
+def another_go(record: dict) -> bool:
+    """Whether what was asked reads as another go at the picture before it:
+    a bare yes to his offer of one, or a robot described again without his
+    name. It names nobody, so it is only ever read beside that picture."""
+    said = record.get("prompt_original") or ""
+    bare = len(re.findall(r"\w+", said)) <= 4 and AGAIN.match(said)
+    return bool(bare or ROBOT.search(said + "\n" + (record.get("prompt_effective") or "")))
 
 
 def slug(name: str) -> str:
@@ -310,6 +339,20 @@ class Store:
                         (time.time(), what, artwork, detail[:200]))
         self.db.execute("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?", (EVENTS_KEPT,))
 
+    def _after_portrait(self, ident: str, record: dict, made: float | None, audience: str) -> bool:
+        """Whether the picture made just before this one, in the same
+        conversation and for the same audience, is a fleet portrait made a
+        short while ago."""
+        chat, at = record.get("conversation"), made if made is not None else time.time()
+        if not chat:
+            return False
+        row = self.db.execute(
+            "SELECT a.made, EXISTS(SELECT 1 FROM collection_items i WHERE i.collection='fleet-portraits' "
+            "AND i.artwork=a.id) FROM artworks a WHERE a.conversation=? AND a.audience=? AND a.id<>? "
+            "AND a.made IS NOT NULL AND a.made<=? ORDER BY a.made DESC, a.registered DESC LIMIT 1",
+            (chat, audience, ident, at)).fetchone()
+        return bool(row and row[1] and at - row[0] <= SITTING_S)
+
     # ── handing in ───────────────────────────────────────────────────────
     def register(self, data: bytes, record: dict, audience: str, origin: str, made: float | None,
                  pid: str | None) -> dict:
@@ -338,7 +381,7 @@ class Store:
                     vals = [ident, sha, kind, ext, len(data), w, h, made, time.time(), audience, origin,
                             int(thumb), *(record[k] for k in META)]
                     self.db.execute(f"INSERT INTO artworks ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals)
-                    if fleet_named(record):
+                    if fleet_named(record) or another_go(record) and self._after_portrait(ident, record, made, audience):
                         self.db.execute("INSERT OR IGNORE INTO collection_items VALUES ('fleet-portraits',?,?)",
                                         (ident, time.time()))
                     self._note("imported" if origin == "import" else "registered", ident,

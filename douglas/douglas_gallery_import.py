@@ -202,6 +202,8 @@ def run(a) -> int:
     notes = {}
     for folder, _aud in folders:
         notes.update(pending(folder))
+    # Oldest first: where a picture is filed can depend on the one made before it.
+    pics.sort(key=lambda p: (notes.get(p["pid"]) or {}).get("at") or p["at"])
     said = {**from_transcript(a.transcript), **from_chats(a.chats)}
     made_by = match(pics, from_ledger(a.ledger))
     print(f"found {len(pics)} pictures: " + ", ".join(
