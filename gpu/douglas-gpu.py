@@ -63,6 +63,16 @@ Environment (gpu.env beside this file, or the process's own):
   GPU_ENGINES                  the engines to offer            (transcribe)
   GPU_TRANSCRIBE_PYTHON, _BACKEND, _MODEL, _DEVICE, _COMPUTE, _THREADS,
   GPU_TRANSCRIBE_MODEL_DIR     the transcription engine
+  GPU_IMAGE_SERVER, GPU_IMAGE_MODEL_DIR
+                               the image engine (engines/image.py), offered
+                               when GPU_ENGINES names `image`: where
+                               stable-diffusion.cpp's sd-server is, and the
+                               models. It draws and edits (kinds draw, edit)
+  GPU_IMAGE_DRAW, _DRAW_STEPS, _DRAW_GUIDANCE, _EDIT, _EDIT_STEPS, _PARTS,
+  GPU_IMAGE_DEVICE, _ARGS, _TIMEOUT_S, _ASK_S, _BACKEND
+                               which model draws and which edits ("recipe
+                               file"), in how many steps; an empty
+                               GPU_IMAGE_EDIT is a card that only draws
   GPU_ENGINE_<NAME>_CMD, _KINDS, _NEEDS_MIB, _IDLE_S   any engine
   GPU_FACE_URL, GPU_FACE_TOKEN douglas-avatar on this machine, to watch
   GPU_YIELD_TO                 programs the background lane gives way to
@@ -445,6 +455,7 @@ def engines_from_env(tmp: str) -> dict:
     for name in E("GPU_ENGINES", "transcribe").split():
         key = name.upper().replace("-", "_")
         cmd = E(f"GPU_ENGINE_{key}_CMD", "")
+        kinds, idle_s = (name,), 600.0
         if cmd:
             argv = [sys.executable if a == "{python}" else a for a in shlex.split(cmd, posix=os.name != "nt")]
         elif name == "transcribe":
@@ -456,13 +467,31 @@ def engines_from_env(tmp: str) -> dict:
                             ("--model-dir", "GPU_TRANSCRIBE_MODEL_DIR")):
                 if E(k):
                     argv += [flag, E(k)]
+        elif name == "image":
+            # Pictures: an image server of the engine's own, started at the
+            # first job. A picture model fills the card, so it is not held
+            # for long once nobody is asking (IDLE, below).
+            argv = [sys.executable, "-I", os.path.join(HERE, "engines", "image.py"),
+                    "--backend", E("GPU_IMAGE_BACKEND", "sd-server"),
+                    "--server", E("GPU_IMAGE_SERVER", os.path.join(HERE, "bin", "sd-server")),
+                    "--model-dir", E("GPU_IMAGE_MODEL_DIR", os.path.join(HERE, "models", "draw"))]
+            for flag, k in (("--draw", "GPU_IMAGE_DRAW"), ("--draw-steps", "GPU_IMAGE_DRAW_STEPS"),
+                            ("--draw-guidance", "GPU_IMAGE_DRAW_GUIDANCE"), ("--edit-steps", "GPU_IMAGE_EDIT_STEPS"),
+                            ("--parts", "GPU_IMAGE_PARTS"), ("--device", "GPU_IMAGE_DEVICE"),
+                            ("--server-args", "GPU_IMAGE_ARGS"), ("--timeout", "GPU_IMAGE_TIMEOUT_S"),
+                            ("--ask-s", "GPU_IMAGE_ASK_S")):
+                if E(k):
+                    argv += [flag, E(k)]
+            if E("GPU_IMAGE_EDIT") is not None:    # set and empty: a card that only draws
+                argv += ["--edit", E("GPU_IMAGE_EDIT")]
+            kinds, idle_s = ("draw",) if E("GPU_IMAGE_EDIT") == "" else ("draw", "edit"), 300.0
         else:
             log(f"engine {name}: no GPU_ENGINE_{key}_CMD, so it is not offered")
             continue
         idle = number(f"GPU_ENGINE_{key}_IDLE_S")
-        out[name] = Engine(name, argv, kinds=(E(f"GPU_ENGINE_{key}_KINDS", "") or name).split(),
+        out[name] = Engine(name, argv, kinds=(E(f"GPU_ENGINE_{key}_KINDS", "") or " ".join(kinds)).split(),
                            needs_mib=number(f"GPU_ENGINE_{key}_NEEDS_MIB"),
-                           idle_s=600.0 if idle is None else idle, env=env, log=log,
+                           idle_s=idle_s if idle is None else idle, env=env, log=log,
                            stall_s=float(E("GPU_ENGINE_STALL_S", "180")))
     return out
 

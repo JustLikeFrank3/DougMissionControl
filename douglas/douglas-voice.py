@@ -51,7 +51,9 @@ server: their stories, samples of how they write, whatever else
 JOBCONTEXT_AREAS lets him reach) he may read; a change to them is read back
 by this program and sent only after a yes, and nothing can be deleted. With an
 image model on this machine (IMAGE_URL) he can draw: the picture is kept
-here and its id goes out with his line in the transcript.
+here and its id goes out with his line in the transcript. Where the
+workstation's graphics card is to be had (IMAGE_CARD) a picture is made
+there, and here whenever it is not.
 
 It honours the contract douglas-agent.py documents:
     VOICE_STATE_FILE   {"state", "line", "satellite", "eyes", "shot", "ts", "last_turn", "heard"},
@@ -268,6 +270,16 @@ IMAGE_PARTS = E("IMAGE_PARTS", "clip_l=text_encoders/clip_l.safetensors "
 IMAGE_EDIT_STEPS = int(E("IMAGE_EDIT_STEPS", "8"))
 IMAGE_EDIT_SIDE = int(E("IMAGE_EDIT_SIDE", "1024"))
 IMAGE_EDIT_TIMEOUT_S = float(E("IMAGE_EDIT_TIMEOUT_S", "900"))
+# The workstation's graphics card, when it is to be had: douglas-compute's
+# door for work (/run/douglas-compute/consumer.sock). A picture is asked of
+# the card first, which makes it faster and with the bigger model that
+# machine holds, and is made here, as ever, whenever the card is away, is
+# its owner's (a game), does not start on it within IMAGE_CARD_START_S, or
+# has not finished it in IMAGE_CARD_TIMEOUT_S. Empty: every picture is made
+# here. Which model the card draws with is that machine's to say (gpu.env).
+IMAGE_CARD = E("IMAGE_CARD", "")
+IMAGE_CARD_START_S = float(E("IMAGE_CARD_START_S", "4"))
+IMAGE_CARD_TIMEOUT_S = float(E("IMAGE_CARD_TIMEOUT_S", "150"))
 SAY_BODY_MAX = MAX_IMAGE_BYTES * 4 // 3 + 65536     # base64, plus the words
 # True things about this household, in the owner's words (one line, in
 # /etc/douglas/voice.env). They are the only local knowledge Douglas has.
@@ -3414,13 +3426,90 @@ def made(reply: bytes) -> bytes:
     return data
 
 
+def card_asked(msg: dict, body: bytes = b"", timeout: float = 10.0) -> dict:
+    """One question at douglas-compute's door, and its answer; {} if there
+    is no answer to be had."""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    try:
+        s.connect(IMAGE_CARD)
+        if body:
+            msg = dict(msg, bytes=len(body))
+        s.sendall(json.dumps(msg).encode() + b"\n" + body)
+        with s.makefile("rb") as f:
+            got = json.loads(f.readline(16_000_000) or b"{}")
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+    finally:
+        s.close()
+
+
+def card_picture(kind: str, prompt: str, size: str, image: bytes = b"") -> bytes:
+    """The picture from the workstation's card, or b"" when it is to be made
+    here after all: no card set up, the card away or its owner's, or a job
+    it did not start, gave back or did not finish in time. The words go as
+    the job's input, never among its parameters, which are logged; and the
+    job, with its words and its picture, is taken out of douglas-compute's
+    ledger again however it ends."""
+    if not IMAGE_CARD:
+        return b""
+    lane = (card_asked({"op": "capabilities"}, timeout=3).get("kinds") or {}).get(kind) or {}
+    if not lane.get("card"):
+        return b""                               # the usual state of things: not worth a line
+    ident, began = f"picture-{os.urandom(8).hex()}", time.monotonic()
+    body = json.dumps({"prompt": prompt, "image": len(image)}).encode() + b"\n" + image
+    got = card_asked({"op": "submit", "id": ident, "kind": kind, "priority": "interactive",
+                      "params": {"size": size}}, body)
+    if not got.get("ok"):
+        log(f"picture: the card was not given it ({str(got.get('why') or 'no answer')[:40]}): made here")
+        return b""
+    why, started = "", False
+    try:
+        while True:
+            waited = time.monotonic() - began
+            left = (IMAGE_CARD_TIMEOUT_S if started else IMAGE_CARD_START_S) - waited
+            # In short waits: a job handed back (a game began) is waiting again, not over.
+            got = card_asked({"op": "wait", "id": ident, "timeout": round(max(0.2, min(left, 2.0)), 1)},
+                             timeout=max(0.2, min(left, 2.0)) + 5)
+            job = got.get("job") or {}
+            state = job.get("state")
+            if state == "done":
+                pieces = card_asked({"op": "result", "id": ident}, timeout=30).get("segments") or []
+                data = base64.b64decode(str((pieces[0] if pieces else {}).get("picture") or ""))
+                if picture_type(data) not in ("image/jpeg", "image/png"):
+                    why = "what came back is not a picture"
+                    return b""
+                log(f"picture: {kind} on the card, {size}, {len(data)} bytes in {time.monotonic() - began:.0f} s")
+                return data
+            if state == "running":
+                started = True
+            elif state != "queued" or started:   # failed, gone, or handed back by a card that is now its owner's
+                why = str(job.get("why") or job.get("waiting") or state or "no answer")
+                return b""
+            if time.monotonic() - began >= (IMAGE_CARD_TIMEOUT_S if started else IMAGE_CARD_START_S):
+                why = "not finished in time" if started else f"not started ({job.get('waiting') or 'waiting'})"
+                return b""
+    except (ValueError, TypeError):
+        why = "an answer that cannot be read"
+        return b""
+    finally:
+        if why:
+            log(f"picture: the card did not make it ({why[:60]}): made here")
+        card_asked({"op": "forget", "id": ident}, timeout=5)      # stops it too, if it is still going
+
+
 def draw(prompt: str, shape: str = "square") -> bytes:
-    """A picture of what the words say, from the image server: the bytes of
-    a JPEG (or a PNG, if that is what it sends)."""
+    """A picture of what the words say: from the workstation's card where
+    that is to be had, else from the image server here. The bytes of a JPEG
+    (or a PNG, if that is what is sent)."""
     if not IMAGE_URL:
         raise RuntimeError("no image model is set up")
-    image_model(IMAGE_DRAW)
     w, h = IMAGE_SHAPES.get(shape, IMAGE_SHAPES["square"])
+    data = card_picture("draw", prompt, f"{w}x{h}")
+    if data:
+        return data
+    image_model(IMAGE_DRAW)
     req = urllib.request.Request(
         f"{IMAGE_URL}/v1/images/generations",
         data=json.dumps({"prompt": prompt, "n": 1, "size": f"{w}x{h}",
@@ -3472,6 +3561,9 @@ def edit(image: bytes, instruction: str) -> bytes:
     kind = picture_type(image)
     if not kind:
         raise ValueError("not a picture that can be opened (JPEG, PNG, GIF or BMP)")
+    data = card_picture("edit", instruction, edit_size(*picture_size(image)), image)
+    if data:
+        return data
     image_model(IMAGE_EDIT)
     mark = "douglas" + os.urandom(12).hex()
     prompt = instruction + (" <sd_cpp_extra_args>" + json.dumps(

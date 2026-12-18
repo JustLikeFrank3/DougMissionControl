@@ -2034,6 +2034,139 @@ voice.draw("a boat")
 check("an image server started with its one model is not told which to hold", len(ART["loads"]) - n, 0)
 voice.IMAGE_DRAW = "flux1-schnell diffusion_models/flux1-schnell-q8_0.gguf"
 ART["delay"] = 0.0
+
+print("-- the workstation's card: asked first, and never waited on --")
+import socketserver    # noqa: E402
+
+CARD = {"draw": True, "edit": True, "states": [], "picture": JPEG + b" from the card", "asked": [], "bodies": []}
+
+
+class FakeCompute(socketserver.StreamRequestHandler):
+    """Stands in for douglas-compute's door for work: one question a
+    connection, a job that goes through the states it is told to."""
+
+    def handle(self):
+        a = json.loads(self.rfile.readline())
+        CARD["asked"].append(a)
+        op = a["op"]
+        if op == "capabilities":
+            out = {"ok": True, "kinds": {k: {"card": CARD[k], "why": "" if CARD[k] else "yield", "here": False}
+                                         for k in ("draw", "edit")}}
+        elif op == "submit":
+            CARD["bodies"].append(self.rfile.read(a["bytes"]))
+            out = {"ok": CARD.get("takes", True), "why": "no room", "job": {"id": a["id"], "state": "queued"}}
+        elif op == "wait":
+            state = CARD["states"].pop(0) if len(CARD["states"]) > 1 else CARD["states"][0]
+            out = {"ok": True, "job": {"id": a["id"], "state": state, "why": "yield" if state == "queued" else "",
+                                       "waiting": "yield" if state == "queued" else ""}}
+        elif op == "result":
+            out = {"ok": True, "complete": True, "segments": [
+                {"n": 0, "picture": base64.b64encode(CARD["picture"]).decode(), "format": "jpeg"}]}
+        else:
+            out = {"ok": True}
+        self.wfile.write(json.dumps(out).encode() + b"\n")
+
+
+class FakeDoor(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+door = FakeDoor(os.path.join(tmp, "consumer.sock"), FakeCompute)
+threading.Thread(target=door.serve_forever, daemon=True).start()
+
+
+def carded(fn, *args):
+    """One picture asked for with the card set up: (the picture, what was
+    asked at the door, how many pictures were made here)."""
+    del CARD["asked"][:], CARD["bodies"][:]
+    here_before = len(ART["asked"]) + len(ART["edits"])
+    got = fn(*args)
+    return got, [a["op"] for a in CARD["asked"]], len(ART["asked"]) + len(ART["edits"]) - here_before
+
+
+journal, real_err = io.StringIO(), sys.stderr
+sys.stderr = journal
+n = len(ART["asked"])
+voice.draw("a lighthouse in a gale")
+check("with no card set up, nothing is asked of one", (len(ART["asked"]) - n, CARD["asked"]), (1, []))
+voice.IMAGE_CARD, voice.IMAGE_CARD_START_S, voice.IMAGE_CARD_TIMEOUT_S = door.server_address, 0.6, 1.5
+CARD["states"] = ["running", "running", "done"]
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale", "wide")
+check("a picture comes from the card where the card will make it, and none is made here",
+      (got, here_made), (JPEG + b" from the card", 0))
+check("asked whether, handed over, waited for, fetched, and taken out of the ledger again",
+      ops, ["capabilities", "submit", "wait", "wait", "wait", "result", "forget"])
+sent = CARD["asked"][1]
+check("as work someone is waiting for, at the shape asked",
+      ({k: sent[k] for k in ("kind", "priority", "params")}, sent["bytes"] == len(CARD["bodies"][0])),
+      ({"kind": "draw", "priority": "interactive", "params": {"size": "1216x832"}}, True))
+check("the words go as its input, and are in nothing that is logged about it",
+      (json.loads(CARD["bodies"][0]), "lighthouse" in json.dumps(sent)),
+      ({"prompt": "a lighthouse in a gale", "image": 0}, False))
+check("the job forgotten is the job handed over", CARD["asked"][-1]["id"], sent["id"])
+voice.IMAGE_EDIT = "flux1-kontext diffusion_models/flux1-kontext-dev-Q8_0.gguf"
+CARD["states"] = ["running", "done"]
+got, ops, here_made = carded(voice.edit, PHOTO, "make it a parrot")
+head, _, rest = CARD["bodies"][0].partition(b"\n")
+check("an edit too: the instruction, then the photograph whole",
+      (got, here_made, CARD["asked"][1]["kind"], json.loads(head), rest == PHOTO),
+      (JPEG + b" from the card", 0, "edit", {"prompt": "make it a parrot", "image": len(rest)}, True))
+check("at the size an edit here would come out at", CARD["asked"][1]["params"],
+      {"size": voice.edit_size(*voice.picture_size(rest))})
+
+CARD["draw"] = False
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("a card that is its owner's is not handed anything: the picture is made here, at once",
+      (voice.picture_type(got), ops, here_made), ("image/jpeg", ["capabilities"], 1))
+CARD["draw"] = True
+CARD["states"] = ["queued"]
+t0 = time.time()
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("a job the card does not start is not waited for: made here, and the job taken back",
+      (here_made, ops[-1], ops.count("result"), time.time() - t0 < 1.4), (1, "forget", 0, True))
+CARD["states"] = ["running", "queued"]
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("a job the card hands back (a game began) is made here", (here_made, ops[-1], ops.count("result")), (1, "forget", 0))
+CARD["states"] = ["running", "failed"]
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("a job that failed there is made here", (here_made, ops[-1]), (1, "forget"))
+CARD["states"] = ["running"]
+t0 = time.time()
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("a job the card does not finish in time is stopped, and made here",
+      (here_made, ops[-1], 1.4 < time.time() - t0 < 4), (1, "forget", True))
+CARD["states"], CARD["picture"] = ["done"], b"<html>not a picture</html>"
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("what the card sends that is not a picture is not shown: made here",
+      (voice.picture_type(got), here_made, ops[-1]), ("image/jpeg", 1, "forget"))
+CARD["picture"], CARD["takes"] = JPEG + b" from the card", False
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("a ledger with no room for it: made here", (here_made, ops), (1, ["capabilities", "submit"]))
+CARD["takes"] = True
+voice.IMAGE_CARD = os.path.join(tmp, "no-such-door.sock")
+t0 = time.time()
+got, ops, here_made = carded(voice.draw, "a lighthouse in a gale")
+check("no douglas-compute at all: made here, with nothing lost to waiting", (here_made, ops, time.time() - t0 < 1), (1, [], True))
+voice.IMAGE_CARD = door.server_address
+voice.IMAGE_URL, kept = "", voice.IMAGE_URL
+try:
+    voice.draw("a lighthouse in a gale")
+    drew = True
+except RuntimeError:
+    drew = False
+voice.IMAGE_URL = kept
+check("the card is a faster hand, not his only one: with no image model here he does not draw", drew, False)
+sys.stderr = real_err
+said = journal.getvalue()
+check("the journal says where a picture was made and why not on the card, never what of",
+      ("picture: draw on the card, 1216x832, " in said, "the card did not make it (yield): made here" in said,
+       "the card did not make it (not started (yield)): made here" in said,
+       "the card did not make it (not finished in time): made here" in said,
+       "the card was not given it (no room): made here" in said, "lighthouse" in said or "parrot" in said),
+      (True, True, True, True, True, False))
+voice.IMAGE_CARD, voice.IMAGE_CARD_START_S, voice.IMAGE_CARD_TIMEOUT_S = "", 4.0, 150.0
+door.shutdown()
+door.server_close()
 art.shutdown()
 voice.IMAGE_URL = voice.IMAGE_EDIT = voice.EYES_URL = ""
 voice.offer_tools()
