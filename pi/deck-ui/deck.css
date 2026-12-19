@@ -266,7 +266,7 @@ html, body {
    not a command, so there is no hold sweep. */
 /* minmax(0, 1fr): plain 1fr rows refuse to shrink below their tiles' content,
    which starved the auto row and clipped the DOUGLAS line to a sliver. */
-.tiles { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.tiles { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
 .dglbar[hidden] { display: none; }
 .dglbar { grid-column: 1 / -1; position: relative; overflow: hidden;
   display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
@@ -278,6 +278,11 @@ html, body {
 .dglbar[data-state="running"] .t-sub { color: var(--gr); }
 .dglbar[data-state="loading"] .t-sub { color: var(--am); }
 .dglbar[data-state="down"]    .t-sub { color: var(--rd); }
+
+/* AI USAGE: the same line, and the same reserved palette. Amber from 80% of
+   an allowance, red from 95%; below that the numbers are just numbers. */
+.usebar[data-state="warn"] .t-sub { color: var(--am); }
+.usebar[data-state="bad"]  .t-sub { color: var(--rd); }
 
 .foot { flex: none; font-size: 15px; color: var(--mut); margin-top: auto; }
 
@@ -625,6 +630,52 @@ html, body {
                   cursor: pointer; }
 .np-keys button.go { background: #12271c; border-color: #2c5c42; color: var(--gr); }
 .np-keys button:disabled { color: var(--mut); opacity: .45; cursor: default; }
+
+/* AI USAGE card, centred over DECK like the numpad over SIM. Wide and
+   short: two providers side by side is what a 720 px ribbon has room for. */
+.usemodal { position: absolute; inset: 0; z-index: 5; display: grid;
+            place-items: center; background: rgba(7, 10, 15, 0.78); }
+.use-box { width: 1280px; max-height: 624px; background: var(--pan);
+           border: 1px solid var(--ln); padding: 16px 20px 14px;
+           display: flex; flex-direction: column; gap: 12px; }
+.use-head { display: flex; align-items: center; }
+.use-title { font-size: 16px; letter-spacing: .18em; color: var(--mut); }
+.use-head .nsx-close { margin-left: auto; height: 44px; }
+.use-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-height: 0; }
+.use-card { background: var(--pan2); border: 1px solid var(--ln); padding: 14px 18px;
+            display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.use-top { display: flex; align-items: baseline; justify-content: space-between; }
+.use-name { font-size: 22px; letter-spacing: .12em; }
+.use-plan { font-size: 13px; letter-spacing: .16em; color: var(--cy); }
+.use-card[data-state="none"] .use-plan { color: var(--mut); }
+.use-card[data-state="none"] .use-name { color: var(--mut); }
+.use-wl { display: flex; align-items: baseline; justify-content: space-between; }
+.use-label { font-size: 14px; letter-spacing: .16em; color: var(--mut); }
+.use-pct { font-size: 44px; line-height: 1; }
+.use-win[data-level="warn"] .use-pct { color: var(--am); }
+.use-win[data-level="bad"]  .use-pct { color: var(--rd); }
+.use-win[data-level="none"] .use-pct { color: var(--mut); }
+/* The fill is the allowance spent; the tick is the clock. Fill short of the
+   tick is inside the allowance's pace, fill past it is ahead of it. */
+.use-bar { position: relative; height: 14px; margin: 8px 0 7px;
+           background: #0e141d; border: 1px solid var(--ln); }
+.use-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--cy); }
+.use-win[data-level="warn"] .use-fill { background: var(--am); }
+.use-win[data-level="bad"]  .use-fill { background: var(--rd); }
+.use-pace { position: absolute; top: -5px; bottom: -5px; width: 2px;
+            margin-left: -1px; background: var(--fg); }
+.use-sub { display: flex; justify-content: space-between; gap: 16px;
+           font-size: 13px; letter-spacing: .06em; color: var(--mut); }
+.use-sub span:first-child { color: var(--fg); }
+.use-card[data-state="stale"] .use-pct,
+.use-card[data-state="stale"] .use-sub span:first-child { opacity: .6; }
+.use-rows { font-size: 14px; }
+.use-note { margin-top: auto; font-size: 13px; letter-spacing: .04em; color: var(--mut);
+            line-height: 1.4; overflow-wrap: anywhere; }
+.use-note.old { color: var(--am); }
+.use-wait { grid-column: 1 / -1; padding: 40px 0; text-align: center;
+            font-size: 16px; letter-spacing: .16em; color: var(--mut); }
+.use-foot { font-size: 12.5px; letter-spacing: .06em; color: var(--mut); min-height: 1.2em; }
 
 .sim-on  { color: var(--gr); }
 .sim-mid { color: var(--am); }
@@ -1423,6 +1474,29 @@ html, body {
 
 .rl-screen { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--ln); background: #000;
   image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+/* PhotoLab (js/gallery.js) on the panel; what it shares with the phone page
+   is in gallery.css. The panel is wide and not tall: one artwork takes the
+   tab's place, the picture at the left and its label and record beside it,
+   so the tabs and this panel's keyboard stay where they are. */
+.glv.viewing > :not(.gl-view) { display: none; }
+.glv .gl-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 36px;
+  align-items: start; }
+.glv .gl-back { grid-column: 1 / -1; justify-self: start; }
+.glv .gl-art { position: sticky; top: 0; }
+.glv .gl-side { max-width: 760px; gap: 14px; }
+.glv .gl-full { max-height: 440px; }
+.glv .gl-wl-t { font-size: 20px; }
+.glv .gl-wl-c { font-size: 15px; }
+.glv .gl-wl-m, .glv .gl-tag { font-size: 12px; }
+.glv .gl-q, .glv .gl-sort { min-height: 48px; font-size: 16px; }
+.glv .gl-cap-t { font-size: 15px; }
+.glv .gl-cap-m { font-size: 12px; }
+.glv .gl-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.glv .gl-mrow { font-size: 14px; }
+.glv .gl-mrow .k { width: 170px; }
+.glv .gl-recovered { font-size: 14px; }
+.glv .mem-acts button { min-width: 170px; }
+.glv .mem-acts button .hold { top: 0; height: auto; opacity: .35; }
 .rl-mono { font-family: inherit; white-space: pre; overflow-x: auto; }
 .rlv .rl-screen { max-height: 420px; width: auto; }
 .rl-link { display: inline-flex; align-items: center; text-decoration: none; color: var(--cy); border-color: var(--cy); }

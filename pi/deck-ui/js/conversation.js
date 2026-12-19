@@ -14,13 +14,54 @@ export function ownerConversation(post, via) {
   let snapshot = null, source = null;
   const observed = new Map();
 
+  // A picture Douglas drew in this conversation comes as an id on his turn. It is the owner's: it is asked
+  // for through the owner's own channel, not by the address the house's screens fetch pictures from, and
+  // it lives in this page until the conversation is put away. The log is drawn again on every change, so
+  // the element is kept and moved into the new log, not made and fetched again. One that did not load is
+  // tried again after a quarter of a minute. A tap fills the screen with it; another puts it back.
+  const pictures = new Map();
+  // Whether the reader is at the newest line: a picture that arrives a moment after its turn keeps that
+  // line in view only then.
+  let atEnd = true;
+  log.addEventListener('scroll', () => { atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; });
+  function picture(id) {
+    let p = pictures.get(id);
+    if (p && (!p.failed || Date.now() - p.failed < 15000)) return p.el;
+    if (p?.url) URL.revokeObjectURL(p.url);
+    const img = document.createElement('img'), asked = epoch;
+    p = {el:img, url:'', failed:0};
+    pictures.set(id, p);
+    img.className = 'pic dgl-pic';               // the phone page's name for it, and the panel's
+    img.alt = 'a picture Douglas drew';
+    img.onload = () => { if (atEnd) log.scrollTop = log.scrollHeight; };
+    img.onclick = () => img.classList.toggle('big');
+    const failed = () => { p.failed = Date.now(); img.alt = 'his picture did not load'; };
+    img.onerror = failed;
+    post('/api/douglas/conversation', {op:'picture', id, via}, 60000).then(r => {
+      if (asked !== epoch || pictures.get(id) !== p) return;
+      if (!r?.ok || r.id !== id || !/^image\/(jpeg|png)$/.test(r.kind) || typeof r.picture !== 'string') return failed();
+      const raw = atob(r.picture), bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      p.url = URL.createObjectURL(new Blob([bytes], {type:r.kind}));
+      img.src = p.url;
+    }).catch(failed);
+    return img;
+  }
+  function forget(keep) {
+    for (const [id, p] of pictures) {
+      if (keep?.has(id)) continue;
+      if (p.url) URL.revokeObjectURL(p.url);
+      pictures.delete(id);
+    }
+  }
+
   function drawTurns(reset = false) {
     const follow = reset || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const position = log.scrollTop;
     const turns = (snapshot?.turns || []).map(t => ({...t, speaker:t.role === 'user' ? 'You' : 'Douglas'}));
     turns.push(...observed.values());
     turns.sort((a,b) => (a.at || 0) - (b.at || 0));
-    const fragment = document.createDocumentFragment();
+    const fragment = document.createDocumentFragment(), drawn = new Set();
     for (const t of turns) {
       const row = document.createElement('article');
       row.className = 'dgl-turn turn ' + (t.speaker === 'Douglas' ? 'douglas' : 'user');
@@ -36,10 +77,17 @@ export function ownerConversation(post, via) {
       }
       const bubble = document.createElement('div');
       bubble.className = 'txt'; bubble.textContent = t.text;
-      row.append(head,bubble); fragment.append(row);
+      row.append(head,bubble);
+      if (t.speaker === 'Douglas' && !t.external && typeof t.image === 'string' && /^p-[0-9a-f]{12}$/.test(t.image)) {
+        drawn.add(t.image);
+        row.append(picture(t.image));
+      }
+      fragment.append(row);
     }
     log.replaceChildren(fragment);
+    forget(drawn);                               // pictures no longer in the log are let go of
     log.scrollTop = follow ? log.scrollHeight : position;
+    atEnd = follow;
   }
 
   function observe(on) {
@@ -58,7 +106,7 @@ export function ownerConversation(post, via) {
     });
   }
   function clear() {
-    observe(false); observed.clear(); snapshot = null;
+    observe(false); observed.clear(); snapshot = null; forget();
     epoch++; version++; thread=''; last=''; busy=false; root.hidden=true; log.replaceChildren(); buttons.replaceChildren();
     papers.clear();
   }

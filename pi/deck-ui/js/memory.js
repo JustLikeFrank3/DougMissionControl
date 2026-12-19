@@ -169,13 +169,23 @@ export function memoryView(host, opts) {
           return r.json();
         }).catch(()=>null);
     }
+    // A picture of the owner's, as bytes: an <img> cannot carry his credential, so it is fetched like any
+    // other owner request and shown from an object URL. Null for anything that is not a picture.
+    async function blob(path) {
+      await ready;
+      if (!auth.value && !trusted) return null;
+      const headers = {};
+      if (auth.value) headers.Authorization = 'Bearer ' + auth.value;
+      return fetch(path, {headers}).then(r =>
+        r.ok && /^image\//.test(r.headers.get('Content-Type') || '') ? r.blob() : null).catch(()=>null);
+    }
     const ready = fetch(device, {cache:'no-store'}).then(r=>r.json()).then(info=>{
       paired = info.paired === true; pinSet=info.pin_set===true; paintPin();
       trusted = info.trusted === true; eligible = info.eligible === true; checked = info.ok === true;
     }).catch(()=>{}).finally(controls);
     opts = {...opts,get:path=>request(path),post:request};
     owner = {active:() => trusted || Boolean(auth.value.trim()), paired:()=>trusted, ready, checked:()=>checked,
-      request, focus:(onUnlock) => {
+      request, blob, focus:(onUnlock) => {
         afterUnlock=onUnlock;
         if (paired) { pad.scrollIntoView({block:'nearest'}); keys.querySelector('button')?.focus(); }
         else auth.focus();

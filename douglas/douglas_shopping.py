@@ -17,10 +17,21 @@ SHOPPING_TURN = re.compile(
     r"work(?:s)? with|(?:will|does|would) .{1,100} fit|compatible|worth|"
     r"(?:shopping|research|price) (?:job|watch|findings|results?)|watch .{1,60} price)\b", re.I)
 EXPLICIT_MEMORY = re.compile(r"^(?:please )?(?:remember|note down|forget)\b", re.I)
+# A picture that is asked for is not shopping, whatever is in the picture:
+# "paint a robot refusing to purchase a steering wheel" has a shop word in it
+# and nothing to buy. Read as shopping, the turn is shown no draw tool, and
+# all he can do is say that a picture is coming. Such a turn is an ordinary
+# one, in which the shopping tool is still his to call.
+PICTURE_ASK = re.compile(
+    r"^\W*(?:(?:please|hey|ok|okay|now|douglas|doug)\W+)*"
+    r"(?:(?:can|could|would|will) you\W+(?:please\W+)?)?"
+    r"(?:generate|draw|paint|sketch|illustrate|render|make|create|design)\b[^.?!\n]{0,80}?"
+    r"\b(?:pictures?|images?|paintings?|drawings?|sketch(?:es)?|illustrations?|portraits?|posters?|"
+    r"cartoons?|caricatures?|wallpapers?)\b", re.I)
 
 
 def shopping_turn(text, image=False):
-    return not EXPLICIT_MEMORY.search(text) and bool(
+    return not EXPLICIT_MEMORY.search(text) and not PICTURE_ASK.search(text) and bool(
         SHOPPING_TURN.search(text) or image and PRODUCT_TERMS.search(text) or
         re.search(r"https?://[^/\s]+/(?:products?/|dp/|itm/|marketplace/item/)", text, re.I))
 
@@ -109,6 +120,25 @@ def projection(got, source=None):
     return info | {"findings": picked}
 
 
+def privacy_notice(convo):
+    if not (convo.get("camera") or convo["private"]):
+        return ""
+    reason = "camera content" if convo.get("camera") else "private records"
+    return (f"I didn’t start a shopping job. This conversation contains {reason}, "
+            "so I kept it out of external searches. Start a fresh conversation "
+            "and ask again with just the public product details.")
+
+
+def start_notice(convo, text):
+    # Catch explicit requests even if the model skips the tool. Reading existing jobs remains allowed.
+    if CANCEL_INTENT.search(text) or re.search(
+            r"\b(?:status|findings|results?|sources?|previous|existing|last job|[0-9a-f]{32})\b", text, re.I):
+        return ""
+    if re.search(r"\b(?:find me|search for|look for|shop for|start (?:a |the )?(?:new )?shopping)\b", text, re.I):
+        return privacy_notice(convo)
+    return ""
+
+
 def owner_call(voice, op="start", use_image=False, source=None, **args):
     ctx = getattr(voice.TURN, "ctx", None) or {}
     if (not voice.OWNER_RUNTIME or not ctx.get("shopping_owner") or ctx.get("screen_readonly") or
@@ -128,8 +158,10 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
             return "A visual identification hint requires an image on this turn."
         if not (PRODUCT_TERMS.search(said) or ctx.get("sent") or voice.addresses_in(said)):
             return "Start shopping research only in response to an owner shopping question."
-        if voice.CONVO.get("camera") or voice.CONVO["private"]:
-            return "Start shopping research in a conversation without camera or private-record material."
+        notice = privacy_notice(voice.CONVO)
+        if notice:
+            ctx["shopping_blocked"] = notice
+            return notice
         spoken = voice.words_of(said)
         for key in ("product", "compare_to"):
             if key not in args:

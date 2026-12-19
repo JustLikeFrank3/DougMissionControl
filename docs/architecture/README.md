@@ -32,6 +32,7 @@ flowchart LR
         work["douglas-work / douglas-job (fenced)"]
         retro["douglas-retro (Retro Lab)"]
         sec["douglas-secretary"]
+        gal[("douglas-gallery (pictures kept, no network)")]
         comp["douglas-compute"]
         mcp["douglas-mcp :9112 (read-only)"]
         cgpt["douglas-chatgpt :9120 → Funnel :443"]
@@ -77,6 +78,7 @@ others through a narrow door:
 |---|---|---|
 | Douglas ↔ his memory | Two Unix sockets, each opened by a group that only one unit is given: `assistant.sock` (the pipeline) and `owner.sock` (`douglas-agent`); plus a read-only `reader.sock` for MCP | Douglas can't list, reword, restore or purge memories; the owner's screens can |
 | Model ↔ actions | The pipeline routes each message with a one-word question to the model, then runs the tool itself; anything that changes the world is read back and waits for a **yes** on the owner's screens | A model can't approve its own action, and text it reads can't trigger one |
+| Douglas ↔ the pictures he made | Two Unix sockets on `douglas-gallery`, each opened by a group one unit is given: `assistant.sock` (the pipeline: hand in, and read household artwork) and `owner.sock` (`douglas-agent`) | Nothing said on the house line can reach, change or delete what was made in the owner's conversation ([ADR 0024](decisions/0024-photolab-gallery.md)) |
 | Workshop jobs | `douglas-job` runs as another user in a unit with an empty network namespace, a read-only system and Landlock on every command | Code from GitHub runs next to the owner's keys |
 | Internet-facing line | `douglas-chatgpt` behind Tailscale Funnel: a secret path, a throwaway user, memory reads only | The only published endpoint |
 | Fleet visibility | `DECK_READ_TOKEN` opens `GET /api/fleet` and nothing else | Douglas sees the machines and can't boot or shut them down |

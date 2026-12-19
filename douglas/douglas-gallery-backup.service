@@ -1,0 +1,31 @@
+[Unit]
+Description=douglas-gallery - copy the gallery to its backup place (the archive machine's disk, where one is mounted)
+# Not wanted by anything that makes or shows a picture: with no backup
+# place set, or the archive away, this says so and nothing else waits.
+
+[Service]
+Type=oneshot
+User=douglas-gallery
+Group=douglas-gallery
+EnvironmentFile=-/etc/douglas/gallery.env
+ExecStart=/usr/bin/python3 -I /opt/douglas/douglas-gallery.py backup
+UMask=0077
+ReadWritePaths=/var/lib/douglas-gallery
+# Where it writes is given by gallery-setup.sh in a drop-in (backup.conf),
+# from GALLERY_BACKUP_DIR: that folder and no other.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=/etc/douglas -/var/lib/douglas -/var/lib/douglas-owner-chat -/var/lib/douglas-memory
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=

@@ -1857,6 +1857,24 @@ until(lambda: douglas_lines()[-1]["text"].startswith("Your parcel") and ep.state
 check("the same words about something that is not a picture are left alone",
       douglas_lines()[-1]["text"], "Your parcel is on its way, by the sound of it.")
 ep.forget()
+# What he said on 2026-12-17, in a turn that had called no tool for a picture.
+DRAWN["script"] = lambda text: {"content": "The picture job has started. A grumpy robot behind a cluttered desk, "
+                                           "in oils. It should appear on your screens shortly."}
+n = len(ART["edits"])
+ep.say("Paint a grumpy robot behind a cluttered desk, in oils.", "phone")
+until(lambda: douglas_lines()[-1]["text"].startswith("I said a picture") and ep.state == "idle")
+check("a picture he says has started, in words of his own and with none started, is not let through either",
+      (douglas_lines()[-1]["text"], len(ART["edits"]) - n),
+      ("I said a picture was on its way, but I had not started one. Ask me again.", 0))
+ep.forget()
+check("what says that a picture is coming, and what does not",
+      [bool(voice.PICTURE_PROMISE.search(x)) for x in (
+          "The picture job has started.", "It should appear on your screens shortly.", "I've started the picture.",
+          "I have just queued your oil painting.", "The image is being generated.", "Your portrait is underway.",
+          "The dishwasher has started.", "The comet should appear shortly after sunset.",
+          "I have started the research job.", "The drawing is from 1962.", "That picture was taken in Maine.",
+          "The shopping job has started.")],
+      [True] * 6 + [False] * 6)
 until(lambda: not voice.ARTIST.locked())
 ART["delay"] = 0.2
 k, n, na = arrived(), len(ART["edits"]), len(ART["asked"])

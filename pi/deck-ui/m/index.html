@@ -16,6 +16,7 @@
   <link rel="apple-touch-icon" href="/m/icon-180.png">
   <link rel="stylesheet" href="/m/m.css">
 <link rel="stylesheet" href="/memory-review.css">
+<link rel="stylesheet" href="/gallery.css">
 </head>
 <body>
   <!-- The phone view of the same deck. Same SSE frame, same endpoints, same
@@ -247,6 +248,19 @@
       </button>
       <div class="mem-body" id="rl-body" hidden>
         <div id="rl"></div>
+      </div>
+    </section>
+
+    <!-- PhotoLab: every picture Douglas has made, kept on Douglas with how
+         it was made. Deleting is a touch, and can be undone; purging is a
+         hold. Closed until tapped. -->
+    <section class="card memc" id="pl-card">
+      <button type="button" class="head tap" id="pl-head" aria-expanded="false">
+        <h2>PHOTOLAB</h2>
+        <span class="pill" id="pl-count">—</span>
+      </button>
+      <div class="mem-body" id="pl-body" hidden>
+        <div id="pl"></div>
       </div>
     </section>
 

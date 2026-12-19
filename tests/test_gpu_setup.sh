@@ -372,6 +372,10 @@ grep -qx 'VOICE_PTT_TOKEN=not-a-real-token' "$V/etc/douglas/voice.env" || fail "
 [ "$(called 'systemctl try-restart douglas-voice')" -eq 1 ] || fail "the pipeline was not restarted"
 [ "$(called 'systemctl daemon-reload')" -eq 1 ] || fail "systemd was not told of the drop-in"
 grep -q 'no token for the worker yet' <<<"$out" || fail "it did not say that the card is not used until the token is there: $out"
+# The owner's chat is a second program that draws: with no image model of its own it is left alone.
+ad="$V/etc/systemd/system/douglas-agent.service.d"
+[ ! -e "$ad/pictures.conf" ] || fail "a chat that cannot draw was given the door for work"
+[ "$(called 'systemctl try-restart douglas-agent')" -eq 0 ] || fail "a chat that was not touched was restarted"
 grep -q 'not-a-real-token' <<<"$out" && fail "it printed a secret from voice.env"
 # The program reads what the installer writes.
 grep -q 'E("IMAGE_CARD"' "$repo_dir/douglas/douglas-voice.py" || fail "the pipeline does not read IMAGE_CARD"
@@ -382,8 +386,30 @@ out="$(run_ps)"
 [ "$(grep -c '^IMAGE_CARD=' "$V/etc/douglas/voice.env")" -eq 1 ] || fail "a second run wrote the line again"
 grep -qx 'IMAGE_CARD=/somewhere/else.sock' "$V/etc/douglas/voice.env" || fail "a second run wrote over the owner's line"
 grep -Eq 'token|a-worker-token' <<<"$out" && fail "with a token set it still spoke of one, or printed it: $out"
-# off: both gone, and nothing else.
+# With an image model of its own, the chat gets the same group and the same door, in a drop-in of its own
+# beside the ones it has. (Without it, a picture asked for on the phone was made on Douglas: 2026-12-17.)
+mkdir -p "$ad"; printf '[Service]\nEnvironment=KEPT=1\n' > "$ad/memory.conf"
+printf 'IMAGE_URL=http://127.0.0.1:8083\n' > "$V/etc/douglas/owner-capabilities.env"
+: > "$calls"
+out="$(run_ps)"
+grep -qx 'SupplementaryGroups=douglas-compute-consumer' "$ad/pictures.conf" || fail "the owner's chat was not given the door for work"
+grep -qx 'Environment=IMAGE_CARD=/run/douglas-compute/consumer.sock' "$ad/pictures.conf" || fail "the owner's chat is not told where the door is"
+[ "$(grep -c '^SupplementaryGroups=' "$ad/pictures.conf")" -eq 1 ] || fail "the owner's chat was given more than the one group"
+[ "$(called 'systemctl try-restart douglas-agent')" -eq 1 ] || fail "the owner's chat was not restarted"
+grep -q 'douglas-agent' <<<"$out" || fail "it did not say that the owner's chat was given the door: $out"
+grep -q 'def card_picture' "$repo_dir/douglas/douglas-voice.py" || fail "the pipeline the chat runs has no way to the card"
+# A line of the owner's own in the chat's settings is the one that counts: none is written beside it.
+printf 'IMAGE_CARD=/somewhere/else.sock\n' >> "$V/etc/douglas/owner-capabilities.env"
+run_ps >/dev/null
+grep -q '^Environment=IMAGE_CARD=' "$ad/pictures.conf" && fail "a second door was written beside the owner's own line"
+grep -qx 'SupplementaryGroups=douglas-compute-consumer' "$ad/pictures.conf" || fail "the group went with the line"
+# off: all of it gone, and nothing else.
+: > "$calls"
 run_ps off >/dev/null
+[ ! -e "$ad/pictures.conf" ] || fail "off left the chat's drop-in"
+grep -qx 'Environment=KEPT=1' "$ad/memory.conf" || fail "off took one of the chat's other drop-ins"
+[ "$(called 'systemctl try-restart douglas-agent')" -eq 1 ] || fail "off did not restart the chat it had changed"
+grep -qx 'IMAGE_URL=http://127.0.0.1:8083' "$V/etc/douglas/owner-capabilities.env" || fail "off changed the chat's settings file"
 [ ! -e "$vd" ] && [ ! -d "$(dirname "$vd")" ] || fail "off left the drop-in"
 grep -q 'IMAGE_CARD\|for pictures' "$V/etc/douglas/voice.env" && fail "off left the line in voice.env"
 grep -qx 'IMAGE_URL=http://127.0.0.1:8083' "$V/etc/douglas/voice.env" || fail "off took his own image model away"

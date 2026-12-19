@@ -443,6 +443,23 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .cam-jh { font-size: 12px; font-weight: 400; color: var(--mut); margin: 8px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 12px; padding: 2px 0; }
 
+/* PhotoLab (js/gallery.js) on a phone; what it shares with the panel is in
+   gallery.css. Two across, and one artwork takes the whole screen. */
+.glv .gl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
+.glv .gl-tile .gl-img { inset: 6px; width: calc(100% - 12px); height: calc(100% - 12px); }
+.glv .gl-q, .glv .gl-sort { background: #0f151e; font-size: 16px; min-height: 44px; }
+.glv .gl-feat { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; background: #0f151e; }
+.glv .gl-feat .gl-frame { padding: 10px; }
+.glv .gl-feat .gl-img { max-width: 100%; max-height: 300px; }
+.glv .gl-view { position: fixed; inset: 0; z-index: 30; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg); gap: 20px;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom)); }
+.glv .gl-art .gl-frame { padding: 12px; }
+.glv .gl-full { max-height: 62vh; }
+.glv .gl-back { min-height: 44px; }
+.glv .mem-acts button { flex: 1 1 130px; }
+.glv .gl-mrow .k { width: 108px; }
+
 /* Retro Lab (js/retro.js). */
 .rlv { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .rlv .mem-states { flex-wrap: wrap; }

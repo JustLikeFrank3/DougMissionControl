@@ -207,6 +207,21 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
+DETAIL = ("took_s", "work_s", "load_s", "infer_s", "steps")
+
+
+def detail_of(given) -> dict:
+    """The numbers a worker sends with a finished job, and only numbers."""
+    if isinstance(given, str):
+        try:
+            given = json.loads(given)
+        except ValueError:
+            given = {}
+    given = given if isinstance(given, dict) else {}
+    return {k: given[k] for k in DETAIL
+            if isinstance(given.get(k), (int, float)) and not isinstance(given[k], bool) and 0 <= given[k] < 1e9}
+
+
 class Ledger:
     def __init__(self, path: str):
         self.lock = threading.RLock()
@@ -215,6 +230,11 @@ class Ledger:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        # How a finished job was done, in the worker's own numbers (steps,
+        # seconds): no words. Added to a ledger that was made before it; a
+        # program older than this never names the column and is not troubled.
+        if "detail" not in [r[1] for r in self.db.execute("PRAGMA table_info(jobs)")]:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'")
 
     def x(self, sql: str, *args):
         with self.lock:
@@ -327,7 +347,7 @@ class Compute:
                 "bytes": j["bytes"], "audio_s": j["audio_s"], "done_s": round(j["done_s"], 2),
                 "progress": P.progress(j), "segments": j["segments"], "submitted": j["submitted"],
                 "started": j["started"], "finished": j["finished"], "speed": j["speed"], "model": j["model"],
-                "device": j["device"], "language": j["language"]}
+                "device": j["device"], "language": j["language"], "detail": detail_of(j.get("detail"))}
 
     # -- starting again -----------------------------------------------------
 
@@ -593,6 +613,7 @@ class Compute:
                     for k in ("speed", "model", "device", "language"):
                         if last.get(k) is not None:
                             change[k] = last[k]
+                    change["detail"] = json.dumps(detail_of(last))
                 if change["state"] == "queued":
                     change["waiting"] = change.get("why", "")      # said at once, not at the next look round
                 self.ledger.set(ident, **change)

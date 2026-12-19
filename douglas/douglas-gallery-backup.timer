@@ -1,0 +1,10 @@
+[Unit]
+Description=douglas-gallery - a backup every night
+
+[Timer]
+OnCalendar=*-*-* 04:20:00
+RandomizedDelaySec=600
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

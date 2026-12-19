@@ -40,6 +40,7 @@ search", and 72 of 72 for memory requests. The figures are on each page.
 | Shopping research | Owner-only product, listing, price and fit research with jobs and watches | Optional service | [Doug Shopping](../acquisitions/shopping.md) |
 | Owner's records | Read the owner's jobContext MCP server; writes only on a yes | Deployed | [owner records](owner-records.md) |
 | Workshop | Clone GitHub repos, answer from code, fix issues as fenced jobs, push on a yes | Deployed; no real push made yet | [workshop](workshop.md) |
+| PhotoLab gallery | Every picture he makes kept for good with how it was made; found and shown again without redrawing | Built and tested | [gallery](photolab-gallery.md) |
 | Vision | See photos, zoom into the part asked about, draw (FLUX.1 schnell), edit (FLUX.1 Kontext) | Deployed | [vision](vision.md) |
 | Cameras | Look through Ring cameras on demand; nothing kept | Deployed | [DougRing](dougring.md) |
 | Lines | Open WebUI, VS Code (Continue, including agent mode), MCP, ChatGPT | Deployed | [lines](lines.md) |
@@ -64,6 +65,7 @@ them accurately.
 - [Lines into Douglas](lines.md): Open WebUI, editor, MCP, ChatGPT
 - [The workshop](workshop.md)
 - [Vision](vision.md)
+- [The PhotoLab gallery](photolab-gallery.md)
 - [Owner's records](owner-records.md)
 - [DougRing](dougring.md)
 - [Capabilities, as found](capabilities.md)

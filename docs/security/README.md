@@ -17,6 +17,16 @@
   is never sent off Douglas. Nothing is sent to any service outside the
   house: the model is fetched once at setup and the engines run with the
   hub switched off.
+- A picture Douglas makes is kept by `douglas-gallery`, which is nothing
+  else: its own user, no network at all, a folder that is `0700` and not
+  encrypted. With the picture it keeps the words that asked for it, which
+  no journal and no ledger keeps. The voice pipeline's door hands pictures
+  in and reads only what was made on the house line; what was made in the
+  owner's conversation is behind the owner's door, which only
+  `douglas-agent` can open, and reaches a screen only on the owner's
+  credential in a header (never a token in an address). A guest's pictures
+  are not kept. Its journal has ids and sizes and never a word. A purge
+  removes the picture, its record and its copy in the backup.
 - A recorded meeting is other people's speech, so it is kept by a service
   that is nothing else. `douglas-secretary` runs as its own user, with no
   network of its own beyond loopback (the model server) and the ledger's
