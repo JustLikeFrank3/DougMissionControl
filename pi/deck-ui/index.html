@@ -131,6 +131,13 @@
               <span class="t-name">DOUGLAS</span>
               <span class="t-sub" id="dgl-tile-sub">—</span>
             </button>
+            <!-- AI USAGE: the same kind of status line, one row down. Each
+                 plan's fullest allowance as a percentage; a tap opens the
+                 card (js/usage.js). It reads, and starts or stops nothing. -->
+            <button class="dglbar usebar" id="use-tile" data-state="none">
+              <span class="t-name">AI USAGE</span>
+              <span class="t-sub" id="use-tile-sub">—</span>
+            </button>
           </div>
 
           <button class="abort" id="abort" hidden>
@@ -869,6 +876,21 @@
             <span class="np-unit" id="np-unit"></span></div>
           <div class="np-hint" id="np-hint"></div>
           <div class="np-keys" id="np-keys"></div>
+        </div>
+      </div>
+
+      <!-- AI USAGE (js/usage.js): how much of the Claude and ChatGPT plans
+           is used and when each comes back. Opened from its line on DECK and
+           put away by the ✕, a touch beside it, or leaving DECK. The cards
+           are built at runtime from whatever providers deck-api names. -->
+      <div class="usemodal" id="use-modal" hidden>
+        <div class="use-box">
+          <div class="use-head">
+            <span class="use-title">AI USAGE</span>
+            <button class="nsx-close" id="use-close">✕</button>
+          </div>
+          <div class="use-cards" id="use-cards"></div>
+          <div class="use-foot" id="use-foot"></div>
         </div>
       </div>
 

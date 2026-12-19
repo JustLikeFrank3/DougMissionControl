@@ -24,6 +24,20 @@ in flight.
 *DECK at rest. Live capture from the running panel, 8 December 2026; IP addresses covered. MiniDoug4 really is
 off, and its card says so instead of showing stale numbers.*
 
+Under the DOUGLAS line sits **AI USAGE** (added after that capture): how much
+of the Claude and ChatGPT plans is used, as each plan's fullest limit. A tap
+opens a card with every limit, its percentage, when it resets, and a tick for
+how far through the window the clock is. The numbers are read on the
+workstation, under Linux, by `linux/media-agent.py` (`GET /usage`), which asks
+each provider's own program and never reads a token: the Codex that the ChatGPT
+desktop app ships, and the Claude Code that the Claude desktop app ships.
+Neither is sent a prompt. Claude Code has to be signed in once on the
+workstation (`claude auth login`, with the copy under
+`~/.config/Claude/claude-code/`); until then its half of the card says so.
+deck-api keeps each provider's last true reading, so in Windows or with the
+workstation off the card shows those numbers with their age, and a limit that
+has reset since its reading shows as unknown, not as zero.
+
 **NAV** — a moving map from the sim agent's observed position. Waypoint
 search hits real OpenStreetMap data, plans are saved on the Pi, and the trail
 is where the aircraft has actually been. Pinch to zoom; FIT hands framing back

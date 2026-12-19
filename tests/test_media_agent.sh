@@ -403,6 +403,170 @@ check("tailnet and LAN clients are allowed, the internet is not",
       [ma.is_lan(a) for a in ("192.168.68.61", "100.64.196.84", "127.0.0.1", "8.8.8.8", "nonsense")],
       [True, True, True, False, False])
 
+# ── plan usage ────────────────────────────────────────────────────────────
+# Codex is stood in for by a program that speaks the same lines on stdio, so
+# the asking itself is exercised: no ChatGPT app, sign-in or network needed.
+def codex_stub(name, reply):
+    path = os.path.join(stub, name)
+    with open(path, "w") as f:
+        f.write("#!/usr/bin/env python3\nimport json, sys, time\n"
+                "open(sys.argv[0] + '.runs', 'a').write('x')\n"
+                "for line in sys.stdin:\n"
+                "    m = json.loads(line)\n"
+                "    if m.get('method') == 'initialize':\n"
+                "        print(json.dumps({'id': m['id'], 'result': {}}), flush=True)\n"
+                "    elif 'id' in m:\n"
+                f"        reply = {reply!r}\n"
+                "        if reply == 'silence': time.sleep(30)\n"
+                "        print(json.dumps({'id': m['id'], **reply}), flush=True)\n")
+    os.chmod(path, 0o755)
+    return path
+
+ANSWER = {"result": {
+    "accountId": "an-account-id",
+    "rateLimits": {"limitId": "codex", "planType": "prolite",
+                   "primary": {"usedPercent": 68, "windowDurationMins": 10080, "resetsAt": 1797657991},
+                   "secondary": None, "credits": {"hasCredits": False, "unlimited": False, "balance": "0"}},
+    "rateLimitsByLimitId": {
+        "codex": {"limitId": "codex", "primary": {"usedPercent": 68, "windowDurationMins": 10080, "resetsAt": 1797657991}},
+        "other": {"limitId": "other", "limitName": "Spark",
+                  "primary": {"usedPercent": 12.34, "windowDurationMins": 300, "resetsAt": 1797640000}}},
+    "rateLimitResetCredits": {"availableCount": 1, "credits": [{"id": "a-credit-id"}]}}}
+
+os.environ["CODEX_BIN"] = codex_stub("codex-ok", ANSWER)
+got = ma.chatgpt_usage()
+check("ChatGPT's limits, as the card's windows",
+      (got["ok"], got["plan"], [(w["label"], w["used_pct"], w["window_min"], w["resets_at"]) for w in got["windows"]]),
+      (True, "prolite", [("WEEKLY", 68.0, 10080, 1797657991), ("SPARK 5 HOUR", 12.3, 300, 1797640000)]))
+check("a free reset is said, an empty credit balance is not", got["extras"], [{"k": "FREE RESETS", "v": "1"}])
+check("no account id and no credit id goes out", [w for w in ("an-account-id", "a-credit-id") if w in json.dumps(got)], [])
+check("a window Codex did not report is absent, not zero", ma.codex_windows({"primary": None, "secondary": {}}), [])
+check("windows are named as the plans name them",
+      [ma._window_label(m) for m in (300, 10080, 1440, 4320, 90, None, 0)],
+      ["5 HOUR", "WEEKLY", "1 DAY", "3 DAY", "90 MIN", "LIMIT", "LIMIT"])
+
+os.environ["CODEX_BIN"] = codex_stub("codex-out", {"error": {"code": -32600,
+    "message": "codex account authentication required to read rate limits"}})
+got = ma.chatgpt_usage()
+check("signed out is said plainly, with no numbers",
+      (got["ok"], got["windows"], got["note"]), (False, [], "ChatGPT is signed out on the workstation"))
+
+check("a Codex that never answers is given up on",
+      ma._codex_ask(codex_stub("codex-mute", "silence"), "account/rateLimits/read", timeout=0.6),
+      (None, "Codex did not answer"))
+
+os.environ.pop("CODEX_BIN")
+real_bins, real_path = ma.CODEX_BINS, os.environ.get("PATH", "")
+ma.CODEX_BINS, os.environ["PATH"] = (), os.path.join(stub, "nowhere")
+got = ma.chatgpt_usage()
+check("no Codex on the machine is said, not guessed around",
+      (got["ok"], got["note"]), (False, "the ChatGPT app's Codex program is not on this machine"))
+ma.CODEX_BINS, os.environ["PATH"] = real_bins, real_path
+
+# Claude Code is stood in for the same way, on its own protocol: a control
+# request in, a control response out, and no prompt anywhere.
+def claude_stub(name, reply):
+    path = os.path.join(stub, name)
+    with open(path, "w") as f:
+        f.write("#!/usr/bin/env python3\nimport json, sys, time\n"
+                "open(sys.argv[0] + '.runs', 'a').write('x')\n"
+                "open(sys.argv[0] + '.args', 'w').write(' '.join(sys.argv[1:]))\n"
+                "for line in sys.stdin:\n"
+                "    m = json.loads(line)\n"
+                "    if m.get('type') != 'control_request': open(sys.argv[0] + '.prompted', 'w').write(line)\n"
+                "    sub, rid = m['request']['subtype'], m['request_id']\n"
+                "    def say(res): print(json.dumps({'type': 'control_response', 'response': {'request_id': rid, **res}}), flush=True)\n"
+                "    print(json.dumps({'type': 'system', 'subtype': 'commands_changed'}), flush=True)\n"
+                "    if sub == 'initialize': say({'subtype': 'success', 'response': {}})\n"
+                "    else:\n"
+                f"        reply = {reply!r}\n"
+                "        if reply == 'silence': time.sleep(30)\n"
+                "        say(reply)\n")
+    os.chmod(path, 0o755)
+    return path
+
+def claude_says(name, response):
+    os.environ["CLAUDE_BIN"] = claude_stub(name, {"subtype": "success", "response": response})
+    return ma.claude_usage()
+
+ma.CLAUDE_CWD = ma.Path(stub) / "claude-cwd"
+WEEK_END = "2026-12-20T05:00:00+00:00"                      # 1797742800
+LIMITS = {
+    "five_hour": None,
+    "seven_day": {"utilization": 28, "utilization_precise": 27.1, "resets_at": WEEK_END},
+    "limits": [
+        {"kind": "weekly_all", "group": "weekly", "percent": 28, "percent_precise": 27.1,
+         "resets_at": WEEK_END, "scope": None},
+        {"kind": "weekly_scoped", "group": "weekly", "percent": 50, "percent_precise": 49.1, "resets_at": WEEK_END,
+         "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None}, "scope_key": "fable"},
+        {"kind": "session", "group": "session", "percent": 12, "resets_at": 1797650000, "scope": None},
+        {"kind": "something_new", "group": "lunar_cycle", "percent": 5, "resets_at": None, "scope": None},
+        {"kind": "weekly_all", "group": "weekly", "percent": "lots"}, "junk"],
+    "extra_usage": {"is_enabled": False, "used_credits": 0.0},
+    "seven_day_breakdown": {"rows": [
+        {"key": "chat", "display_name": "Chats", "percent": 1}, {"key": "other", "display_name": "Other", "percent": 0},
+        {"key": "claude_code", "display_name": "Claude Code", "percent": 96},
+        {"key": "cowork", "display_name": "Cowork", "percent": 3}]}}
+got = claude_says("claude-ok", {"subscription_type": "max", "rate_limits_available": True, "rate_limits": LIMITS,
+                               "account_uuid": "an-account-id", "email": "someone@example.com"})
+check("Claude's limits, in Claude's order, by the finer percentage where it gives one",
+      (got["ok"], got["plan"], [(w["label"], w["used_pct"], w["window_min"], w["resets_at"]) for w in got["windows"]]),
+      (True, "max", [("WEEKLY · ALL MODELS", 27.1, 10080, 1797742800), ("WEEKLY · FABLE", 49.1, 10080, 1797742800),
+                     ("5 HOUR", 12.0, 300, 1797650000), ("LUNAR CYCLE", 5.0, None, None)]))
+check("where the week went, largest first, and nothing for a product not used",
+      got["extras"], [{"k": "CLAUDE CODE", "v": "96% of the week's use"}, {"k": "COWORK", "v": "3% of the week's use"},
+                      {"k": "CHATS", "v": "1% of the week's use"}, {"k": "EXTRA USAGE", "v": "off"}])
+check("no account id and no address goes out", [w for w in ("an-account-id", "someone@example.com") if w in json.dumps(got)], [])
+runs = os.environ["CLAUDE_BIN"]
+check("it is asked without a prompt, a kept session or the user's MCP servers",
+      (os.path.exists(runs + ".prompted"), open(runs + ".args").read()),
+      (False, "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config"))
+
+got = claude_says("claude-old", {"subscription_type": "pro", "rate_limits": {
+    "five_hour": {"utilization": 6.0, "resets_at": "2026-12-19T04:00:00Z"},
+    "seven_day": {"utilization": 35.0, "resets_at": WEEK_END}, "seven_day_opus": {"utilization": 0.0, "resets_at": None},
+    "seven_day_sonnet": None}})
+check("a Claude Code that names its limits the old way is still read",
+      [(w["label"], w["used_pct"], w["window_min"], w["resets_at"]) for w in got["windows"]],
+      [("5 HOUR", 6.0, 300, 1797652800), ("WEEKLY · ALL MODELS", 35.0, 10080, 1797742800), ("WEEKLY · OPUS", 0.0, 10080, None)])
+
+got = claude_says("claude-out", {"subscription_type": None, "rate_limits_available": False, "rate_limits": None})
+check("signed out is said, with the way back in",
+      (got["ok"], got["windows"], got["note"]), (False, [], "Claude Code is signed out on the workstation (claude auth login)"))
+got = claude_says("claude-api", {"subscription_type": "max", "rate_limits_available": False, "rate_limits": None})
+check("a plan with no limits to give says so", (got["ok"], got["note"]), (False, "Claude Code gave no limits for this plan"))
+
+os.environ["CLAUDE_BIN"] = claude_stub("claude-no", {"subtype": "error", "error": "Unknown control request"})
+check("a refusal is passed on in its own words", (ma.claude_usage()["ok"], ma.claude_usage()["note"]), (False, "Unknown control request"))
+check("a Claude Code that never answers is given up on",
+      ma._claude_ask(claude_stub("claude-mute", "silence"), "get_usage", timeout=0.6), (None, "Claude Code did not answer"))
+os.environ["CLAUDE_BIN"] = os.path.join(stub, "nowhere", "claude")
+check("no Claude Code on the machine is said, not guessed around",
+      (ma.claude_usage()["ok"], ma.claude_usage()["note"]), (False, "the Claude app's Claude Code program is not on this machine"))
+
+# The newest Claude Code the app has fetched is the one asked.
+os.environ.pop("CLAUDE_BIN")
+real_dir = ma.CLAUDE_BIN_DIR
+ma.CLAUDE_BIN_DIR = ma.Path(stub) / "claude-code"
+for version in ("2.1.99", "2.1.345", "2.10.2", "2.9.40"):
+    home = ma.CLAUDE_BIN_DIR / version / "abc123"
+    home.mkdir(parents=True)
+    (home / "claude").write_text("#!/bin/sh\n")
+    (home / "claude").chmod(0o755)
+check("the newest by number, not by spelling", ma._claude_bin(), str(ma.CLAUDE_BIN_DIR / "2.10.2" / "abc123" / "claude"))
+ma.CLAUDE_BIN_DIR = real_dir
+
+os.environ["CODEX_BIN"] = codex_stub("codex-count", ANSWER)
+os.environ["CLAUDE_BIN"] = claude_stub("claude-count", {"subtype": "success", "response": {
+    "subscription_type": "max", "rate_limits": LIMITS}})
+first, again = ma.usage(), ma.usage()
+check("both providers answer, Claude first", [(r["id"], r["ok"]) for r in first["providers"]], [("claude", True), ("chatgpt", True)])
+check("each asked once a minute however often the card is opened",
+      (again is first, len(open(os.environ["CODEX_BIN"] + ".runs").read()), len(open(os.environ["CLAUDE_BIN"] + ".runs").read())),
+      (True, 1, 1))
+os.environ.pop("CODEX_BIN")
+os.environ.pop("CLAUDE_BIN")
+
 if failures:
     print("FAIL: media-agent ddcutil parsing", file=sys.stderr)
     for f in failures:
