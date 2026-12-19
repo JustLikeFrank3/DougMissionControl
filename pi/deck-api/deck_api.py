@@ -61,6 +61,10 @@ following its journald output. flightsim-boot.sh is unmodified.
                                  {"op":"lane","batch":"shut|open"} the worker's own
                                  switch, for the system the workstation is in now,
                                  {"op":"cancel|forget|look"}
+    GET  /api/usage              how much of the Claude and ChatGPT plans is used
+                                 and when each comes back: every provider's newest
+                                 true reading, taken on the workstation under Linux
+                                 and kept here, with the reason when none is newer
     GET  /api/douglas/secretary  ?op=overview|session|transcript|summary: meetings
                                  recorded and written down by douglas-secretary.
                                  Whether one is being recorded now is in
@@ -1225,6 +1229,118 @@ def media_art(os_now: str) -> bytes | None:
             return r.read(2_000_000)
     except (urllib.error.URLError, OSError):
         return None
+
+
+# ── plan usage (ChatGPT, Claude) ──────────────────────────────────────────
+# How much of each subscription is used and when it comes back, for the card
+# on DECK. The numbers are read on the workstation, where the sign-ins are
+# (linux/media-agent.py, /usage), and only under Linux. This side keeps the
+# last true reading of each provider on disk, so the card still has something
+# honest to show, with its age, while the workstation is in Windows or off:
+# a reset time is a clock time and stays right; a percentage is only as fresh
+# as its reading, and the card says how old that is.
+#
+# Off the SSE state, like media: it is asked for when the card wants it, at
+# most once a minute, and the workstation is not asked more often than that.
+USAGE_FILE = Path(cfg("DECK_USAGE_FILE", "/var/lib/flightdeck/usage.json"))
+USAGE_KEEP_S = 60.0
+USAGE_PROVIDERS = ("claude", "chatgpt")
+_usage_lock = threading.Lock()
+_usage = {"asked": 0.0, "kept": None}
+
+
+def _usage_row(row: object) -> dict | None:
+    """One provider's reading, cut to the fields the card draws: a plan name,
+    windows of percent-used and reset time, a few labelled extras, a reason.
+    Anything else the workstation sent is dropped here, whatever it was."""
+    if not isinstance(row, dict) or row.get("id") not in USAGE_PROVIDERS:
+        return None
+
+    def text(v: object, most: int) -> str:
+        return v[:most] if isinstance(v, str) else ""
+
+    def number(v: object) -> float | None:
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        return float(v) if ok else None
+
+    windows = []
+    for w in (row.get("windows") if isinstance(row.get("windows"), list) else [])[:6]:
+        used = number(w.get("used_pct")) if isinstance(w, dict) else None
+        if used is None:
+            continue
+        resets, mins = number(w.get("resets_at")), number(w.get("window_min"))
+        windows.append({"label": text(w.get("label"), 24) or "LIMIT",
+                        "used_pct": round(min(max(used, 0.0), 999.0), 1),
+                        "resets_at": int(resets) if resets and resets > 0 else None,
+                        "window_min": int(mins) if mins and mins > 0 else None})
+    extras = []
+    for e in (row.get("extras") if isinstance(row.get("extras"), list) else [])[:6]:
+        if isinstance(e, dict) and text(e.get("k"), 24) and text(e.get("v"), 24):
+            extras.append({"k": text(e.get("k"), 24), "v": text(e.get("v"), 24)})
+    return {"id": row["id"], "ok": row.get("ok") is True and bool(windows),
+            "plan": text(row.get("plan"), 24), "note": text(row.get("note"), 120),
+            "at": int(number(row.get("at")) or 0), "windows": windows, "extras": extras}
+
+
+def _usage_kept() -> dict:
+    if _usage["kept"] is None:
+        try:
+            got = json.loads(USAGE_FILE.read_text())
+        except (OSError, ValueError):
+            got = {}
+        rows = got.get("providers") if isinstance(got, dict) else None
+        _usage["kept"] = {r["id"]: r for r in map(_usage_row, rows if isinstance(rows, list) else []) if r}
+    return _usage["kept"]
+
+
+def _store_usage(kept: dict) -> bool:
+    try:
+        USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = USAGE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"providers": list(kept.values())}))
+        tmp.replace(USAGE_FILE)
+        return True
+    except OSError:
+        return False
+
+
+def plan_usage(os_now: str) -> dict:
+    """The card's data: each provider's newest true reading, and why there is
+    no newer one when there is not."""
+    with _usage_lock:
+        kept, now, reason = _usage_kept(), time.time(), None
+        if os_now != "linux":
+            reason = "the workstation reads these under Linux, and it is not in Linux now"
+        elif not LINUX_MEDIA_TOKEN:
+            reason = "LINUX_MEDIA_TOKEN unset in /etc/flightsim/boot.env"
+        elif now - _usage["asked"] >= USAGE_KEEP_S:
+            _usage["asked"] = now
+            # Longer than the other workstation calls: the agent has to start
+            # the ChatGPT app's Codex program and wait for its answer.
+            got = _ws_json(f"http://{linux_host()}:{LINUX_MEDIA_PORT}/usage"
+                           f"?token={quote(LINUX_MEDIA_TOKEN)}", timeout=20)
+            rows = got.get("providers") if isinstance(got, dict) else None
+            if not isinstance(rows, list):
+                reason = "the workstation's agent did not answer with usage (an older agent has no such route)"
+            else:
+                wrote = False
+                for row in filter(None, map(_usage_row, rows)):
+                    old = kept.get(row["id"])
+                    if row["ok"]:
+                        kept[row["id"]], wrote = row, True
+                    elif old and old["windows"]:
+                        # A reading that failed never erases the one before
+                        # it: the last numbers stay, under their own time,
+                        # and the reason rides beside them.
+                        kept[row["id"]] = {**old, "ok": False, "note": row["note"]}
+                    else:
+                        kept[row["id"]] = row
+                if wrote:
+                    _store_usage(kept)
+        return {"source": "linux" if reason is None else None, "reason": reason, "now": int(now),
+                "providers": [kept.get(i) or {"id": i, "ok": False, "plan": "", "note": "", "at": 0,
+                                              "windows": [], "extras": []}
+                              for i in USAGE_PROVIDERS]}
 
 
 _geo_cache: dict[str, list] = {}
@@ -4064,6 +4180,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
             return self._json(200, media_state(DECK.state["workstation"]["os"]))
+
+        if path == "/api/usage":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            return self._json(200, plan_usage(DECK.state["workstation"]["os"]))
 
         if path == "/api/media/art":
             if not self._authorised(query):

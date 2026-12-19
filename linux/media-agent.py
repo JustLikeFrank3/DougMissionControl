@@ -17,6 +17,8 @@ speaking the standard); monitor switching drives DDC/CI via ddcutil.
     POST /speak?token=&rate=&channels=&width=   body: raw PCM; plays it on the
                              default output and answers when it has finished
     POST /speak/stop?token=  cut the current utterance short
+    GET  /usage?token=       -> how much of the ChatGPT and Claude plans is
+                             used and when each comes back (numbers only)
 
 Token: first line of /etc/dualboot/media-agent.token, owned by the desktop
 user at 0600 — this runs as that user, so root-owned would not be readable.
@@ -51,12 +53,14 @@ import ipaddress
 import json
 import math
 import os
+import queue
 import re
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+from datetime import datetime
 from hashlib import md5
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -193,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/speak":
             return self._json(200, speak_status())
+        if url.path == "/usage":
+            return self._json(200, usage())
         self._json(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
@@ -937,6 +943,378 @@ def speak_play(pcm: bytes, rate: int, channels: int) -> dict:
             "reason": "stopped" if rc < 0 else f"paplay exited {rc}"}
 
 
+# ── plan usage (ChatGPT, Claude) ──────────────────────────────────────────
+# How much of each subscription's allowance is spent and when it comes back,
+# for the card on DECK. This runs here because the sign-ins live here, under
+# the desktop user.
+#
+# Numbers only. What goes out is a percentage, a reset time and the plan's
+# name. No token is read by this program and none leaves this machine, and
+# neither does an account's id or address: each provider's own program is
+# asked the one question, over its own stdio protocol, and holds (and renews)
+# its own sign-in. ChatGPT's is the Codex the ChatGPT app ships; Claude's is
+# the Claude Code the Claude app ships, signed in once with `claude auth
+# login`. Neither is sent a prompt, so asking costs nothing of either plan.
+#
+# A provider that cannot be read says why ("ok": false, "note"), and is never
+# given numbers it did not report: deck-api keeps the last true reading and
+# shows its age instead.
+
+USAGE_KEEP_S = 60.0          # one asking a minute, however often the card is opened
+CODEX_WAIT_S = 12.0
+CLAUDE_WAIT_S = 15.0
+# The ChatGPT desktop app ships Codex beside itself. A `codex` on PATH is a
+# last resort: on this desk that one is a separate install with no sign-in.
+CODEX_BINS = ("/usr/lib/chatgpt/resources/codex", "/opt/chatgpt/resources/codex")
+# The Claude desktop app keeps each Claude Code it has fetched under its own
+# version, and a new one arrives with every update: the newest is the one.
+CLAUDE_BIN_DIR = Path.home() / ".config" / "Claude" / "claude-code"
+# Where Claude Code is started from: a folder with nothing in it, so no
+# project's settings, hooks or instructions come along for the question.
+CLAUDE_CWD = Path.home() / ".cache" / "flightdeck" / "usage"
+
+_usage_lock = threading.Lock()
+_usage_kept: dict = {"at": 0.0, "got": None}
+
+
+def _on_path(name: str) -> str | None:
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        path = os.path.join(folder, name)
+        if folder and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _codex_bin() -> str | None:
+    named = os.environ.get("CODEX_BIN", "").strip()
+    for path in ((named,) if named else ()) + CODEX_BINS:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return _on_path("codex")
+
+
+def _version_key(path: Path) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", path.parent.parent.name))
+
+
+def _claude_bin() -> str | None:
+    named = os.environ.get("CLAUDE_BIN", "").strip()
+    if named:
+        return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
+    try:
+        found = [f for f in CLAUDE_BIN_DIR.glob("*/*/claude") if os.access(f, os.X_OK)]
+    except OSError:
+        found = []
+    return str(max(found, key=_version_key)) if found else _on_path("claude")
+
+
+class _Asked:
+    """A program that takes a line of JSON and answers in lines of JSON, kept
+    for one question and then put away. Nothing waits on it past `timeout`."""
+
+    def __init__(self, argv: list[str], timeout: float, cwd: Path | None = None):
+        self._end = time.monotonic() + timeout
+        self._lines: queue.Queue = queue.Queue()
+        self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True,
+                                      cwd=str(cwd or Path.home()))
+        threading.Thread(target=self._pump, daemon=True, name="asked-out").start()
+
+    def _pump(self) -> None:
+        try:
+            for line in self._proc.stdout:
+                self._lines.put(line)
+        except (OSError, ValueError):
+            pass
+        self._lines.put(None)
+
+    def send(self, obj: dict) -> None:
+        self._proc.stdin.write(json.dumps(obj) + "\n")
+        self._proc.stdin.flush()
+
+    def answer(self, mine) -> dict | None:
+        """The first line `mine` says is the answer; None once the program
+        stops or the time is up. Everything else it says is passed over."""
+        while True:
+            left = self._end - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                line = self._lines.get(timeout=left)
+            except queue.Empty:
+                return None
+            if line is None:
+                return None
+            try:
+                got = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(got, dict) and mine(got):
+                return got
+
+    def close(self) -> None:
+        # Closing its input is how both programs are told the asking is over;
+        # the signals are for one that does not take the hint.
+        for stop, wait in ((self._proc.stdin.close, 3), (self._proc.terminate, 2), (self._proc.kill, 2)):
+            try:
+                stop()
+                self._proc.wait(wait)
+                return
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+
+
+def _codex_ask(binary: str, method: str, timeout: float = CODEX_WAIT_S) -> tuple[dict | None, str]:
+    """One question of Codex's app server (JSON-RPC, a line each way).
+    Returns (result, "") or (None, why)."""
+    try:
+        asked = _Asked([binary, "app-server"], timeout)
+    except OSError as e:
+        return None, f"Codex would not start ({type(e).__name__})"
+    try:
+        asked.send({"method": "initialize", "id": 0, "params": {"clientInfo": {
+            "name": "flightdeck", "title": "Flight Deck", "version": "0.1"}}})
+        if asked.answer(lambda m: m.get("id") == 0) is None:
+            return None, "Codex did not answer"
+        asked.send({"method": "initialized", "params": {}})
+        asked.send({"method": method, "id": 1})
+        got = asked.answer(lambda m: m.get("id") == 1)
+        if got is None:
+            return None, "Codex did not answer"
+        if isinstance(got.get("result"), dict):
+            return got["result"], ""
+        err = got.get("error") if isinstance(got.get("error"), dict) else {}
+        return None, str(err.get("message") or "Codex refused the question")[:120]
+    except (OSError, ValueError):
+        return None, "Codex stopped before it answered"
+    finally:
+        asked.close()
+
+
+def _claude_ask(binary: str, what: str, timeout: float = CLAUDE_WAIT_S) -> tuple[dict | None, str]:
+    """One question of Claude Code over the control channel its own apps use
+    (`-p` with JSON lines both ways). No prompt is sent, so no model is run
+    and nothing is spent; no session is kept and none of the user's MCP
+    servers are started. Returns (response, "") or (None, why)."""
+    try:
+        CLAUDE_CWD.mkdir(parents=True, exist_ok=True)
+        asked = _Asked([binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                        "--verbose", "--no-session-persistence", "--strict-mcp-config"],
+                       timeout, cwd=CLAUDE_CWD)
+    except OSError as e:
+        return None, f"Claude Code would not start ({type(e).__name__})"
+
+    def reply(rid: str):
+        return lambda m: (m.get("type") == "control_response" and isinstance(m.get("response"), dict)
+                          and m["response"].get("request_id") == rid)
+
+    try:
+        asked.send({"type": "control_request", "request_id": "hello", "request": {"subtype": "initialize"}})
+        if asked.answer(reply("hello")) is None:
+            return None, "Claude Code did not answer"
+        asked.send({"type": "control_request", "request_id": "ask", "request": {"subtype": what}})
+        got = asked.answer(reply("ask"))
+        if got is None:
+            return None, "Claude Code did not answer"
+        res = got["response"]
+        if res.get("subtype") == "success" and isinstance(res.get("response"), dict):
+            return res["response"], ""
+        return None, str(res.get("error") or "Claude Code refused the question")[:120]
+    except (OSError, ValueError):
+        return None, "Claude Code stopped before it answered"
+    finally:
+        asked.close()
+
+
+def _window_label(minutes) -> str:
+    """A window's length as the plans name it: 300 minutes is the 5-hour
+    limit, 10080 the weekly one."""
+    if not isinstance(minutes, (int, float)) or minutes <= 0:
+        return "LIMIT"
+    if minutes == 10080:
+        return "WEEKLY"
+    if minutes % 1440 == 0:
+        return f"{int(minutes // 1440)} DAY"
+    if minutes % 60 == 0:
+        return f"{int(minutes // 60)} HOUR"
+    return f"{int(minutes)} MIN"
+
+
+def _number(v) -> float | None:
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return float(v) if ok else None
+
+
+def _epoch(v) -> int | None:
+    """A reset time as seconds since 1970, from either way it is written."""
+    n = _number(v)
+    if n is not None:
+        return int(n) if n > 0 else None
+    if isinstance(v, str):
+        try:
+            return int(datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return None
+    return None
+
+
+def codex_windows(limits: object, prefix: str = "") -> list[dict]:
+    """Codex's rate-limit snapshot as the card's windows. A window Codex did
+    not report (the 5-hour one comes and goes with the plan) is simply absent."""
+    out = []
+    if not isinstance(limits, dict):
+        return out
+    for key in ("primary", "secondary"):
+        w = limits.get(key)
+        used = _number(w.get("usedPercent")) if isinstance(w, dict) else None
+        if used is None:
+            continue
+        mins, resets = _number(w.get("windowDurationMins")), _number(w.get("resetsAt"))
+        out.append({"label": (prefix + " " if prefix else "") + _window_label(mins),
+                    "used_pct": round(used, 1),
+                    "window_min": int(mins) if mins else None,
+                    "resets_at": int(resets) if resets else None})
+    return out
+
+
+def chatgpt_usage() -> dict:
+    base = {"id": "chatgpt", "ok": False, "at": int(time.time()), "windows": [], "extras": []}
+    binary = _codex_bin()
+    if not binary:
+        return {**base, "note": "the ChatGPT app's Codex program is not on this machine"}
+    got, why = _codex_ask(binary, "account/rateLimits/read")
+    if got is None:
+        signed_out = "authentication" in why.lower()
+        return {**base, "note": "ChatGPT is signed out on the workstation" if signed_out else why}
+    main = got.get("rateLimits") if isinstance(got.get("rateLimits"), dict) else {}
+    windows = codex_windows(main)
+    # Limits kept apart from the main one (a model with its own allowance)
+    # carry the name Codex gives them.
+    others = got.get("rateLimitsByLimitId")
+    for lid, lim in (others.items() if isinstance(others, dict) else ()):
+        if isinstance(lim, dict) and lid != main.get("limitId"):
+            windows += codex_windows(lim, str(lim.get("limitName") or lid).upper()[:14])
+    extras = []
+    resets = got.get("rateLimitResetCredits")
+    count = resets.get("availableCount") if isinstance(resets, dict) else None
+    if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+        extras.append({"k": "FREE RESETS", "v": str(count)})
+    credits = main.get("credits") if isinstance(main.get("credits"), dict) else {}
+    if credits.get("unlimited") is True:
+        extras.append({"k": "CREDITS", "v": "unlimited"})
+    elif credits.get("hasCredits") is True:
+        extras.append({"k": "CREDITS", "v": str(credits.get("balance") or "")[:16]})
+    if main.get("rateLimitReachedType"):
+        extras.append({"k": "LIMIT REACHED", "v": str(main["rateLimitReachedType"])[:24]})
+    if not windows:
+        return {**base, "note": "Codex answered with no limits on it"}
+    return {**base, "ok": True, "plan": str(main.get("planType") or "")[:24],
+            "windows": windows[:6], "extras": extras, "note": ""}
+
+
+# Claude names a limit by the group it is in; the length of each is what the
+# card needs to show how far through it the clock is. A group not listed here
+# is still shown, under its own name, without that.
+CLAUDE_GROUPS = {"weekly": ("WEEKLY", 10080), "session": ("5 HOUR", 300), "five_hour": ("5 HOUR", 300),
+                 "daily": ("DAILY", 1440)}
+# Before Claude listed its limits, it named each one. Still read, for a
+# Claude Code that answers the old way.
+CLAUDE_NAMED = (("five_hour", "5 HOUR", 300), ("seven_day", "WEEKLY · ALL MODELS", 10080),
+                ("seven_day_opus", "WEEKLY · OPUS", 10080), ("seven_day_sonnet", "WEEKLY · SONNET", 10080))
+
+
+def _shown_name(v: object) -> str:
+    return str(v.get("display_name") or "") if isinstance(v, dict) else ""
+
+
+def claude_windows(limits: object) -> list[dict]:
+    """Claude's limits as the card's windows, in the order Claude lists them:
+    the allowance for everything, then any kept for one model."""
+    out = []
+    if not isinstance(limits, dict):
+        return out
+    for row in limits.get("limits") if isinstance(limits.get("limits"), list) else []:
+        if not isinstance(row, dict):
+            continue
+        used = _number(row.get("percent_precise"))
+        used = _number(row.get("percent")) if used is None else used
+        if used is None:
+            continue
+        group = str(row.get("group") or "").lower()
+        label, mins = CLAUDE_GROUPS.get(group, (group.replace("_", " ").upper() or "LIMIT", None))
+        scope = row.get("scope") if isinstance(row.get("scope"), dict) else {}
+        whose = _shown_name(scope.get("model")) or _shown_name(scope.get("surface"))
+        if whose:
+            label += " · " + whose.upper()
+        elif str(row.get("kind") or "").endswith("_all"):
+            label += " · ALL MODELS"
+        out.append({"label": label[:24], "used_pct": round(used, 1), "window_min": mins,
+                    "resets_at": _epoch(row.get("resets_at"))})
+    if out:
+        return out
+    for key, label, mins in CLAUDE_NAMED:
+        w = limits.get(key)
+        if not isinstance(w, dict):
+            continue
+        used = _number(w.get("utilization_precise"))
+        used = _number(w.get("utilization")) if used is None else used
+        if used is not None:
+            out.append({"label": label, "used_pct": round(used, 1), "window_min": mins,
+                        "resets_at": _epoch(w.get("resets_at"))})
+    return out
+
+
+def claude_usage() -> dict:
+    base = {"id": "claude", "ok": False, "at": int(time.time()), "windows": [], "extras": []}
+    binary = _claude_bin()
+    if not binary:
+        return {**base, "note": "the Claude app's Claude Code program is not on this machine"}
+    got, why = _claude_ask(binary, "get_usage")
+    if got is None:
+        return {**base, "note": why}
+    limits = got.get("rate_limits")
+    if not isinstance(limits, dict):
+        signed_in = bool(got.get("subscription_type"))
+        return {**base, "note": "Claude Code gave no limits for this plan" if signed_in else
+                "Claude Code is signed out on the workstation (claude auth login)"}
+    windows = claude_windows(limits)
+    if not windows:
+        return {**base, "note": "Claude Code answered with no limits on it"}
+    extras = []
+    # Where the week's use went, by product, largest first: Claude's own split.
+    split = limits.get("seven_day_breakdown")
+    rows = split.get("rows") if isinstance(split, dict) and isinstance(split.get("rows"), list) else []
+    shares = [(_number(r.get("percent")), str(r.get("display_name") or ""))
+              for r in rows if isinstance(r, dict)]
+    for share, name in sorted((s for s in shares if s[0] and s[1]), reverse=True)[:3]:
+        extras.append({"k": name.upper()[:24], "v": f"{round(share)}% of the week's use"})
+    extra = limits.get("extra_usage")
+    if isinstance(extra, dict) and isinstance(extra.get("is_enabled"), bool):
+        extras.append({"k": "EXTRA USAGE", "v": "on" if extra["is_enabled"] else "off"})
+    return {**base, "ok": True, "plan": str(got.get("subscription_type") or "")[:24],
+            "windows": windows[:6], "extras": extras, "note": ""}
+
+
+def usage() -> dict:
+    with _usage_lock:
+        now = time.time()
+        if _usage_kept["got"] and now - _usage_kept["at"] < USAGE_KEEP_S:
+            return _usage_kept["got"]
+        # Side by side: each waits on a program of its own, and together they
+        # must still answer inside the time deck-api gives this route.
+        rows: dict = {}
+        asks = [threading.Thread(target=lambda n=n, f=f: rows.__setitem__(n, f()), daemon=True, name=f"usage-{n}")
+                for n, f in (("claude", claude_usage), ("chatgpt", chatgpt_usage))]
+        for t in asks:
+            t.start()
+        for t in asks:
+            t.join(max(CODEX_WAIT_S, CLAUDE_WAIT_S) + 8)
+        blank = {"ok": False, "at": int(now), "windows": [], "extras": [], "note": "the reader did not finish"}
+        got = {"at": int(now), "providers": [rows.get(n) or {"id": n, **blank} for n in ("claude", "chatgpt")]}
+        _usage_kept.update(at=now, got=got)
+        return got
+
+
 def main() -> int:
     if "--check" in sys.argv:
         print(json.dumps(snapshot(), indent=2))
@@ -948,6 +1326,9 @@ def main() -> int:
         return 0
     if "--monitors" in sys.argv:
         print(json.dumps(monitors(), indent=2))
+        return 0
+    if "--usage" in sys.argv:
+        print(json.dumps(usage(), indent=2))
         return 0
     threading.Thread(target=_audio_pump, daemon=True, name="audio").start()
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

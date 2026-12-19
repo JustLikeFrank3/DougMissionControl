@@ -30,6 +30,7 @@ const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
 const av = await import(pathToFileURL(path.join(UI, 'avatar.js')));
 const sec = await import(pathToFileURL(path.join(UI, 'secretary.js')));
 const dm = await import(pathToFileURL(path.join(UI, 'demeanor.js')));
+const use = await import(pathToFileURL(path.join(UI, 'usage.js')));
 
 let passed = 0;
 const failures = [];
@@ -2043,6 +2044,75 @@ test('demeanor: events he is told of come out as the gesture they mean', () => {
   assert.equal(d.mood, 'secretary', 'a meeting being recorded: no boredom, no fuss');
   d.setContext({ state: 'offline' }); run(1);
   assert.equal(d.mood, 'away');
+});
+
+/* ── AI usage ───────────────────────────────────────────────────────────── */
+
+test('time to a reset reads in the two coarsest units', () => {
+  const now = 1_797_600_000;
+  assert.equal(use.useLeft(0, now), '', 'no reset time is no countdown');
+  assert.equal(use.useLeft(now - 5, now), 'now');
+  assert.equal(use.useLeft(now + 20, now), '< 1 m');
+  assert.equal(use.useLeft(now + 45 * 60, now), '45 m');
+  assert.equal(use.useLeft(now + 5 * 3600 + 48 * 60, now), '5 h 48 m');
+  assert.equal(use.useLeft(now + 29 * 3600 + 120, now), '1 d 5 h');
+});
+
+test('a reset today is a clock time, another day carries its day', () => {
+  const now = new Date(2026, 11, 18, 18, 40).getTime() / 1000;      // a Friday
+  assert.equal(use.useWhen(new Date(2026, 11, 18, 23, 5).getTime() / 1000, now), '23:05');
+  assert.equal(use.useWhen(new Date(2026, 11, 19, 0, 26).getTime() / 1000, now), 'SAT 00:26');
+  assert.equal(use.useWhen(0, now), '');
+});
+
+test('a window shows what was read, and how far the clock is through it', () => {
+  const now = 1_797_600_000, week = 10080;
+  const w = use.useWindow({ label: 'WEEKLY', used_pct: 68.4, window_min: week,
+                            resets_at: now + week * 60 * 0.25 }, now);
+  assert.equal(w.pctText, '68%');
+  assert.equal(w.level, 'ok');
+  assert.ok(Math.abs(w.pace - 0.75) < 1e-9, 'three quarters of the week gone');
+  assert.equal(use.useWindow({ used_pct: 80, resets_at: now + 60 }, now).level, 'warn');
+  assert.equal(use.useWindow({ used_pct: 95, resets_at: now + 60 }, now).level, 'bad');
+  assert.equal(use.useWindow({ used_pct: 140, resets_at: now + 60 }, now).fill, 100, 'the bar stops at its end');
+  assert.equal(use.useWindow({ used_pct: 12 }, now).pace, null, 'no reset time, no pace to draw');
+});
+
+test('a reading from before the reset is unknown, never zero', () => {
+  const now = 1_797_600_000;
+  const w = use.useWindow({ label: '5 HOUR', used_pct: 41, resets_at: now - 600, window_min: 300 }, now);
+  assert.equal(w.over, true);
+  assert.equal(w.pct, null);
+  assert.equal(w.pctText, '—');
+  assert.equal(w.level, 'none', 'and it does not colour anything');
+  assert.equal(w.left, '');
+});
+
+test('a provider is live, old, or never read', () => {
+  const now = 1_797_600_000;
+  const win = [{ label: 'WEEKLY', used_pct: 27, resets_at: now + 9000, window_min: 10080 }];
+  assert.equal(use.useProvider({ id: 'claude', ok: true, at: now - 30, windows: win, plan: 'ultra' }, now).state, 'live');
+  assert.equal(use.useProvider({ id: 'claude', ok: true, at: now - use.STALE_S - 1, windows: win }, now).state, 'stale',
+    'numbers past a quarter of an hour are said to be old');
+  assert.equal(use.useProvider({ id: 'claude', ok: false, at: now - 30, windows: win }, now).state, 'stale',
+    'and so are numbers whose last asking failed');
+  const none = use.useProvider({ id: 'claude', ok: false, at: now, windows: [], note: 'no sign-in' }, now);
+  assert.deepEqual([none.state, none.name, none.note], ['none', 'CLAUDE', 'no sign-in']);
+  assert.equal(use.useProvider({ id: 'chatgpt', plan: 'prolite', windows: win, ok: true, at: now }, now).plan, 'PROLITE');
+});
+
+test('the DECK line names each plan by its fullest window', () => {
+  const now = 1_797_600_000, at = now - 10;
+  const w = (pct, left) => ({ label: 'W', used_pct: pct, resets_at: now + left, window_min: 10080 });
+  const data = { providers: [
+    { id: 'claude', ok: true, at, windows: [w(27, 9000), w(48, 9000), w(99, -60)] },
+    { id: 'chatgpt', ok: true, at, windows: [w(84, 9000)] }] };
+  assert.deepEqual(use.useSummary(data, now), { text: 'CLAUDE 48% · CHATGPT 84%', level: 'warn' },
+    'a window that has reset since its reading is not the fullest: it is unknown');
+  assert.deepEqual(use.useSummary({ providers: [{ id: 'claude', ok: false, windows: [] },
+                                                { id: 'chatgpt', ok: true, at, windows: [w(68, 9000)] }] }, now),
+    { text: 'CLAUDE — · CHATGPT 68%', level: 'ok' });
+  assert.deepEqual(use.useSummary(null, now), { text: '—', level: 'none' }, 'no answer is a dash, not zero percent');
 });
 
 if (failures.length) {
