@@ -47,6 +47,9 @@ for half a second, so it can miss short bursts. No SMART commands run here.
 The latest silent-partner-test scan supplies test outcomes and SMART warnings
 (health failure, failed test, reallocated, pending or uncorrectable sectors).
 The warning count only covers scanned disks. Skips and test errors appear
-separately. Temperature and running counts expire after 15 minutes.
+separately. All three count only drives still attached, matched by serial
+number: a drive that failed or was left out and has since been pulled is no
+longer counted. If an attached disk gives no serial number, nothing can be
+ruled out as gone and every drive in the results counts. Temperature and running counts expire after 15 minutes.
 Completed results persist as the last scan. Update the boot disk exclusion
 and disk inventory assumptions if the storage layout changes.
