@@ -29,8 +29,13 @@ long they take, the lookups counted, the watches kept, and whether the two
 workers are up. It opens the ledgers read-only and may write nowhere but
 /run/deck-acq. What it writes is numbers, and of a job only its kind, its
 stage and how it ended, each from a fixed list: never a product, a query, a
-price or an address. report.py passes that file on while it is fresh, and
-deck-api keeps its own list of what it will take (ACQ_NUMBERS, ACQ_WORDS).
+price or an address. With the counts goes a list of the last six jobs, each
+as the first eight characters of its id (random, and the name Douglas gives
+the owner for a job he handed over), its kind, its state and stage, how long
+ago it was queued and ended, how long it took, and whether it was begun again
+after a restart. report.py passes that file on while it is fresh, and
+deck-api keeps its own list of what it will take (ACQ_NUMBERS, ACQ_WORDS,
+and for a job ACQ_JOB_NUMBERS and ACQ_JOB_WORDS).
 Stop the service to return to the laptop's health alone.
 
 The laptop measures the hottest coretemp reading, memory used and BAT0,

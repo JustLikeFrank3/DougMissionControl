@@ -12,6 +12,9 @@ REGIONS = ("US", "CA", "GB", "DE", "FR", "IT", "AU", "NZ", "JP", "CH")
 MARKETS = ("facebook.com", "ebay.com", "ebay.co.uk", "ebay.ca", "ebay.de",
            "craigslist.org", "mercari.com", "gumtree.com", "offerup.com")
 ID = r"[0-9a-f]{32}"
+# One key for one request, chosen by whoever asks: sent again with the same key
+# (a retry after a lost answer), the job that was queued the first time is returned.
+KEY = r"[0-9a-f]{16,64}"
 MAX_IMAGE = 3_500_000
 
 # Product labels only, intentionally no free-form instructions or household context.
@@ -74,6 +77,7 @@ REQUEST = {
     "compare_to": LABEL, "url": URL, "region": REGION,
     "currency": CURRENCY, "image": string(MAX_IMAGE, description="Base64 PNG, JPEG or WebP"),
     "visual_hint": string(40, enum=["power_mac_g5", "mac_pro_2006_2012", "mac_pro_2019", "unknown"]),
+    "request_key": string(64, pattern=f"^{KEY}$", description="Idempotency key for this one request"),
 }
 WATCH = {"product": LABEL, "region": REGION, "currency": CURRENCY,
          "target": {"type": "number", "minimum": 0.01, "maximum": 1_000_000},
@@ -94,6 +98,8 @@ TOOLS = {
                              schema(WATCH, ("product", "region", "currency", "target"))),
     "shopping_list_watches": ("List active and recently cancelled watches.", schema({})),
     "shopping_cancel_watch": ("Stop future checks on a watch.", schema({"id": IDENT}, ("id",))),
+    "shopping_worker": ("Say which machine this worker is, what it is set up to do and whether it can "
+                        "take a job now.", schema({})),
 }
 
 
@@ -110,16 +116,29 @@ FINDINGS_SCHEMA = {
         "metrics": {"type": "object"},
     },
 }
+STATES = ("queued", "running", "completed", "cancelled", "failed", "incomplete", "interrupted")
+# Which machine did the work, said by that machine: a job's findings are its own, whoever passes them on.
+WORKER_SCHEMA = {
+    "type": "object", "required": ["node", "service"],
+    "properties": {"node": {"type": "string"}, "service": {"type": "string"}, "version": {"type": "string"},
+                   "modes": {"type": "array", "items": {"type": "string"}},
+                   "tools": {"type": "array", "items": {"type": "string"}},
+                   "search": {"type": "boolean"}, "vision": {"type": "boolean"},
+                   "running": {"type": "integer"}, "queued": {"type": "integer"},
+                   "capacity": {"type": "integer"}, "deadline_s": {"type": "integer"},
+                   "accepting": {"type": "boolean"}, "started": {"type": "number"}},
+}
 JOB_SCHEMA = {
     "type": "object", "required": ["id", "state", "stage", "elapsed_ms"],
-    "properties": {"id": IDENT, "state": {"enum": ["queued", "running", "completed", "cancelled",
-                                                 "failed", "incomplete", "interrupted"]},
+    "properties": {"id": IDENT, "state": {"enum": list(STATES)},
                    "stage": {"type": "string"}, "elapsed_ms": {"type": "integer"},
+                   "worker": {"type": "string"}, "resumed": {"type": "boolean"},
                    "result": FINDINGS_SCHEMA, "attempts": {"type": "array", "items": {"type": "object"}}},
 }
 OUTPUT_SCHEMA = {
     "type": "object", "required": ["ok"],
     "properties": {"ok": {"type": "boolean"}, "error": {"type": "string"}, "id": IDENT,
+                   "duplicate": {"type": "boolean"}, "worker": WORKER_SCHEMA,
                    "job": JOB_SCHEMA, "jobs": {"type": "array", "items": JOB_SCHEMA},
                    "watches": {"type": "array", "items": {"type": "object",
                                 "properties": WATCH | {"id": IDENT, "state": {"enum": ["active", "cancelled"]}}}}},

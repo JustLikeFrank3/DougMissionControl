@@ -628,6 +628,62 @@ check("a list nobody has looked at for hours is said to be old, there and with a
       ("It has not been looked at again since" in said() and "may be out of date" in said(),
        "it has not been looked at again for some time" in voice.caps_unsure()), (True, True))
 voice.REGISTRY.state["ts"] = real_now
+
+print("== 10b. a program that reads the list and does not keep it (the owner's conversation)")
+# The same program is loaded inside douglas-agent for the owner's conversation. It keeps no list:
+# it reads the pipeline's. Read once, at its start, the list was an hour old an hour later, and on
+# 2026-12-20 he was told with every message that it "has not been looked at again".
+from unittest.mock import patch
+import douglas_shopping
+keeper = voice.REGISTRY
+reader = voice.REGISTRY = caps.Registry(voice.CAPS_FILE, voice.CAPS_HISTORY, voice.CAPS_HOLD)
+voice.CAPS.update(said="", key=None, read=None)
+check("it reads the list when it starts, and not again while nothing was written",
+      (voice.caps_follow(), voice.caps_follow()), (True, False))
+reader.state["ts"] = time.time() - 7200               # as it would stand two hours on, never read again
+check("left at that, it would be said to be old", "It has not been looked at again since" in said(), True)
+voice.REGISTRY = keeper
+time.sleep(0.01)
+rounds()                                               # the pipeline looks again, and writes
+voice.REGISTRY = reader
+check("what the keeper writes is read again, and the list is not old",
+      (voice.caps_follow(), "It has not been looked at again since" in said(), voice.caps_unsure()),
+      (True, False, ""))
+# What that runtime has and the pipeline does not: the research worker, as he says he stands.
+os.environ.update(DOUG_SHOPPING_URL="https://old-man-doug.example:8443/mcp", DOUG_SHOPPING_TOKEN="synthetic-worker-token-for-tests")
+worker = {"ok": True, "worker": {"node": "dougacq", "service": "doug-shopping", "version": "1.1.0", "search": True,
+                                 "vision": False, "running": 0, "queued": 0, "capacity": 12, "accepting": True,
+                                 "modes": ["prices"], "tools": [], "deadline_s": 75, "started": 0.0}}
+def worker_entry(answer):
+    douglas_shopping.STATUS.update(at=0.0, got=None)
+    with patch.object(douglas_shopping, "call", lambda *a, **k: answer):
+        return caps.valid(dict(douglas_shopping.capability(), tools=[{"name": "shopping", "do": list(douglas_shopping.OPS)}]),
+                          "worker")
+before = said()
+voice.CAPS_MORE["shopping"] = worker_entry(worker)
+sp = said()
+working = next(line for line in sp.split("\n") if line.startswith("Working: "))
+check("the worker is among what works, by the name the house has for him and by what he is for",
+      ("research by Old Man Doug (DougAcquisitions)" in working, sp != before), (True, True))
+check("and is in the fuller account, with that he cannot buy",
+      ("research by Old Man Doug (DougAcquisitions)" in on("deck", "abilities", {"do": "list"}),
+       "he cannot buy" in on("deck", "abilities", {"do": "about", "about": "shopping"})), (True, True))
+voice.CAPS_MORE["shopping"] = worker_entry({"ok": False, "error": "shopping_worker_unavailable", "why": "refused"})
+sp = said()
+check("a worker that is down is not among what works, and why is said",
+      ("research by Old Man Doug" in next(line for line in sp.split("\n") if line.startswith("Working: ")),
+       "research by Old Man Doug" in sp,
+       "the research service on it is not running" in on("deck", "abilities", {"do": "about", "about": "shopping"})),
+      (False, True, True))
+check("ChatGPT's line, which cannot hand him work, is told nothing of how he stands",
+      "Old Man Doug" in on("chatgpt", "abilities", {"do": "list"}), False)
+voice.CAPS_MORE.clear()
+voice.REGISTRY = keeper
+voice.CAPS.update(said="", key=None)
+check("and without that runtime the list is as it was", said(), before)
+for name in ("DOUG_SHOPPING_URL", "DOUG_SHOPPING_TOKEN"):
+    os.environ.pop(name, None)
+
 kept_registry, kept_mod = voice.REGISTRY, voice.capmod
 voice.REGISTRY = voice.capmod = None
 voice.offer_tools()

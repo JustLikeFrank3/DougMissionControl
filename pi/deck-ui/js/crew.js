@@ -51,8 +51,30 @@ var WORKERS = 2;                 // the shopping worker runs two jobs at a time
 var QUEUE = 12;                  // and holds twelve
 var OLD_S = 45;                  // a reading older than this says how old it is
 var CAP_S = 1000000;             // deck-api passes on no number larger
+var JOBS = 5;                    // how many of his last jobs get a row each
 
 var ACQ = 'OLD MAN DOUG';
+
+/**
+ * One job he was handed, on a row: named by the start of its id, which is
+ * what Douglas gives when he hands it over. Its kind, how it stands and its
+ * times; never what it is about.
+ */
+function jobRow(j, age, now) {
+  var said = [MODE[j.mode] || 'a job'];
+  if (j.state === 'queued') {
+    said.push('waiting' + (j.ago_s != null ? ' ' + span(j.ago_s + age) : ''));
+  } else if (j.state === 'running') {
+    said.push(STAGE[j.stage] && j.stage !== 'queued' ? STAGE[j.stage] : 'running');
+    if (j.run_s != null) said.push(span(j.run_s + age));
+  } else {
+    said.push((ENDED[j.state] || 'ended') + (j.ended_ago_s == null ? ''
+      : ' ' + (j.ended_ago_s >= CAP_S ? 'more than 11 d' : fmtAgo(now - j.ended_ago_s - age, now)) + ' ago'));
+    if (j.took_s != null) said.push('took ' + span(j.took_s));
+  }
+  if (j.resumed) said.push('begun again after a restart');
+  return { k: 'job ' + j.id, v: said.join(' · '), bad: j.state === 'failed' };
+}
 
 /**
  * Old Man Doug's work and his health, from the live frame's `dougacq`.
@@ -114,12 +136,15 @@ export function acqView(peer, now) {
     rows.push({ k: 'waiting', v: many(r.jobs_queued, 'job') +
       (r.wait_s != null ? ' · the oldest for ' + span(r.wait_s + age) : '') });
   }
-  if (r.last_ago_s != null) {
+  var jobs = Array.isArray(r.jobs) ? r.jobs.slice(0, JOBS) : [];
+  jobs.forEach(function (j) { rows.push(jobRow(j, age, now)); });
+  // With each of them on a row of its own, the last one is among them and has no line apart.
+  if (!jobs.length && r.last_ago_s != null) {
     rows.push({ k: 'last job', bad: r.last_state === 'failed',
                 v: (ENDED[r.last_state] || 'ended') + ' ' +
                    (r.last_ago_s >= CAP_S ? 'more than 11 d' : fmtAgo(now - r.last_ago_s - age, now)) + ' ago' +
                    (r.last_s != null ? ' · took ' + span(r.last_s) : '') });
-  } else if (counted) {
+  } else if (!jobs.length && counted) {
     rows.push({ k: 'last job', v: 'none kept' });
   }
   if (r.searches != null) {

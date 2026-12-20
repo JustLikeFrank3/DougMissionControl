@@ -87,6 +87,159 @@
     "wait_s": 12
    }
   },
+  "jobs handed over": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 1,
+    "jobs_queued": 1,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 1,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 3,
+    "watches_matched": 1,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0,
+    "job_s": 4,
+    "job_mode": "prices",
+    "job_stage": "retrieve",
+    "wait_s": 2,
+    "jobs": [
+     {
+      "id": "3e45fcdd",
+      "state": "running",
+      "stage": "retrieve",
+      "mode": "prices",
+      "ago_s": 5,
+      "run_s": 4
+     },
+     {
+      "id": "91164071",
+      "state": "queued",
+      "stage": "queued",
+      "mode": "research",
+      "ago_s": 2
+     },
+     {
+      "id": "0a1b2c3d",
+      "state": "completed",
+      "mode": "prices",
+      "ago_s": 640,
+      "ended_ago_s": 596,
+      "took_s": 44.4
+     },
+     {
+      "id": "deadbeef",
+      "state": "failed",
+      "mode": "listing",
+      "ago_s": 3000,
+      "ended_ago_s": 2996,
+      "took_s": 2
+     },
+     {
+      "id": "feedface",
+      "state": "completed",
+      "mode": "compare",
+      "ago_s": 7300,
+      "ended_ago_s": 7196,
+      "took_s": 61,
+      "resumed": 1
+     },
+     {
+      "id": "00000006",
+      "state": "cancelled",
+      "mode": "value",
+      "ago_s": 9000,
+      "ended_ago_s": 8996,
+      "took_s": 1
+     }
+    ]
+   }
+  },
+  "jobs with little said of them": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0,
+    "jobs": [
+     {
+      "id": "aaaaaaaa",
+      "state": "running"
+     },
+     {
+      "id": "bbbbbbbb",
+      "state": "interrupted",
+      "ago_s": 100
+     },
+     {
+      "id": "cccccccc",
+      "state": "incomplete",
+      "ended_ago_s": 2000000,
+      "took_s": 75
+     }
+    ]
+   }
+  },
   "one job, nothing said of it": {
    "up": true,
    "ssh": true,

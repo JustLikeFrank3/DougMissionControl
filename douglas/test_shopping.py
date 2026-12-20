@@ -83,6 +83,46 @@ class ResearchFixtures(unittest.TestCase):
         self.assertEqual(got["coverage"], "incomplete")
         self.assertIn("no_matches", {row["status"] for row in got["attempts"]})
 
+    def test_a_page_about_one_product_vouches_for_its_price_and_a_shop_that_refuses_is_passed_over(self):
+        # As it was on 2026-12-20, asked for the price of a LIFX colour bulb: the maker's own page had the
+        # price, under a name that is not the name on the page ("SuperColor Smart Light 1-Pack"), and it was
+        # dropped; the first two results were shops that turn a program away, and no third was tried.
+        maker = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
+        wall = "https://www.bigshop.example/LIFX-Color-800lm-Edison-Screw/dp/B0FIXTURE"
+        refused = "https://www.depot.example/p/LIFX-E26-Light-Bulb"
+        shelf = "https://www.shelf.example/lifx-color-e26-bulb-range"
+        third = "https://www.lights.example/p/a19-smart"
+        one = {"@type": "Product", "name": "LIFX SuperColor Smart Light 1-Pack - 800 Lumens",
+               "additionalProperty": [{"@type": "PropertyValue", "name": "Fitting type", "value": "E26 Standard Edison Screw"}],
+               "offers": {"@type": "Offer", "price": 19.44, "priceCurrency": "USD",
+                          "availability": "https://schema.org/InStock"}}
+        pages = {maker: page("LIFX Color Smart Bulb 800lm | No Hub. Billions of Colors.", ["Billions of colours."], one),
+                 wall: page("Bigshop.example", ["Click the button below to continue shopping."]),
+                 refused: Failure("authorization_failure"),
+                 shelf: page("LIFX Color E26 bulb range", ["Every LIFX Color E26 bulb we stock."],
+                             [offer("LIFX SuperColor Tube T10", "T10", 29.98), offer("LIFX Candle", "CNDL", 44)]),
+                 third: page("LIFX Color A19 E26 Smart Bulb", ["LIFX Color bulb, A19."],
+                             offer("LIFX Color A19 E26 Smart Bulb", "A19", 24.99))}
+        hits = lambda query: [("LIFX - E26 - Light Bulbs", refused), ("LIFX Color, E26 Edison Screw", wall),
+                              ("LIFX Color Smart Bulb 800lm", maker), ("LIFX E26 range", shelf), ("LIFX A19", third)]
+        got, _ = self.run_worker(Request("prices", "LIFX Color E26 bulb"), pages, hits)
+        self.assertEqual([(o["price"], o["seller"], o["url"], o["availability"]) for o in got["offers"]],
+                         [(19.44, "www.lifx.example", maker, "InStock"), (24.99, "www.lights.example", third, "InStock")])
+        self.assertTrue(all(o["retrieved_at"] for o in got["offers"]))
+        # A page with several products vouches for none: its title has every word, and neither price is kept.
+        self.assertNotIn(shelf, [o["url"] for o in got["offers"]])
+        # What was not read is not a source, and is said to have been tried.
+        self.assertEqual([s["url"] for s in got["sources"]], [maker, shelf, third])
+        self.assertEqual([(a["status"], a["url"]) for a in got["attempts"] if a["action"] == "retrieve"],
+                         [("authorization_failure", refused), ("unsupported_interaction", wall), ("ok", maker),
+                          ("ok", shelf), ("ok", third)])
+        self.assertEqual(got["coverage"], "incomplete")
+        # A search whose results all refuse is given up after a few, not followed to the end.
+        many = {f"https://shop{n}.example/p/lifx": Failure("authorization_failure") for n in range(9)}
+        got, _ = self.run_worker(Request("prices", "LIFX Color E26 bulb"), many,
+                                 lambda query: [("LIFX", url) for url in many] if "buy" in query else [])
+        self.assertEqual((len([a for a in got["attempts"] if a["action"] == "retrieve"]), got["offers"]), (5, []))
+
     def test_apple_tower_visual_families_and_ambiguous_photo(self):
         from shopping.research import TOWERS, TOWER_DOCUMENTS
         docs = {url: page(TOWERS[code], ["PowerPC architecture" if code == "power_mac_g5" else "PCIe slots"])
@@ -201,7 +241,7 @@ class ServiceFixtures(unittest.TestCase):
 
     def test_mcp_tools_async_and_cancel(self):
         tools = self.rpc("tools/list")["result"]["tools"]
-        self.assertEqual(len(tools), 6)
+        self.assertEqual(len(tools), 7)
         self.assertEqual(self.rpc("initialize",protocolVersion="2025-06-18")["result"]["serverInfo"]["name"], "doug-shopping")
         job = self.shopping("research", product="AGV K6 S")["job"]
         self.assertTrue(self.started.wait(1))
@@ -236,7 +276,8 @@ class OwnerFixtures(unittest.TestCase):
     def voice(self, said, authorized=True, image=False):
         return SimpleNamespace(
             OWNER_RUNTIME=True, TURN=SimpleNamespace(ctx={"shopping_owner":authorized,"sent":image,"via":"deck","said":[said]}),
-            NOT_THE_OWNER=("chatgpt",), CONVO={"camera":False,"private":False}, SEEN={"image":b"fixture"},
+            NOT_THE_OWNER=("chatgpt",), CONVO={"camera":False,"private":False,"public_words":set()},
+            SEEN={"image":b"fixture"},
             words_of=lambda s:set(s.casefold().split()), COMMON=set(), near=lambda *_:False, egress=lambda *_:"",
             private_names=lambda s, **kwargs: ["Frank"] if "Frank" in s else [],
             addresses_in=lambda _:set(), attribution=douglas_attribution, E=lambda *_:"", OWNER="Frank")
@@ -274,7 +315,10 @@ class OwnerFixtures(unittest.TestCase):
             self.assertIn("authenticated",douglas_shopping.owner_call(self.voice(said,False),product="Seiko SRPE51"))
             call.assert_not_called()
             self.assertTrue(json.loads(douglas_shopping.owner_call(voice, product="Seiko SRPE51 bracelet"))["ok"])
-            call.assert_called_once_with("start",{"product":"Seiko SRPE51 bracelet"})
+            # What goes to the worker is the product and a key for this one request, and nothing else.
+            (op, sent), = (c.args for c in call.call_args_list)
+            self.assertEqual((op, sent["product"], set(sent)), ("start", "Seiko SRPE51 bracelet", {"product", "request_key"}))
+            self.assertRegex(sent["request_key"], r"^[0-9a-f]{32}$")
 
 
 if __name__ == "__main__":

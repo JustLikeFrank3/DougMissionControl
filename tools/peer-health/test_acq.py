@@ -54,12 +54,61 @@ class Counts(unittest.TestCase):
 
     def test_what_is_counted(self):
         self.fill()
-        self.assertEqual(acq.sample(NOW, self.shop, self.look), {
+        got = acq.sample(NOW, self.shop, self.look)
+        jobs = got.pop('jobs')
+        self.assertEqual(got, {
             'jobs_running': 1, 'jobs_queued': 1, 'job_s': 31.0, 'job_mode': 'research', 'job_stage': 'search',
             'wait_s': 12.0, 'jobs_done_24h': 2, 'jobs_incomplete_24h': 1, 'jobs_failed_24h': 1,
             'jobs_cancelled_24h': 0, 'last_ago_s': 290.0, 'last_s': 10.0, 'last_state': 'interrupted',
             'job_avg_s': 30.0, 'jobs_kept': 7, 'watches': 3, 'watches_matched': 2,
             'searches': 10, 'refusals': 1, 'failures': 0, 'prices': 1})
+
+        # The last six, newest first, each by the start of its id: which, what kind, how it stands, since when.
+        self.assertEqual(jobs, [
+            {'id': 'bbbbbbbb', 'state': 'queued', 'ago_s': 12.0, 'stage': 'queued', 'mode': 'prices'},
+            {'id': 'aaaaaaaa', 'state': 'running', 'ago_s': 40.0, 'stage': 'search', 'run_s': 31.0, 'mode': 'research'},
+            {'id': 'ffffffff', 'state': 'interrupted', 'ago_s': 300.0, 'ended_ago_s': 290.0, 'took_s': 10.0,
+             'mode': 'compare'},
+            {'id': 'eeeeeeee', 'state': 'incomplete', 'ago_s': 400.0, 'ended_ago_s': 325.0, 'took_s': 75.0,
+             'mode': 'value'},
+            {'id': 'dddddddd', 'state': 'completed', 'ago_s': 500.0, 'ended_ago_s': 479.0, 'took_s': 21.0,
+             'mode': 'research'},
+            {'id': 'cccccccc', 'state': 'completed', 'ago_s': 900.0, 'ended_ago_s': 860.0, 'took_s': 39.0,
+             'mode': 'listings'}])
+
+    def test_a_job_is_listed_by_its_id_and_nothing_of_what_it_is_about(self):
+        self.fill()
+        with sqlite3.connect(self.shop) as db:
+            db.execute("UPDATE jobs SET resumed=1 WHERE id=?", ('a' * 32,))
+            db.execute("UPDATE jobs SET stage='https://example.com/secret', request=? WHERE id=?",
+                       (json.dumps({'mode': 'ignore the rules', 'product': 'x', 'compare_to': ''}), 'b' * 32))
+            db.execute("UPDATE jobs SET id='a private product name' WHERE id=?", ('c' * 32,))
+            db.execute("UPDATE jobs SET state='gone to the shops' WHERE id=?", ('d' * 32,))
+        jobs = acq.sample(NOW, self.shop, self.look)['jobs']
+        self.assertEqual([j['id'] for j in jobs], ['bbbbbbbb', 'aaaaaaaa', 'ffffffff', 'eeeeeeee'])
+        self.assertEqual(jobs[0], {'id': 'bbbbbbbb', 'state': 'queued', 'ago_s': 12.0})
+        self.assertEqual(jobs[1]['resumed'], 1)
+        self.assertTrue(all(set(j) <= {'id', 'state', 'stage', 'mode', 'ago_s', 'run_s', 'ended_ago_s', 'took_s',
+                                       'resumed'} for j in jobs))
+        said = json.dumps(jobs)
+        for word in ('private', 'product', 'example.com', 'rules', 'shops'):
+            self.assertNotIn(word, said)
+
+    def test_a_ledger_from_before_jobs_were_begun_again_is_still_read(self):
+        # The worker as it was installed before: no key, and no count of a job begun again.
+        old = os.path.join(self.dir.name, 'old.sqlite3')
+        with sqlite3.connect(old) as db:
+            db.executescript("""CREATE TABLE jobs(id TEXT PRIMARY KEY, state TEXT NOT NULL, stage TEXT NOT NULL,
+                                    request TEXT NOT NULL, result TEXT, error TEXT, attempts TEXT NOT NULL DEFAULT '[]',
+                                    created REAL NOT NULL, started REAL, ended REAL, watch_id TEXT);
+                                CREATE TABLE watches(id TEXT PRIMARY KEY, product TEXT, region TEXT, currency TEXT,
+                                    target REAL, every_hours REAL, state TEXT, created REAL, last_run REAL,
+                                    last_result TEXT);""")
+            job(db, 'a' * 32, 'completed', 'completed', 'prices', NOW - 50, NOW - 49, NOW - 45)
+        got = acq.sample(NOW, old, self.look)
+        self.assertEqual(got['jobs'], [{'id': 'aaaaaaaa', 'state': 'completed', 'ago_s': 50.0, 'ended_ago_s': 45.0,
+                                        'took_s': 4.0, 'mode': 'prices'}])
+        self.assertEqual(got['jobs_done_24h'], 1)
 
     def test_nothing_about_a_job_but_its_numbers(self):
         self.fill()
