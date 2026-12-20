@@ -796,7 +796,10 @@ def door(path, method, url, role=None, body=None):
     if body is not None:
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    c.request(method, url, body=data, headers=headers)
+    try:
+        c.request(method, url, body=data, headers=headers)
+    except (BrokenPipeError, ConnectionResetError):
+        pass        # refused and shut before all of it was written (one too long): the answer is still there
     r = c.getresponse()
     raw = r.read()
     c.close()
@@ -837,6 +840,27 @@ def whole(tmp):
     check("no role, or a made-up one: refused at the door",
           door(sock, "GET", "/status")[0] == 403 and door(sock, "GET", "/status", "root")[0] == 403
           and door(sock, "POST", "/clean", "admin", {})[0] == 403)
+    # The head first, the rest half a second later, as a slow caller sends
+    # it. A door that answered at the head would have shut on the rest.
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(0.5)
+    s.connect(sock)
+    s.sendall(b"POST /clean HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n")
+    try:
+        early = s.recv(100)
+    except socket.timeout:
+        early = None
+    s.settimeout(5)
+    try:
+        s.sendall(b"{}")
+        answer = b""
+        while chunk := s.recv(65536):
+            answer += chunk
+    except OSError as e:
+        answer = type(e).__name__.encode()
+    s.close()
+    check("a refusal waits until all that was sent is read: nobody is left writing to a shut door",
+          early is None and answer.startswith(b"HTTP/1.0 403 "))
     st, got = door(sock, "GET", "/status", "owner")
     check("the owner reads him through the door", st == 200 and got["state"] == "docked" and got["rooms"] == ROOMS
           and got["switches"] == dict.fromkeys(ALL, False))
@@ -858,8 +882,9 @@ def whole(tmp):
               ("POST", "/command", {"command": "stop"}), ("POST", "/reset", {}), ("POST", "/map/delete", {}),
               ("GET", "/../etc/passwd", None), ("POST", "/clean/", {}), ("GET", "/state.json", None)))
           and broker.published == [])
-    check("a body that is not JSON, or too long, is refused before anything is read from it",
-          door(sock, "POST", "/clean", "owner", b"{not json")[0] in (400, 502)
+    check("a body that is not JSON, nested without end, or too long is refused and nothing is sent",
+          door(sock, "POST", "/clean", "owner", b"{not json")[0] == 400
+          and door(sock, "POST", "/clean", "owner", b"[" * 8000)[0] == 400
           and door(sock, "POST", "/clean", "owner", b" " * (walle.MAX_BODY + 1))[0] == 400 and broker.published == [])
 
     st, got = door(sock, "POST", "/clean", "owner", {"rooms": ["Kitchen"], "passes": 1, "screen": "panel",

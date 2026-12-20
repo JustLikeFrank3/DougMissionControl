@@ -549,6 +549,17 @@ Left as they are, and why:
 - mosquitto and python3-venv come from Debian's signed archive, not by
   hash. The bridge's own packages are by hash.
 
+The first run of the checks on GitHub (20 December 2026) found one more,
+which neither read had: the gateway's door refused a request with no role
+before taking what the caller had sent, so a caller still writing met a
+shut door and a broken pipe where the refusal should have been. It failed
+one run there and none here until tried under load (254 of 4,000). The
+door now takes what was sent before it answers, as deck-api does, and a
+test sends the head first and the rest half a second later. Mission
+Control always names a role and writes once, so nothing it asks was
+affected; node1 runs the door from before this until it is installed
+again.
+
 ## What the owner decided
 
 On 19 December 2026:

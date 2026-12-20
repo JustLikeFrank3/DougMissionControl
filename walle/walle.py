@@ -939,12 +939,16 @@ def handler(app):
             r = (self.headers.get("X-WallE-Role") or "").strip()
             return r if r in ROLES else None
 
-        def _req(self):
+        def _body(self):
+            """What the caller sent, unread as yet by anything else. It is
+            taken off the socket before any answer is written: a caller who is
+            refused while still writing gets a broken pipe where the refusal
+            should be. One too long is not read at all."""
             n = int(self.headers.get("Content-Length") or 0)
             if n < 0 or n > MAX_BODY:
+                self.close_connection = True
                 raise ValueError("bad length")
-            got = json.loads(self.rfile.read(n) or b"{}") if n else {}
-            return got if isinstance(got, dict) else {}
+            return self.rfile.read(n) if n else b""
 
         def do_GET(self):
             role = self._role()
@@ -965,13 +969,19 @@ def handler(app):
             self._json(404, {"error": "not found"})
 
         def do_POST(self):
-            role = self._role()
-            if role is None:
-                return self._json(403, {"error": "no role"})
             try:
-                req = self._req()
+                raw = self._body()
             except ValueError:
                 return self._json(400, {"error": "bad body"})
+            role = self._role()
+            if role is None:                   # read, never opened
+                return self._json(403, {"error": "no role"})
+            try:
+                req = json.loads(raw or b"{}")
+            except (ValueError, RecursionError):
+                return self._json(400, {"error": "bad body"})
+            if not isinstance(req, dict):
+                req = {}
             # Who is speaking, as deck-api passes it on. The owner's side says
             # which screen; Douglas's side says which line and the words.
             who = ({"screen": str(req.get("screen") or "")[:16]} if role == "owner" else
