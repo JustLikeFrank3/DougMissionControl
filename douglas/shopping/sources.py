@@ -18,6 +18,9 @@ from .contract import CURRENCIES, Invalid, public_url
 MAX_BYTES = 2_000_000
 TIMEOUT = 5
 USER_AGENT = "DougShopping/1 (public product research)"
+# How many results a search is asked for. The large shops come first and mostly turn a program
+# away; with six there was often nobody left to read after them. Still one request to the search API.
+RESULTS = 10
 EXCLUDED = {"script", "style", "noscript", "template", "svg", "nav", "footer", "header"}
 ISO_PRICE = re.compile(r"\b(" + "|".join(CURRENCIES) + r")\s?([\d,]+(?:\.\d{1,2})?)\b", re.I)
 SPECS = re.compile(r"compatib|fits?\b|dimensions?|\bmm\b|\bPCI[ -]?e\b|\bCUDA\b|power supply|"
@@ -29,6 +32,28 @@ SPECS = re.compile(r"compatib|fits?\b|dimensions?|\bmm\b|\bPCI[ -]?e\b|\bCUDA\b|
 
 class Failure(Exception):
     """A classified provider outcome, with no remote response data."""
+
+
+class Api:
+    """What a shop's own API has to be, to be a source of offers beside the pages that are read
+    (see docs/acquisitions/shopping.md, "More than one retailer"). An official API only, asked
+    with a key the owner signed up for under its terms: never a way round a page that refused.
+
+    `offers(product, region)` asks once and returns rows of plain values: title, model, price,
+    currency, url (the product's own page at that shop), and where the API gives them shipping,
+    availability, pickup (True), condition and seller. It raises Failure, as a search does. The
+    worker keeps a row only when its address is the shop's own (`domains`) and its name and model
+    are the product's, and marks it `origin: api`. The key never leaves `offers`: `address` is the
+    documented endpoint without it, and is what an attempt and a source are recorded under."""
+    name = ""               # one word, said with each offer: which API answered
+    title = ""              # the source's title, e.g. "Example Shop Products API (an API's answer)"
+    seller = ""             # the shop, where a row names no seller
+    domains = ()            # the shop's own addresses
+    quality = "retailer_api"            # or "marketplace_api"
+    address = ""            # the endpoint, without key or question
+
+    def offers(self, product, region):
+        raise Failure("search_unconfigured")
 
 
 def http_failure(code):
@@ -64,7 +89,7 @@ class Brave:
     def search(self, query, region):
         if not self.key:
             raise Failure("search_unconfigured")
-        params = {"q": query, "count": 6}
+        params = {"q": query, "count": RESULTS}
         if region:
             params["country"] = "GB" if region == "GB" else region
         request = Request("https://api.search.brave.com/res/v1/web/search?" + urlencode(params),
@@ -77,7 +102,7 @@ class Brave:
             hits = data.get("web", {}).get("results", [])
             if not isinstance(hits, list):
                 raise ValueError()
-            return [(clean(hit.get("title"), 140), hit["url"]) for hit in hits[:6]
+            return [(clean(hit.get("title"), 140), hit["url"]) for hit in hits[:RESULTS]
                     if isinstance(hit, dict) and isinstance(hit.get("url"), str)]
         except HTTPError as exc:
             raise http_failure(exc.code) from None

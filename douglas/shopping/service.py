@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from .contract import MODES, TOOLS, Budget, Invalid, Request, label, public_url, validate
+from .contract import MODES, PARTS, TOOLS, Budget, Invalid, Request, label, public_url, validate
 from .sources import image_type
 
 ACTIVE = ("queued", "running")
@@ -19,7 +19,7 @@ DEADLINE = 75
 MAX_ACTIVE = 12
 MAX_WATCHES = 24
 HISTORY = 100
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 class Cancelled(Exception):
@@ -119,7 +119,9 @@ class Store:
         running, queued = counts.get("running", 0), counts.get("queued", 0)
         return {"ok": True, "worker": {
             "node": self.node, "service": "doug-shopping", "version": VERSION,
-            "modes": list(MODES), "tools": list(TOOLS),
+            "modes": list(MODES), "parts": list(PARTS), "tools": list(TOOLS),
+            # Which shops' own APIs are set up beside the pages he reads: by name, never a key.
+            "apis": [str(name)[:20] for name in self.facts.get("apis") or ()][:8],
             "search": bool(self.facts.get("search")), "vision": bool(self.facts.get("vision")),
             "running": running, "queued": queued, "capacity": MAX_ACTIVE, "deadline_s": DEADLINE,
             "accepting": running + queued < MAX_ACTIVE and not self.stopping.is_set(),
@@ -272,6 +274,9 @@ class Store:
                 raise Invalid("Supply a product, public URL or image.")
             if fields.get("mode") == "compare" and not fields.get("compare_to"):
                 raise Invalid("Provide both products for a comparison.")
+            if "parts" in fields:
+                # Each part once, in the list's own order: the same request is the same request.
+                fields["parts"] = ",".join(part for part in PARTS if part in fields["parts"].split(","))
             return self.enqueue(Request(**fields), raw, key=asked_as)
         with self.guard, self.db:
             if name == "shopping_research_status":

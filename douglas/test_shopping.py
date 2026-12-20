@@ -17,7 +17,7 @@ from shopping.contract import Budget, Invalid, Request, public_url
 from shopping.mcp import answer, worker_settings
 from shopping.research import Research
 from shopping.service import Store
-from shopping.sources import Failure, parse_page, unique_public_ip
+from shopping.sources import Api, Failure, parse_page, unique_public_ip
 
 
 AGV = "https://www.agv.com/fixture/photochromic-k6"
@@ -122,6 +122,145 @@ class ResearchFixtures(unittest.TestCase):
         got, _ = self.run_worker(Request("prices", "LIFX Color E26 bulb"), many,
                                  lambda query: [("LIFX", url) for url in many] if "buy" in query else [])
         self.assertEqual((len([a for a in got["attempts"] if a["action"] == "retrieve"]), got["offers"]), (5, []))
+
+    def test_each_part_of_a_request_is_answered_or_said_not_to_be(self):
+        # As it was asked on 2026-12-20: the cheapest bulb, and beside the price its shipping, local
+        # pickup and whether it speaks a protocol. One job; each part comes back answered or not, and why.
+        maker = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
+        product, other = "LIFX Color E26 bulb", "LAN protocol"
+        says = "The LIFX Color E26 bulb speaks the LAN protocol over Wi-Fi."
+        one = {"@type": "Product", "name": product,
+               "offers": {"@type": "Offer", "price": 19.44, "priceCurrency": "USD",
+                          "availability": "https://schema.org/InStock"}}
+        ask = Request("prices", product, other, parts="shipping,pickup,stock,compatibility")
+        got, queries = self.run_worker(ask, {maker: page(product, [says], one)}, lambda q: [(product, maker)])
+        self.assertEqual(got["parts"], [
+            {"part": "prices", "answered": "partly", "why": "one_seller", "have": 1, "turned_away": 0},
+            {"part": "shipping", "answered": "no", "why": "not_given", "have": 0, "of": 1},
+            {"part": "pickup", "answered": "no", "why": "no_place", "have": 0, "of": 1},
+            {"part": "stock", "answered": "yes", "why": "", "have": 1, "of": 1},
+            # No page says outright that they work together: what the page does say is passed on, with its address.
+            {"part": "compatibility", "answered": "partly", "why": "mentions", "have": 1,
+             "mentions": [{"url": maker, "quality": "retailer_or_reference", "claim": says}]}])
+        self.assertEqual(got["sellers"], ["www.lifx.example"])
+        self.assertIn("Only one seller's price was verified: this is not a comparison across sellers.", got["unresolved"])
+        # The part that has searches of its own made them, with both names; the price searches were made as before.
+        self.assertEqual([q for q, _ in queries], [
+            product + " buy retailer price", product + " completed sales",
+            f"{product} {other} manufacturer compatibility", f"{product} {other} specifications"])
+        # A page that says so, at a shop: probable, and still not a yes.
+        fits = "The LIFX Color E26 bulb is compatible with the LAN protocol."
+        got, _ = self.run_worker(ask, {maker: page(product, [fits], one)}, lambda q: [(product, maker)])
+        self.assertEqual(got["parts"][-1], {"part": "compatibility", "answered": "partly", "why": "probable"})
+        # Two sellers: a comparison. One gives shipping and collection in store; the other neither, nor its stock.
+        here, there = "https://www.a.example/p/lifx-color-e26", "https://www.b.example/p/lifx-color-e26"
+        full = {"@type": "Product", "name": product, "offers": {
+            "@type": "Offer", "price": 24.99, "priceCurrency": "USD", "availability": "https://schema.org/InStock",
+            "availableDeliveryMethod": ["https://schema.org/OnSitePickup", "https://schema.org/ParcelService"],
+            "shippingDetails": {"@type": "OfferShippingDetails",
+                                "shippingRate": {"@type": "MonetaryAmount", "value": "0", "currency": "USD"}}}}
+        bare = {"@type": "Product", "name": product, "offers": {"@type": "Offer", "price": 22, "priceCurrency": "USD"}}
+        got, _ = self.run_worker(Request("prices", product, parts="shipping,pickup,stock,compatibility"),
+                                 {here: page(product, ["A bulb."], full), there: page(product, ["A bulb."], bare)},
+                                 lambda q: [(product, here), (product, there)])
+        self.assertEqual([(o["price"], o["shipping"], o["pickup"], o["origin"]) for o in got["offers"]],
+                         [(24.99, 0.0, True, "page"), (22.0, None, None, "page")])
+        self.assertEqual(got["parts"], [
+            {"part": "prices", "answered": "yes", "why": "", "have": 2},
+            {"part": "shipping", "answered": "partly", "why": "some", "have": 1, "of": 2},
+            # Which shops offer collection is on their pages; which store has it needs a place, and none is sent.
+            {"part": "pickup", "answered": "partly", "why": "store_unknown", "have": 1, "of": 2},
+            {"part": "stock", "answered": "partly", "why": "some", "have": 1, "of": 2},
+            {"part": "compatibility", "answered": "no", "why": "not_named"}])
+        self.assertNotIn("Only one seller", " ".join(got["unresolved"]))
+        # Nothing found at all: every part is said not to have been answered, none is left out.
+        got, _ = self.run_worker(Request("prices", product, parts="shipping,stock"), {}, lambda q: [])
+        self.assertEqual([(row["part"], row["answered"], row["why"]) for row in got["parts"]],
+                         [("prices", "no", "no_price"), ("shipping", "no", "no_price"), ("stock", "no", "no_price")])
+        # A request with no parts says how its own kind of work stands, and that is all.
+        got, _ = self.run_worker(Request("research", product), {maker: page(product, [says], one)},
+                                 lambda q: [(product, maker)])
+        self.assertEqual([row["part"] for row in got["parts"]], ["research"])
+
+    def test_a_shop_that_turned_him_away_is_not_asked_again_in_the_job(self):
+        # On 2026-12-20 eight requests were refused by five shops: three of them were second knocks at a
+        # door that had already said no, and each took the place of a shop that might have answered.
+        product = "LIFX Color E26 bulb"
+        maker = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
+        depot = "https://www.depot.example/p/LIFX-E26/1"
+        gone, kept = "https://www.small.example/old-page", "https://www.small.example/p/lifx-color-e26-bulb"
+        pages = {depot: Failure("authorization_failure"), gone: Failure("source_unavailable"),
+                 maker: page(product, ["A bulb."], offer(product, "E26", 19.44)),
+                 kept: page(product, ["A bulb."], offer(product, "E26", 21))}
+        # Two more addresses at the shop that refused: not in `pages`, so asking for either would fail the test.
+        hits = lambda q: [("LIFX E26", depot), ("LIFX E26 bulbs", "https://www.depot.example/b/LIFX/2"),
+                          ("LIFX", "https://www.depot.example/c/3"), ("LIFX old", gone), (product, maker), (product, kept)]
+        got, _ = self.run_worker(Request("prices", product), pages, hits)
+        tried = [(a["status"], a["url"]) for a in got["attempts"] if a["action"] == "retrieve"]
+        self.assertEqual(sorted(tried), sorted([("authorization_failure", depot), ("source_unavailable", gone),
+                                                ("ok", maker), ("ok", kept)]))
+        # A page that was missing says nothing of the shop's other pages: the next one there was read.
+        self.assertEqual({o["seller"] for o in got["offers"]}, {"www.lifx.example", "www.small.example"})
+        self.assertEqual(got["parts"][0], {"part": "prices", "answered": "yes", "why": "", "have": 2})
+
+    def test_a_shops_own_api_is_a_source_of_offers_and_is_marked_as_one(self):
+        product = "LIFX Color E26 bulb"
+        maker = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
+
+        class Shelf(Api):
+            name, title, seller = "shelf", "Shelf Products API (an API's answer, not a page)", "Shelf"
+            domains, address = ("shelf.example",), "https://api.shelf.example/v1/products"
+
+            def __init__(self, rows):
+                self.rows, self.asked = rows, []
+
+            def offers(self, product, region):
+                self.asked.append((product, region))
+                if isinstance(self.rows, Failure):
+                    raise self.rows
+                return self.rows
+        mine = "https://www.shelf.example/site/lifx-color-e26-smart-bulb/6522.p"
+        rows = [{"title": "LIFX Color E26 Smart Bulb", "model": "L3A19", "price": 21.5, "currency": "usd", "url": mine,
+                 "shipping": 0, "availability": "InStock", "pickup": True},
+                {"title": "LIFX Candle E12", "price": 9, "currency": "USD", "url": "https://www.shelf.example/site/candle/1.p"},
+                {"title": product, "price": 5, "currency": "USD", "url": "https://elsewhere.example/p/lifx"},
+                {"title": product, "price": "free", "currency": "USD", "url": mine},
+                {"title": product, "price": 7, "currency": "USD", "url": "https://www.shelf.example/account/secret"},
+                "nonsense"]
+        pages = {maker: page(product, ["A bulb."], offer(product, "E26", 19.44))}
+        run = lambda api, ask: Research(lambda q, r: [(product, maker)], lambda url, stop: (url, pages[url]),
+                                        lambda _: {}, (), [api]).run(ask, b"", lambda *_: None, lambda: None)
+        shelf = Shelf(rows)
+        got = run(shelf, Request("prices", product, region="US", parts="shipping,pickup"))
+        self.assertEqual(shelf.asked, [(product, "US")])            # asked once, for the product, and nothing else
+        by_api, = [o for o in got["offers"] if o["origin"] == "api"]
+        # The same things a page's offer carries, and what it is: an API's answer, from which API.
+        self.assertEqual({k: by_api[k] for k in ("price", "currency", "shipping", "pickup", "seller", "url", "via",
+                                                 "quality", "kind", "availability", "model")},
+                         {"price": 21.5, "currency": "USD", "shipping": 0.0, "pickup": True, "seller": "Shelf",
+                          "url": mine, "via": "shelf", "quality": "retailer_api", "kind": "asking",
+                          "availability": "InStock", "model": "L3A19"})
+        self.assertTrue(by_api["retrieved_at"])
+        # A price is kept only when it is the product's, whoever gave it: the candle is not, the row at
+        # another shop's address is vouched for by nobody, and a row that is not a price is not one.
+        self.assertEqual(sorted((o["price"], o["origin"]) for o in got["offers"]), [(19.44, "page"), (21.5, "api")])
+        # The API is a source under its own address (never a key), with nothing quoted as if from a page.
+        self.assertIn({"url": Shelf.address, "quality": "retailer_api", "title": Shelf.title, "excerpts": []},
+                      [{k: s[k] for k in ("url", "quality", "title", "excerpts")} for s in got["sources"]])
+        self.assertIn(("api", "ok", Shelf.address), [(a["action"], a["status"], a["url"]) for a in got["attempts"]])
+        self.assertEqual([(r["part"], r["answered"], r.get("have"), r.get("of")) for r in got["parts"]],
+                         [("prices", "yes", 2, None), ("shipping", "partly", 1, 2), ("pickup", "partly", 1, 2)])
+        # An API that turns the request away is an attempt that failed, said as one, and the pages are still read.
+        shut = Shelf(Failure("authorization_failure"))
+        got = run(shut, Request("prices", product))
+        self.assertIn(("api", "authorization_failure", Shelf.address),
+                      [(a["action"], a["status"], a["url"]) for a in got["attempts"]])
+        self.assertEqual(([o["origin"] for o in got["offers"]], [s["url"] for s in got["sources"]]), (["page"], [maker]))
+        self.assertEqual(got["coverage"], "incomplete")
+        # It is asked for what a thing costs and where, and for nothing else.
+        idle = Shelf(rows)
+        run(idle, Request("identify", product))
+        self.assertEqual(idle.asked, [])
 
     def test_apple_tower_visual_families_and_ambiguous_photo(self):
         from shopping.research import TOWERS, TOWER_DOCUMENTS
@@ -250,6 +389,16 @@ class ServiceFixtures(unittest.TestCase):
         self.assertEqual(self.shopping("research_status",id=job["id"])["job"]["state"], "cancelled")
         self.assertFalse(self.shopping("research", product="Private my password")["ok"])
         self.assertFalse(self.shopping("research", product="Public Item", transcript="hidden")["ok"])
+    def test_a_request_keeps_its_parts_and_the_worker_says_what_he_takes(self):
+        me = self.shopping("worker")["worker"]
+        self.assertEqual((me["parts"], me["apis"], me["version"]),
+                         (["shipping", "pickup", "stock", "compatibility"], [], "1.2.0"))
+        job = self.shopping("research", product="Model X146", mode="prices", parts="stock,shipping,stock")["job"]
+        # Each part once, in the list's order; and it is still one job of the kind it was asked as.
+        self.assertEqual(json.loads(self.store.row(job["id"])["request"])["parts"], "shipping,stock")
+        self.assertEqual(job["mode"], "prices")
+        for parts in ("shipping,warranty", "buy it", ""):
+            self.assertFalse(self.shopping("research", product="Model X146", parts=parts)["ok"], parts)
     def test_watch_persists_and_cancels(self):
         args = dict(product="Model X146", currency="USD", region="US", target=125)
         watch = self.shopping("create_watch", **args)

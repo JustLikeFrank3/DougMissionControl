@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
-from .contract import CURRENCIES, MARKETS, Attempt, Budget, Evidence, Invalid, domain_in, public_url
+from .contract import CURRENCIES, MARKETS, PARTS, Attempt, Budget, Evidence, Invalid, domain_in, public_url
 from .sources import ISO_PRICE, SPECS, Failure, clean, product_nodes
 
 MANUFACTURERS = {
@@ -40,6 +40,12 @@ TASKS = {
     "compare": ("manufacturer specifications", "retailer price"),
     "availability": ("retailer in stock price", "buy part number"),
 }
+# The kinds of work that are about what a thing costs and where: a shop's own API is asked for these,
+# and a result of these is a comparison only when more than one seller's price is in it.
+PRICED = ("prices", "listings", "availability")
+# How a shop answered when it would not let a program read: it is not asked again in the same job.
+# (Not a page that was missing or slow, which says nothing of the shop's other pages.)
+TURNED_AWAY = ("authorization_failure", "unsupported_interaction")
 PROFILES = (
     (r"CUDA|workstation|GPU|graphics card|RTX|Quadro|Precision|ThinkStation|Z[248] G", ("CPU architecture and exact workstation configuration",
          "PCIe generation, lanes and usable slots", "GPU length, thickness and clearance",
@@ -147,7 +153,11 @@ def exact_offer(offer, page, source, node):
         amount = 0.0 if str(rate.get("value")) in ("0", "0.0", "0.00") else dollars(rate.get("value"))
     seller = offer.get("seller")
     public_seller = clean(seller.get("name")) if isinstance(seller, dict) and seller.get("@type") == "Organization" else ""
+    methods = offer.get("availableDeliveryMethod")
+    collected = (any(str(m).rsplit("/", 1)[-1] == "OnSitePickup" for m in (methods if isinstance(methods, list) else [methods]))
+                 or bool(offer.get("availableAtOrFrom")))
     return {"price": price, "currency": currency, "kind": kind, "shipping": amount,
+            "pickup": True if collected else None, "origin": "page",
             "availability": "Sold" if kind == "completed_sale" else availability or None,
             "seller": public_seller or urlsplit(source["url"]).hostname,
             "url": source["url"], "retrieved_at": source["retrieved_at"],
@@ -156,6 +166,88 @@ def exact_offer(offer, page, source, node):
             "condition": (clean(offer.get("itemCondition"), 100).rsplit("/", 1)[-1]
                           or clean(page.meta.get("product:condition"), 100) or None),
             "quality": source["quality"]}
+
+
+def api_offer(row, api, at):
+    """An offer as a shop's own API gave it, in the shape a page's offer has. It is marked for what
+    it is (an API's answer, not a page that was read) and by which API; it vouches for that shop's
+    own addresses and no other; and it is matched to the product on its own name and model, as an
+    offer on a page with several products is."""
+    if not isinstance(row, dict):
+        return None
+    try:
+        url = public_url(row.get("url") or "")
+    except (Invalid, TypeError):
+        return None
+    price, currency = dollars(row.get("price")), clean(row.get("currency"), 3).upper()
+    if not price or currency not in CURRENCIES or not domain_in(urlsplit(url).hostname, api.domains):
+        return None
+    shipping = 0.0 if str(row.get("shipping")) in ("0", "0.0", "0.00") else dollars(row.get("shipping"))
+    return {"price": price, "currency": currency, "kind": "asking", "shipping": shipping,
+            "pickup": True if row.get("pickup") is True else None, "origin": "api", "via": api.name,
+            "availability": clean(row.get("availability"), 40) or None,
+            "seller": clean(row.get("seller"), 80) or api.seller, "url": url, "retrieved_at": at,
+            "title": clean(row.get("title"), 150), "model": clean(row.get("model"), 90) or None,
+            "condition": clean(row.get("condition"), 40) or None, "quality": api.quality}
+
+
+def answered(mode, parts, matched, assessment, other, sources, coverage, turned_away):
+    """Each part of what was asked, and whether the findings answer it: yes, partly or no, and why
+    as one word from a fixed list, with the counts it rests on. The kind of work is the first part.
+    A part that was asked and not answered is said to be that: never left out."""
+    asking = [o for o in matched if o["kind"] == "asking"]
+    of, sellers = len(asking), len({o["seller"] for o in asking})
+    rows = []
+
+    def row(part, state, why="", **more):
+        rows.append({"part": part, "answered": state, "why": why, **more})
+
+    def counted(part, have, none):
+        if not of:
+            row(part, "no", "no_price")
+        elif have == of:
+            row(part, "yes", have=have, of=of)
+        elif have:
+            row(part, "partly", "some", have=have, of=of)
+        else:
+            row(part, "no", none, have=0, of=of)
+
+    if mode in PRICED:
+        if not of:
+            row(mode, "no", "no_price", turned_away=turned_away)
+        elif mode == "prices" and sellers == 1:
+            row(mode, "partly", "one_seller", have=1, turned_away=turned_away)   # one price is not a comparison
+        else:
+            row(mode, "yes", have=sellers)
+    else:
+        row(mode, "yes" if coverage == "evidence_found" else "partly" if sources else "no",
+            "" if coverage == "evidence_found" else "incomplete")
+    for part in parts:
+        if part == "shipping":
+            counted(part, sum(o["shipping"] is not None for o in asking), "not_given")
+        elif part == "stock":
+            counted(part, sum(bool(o["availability"]) for o in asking), "not_said")
+        elif part == "pickup":
+            # Which shops offer collection is on their pages. Whether a store nearby has it needs a
+            # place, and no place is sent to this worker: that half is never answered here.
+            have = len({o["seller"] for o in asking if o.get("pickup")})
+            row(part, "partly" if have else "no", "store_unknown" if have else "no_place", have=have, of=sellers)
+        elif part == "compatibility":
+            verdict = (assessment or {}).get("verdict")
+            if not other:
+                row(part, "no", "not_named")
+            elif verdict in ("confirmed", "incompatible"):
+                row(part, "yes", verdict)
+            elif verdict == "probable":
+                row(part, "partly", "probable")
+            else:
+                # No page says so outright. What the pages do say of it is passed on as it stands, each
+                # line with its address: for the reader to weigh, not a verdict.
+                said = [{"url": s["url"], "quality": s["quality"], "claim": line}
+                        for s in sources for line in s["excerpts"] if related(other, line)][:3]
+                row(part, "partly" if said else "no", "mentions" if said else "not_said",
+                    **({"have": len(said), "mentions": said} if said else {}))
+    return rows
 
 
 def unpack(page, source):
@@ -331,8 +423,11 @@ def value_comparison(direct, offers, matched):
 
 
 class Research:
-    def __init__(self, search, fetch, vision, manufacturer_domains=()):
+    def __init__(self, search, fetch, vision, manufacturer_domains=(), apis=()):
         self.search, self.fetch, self.vision = search, fetch, vision
+        # Shops' own APIs, each asked with a key its owner signed up for: sources of offers beside
+        # the pages that are read. None is set up unless the worker's settings name one.
+        self.apis = tuple(apis)
         self.manufacturers = set(manufacturer_domains) | MANUFACTURERS
 
     def run(self, request, image, progress, checkpoint):
@@ -346,6 +441,9 @@ class Research:
         product, other = normal(request.product), normal(request.compare_to)
         visual, direct, direct_page = {}, None, None
         currency = request.currency or ISO_COUNTRY.get(request.region)
+        parts = tuple(part for part in PARTS if part in request.parts.split(",") and part != request.mode)
+        pages = 12 + 6 * ("compatibility" in parts)         # a part with searches of its own has pages of its own
+        shut = set()                # shops that turned a request away in this job: not asked again in it
 
         def observe(action, fn, url=""):
             checkpoint()
@@ -372,7 +470,7 @@ class Research:
             except Invalid:
                 return None
             key = urlsplit(url).netloc + urlsplit(url).path.rstrip("/")
-            if key in seen or len(seen) >= 12:
+            if key in seen or len(seen) >= pages or urlsplit(url).hostname in shut:
                 return None
             seen.add(key)
             def fetch_page():
@@ -384,6 +482,8 @@ class Research:
                 return landed, page, title
             resolved = observe("retrieve", fetch_page, url)
             if not resolved:
+                if attempts[-1]["status"] in TURNED_AWAY:
+                    shut.add(urlsplit(url).hostname)        # one refusal is the shop's answer for this job
                 return None
             landed, page, title = resolved
             if listing:
@@ -394,6 +494,7 @@ class Research:
                 # A page that came back and says nothing of the product (a shop's "are you a person"
                 # page under an ordinary title): it was not read, and it is not a source.
                 attempts[-1]["status"] = "unsupported_interaction"
+                shut.add(urlsplit(url).hostname)
                 return None
             seen.add(urlsplit(landed).netloc + urlsplit(landed).path.rstrip("/"))
             if any(s["url"].rstrip("/") == landed.rstrip("/") for s in sources):
@@ -476,6 +577,23 @@ class Research:
             if request.mode in ("compatibility", "compare", "listing", "value") and other:
                 search(other, "manufacturer specifications")
                 search(other if request.mode == "compare" else seed, "part number manual")
+            if "compatibility" in parts and product and other:
+                # Asked beside the prices: whether it works with something. Two searches of its own.
+                both = " ".join(dict.fromkeys([product, other]))
+                for suffix in ("manufacturer compatibility", "specifications"):
+                    search(both, suffix)
+            if request.mode in PRICED and product:
+                for api in self.apis:
+                    rows = observe("api", lambda: api.offers(product, request.region), api.address)
+                    if rows is None:
+                        continue
+                    at = utc()
+                    # The API's answer is a source of its own kind: the address is the API's, and
+                    # nothing of a page is quoted from it.
+                    sources.append({"url": api.address, "retrieved_at": at, "quality": api.quality,
+                                    "title": clean(api.title, 150), "excerpts": []})
+                    offers.extend(o for row in (rows if isinstance(rows, list) else [])[:20]
+                                  if (o := api_offer(row, api, at)) and o not in offers)
 
         except Budget:
             timed_out = True
@@ -497,7 +615,9 @@ class Research:
                         (not request.product and direct and o["url"] == direct["url"]))]
         compared = [o for o in offers if other and related(other, said(o))
                     and (not currency or o["currency"] == currency)]
-        assessment = comparison(product, other, sources) if request.mode in ("compatibility", "listing", "value") else None
+        assessment = (comparison(product, other, sources)
+                      if request.mode in ("compatibility", "listing", "value") or "compatibility" in parts and other
+                      else None)
         if assessment and re.search(r"Power Mac G5", product, re.I) and re.search(r"CUDA", product + " " + other, re.I):
             assessment["checks"].append("PowerPC architecture requires explicit OS, driver and CUDA evidence.")
             proof = next((s for s in sources if s["quality"] == "manufacturer" and
@@ -519,6 +639,9 @@ class Research:
             unresolved.append("No matching completed-sale price was verified. Asking prices alone do not establish sale value.")
         if request.mode in ("listings", "prices", "availability", "value") and not matched:
             unresolved.append("No matching asking price or availability was verified.")
+        sellers = list(dict.fromkeys(o["seller"] for o in matched if o["kind"] == "asking"))
+        if request.mode == "prices" and len(sellers) == 1:
+            unresolved.append("Only one seller's price was verified: this is not a comparison across sellers.")
         if visual:
             unresolved.append("Image observations are provisional. Confirm labels and seller claims with documentation.")
         problem = timed_out or any(a["status"] not in ("ok", "no_matches") for a in attempts)
@@ -542,10 +665,12 @@ class Research:
                     for candidate in (product, other)] if request.mode == "compare" else None,
                 "value_assessment": value_comparison(direct, offers, matched)
                 if request.mode in ("listing", "value") else None,
-                "unresolved": unresolved, "attempts": attempts,
+                "unresolved": unresolved, "attempts": attempts, "sellers": sellers[:8],
+                "parts": answered(request.mode, parts, matched, assessment, other, sources, coverage, len(shut)),
                 "metrics": {"workflow_ms": round((time.monotonic() - begin)*1000),
                             "calls": len(attempts), "search_ms": sum(a["ms"] for a in attempts if a["action"] == "search"),
                             "retrieval_ms": sum(a["ms"] for a in attempts if a["action"] == "retrieve"),
+                            "api_ms": sum(a["ms"] for a in attempts if a["action"] == "api"),
                             "vision_ms": sum(a["ms"] for a in attempts if a["action"] == "vision"),
                             "worker_text_model_calls": 0, "worker_cpu_ms": round((time.thread_time() - cpu)*1000),
                             "worker_peak_rss_kib": peak_rss}}

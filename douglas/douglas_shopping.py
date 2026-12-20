@@ -21,7 +21,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from shopping.contract import ID, MAX_IMAGE, MODES, REQUEST, TOOLS, WATCH, Invalid, label, public_url
+from shopping.contract import (ANSWERED, ID, MAX_IMAGE, MODES, PART_WHY, PARTS, REQUEST, TOOLS, WATCH, Invalid, label,
+                               public_url)
 
 OPS = {"start": "shopping_research", "status": "shopping_research_status",
        "cancel": "shopping_cancel_research", "watch": "shopping_create_watch",
@@ -62,6 +63,34 @@ NOT_HIS_WORK = re.compile(
     r"health|portraits?|pictures?|images?|photos?|gallery|album|paint\w*|draw\w*|sketch\w*)\b", re.I)
 WHO_IS = re.compile(r"\b(?:who|what)(?:'s|’s| is| was| are| does| do| can| could| did)\b|\btell me about\b|"
                     r"\bdescribe\b|\bremember\b", re.I)
+# What a request asks for beside its kind of work, by the owner's own words: each is a part of the one
+# job, answered in the worker's findings or said there, and under the reply, not to have been.
+PART_ASKS = (
+    ("shipping", re.compile(r"\bshipping\b|\bshipped\b|\bpostage\b|\bdeliver(?:y|ed)\b", re.I)),
+    ("pickup", re.compile(r"\bpick[\s-]?up\b|\bin[\s-]store\b|\bcollect(?:ion)?\b", re.I)),
+    ("stock", re.compile(r"\b(?:in|out of) stock\b|\bstock(?:ed)?\b|\bavailab\w+", re.I)),
+    ("compatibility", re.compile(r"\bcompatib\w+|\bworks? with\b|\bfits?\b|\bprotocol\b", re.I)),
+)
+# A part in the program's words, and why it was not answered: chosen by the worker's one word from
+# his fixed list, with his counts. Nothing he wrote is repeated.
+PART_NAMES = {"prices": "the price comparison", "listings": "where it is sold", "availability": "whether it is in stock",
+              "shipping": "shipping costs", "pickup": "local pickup", "stock": "stock",
+              "compatibility": "compatibility"}
+PART_SAID = {
+    "no_price": "no matching price was verified",
+    "one_seller": "one seller's price was verified, which is not a comparison across retailers",
+    "not_given": "no page he read gives a shipping price that holds for every buyer",
+    "some": "given for {have} of {of} prices",
+    "not_said": "no page he read says",
+    "no_place": "no page he read says it can be collected, and he is sent no place to ask about stores nearby",
+    "store_unknown": ("{have} of {of} sellers offer collection in store; which stores have it was not asked, as he "
+                      "is sent no place"),
+    "not_named": "what it should work with was not named",
+    "mentions": "no page he read says so outright; what they do say of it is in his findings",
+    "probable": "probable, not confirmed",
+    "incomplete": "his findings are incomplete",
+    "not_taken": "his research service is from before a request could have parts",
+}
 WAIT_S = 12.0                 # how long a turn waits for a job it has just handed over, before going on
 SHOPPING_TURN = re.compile(
     r"\b(?:buy|shopping|purchase|price|listing|marketplace|ebay|craigslist|seller|"
@@ -239,6 +268,7 @@ def status(max_age=45.0):
                 if type(mine.get(key)) is kind:
                     got[key] = mine[key][:40] if kind is str else mine[key]
             got["modes"] = [m for m in mine.get("modes") or [] if m in MODES]
+            got["parts"] = [p for p in mine.get("parts") or [] if p in PARTS]      # none: from before parts
             if got.get("search") is False:
                 got["why"] = "no_search"       # he answers, and has no search key: he can fetch, not find
         elif said.get("error") == "Unknown shopping tool.":
@@ -287,6 +317,46 @@ def cheapest(offers, most=5):
     return sorted((o for o in offers if isinstance(o.get("price"), (int, float))), key=cost)[:most]
 
 
+def parts_asked(text):
+    """Which parts a message asks for beside the research itself, in the list's own order."""
+    return [part for part, words in PART_ASKS if words.search(text)]
+
+
+def part_rows(detail):
+    """How each part of a request stands, as the worker reports it, held to its shape: a part and a
+    kind of work from the lists, yes, partly or no, one word of why, and his counts."""
+    rows = []
+    for row in (detail or {}).get("parts") or []:
+        if (isinstance(row, dict) and row.get("part") in (*MODES, *PARTS) and row.get("answered") in ANSWERED
+                and (row.get("why") or "") in ("", *PART_WHY)):
+            rows.append({"part": row["part"], "answered": row["answered"], "why": row.get("why") or "",
+                         **{key: row[key] for key in ("have", "of", "turned_away") if type(row.get(key)) is int},
+                         **({"mentions": row["mentions"][:3]} if isinstance(row.get("mentions"), list) else {})})
+    return rows[:8]
+
+
+def gaps(rows):
+    """Which parts of what was asked were not answered, or only in part, and why: this program's
+    words. "" where each part was answered."""
+    said = []
+    for row in rows or ():
+        if row.get("answered") not in ("partly", "no"):
+            continue
+        why = PART_SAID.get(row.get("why") or "", "").format(have=row.get("have", 0), of=row.get("of", 0))
+        how = "in part" if row["answered"] == "partly" else "not answered"
+        said.append(f"{PART_NAMES.get(row.get('part'), str(row.get('part'))[:20])} ({how}" + (f": {why}" if why else "") + ")")
+    return "Asked for and not fully answered: " + "; ".join(said) + "." if said else ""
+
+
+def owners_words(voice, product, spoken):
+    """Whether a product's name may go outside: it is made of words the owner said, and names nobody."""
+    named = voice.private_names(product, firsts=True)
+    known_people = voice.attribution.registry(voice.E("MEMORY_ENTITIES", ""), voice.OWNER)
+    extra = voice.words_of(product) - (spoken | voice.COMMON | MODEL_WORDS)
+    return not (named is None or named or voice.words_of(product) & known_people.keys()
+                or voice.egress("search", {"query": product}) or any(not voice.near(word, spoken) for word in extra))
+
+
 def by_line(job):
     """Whose work a job is: said with every result, from what the worker says of himself."""
     return {"worker": worker_name(), "role": ROLE, **({"node": str(job["worker"])[:40]} if job.get("worker") else {})}
@@ -319,6 +389,8 @@ def projection(got, source=None):
     picked = {key: detail.get(key) for key in ("coverage", "identity", "confidence", "product_query", "compare_to",
                                               "unresolved", "compatibility", "market_ranges", "comparison_ranges",
                                               "listing", "visual", "value_assessment", "product_comparison")}
+    if rows := part_rows(detail):
+        picked["parts"] = rows           # each part of what was asked: answered, in part, or not, and why
     picked["products"] = detail["products"][:2]
     picked["offers"] = cheapest(detail["offers"])
     picked["comparison_offers"] = detail["comparison_offers"][:2]
@@ -540,8 +612,9 @@ def done_line(row, got):
     found = (f"{len(detail.get('sources') or [])} sources read"
              + (f", lowest asking price {best['price']:g} {best['currency']} at {best.get('seller') or 'a seller'} "
                 f"({best['url']}, retrieved {best.get('retrieved_at')})" if best else ", no matching price verified"))
-    return (f"{name} has finished research job {short}{mode}: {found}. Ask me for his findings and I will go "
-            "through them with their sources.")
+    short_of = gaps(part_rows(detail))
+    return (f"{name} has finished research job {short}{mode}: {found}. " + (short_of + " " if short_of else "")
+            + "Ask me for his findings and I will go through them with their sources.")
 
 
 def done_note(row, got):
@@ -575,13 +648,14 @@ def start_notice(convo, text):
 HANDOFF_ASK = (
     "You are shown what one person said to an assistant, oldest first. The last line is what they said "
     "just now: it asks for a product to be researched. Say what is to be researched, as JSON on one "
-    "line with two keys. \"product\": the product, in two to six words, the brand and model or type "
+    "line with three keys. \"product\": the product, in two to six words, the brand and model or type "
     "first, using only words the person used; leave out words that are not part of its name (cheapest, "
     "best, compatible, reputable, new, for my desk). \"mode\": one of prices (what it costs, the "
     "cheapest, a price comparison), listings (where it is sold), availability (whether it is in stock), "
     "compatibility (whether it fits or works with something), identify (which model it is), research "
-    "(anything else). If what they said does not name a product, answer {\"product\": \"\"}. Reply "
-    "with the JSON and nothing else.")
+    "(anything else). \"with\": only if they ask whether it fits or works with something, that thing in "
+    "one to five of the person's own words (a model, a part, a standard, a protocol); otherwise \"\". If what "
+    "they said does not name a product, answer {\"product\": \"\"}. Reply with the JSON and nothing else.")
 
 
 def handoff(voice, asked, said):
@@ -603,7 +677,23 @@ def handoff(voice, asked, said):
     except (Invalid, ValueError, TypeError, AttributeError, OSError):
         return None
     mode = got.get("mode") if got.get("mode") in ("prices", "listings", "availability", "identify", "research") else "prices"
-    return {"op": "start", "mode": mode, "product": product}
+    want = {"op": "start", "mode": mode, "product": product}
+    # One request is one job, whatever it asks beside the price: the parts go with it, and the
+    # worker says of each whether he answered it.
+    parts = [part for part in parts_asked(REPORT_BACK.sub(" ", asked))
+             if not (part == "stock" and mode == "availability")]
+    if parts:
+        want["parts"] = ",".join(parts)
+    if "compatibility" in parts:
+        try:
+            other = label(str(got.get("with") or ""))
+        except Invalid:
+            other = ""
+        # What it is to work with goes only in the owner's own words, as the product does.
+        if other and other.casefold() != product.casefold() and owners_words(
+                voice, other, voice.words_of(asked) | set(voice.CONVO.get("public_words") or ())):
+            want["compare_to"] = other
+    return want
 
 
 def worker_ask(asked):
@@ -621,7 +711,9 @@ HANDED = ("[This program has just handed that research to {name}, the research w
           "price with its currency and the seller, the shipping where it is given, the address of the source it "
           "came from, and when he retrieved it. Say what he could not verify (it is listed as unresolved), which "
           "shops he tried and could not read (could_not_read), and what was asked for that his findings do "
-          "not cover. Add no price, shop, fact or address that is "
+          "not cover. Where his findings list parts, go through each part that was asked for: what he found for "
+          "it, or that it was answered only in part or not at all, and why. A price marked origin api is a "
+          "shop's own API answer, not a page he read: say so. Add no price, shop, fact or address that is "
           "not in his findings, and do no search of your own. Nothing was bought and nothing can be: he "
           "researches, and buying is the owner's. " + TO_THE_OWNER + "]")
 HANDED_WAITING = ("[This program has just handed that research to {name}, the research worker ({role}), as the "
@@ -647,7 +739,8 @@ JOB_READ = ("[This program has just read, for you, the job that was handed to {n
             "id by its first eight characters. If it has findings, report them in a few sentences: each price "
             "with its currency and the seller, the shipping where it is given, the address of the source it came "
             "from, and when he retrieved it; what he could not verify, and which shops he tried and could not read. "
-            "If it has none yet, say how it stands. "
+            "Where it lists parts, say of each part that was asked for what he found, or that it was not answered "
+            "and why. If it has none yet, say how it stands. "
             "Add no price, shop, fact or address that is not in it, and do no search of your own.]")
 NO_ANSWER = ("[This program asked the research worker for you and got no usable answer. What came back follows, "
              "as a lookup you made. Say plainly what it says, and nothing about his work that it does not say.]")
@@ -711,6 +804,9 @@ def footer(ctx, reply):
     missing = [(url, at) for url, at in ctx.get("shopping_sources") or () if bare(url) not in reply]
     where = ("Sources, as he retrieved them: " + "; ".join(f"{url} ({at})" if at else url for url, at in missing) + "."
              if missing else "")
+    # And which parts of what was asked were not answered: said here whatever he wrote, so that a
+    # part nobody answered is never passed over.
+    where = " ".join(filter(None, [where, gaps(ctx.get("shopping_parts"))]))
     if short in reply and name.casefold() in reply.casefold():
         return f"({where})" if where else ""
     took = ctx.get("shopping_ms")
@@ -780,11 +876,7 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
                 return "Use a public product name or model with personal details omitted."
             # A product identifier from memory never goes outside. Product terminology may
             # be reformulated, and a current owner-uploaded image can be inspected locally.
-            named = voice.private_names(product, firsts=True)
-            known_people = voice.attribution.registry(voice.E("MEMORY_ENTITIES", ""), voice.OWNER)
-            extra = voice.words_of(product) - (spoken | voice.COMMON | MODEL_WORDS)
-            if (named is None or named or voice.words_of(product) & known_people.keys() or voice.egress("search", {"query": product})
-                    or any(not voice.near(word, spoken) for word in extra)):
+            if not owners_words(voice, product, spoken):
                 return ("Use product identifiers from the owner's current request. "
                         "Apply private equipment and preferences locally when interpreting findings.")
         if "url" in args:
@@ -815,12 +907,25 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
                 return "The picture stays with Douglas. Use local visual clues or the owner's public model label."
         elif use_image:
             return "Images are available only for a new research request."
+    # The parts of a request: words from the list, each once, and only with a request that starts a job.
+    given = str(args.pop("parts", "") or "").split(",")
+    asked_parts = [part for part in PARTS if part in given and part != args.get("mode")] if op == "start" else []
+    if asked_parts:
+        args["parts"] = ",".join(asked_parts)
+    untaken = []
     if op == "start":
         # One key for this request: a second try after an answer lost on the way is the same job.
         args["request_key"] = request_key(chat, ctx.get("began"), args)
     response = call(op, args)
     if op == "start" and not response["ok"] and response.get("why") in ("timeout", "unreachable", "bad_answer"):
         time.sleep(0.5)
+        response = call(op, args)
+    if (op == "start" and asked_parts and not response["ok"]
+            and response.get("error") == "Unknown or missing shopping request fields."):
+        # A worker from before requests had parts: asked once more for the research alone, under the
+        # same key, and the parts are said under the reply not to have been taken.
+        args.pop("parts")
+        untaken = asked_parts
         response = call(op, args)
     if op == "start" and not response["ok"] and response.get("error") == "Unknown or missing shopping request fields.":
         # A worker from before requests had keys: asked once more without one, as it always was.
@@ -854,6 +959,12 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
                 row["job"] == job.get("id") for row in LEDGER.waiting()):
             LEDGER.settle(job["id"], job, told=True)      # read here: not said a second time when it is found ended
     got = projection(response, source)
+    if isinstance(got.get("findings"), dict):
+        if untaken:
+            got["findings"]["parts"] = (got["findings"].get("parts") or []) + [
+                {"part": part, "answered": "no", "why": "not_taken"} for part in untaken]
+        # How each part stands: kept for the line under his reply.
+        ctx["shopping_parts"] = got["findings"].get("parts") or []
     # Where each price came from and when: kept for the line under his reply, in case he gives the
     # shop's name and leaves its address out.
     ctx["shopping_sources"] = [(o["url"], o.get("retrieved_at") or "") for o in (got.get("findings") or {}).get("offers") or []
@@ -865,7 +976,8 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
         packed = json.dumps(got, ensure_ascii=False, separators=(",", ":"))
         if len(packed) > 7300:
             picked = got["findings"]
-            got["findings"] = {key: picked[key] for key in ("coverage", "identity", "sources", "unresolved")}
+            got["findings"] = {key: picked[key] for key in ("coverage", "identity", "sources", "unresolved", "parts")
+                               if key in picked}
             got["findings"]["detail"] = "Inspect the numbered sources for the supporting evidence."
             packed = json.dumps(got, ensure_ascii=False, separators=(",", ":"))
     if len(packed) > 7300:
@@ -908,7 +1020,9 @@ def definition(voice):
         f"him, and you can: never say you cannot hand work to {name}. Prefer it over web search for shopping. "
         "worker says who he is, whether he answers and what he was lately given. For start, use public product "
         "words and URL from the owner's words in this conversation. Supply compare_to when it is a public part "
-        "or model named by the owner. "
+        "or model named by the owner. When the owner asks for more than the price (shipping, pickup, stock, "
+        "compatibility), name those in parts, comma-separated: it is still one job, and his findings say of "
+        "each part whether it was answered. "
         "Keep memories and preferences local, distinguish ownership, prior ownership, consideration, research "
         "for others, and confirmed versus inferred preferences. Do not write a preference or purchase from "
         "an inquiry. If needed, use a scoped memory read to personalize after receiving evidence. "

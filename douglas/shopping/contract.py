@@ -11,6 +11,13 @@ CURRENCIES = ("USD", "CAD", "GBP", "EUR", "AUD", "NZD", "JPY", "CHF")
 REGIONS = ("US", "CA", "GB", "DE", "FR", "IT", "AU", "NZ", "JP", "CH")
 MARKETS = ("facebook.com", "ebay.com", "ebay.co.uk", "ebay.ca", "ebay.de",
            "craigslist.org", "mercari.com", "gumtree.com", "offerup.com")
+# What a request may ask for beside its kind of work: each is answered in the findings, or said
+# there not to have been, and why. One request is one job, however many parts it has.
+PARTS = ("shipping", "pickup", "stock", "compatibility")
+# How a part stands in the findings, and why, as words from fixed lists: never a sentence.
+ANSWERED = ("yes", "partly", "no")
+PART_WHY = ("no_price", "one_seller", "not_given", "some", "not_said", "no_place", "store_unknown",
+            "not_named", "mentions", "probable", "confirmed", "incompatible", "incomplete")
 ID = r"[0-9a-f]{32}"
 # One key for one request, chosen by whoever asks: sent again with the same key
 # (a retry after a lost answer), the job that was queued the first time is returned.
@@ -78,6 +85,8 @@ REQUEST = {
     "currency": CURRENCY, "image": string(MAX_IMAGE, description="Base64 PNG, JPEG or WebP"),
     "visual_hint": string(40, enum=["power_mac_g5", "mac_pro_2006_2012", "mac_pro_2019", "unknown"]),
     "request_key": string(64, pattern=f"^{KEY}$", description="Idempotency key for this one request"),
+    "parts": string(60, pattern="^(?:{0})(?:,(?:{0}))*$".format("|".join(PARTS)),
+                    description="What else was asked, comma-separated: " + ", ".join(PARTS)),
 }
 WATCH = {"product": LABEL, "region": REGION, "currency": CURRENCY,
          "target": {"type": "number", "minimum": 0.01, "maximum": 1_000_000},
@@ -113,6 +122,11 @@ FINDINGS_SCHEMA = {
         "offers": {"type": "array", "items": {"type": "object"}},
         "compatibility": {"type": ["object", "null"]},
         "unresolved": {"type": "array", "items": {"type": "string"}},
+        "parts": {"type": "array", "items": {"type": "object", "required": ["part", "answered", "why"],
+                  "properties": {"part": {"type": "string"}, "answered": {"enum": list(ANSWERED)},
+                                 "why": {"enum": ["", *PART_WHY]}, "have": {"type": "integer"},
+                                 "of": {"type": "integer"}, "mentions": {"type": "array"}}}},
+        "sellers": {"type": "array", "items": {"type": "string"}},
         "metrics": {"type": "object"},
     },
 }
@@ -122,6 +136,8 @@ WORKER_SCHEMA = {
     "type": "object", "required": ["node", "service"],
     "properties": {"node": {"type": "string"}, "service": {"type": "string"}, "version": {"type": "string"},
                    "modes": {"type": "array", "items": {"type": "string"}},
+                   "parts": {"type": "array", "items": {"type": "string"}},
+                   "apis": {"type": "array", "items": {"type": "string"}},
                    "tools": {"type": "array", "items": {"type": "string"}},
                    "search": {"type": "boolean"}, "vision": {"type": "boolean"},
                    "running": {"type": "integer"}, "queued": {"type": "integer"},
@@ -172,10 +188,11 @@ class Request:
     region: str = ""
     currency: str = ""
     visual_hint: str = ""
+    parts: str = ""
 
 
 class Attempt(TypedDict):
-    action: Literal["search", "retrieve", "vision"]
+    action: Literal["search", "retrieve", "vision", "api"]
     status: str
     ms: int
     url: str

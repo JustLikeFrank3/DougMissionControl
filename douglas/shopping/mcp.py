@@ -146,9 +146,14 @@ def main():
     if vision_url and urlsplit(vision_url).hostname not in ("localhost", "127.0.0.1", "::1"):
         raise SystemExit("The image processing endpoint must be local to the shopping worker.")
     domains = os.environ.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
-    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, retrieve, Vision(vision_url).inspect, domains)
+    # Shops' own APIs (sources.Api) would be made here from their keys in the private settings. None
+    # is: each needs a sign-up that is the owner's to make (docs/acquisitions/shopping.md).
+    apis = ()
+    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, retrieve, Vision(vision_url).inspect, domains,
+                        apis)
     store = Store(os.environ.get("DOUG_SHOPPING_STATE", "/var/lib/doug-shopping"), research,
-                  facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url)})
+                  facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url),
+                         "apis": [api.name for api in apis]})
     with server((os.environ.get("DOUG_SHOPPING_HOST", "127.0.0.1"),
                  int(os.environ.get("DOUG_SHOPPING_PORT", "9116"))), token, store) as http:
         signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=http.shutdown, daemon=True).start())
