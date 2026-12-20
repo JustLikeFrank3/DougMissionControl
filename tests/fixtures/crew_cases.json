@@ -1,0 +1,1266 @@
+{
+ "now": 1800000000,
+ "acq": {
+  "idle": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "working": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 2,
+    "jobs_queued": 1,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 1,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 3,
+    "watches_matched": 1,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 1,
+    "recovery": 0,
+    "job_s": 31,
+    "job_mode": "research",
+    "job_stage": "search",
+    "wait_s": 12
+   }
+  },
+  "one job, nothing said of it": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 1,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "a worker down": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 0,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 2,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "failed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "a failed ssd": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 1,
+    "ssd_failed": 1,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "no job count": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "research": 1
+   }
+  },
+  "an old reading": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999930,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "long ago": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998,
+   "as_of": 1799999996,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1000000,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "no reading": {
+   "up": true,
+   "ssh": true,
+   "last_alive": 1799999998
+  },
+  "no ssh": {
+   "up": true,
+   "ssh": false,
+   "last_alive": 1799999998
+  },
+  "offline": {
+   "up": false,
+   "ssh": false,
+   "last_alive": 1799992800,
+   "reports": {
+    "cpu_pct": 3,
+    "load": 0.1,
+    "cores": 4,
+    "disk_pct": 3,
+    "recovery_pct": 1,
+    "up_h": 24.9,
+    "svc_shopping": 1,
+    "svc_research": 1,
+    "jobs_running": 0,
+    "jobs_queued": 0,
+    "jobs_done_24h": 2,
+    "jobs_incomplete_24h": 0,
+    "jobs_failed_24h": 0,
+    "jobs_cancelled_24h": 0,
+    "jobs_kept": 2,
+    "last_ago_s": 1400,
+    "last_s": 41,
+    "last_state": "completed",
+    "job_avg_s": 38,
+    "watches": 0,
+    "watches_matched": 0,
+    "searches": 10,
+    "refusals": 1,
+    "failures": 1,
+    "prices": 4,
+    "temp_c": 60,
+    "memory_pct": 4,
+    "battery_pct": 96,
+    "battery": "full",
+    "ssd_ok": 2,
+    "ssd_failed": 0,
+    "research": 0,
+    "recovery": 0
+   }
+  },
+  "never seen": {
+   "up": false,
+   "ssh": false,
+   "last_alive": null
+  }
+ },
+ "lab": {
+  "ready": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "drawing": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [
+     {
+      "kind": "draw",
+      "lane": "gpu",
+      "progress": 0.4
+     }
+    ],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "busy",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": true,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "working, no job named": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "busy",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": true,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "a game has it": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": false,
+     "why": "yield",
+     "yielding_to": [
+      "FlightSimulator.exe"
+     ]
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "held for a moment": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": false,
+     "why": "hold"
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "engine failed": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "failed",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 2,
+      "off": false,
+      "why": "no room"
+     }
+    }
+   }
+  ],
+  "engine off": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": true
+     }
+    }
+   }
+  ],
+  "loading": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "starting",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "card switched off": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": false,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "made on Douglas instead": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": true,
+     "why": "yield",
+     "jobs_24h": 3
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "windows, no worker": [
+   {
+    "workstation": {
+     "os": "windows"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "windows",
+     "ws": {
+      "gpu_temp_c": 66,
+      "gpu_util_pct": 64,
+      "vram_pct": 57
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": false,
+     "os": "linux",
+     "away_s": 900
+    },
+    "card": null,
+    "lane": null,
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": null
+   }
+  ],
+  "windows, with the worker": [
+   {
+    "workstation": {
+     "os": "windows"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "windows",
+     "ws": {
+      "gpu_temp_c": 66,
+      "gpu_util_pct": 64,
+      "vram_pct": 57
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "windows"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "no deck reading, the worker has one": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": null,
+     "ws": {}
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "a stale deck reading": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999880,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": true,
+     "os": "linux"
+    },
+    "card": null,
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "no compute": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   null
+  ],
+  "compute did not answer": [
+   {
+    "workstation": {
+     "os": "linux"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "source": "linux",
+     "ws": {
+      "gpu_temp_c": 50,
+      "gpu_util_pct": 7,
+      "vram_used_bytes": 1293942784,
+      "vram_total_bytes": 17103323136,
+      "vram_pct": 7.6
+     }
+    }
+   },
+   {
+    "ok": false,
+    "text": "douglas-compute did not answer"
+   }
+  ],
+  "off": [
+   {
+    "workstation": {
+     "os": "off"
+    },
+    "telemetry": {
+     "ts": 1799999998,
+     "ws": {}
+    }
+   },
+   {
+    "ok": true,
+    "card_on": true,
+    "worker": {
+     "known": true,
+     "present": false
+    },
+    "card": {
+     "present": true,
+     "name": "NVIDIA GeForce RTX 5060 Ti",
+     "driver": "595.112.07",
+     "mem_total_mib": 16311,
+     "mem_used_mib": 1244,
+     "util_pct": 17,
+     "temp_c": 50
+    },
+    "lane": {
+     "open": true,
+     "why": ""
+    },
+    "active": [],
+    "fallback": {
+     "now": false,
+     "jobs_24h": 0
+    },
+    "engines": {
+     "image": {
+      "state": "stopped",
+      "kinds": [
+       "draw",
+       "edit"
+      ],
+      "loaded": false,
+      "jobs": 5,
+      "failed": 0,
+      "deaths": 0,
+      "off": false
+     }
+    }
+   }
+  ],
+  "booting": [
+   {
+    "workstation": {
+     "os": "booting"
+    },
+    "telemetry": {
+     "ts": null,
+     "ws": {}
+    }
+   },
+   null
+  ]
+ }
+}

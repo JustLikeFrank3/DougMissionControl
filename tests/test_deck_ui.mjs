@@ -30,6 +30,9 @@ const convo = await import(pathToFileURL(path.join(UI, 'convo.js')));
 const av = await import(pathToFileURL(path.join(UI, 'avatar.js')));
 const sec = await import(pathToFileURL(path.join(UI, 'secretary.js')));
 const dm = await import(pathToFileURL(path.join(UI, 'demeanor.js')));
+const crew = await import(pathToFileURL(path.join(UI, 'crew.js')));
+const { readFileSync } = await import('node:fs');
+const CREW = JSON.parse(readFileSync(path.join(here, 'fixtures', 'crew_cases.json'), 'utf8'));
 const use = await import(pathToFileURL(path.join(UI, 'usage.js')));
 
 let passed = 0;
@@ -2044,6 +2047,118 @@ test('demeanor: events he is told of come out as the gesture they mean', () => {
   assert.equal(d.mood, 'secretary', 'a meeting being recorded: no boredom, no fuss');
   d.setContext({ state: 'offline' }); run(1);
   assert.equal(d.mood, 'away');
+});
+
+/* ── crew: Old Man Doug's acquisitions, and PhotoLab ────────────────────── */
+
+const crewAcq = (name) => crew.acqView(CREW.acq[name], CREW.now);
+const crewLab = (name) => crew.labView(CREW.lab[name][0], CREW.lab[name][1], CREW.now);
+const crewRow = (v, k) => (v.rows.filter(r => r.k === k)[0] || {}).v;
+const crewTiles = (v) => v.meters.map(m => m.v == null ? '—' : m.v + ' ' + m.u);
+
+test('crew: a deck that does not know Old Man Doug shows nothing for him', () => {
+  assert.equal(crew.acqView(undefined, CREW.now), null);
+  assert.equal(crew.acqView(null, CREW.now), null);
+});
+
+test('crew: Old Man Doug idle says what he did, and how he is', () => {
+  const v = crewAcq('idle');
+  assert.deepEqual([v.name, v.title, v.pill, v.says, v.bad],
+    ['OLD MAN DOUG', 'OLD MAN DOUG · ACQUISITIONS', { text: 'IDLE', cls: 'ok' }, 'idle · 2 done today', false]);
+  assert.deepEqual(crewTiles(v), ['0 of 2 jobs', '0 jobs', '2 jobs', '0 jobs', '10 so far', '3 %']);
+  assert.deepEqual(v.rows.map(r => r.k), ['now', 'last day', 'last job', 'lookups', 'watches', 'workers', 'laptop', 'drives']);
+  assert.equal(crewRow(v, 'now'), 'nothing under way');
+  assert.equal(crewRow(v, 'last day'), '2 finished · about 38 s each');
+  assert.equal(crewRow(v, 'last job'), 'finished 23 m ago · took 41 s', 'the age of the reading is added to the age it gives');
+  assert.equal(crewRow(v, 'lookups'), '10 searches · 1 refused · 1 failed since he began');
+  assert.equal(crewRow(v, 'laptop'), 'RAM 4 % · 60 °C · battery 96 % full · up 25 h');
+  assert.equal(crewRow(v, 'drives'), 'SSDs 2/2 passed · system 3 % full · recovery 1 % full');
+  assert.deepEqual(v.short, v.rows.slice(0, 2), 'in a row or two: what he is doing, and the last day');
+});
+
+test('crew: a job under way is said by its kind, its stage and how long, never by what it is about', () => {
+  const v = crewAcq('working');
+  assert.deepEqual([v.pill, v.says], [{ text: 'WORKING', cls: 'ok' }, '2 jobs · searching']);
+  assert.equal(crewRow(v, 'now'), 'research · searching · 35 s · and 1 more · a lookup for Douglas');
+  assert.equal(crewRow(v, 'waiting'), '1 job · the oldest for 16 s');
+  assert.equal(crewRow(v, 'watches'), '3 kept · 1 matched');
+  assert.deepEqual([v.meters[0].pct, v.meters[0].us, v.meters[3].pct], [100, 'of 2', null],
+    'both workers busy fills the bar; no failures, no bar');
+  assert.equal(crewRow(crewAcq('one job, nothing said of it'), 'now'), '1 job', 'a kind the deck was not told is not guessed');
+});
+
+test('crew: what is wrong with Old Man Doug is red, and named on his button', () => {
+  const down = crewAcq('a worker down');
+  assert.deepEqual([down.pill, down.says, down.bad], [{ text: 'CHECK', cls: 'bad' }, 'check', true]);
+  assert.equal(crewRow(down, 'workers'), 'DOWN: shopping');
+  assert.deepEqual(down.rows.filter(r => r.bad).map(r => r.k), ['last day', 'last job', 'workers']);
+  assert.deepEqual(down.short.map(r => r.k), ['now', 'last day', 'last job', 'workers'], 'a wrong row is never folded away');
+  assert.deepEqual([down.meters[3].v, down.meters[3].pct, down.meters[3].hot], ['2', 100, true]);
+  assert.equal(crewAcq('a failed ssd').pill.text, 'CHECK');
+  assert.equal(crewRow(crewAcq('a failed ssd'), 'drives'), 'SSDs 1/2 passed · 1 FAILED · system 3 % full · recovery 1 % full');
+});
+
+test('crew: a count that is not there is a dash and is said to be missing, never a zero', () => {
+  const v = crewAcq('no job count');
+  assert.deepEqual(crewTiles(v), ['—', '—', '—', '—', '—', '—']);
+  assert.deepEqual([crewRow(v, 'now'), crewRow(v, 'jobs'), v.bad],
+    ['a lookup for Douglas', 'no count: his job collector is not answering', true]);
+  assert.deepEqual([crewAcq('no reading').pill.text, crewRow(crewAcq('no reading'), 'readings')],
+    ['NO READING', 'none from his collector in the last minute and a half']);
+  assert.deepEqual([crewRow(crewAcq('no ssh'), 'readings'), crewAcq('no ssh').bad], ['he answers, but not on ssh', true]);
+  assert.deepEqual([crewAcq('offline').pill, crewRow(crewAcq('offline'), 'laptop'), crewTiles(crewAcq('offline'))[0]],
+    [{ text: 'OFFLINE', cls: '' }, 'not answering · last seen 2 h 0 m ago', '—'],
+    'offline: what he last reported is not shown as if it were now');
+  assert.equal(crewRow(crewAcq('never seen'), 'laptop'), 'not answering');
+  assert.equal(crewRow(crewAcq('an old reading'), 'reading'), '70 s old');
+  assert.equal(crewRow(crewAcq('idle'), 'reading'), undefined);
+  assert.equal(crewRow(crewAcq('long ago'), 'last job'), 'finished more than 11 d ago · took 41 s');
+});
+
+test('crew: the card is PhotoLab while it makes his pictures, with its live readings', () => {
+  const v = crewLab('ready');
+  assert.deepEqual([v.name, v.title, v.pill, v.says, v.bad],
+    ['PHOTOLAB', 'PHOTOLAB · LINUX', { text: 'READY', cls: 'ok' }, 'ready · 7 %', false]);
+  assert.deepEqual(crewTiles(v), ['7 %', '1.2 / 16 GB', '50 °C', '5 made'], "the deck's own reading of the card, not the worker's");
+  assert.equal(v.meters[1].us, '/16G');
+  assert.equal(crewRow(v, 'photolab'), 'ready to draw and edit · the model loads with the next picture');
+  assert.equal(crewRow(v, 'pictures'), '5 pictures since it started');
+  assert.equal(crewRow(v, 'card'), 'RTX 5060 Ti · driver 595.112.07');
+  const d = crewLab('drawing');
+  assert.deepEqual([d.pill.text, d.says, crewRow(d, 'photolab')], ['DRAWING', 'drawing · 7 %', 'drawing · 40 %']);
+  assert.equal(crewLab('working, no job named').pill.text, 'WORKING');
+  assert.equal(crewLab('loading').pill.text, 'LOADING');
+  assert.deepEqual([crewLab('held for a moment').name, crewLab('held for a moment').pill.text], ['PHOTOLAB', 'HELD']);
+});
+
+test('crew: with a game on it, switched off or under a system with no picture engine, it is the eGPU', () => {
+  const game = crewLab('a game has it');
+  assert.deepEqual([game.title, game.pill, game.says], ['EGPU · LINUX', { text: 'IN USE', cls: 'busy' }, 'in use · 7 %']);
+  assert.equal(crewRow(game, 'photolab'), 'not to be had: a game or the simulator is running (FlightSimulator.exe)');
+  const win = crewLab('windows, no worker');
+  assert.deepEqual([win.title, win.pill.text, win.says], ['EGPU · WINDOWS', 'NO PHOTOLAB', 'windows · 64 %']);
+  assert.deepEqual(crewTiles(win), ['64 %', '57 %', '66 °C', '—'], 'the readings come under Windows too, without the worker');
+  assert.equal(crewRow(win, 'photolab'), 'not running under Windows: his pictures are made on Douglas');
+  assert.equal(crewLab('windows, with the worker').title, 'PHOTOLAB · WINDOWS');
+  assert.deepEqual([crewLab('engine off').name, crewLab('card switched off').name], ['EGPU', 'EGPU']);
+  assert.equal(crewRow(crewLab('made on Douglas instead'), 'instead'),
+    'now on Douglas: a game or the simulator is running · 3 jobs done on Douglas instead in the last day');
+});
+
+test('crew: a card with no reading shows dashes and says so; a dead engine is a fault', () => {
+  const stale = crewLab('a stale deck reading');
+  assert.deepEqual([crewTiles(stale).slice(0, 3), crewRow(stale, 'readings'), stale.bad],
+    [['—', '—', '—'], 'none from the card under Linux', true]);
+  assert.deepEqual(crewTiles(crewLab('no deck reading, the worker has one')).slice(0, 3), ['17 %', '1.2 / 16 GB', '50 °C']);
+  const failed = crewLab('engine failed');
+  assert.deepEqual([failed.pill, crewRow(failed, 'photolab'), crewRow(failed, 'pictures')],
+    [{ text: 'FAILED', cls: 'bad' }, 'its picture engine FAILED (no room)', '5 pictures since it started · its engine died 2×']);
+  assert.deepEqual([crewLab('no compute').name, crewRow(crewLab('no compute'), 'photolab'), crewTiles(crewLab('no compute'))[0]],
+    ['EGPU', 'not known: Douglas is not answering', '7 %'], 'the readings do not come through Douglas');
+  assert.equal(crewLab('compute did not answer').bad, true);
+  assert.deepEqual([crewLab('off').title, crewLab('off').pill.text, crewLab('off').says, crewRow(crewLab('off'), 'photolab')],
+    ['EGPU', 'OFF', 'off', 'the workstation is off']);
+  assert.deepEqual([crewLab('booting').pill.text, crewRow(crewLab('booting'), 'photolab')], ['STARTING', 'the workstation is starting']);
 });
 
 /* ── AI usage ───────────────────────────────────────────────────────────── */

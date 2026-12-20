@@ -1,0 +1,21 @@
+[Unit]
+Description=Deck: job counts from DougAcq's ledgers (numbers only, read-only)
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/deck-acq.py
+Restart=always
+RestartSec=5
+RuntimeDirectory=deck-acq
+# Root only to read the two workers' private ledgers: it may read, and write nowhere but its own /run directory.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+MemoryMax=64M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
