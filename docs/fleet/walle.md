@@ -1,6 +1,6 @@
 # WALL-E — the fleet's physical operations unit
 
-**Status:** Experimental. See the [status legend](../README.md#status-legend).
+**Status:** Deployed, not validated: no command has been sent to him yet. See the [status legend](../README.md#status-legend).
 Built on the branch `claude/walle` and, on the owner's word, installed on
 19 December 2026: the services and the card on node1, the five tools on
 Douglas, every switch off. He is read, and nothing has been sent to him
