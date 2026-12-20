@@ -249,7 +249,7 @@ pinned and read instead.
 | SharkClean password | Nowhere. It is typed by the owner into SharkNinja's own page, once | nobody |
 | The sign-in (a renewable token) | `/var/lib/shark2mqtt/` on node1, 0600 in a 0700 directory. Until the install it is on the workstation, `~/.config/walle/`, 0600 in a 0700 directory. `walle/install-token.py` moves it over ssh standard input and removes the workstation's copy: SharkNinja hands out a new token at each renewal, so one sign-in lives in one place | user `shark2mqtt`; until then the owner |
 | The two broker passwords | made on node1 by the setup script; `/etc/walle/` 0600 root; handed over by `LoadCredential`; the broker keeps only hashes | root, each service its own |
-| `DECK_WALLE_TOKEN` | made on node1 by `pi/walle-token.sh`, in `/etc/flightsim/boot.env`; on Douglas it is `WALLE_TOKEN` (with `WALLE_MCP_URL`) in `/etc/douglas/voice.env`, sent over ssh stdin | root / the services |
+| `DECK_WALLE_TOKEN` | made on node1 by `pi/walle-token.sh`, in `/etc/flightsim/boot.env`; on Douglas it is `WALLE_TOKEN` (with `WALLE_MCP_URL`) in `/etc/douglas/voice.env` for the voice side and in `/etc/douglas/owner-capabilities.env` for the owner's own chat (douglas-agent reads that one, not voice.env), sent over ssh stdin | root / the services |
 
 **The record.** `walle` keeps a journal in the DougRing form (when, who,
 what, which rooms, result; the last 500, and a line to journald): every
@@ -524,9 +524,12 @@ Left as they are, and why:
 
 - deck-api takes loopback for the owner, and `/etc/flightsim/boot.env`
   (where `DECK_WALLE_TOKEN` goes, beside the deck's other tokens) can be
-  read by any user on node1. Both were so before this
-  ([security](../security/README.md)); WALL-E's services are fenced off
-  the first and cannot see the second.
+  read by the deck's own user, which is also the login user on node1
+  (`root:fvm3`, 640, when installed on 19 December 2026). That user is
+  also in `walle-api`, so anything running as it can open the gateway's
+  door as the owner. All of that was so before this
+  ([security](../security/README.md)); WALL-E's own services are fenced
+  off deck-api and cannot read that file.
 - The broker's lists hold the gateway to two topics, not to what it writes
   on them: on those two the bridge would also take stop, locate and the
   mop. The table in `walle.py` is what keeps those out, and upstream has

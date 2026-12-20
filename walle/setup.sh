@@ -14,7 +14,7 @@
 #   package  mosquitto (Debian's), on loopback only, two accounts, a topic list each
 #   users    shark2mqtt (holds the sign-in), walle (the gateway), walle-egress (the proxy)
 #   group    walle-api: who may open the gateway's door (Mission Control)
-#   code     /opt/walle/{walle,egress,helper}.py; /opt/shark2mqtt/{bridge.py,upstream/,venv/}
+#   code     /opt/walle/{walle,egress,helper}.py and this script; /opt/shark2mqtt/{bridge.py,upstream/,venv/}
 #   units    walle-fence, mosquitto (a drop-in), walle-egress, walle, shark2mqtt
 #   secrets  /etc/walle/broker-* (0600 root, made here); the sign-in in
 #            /var/lib/shark2mqtt (0600 shark2mqtt), sent by walle/install-token.py
@@ -103,6 +103,8 @@ fi
 # --- code ---------------------------------------------------------------
 install -d -m 755 /opt/walle /opt/shark2mqtt
 install -m 644 "$here/walle.py" "$here/egress.py" "$here/helper.py" /opt/walle/
+# This script too, so that check, token, status and off need no checkout here.
+install -m 755 "$here/setup.sh" /opt/walle/setup.sh
 install -m 644 "$here/bridge.py" /opt/shark2mqtt/bridge.py
 rm -rf /opt/shark2mqtt/upstream
 install -d -m 755 /opt/shark2mqtt/upstream/src
