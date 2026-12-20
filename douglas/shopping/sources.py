@@ -51,8 +51,20 @@ class Api:
     domains = ()            # the shop's own addresses
     quality = "retailer_api"            # or "marketplace_api"
     address = ""            # the endpoint, without key or question
+    # What its terms say of what it gives. An answer is held apart from the job, for `keep_s` seconds
+    # and no longer; an API that states no time is not asked. `credit` is the attribution its terms
+    # ask for, said with whatever it gave.
+    keep_s = 0
+    credit = ""
+    place = False           # whether a ZIP code was set for it, to ask about stores near
 
     def offers(self, product, region):
+        raise Failure("search_unconfigured")
+
+    def stores(self, ref):
+        """Stores near the ZIP code that have an offer (by its `ref`) for collection: rows of name,
+        city, state and miles. Asked only when a ZIP was explicitly set; nothing else of a place is
+        ever sent."""
         raise Failure("search_unconfigured")
 
 

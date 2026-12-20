@@ -17,7 +17,10 @@ PARTS = ("shipping", "pickup", "stock", "compatibility")
 # How a part stands in the findings, and why, as words from fixed lists: never a sentence.
 ANSWERED = ("yes", "partly", "no")
 PART_WHY = ("no_price", "one_seller", "not_given", "some", "not_said", "no_place", "store_unknown",
-            "not_named", "mentions", "probable", "confirmed", "incompatible", "incomplete")
+            "some_sellers", "no_store_source", "not_named", "mentions", "probable", "confirmed", "incompatible",
+            "incomplete")
+# The shops whose own APIs this worker knows how to ask, by the one word each offer of theirs carries.
+PROVIDERS = {"bestbuy": "Best Buy"}
 ID = r"[0-9a-f]{32}"
 # One key for one request, chosen by whoever asks: sent again with the same key
 # (a retry after a lost answer), the job that was queued the first time is returned.
@@ -135,6 +138,11 @@ FINDINGS_SCHEMA = {
                                  "why": {"enum": ["", *PART_WHY]}, "have": {"type": "integer"},
                                  "of": {"type": "integer"}, "mentions": {"type": "array"}}}},
         "sellers": {"type": "array", "items": {"type": "string"}},
+        "basis": {"type": "object"},
+        "providers": {"type": "array", "items": {"type": "object", "required": ["provider", "retrieved_at", "kept_until"],
+                      "properties": {"provider": {"enum": list(PROVIDERS)}, "retrieved_at": {"type": "string"},
+                                     "kept_until": {"type": "string"}, "offers": {"type": "integer"},
+                                     "removed": {"type": "boolean"}}}},
         "metrics": {"type": "object"},
     },
 }
@@ -145,7 +153,7 @@ WORKER_SCHEMA = {
     "properties": {"node": {"type": "string"}, "service": {"type": "string"}, "version": {"type": "string"},
                    "modes": {"type": "array", "items": {"type": "string"}},
                    "parts": {"type": "array", "items": {"type": "string"}},
-                   "apis": {"type": "array", "items": {"type": "string"}},
+                   "apis": {"type": "array", "items": {"type": "string"}}, "place": {"type": "boolean"},
                    "tools": {"type": "array", "items": {"type": "string"}},
                    "search": {"type": "boolean"}, "vision": {"type": "boolean"},
                    "running": {"type": "integer"}, "queued": {"type": "integer"},

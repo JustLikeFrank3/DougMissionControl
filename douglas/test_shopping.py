@@ -1,5 +1,6 @@
 """Recorded shopping and integration fixtures. Run with unittest or as a script."""
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -10,11 +11,14 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 import douglas_attribution
 import douglas_shopping
+from shopping.bestbuy import SHOW, BestBuy
 from shopping.contract import Budget, Invalid, Request, public_url
-from shopping.mcp import answer, worker_settings
+from shopping.mcp import answer, providers, worker_settings
 from shopping.research import Research
 from shopping.service import Store
 from shopping.sources import Api, Failure, parse_page, unique_public_ip
@@ -27,6 +31,36 @@ WATCH_BRACELET = "https://bracelet.example/fixture/bracelet"
 WORKSTATION = "https://ebay.com/itm/123456"
 DELL = "https://dell.com/fixture/workstation"
 NVIDIA = "https://nvidia.com/fixture/gpu"
+
+
+# Best Buy's API as its documentation shows it (bestbuyapis.github.io/api-documentation), with made-up
+# values: the key is not a key, and the ZIP code is the documentation's own example. Nothing here was
+# ever sent to Best Buy.
+KEY, PLACE = "synthetic-best-buy-key", "55423"
+LINK = "https://api.bestbuy.com/click/5592e2b895800000/6522416/pdp"
+BULB = {"sku": 6522416, "name": "LIFX - Color A19 E26 Smart Bulb - Multicolor", "salePrice": 21.37, "url": LINK,
+        "modelNumber": "L3A19LC08E26US", "condition": "new", "onlineAvailability": True, "inStorePickup": True,
+        "freeShipping": True, "shippingCost": 0}
+MAPLEWOOD = {"storeID": "10", "name": "Maplewood", "address": "1795 County Rd D E", "city": "Maplewood",
+             "state": "MN", "postalCode": "55109", "storeType": "Big_Box_Store", "minPickupHours": None,
+             "lowStock": False, "distance": 16.594}
+
+
+class Wire:
+    """Stands where the network would: what is asked is written down, and answered in the documented shape."""
+    def __init__(self, products, stores=(), fail=0):
+        self.products, self.stores, self.fail, self.asked = list(products), list(stores), fail, []
+
+    def __call__(self, request, timeout=None):
+        self.asked.append(request.full_url)
+        if self.fail:
+            raise HTTPError(request.full_url, self.fail, "refused", None, None)
+        if "/stores.json" in request.full_url:
+            return io.BytesIO(json.dumps({"ispuEligible": True, "stores": self.stores}).encode())
+        return io.BytesIO(json.dumps({
+            "from": 1, "to": len(self.products), "total": len(self.products), "currentPage": 1, "totalPages": 1,
+            "queryTime": "0.005", "totalTime": "0.035", "partial": False,
+            "canonicalUrl": "/v1/products(search=lifx)", "products": self.products}).encode())
 
 
 def page(title, words, node=None):
@@ -210,6 +244,7 @@ class ResearchFixtures(unittest.TestCase):
         class Shelf(Api):
             name, title, seller = "shelf", "Shelf Products API (an API's answer, not a page)", "Shelf"
             domains, address = ("shelf.example",), "https://api.shelf.example/v1/products"
+            keep_s, credit = 3600, "Shelf"
 
             def __init__(self, rows):
                 self.rows, self.asked = rows, []
@@ -261,6 +296,83 @@ class ResearchFixtures(unittest.TestCase):
         idle = Shelf(rows)
         run(idle, Request("identify", product))
         self.assertEqual(idle.asked, [])
+
+    def test_best_buy_is_asked_as_its_documentation_says_and_is_told_a_zip_code_and_no_more(self):
+        product = "LIFX Color E26 bulb"
+        wire = Wire([BULB, dict(BULB, sku=7, url=LINK + "?ref=changed"), dict(BULB, sku=8, url=None), "nonsense"],
+                    [MAPLEWOOD, dict(MAPLEWOOD, name="Duluth", city="Duluth", distance=151.2)])
+        shop = BestBuy(KEY, PLACE, wire)
+        rows = shop.offers(product, "US")
+        self.assertEqual(wire.asked, ["https://api.bestbuy.com/v1/products(search=LIFX&search=Color&search=E26&search=bulb)"
+                                      f"?format=json&show={SHOW}&pageSize=10&apiKey={KEY}"])
+        # One row: a link that could not be passed on as it came is not passed on, nor a row without one.
+        self.assertEqual(rows, [{"title": BULB["name"], "model": "L3A19LC08E26US", "price": 21.37, "currency": "USD",
+                                 "url": LINK, "condition": "new", "shipping": 0, "availability": "InStock",
+                                 "pickup": True, "ref": "6522416"}])
+        # Stores near the ZIP code: name, town and distance. Not the store's street, and not one 150 miles off.
+        self.assertEqual(shop.stores("6522416"), [{"name": "Maplewood", "city": "Maplewood", "state": "MN", "miles": 16.594}])
+        self.assertEqual(wire.asked[-1], f"https://api.bestbuy.com/v1/products/6522416/stores.json?postalCode={PLACE}&apiKey={KEY}")
+        # All that is ever said of a place is those five digits, to that one question.
+        told = [parse_qs(urlsplit(url).query) for url in wire.asked]
+        self.assertEqual([sorted(q) for q in told], [["apiKey", "format", "pageSize", "show"], ["apiKey", "postalCode"]])
+        self.assertEqual(told[1]["postalCode"], [PLACE])
+        for bad in ("12 Oak Street", "55423-1234", "5542", "554233", "MN 55423", "12 Oak Street 55423"):
+            with self.assertRaises(ValueError, msg=bad):
+                BestBuy(KEY, bad)
+            with self.assertRaises(ValueError, msg=bad):
+                providers({"DOUG_SHOPPING_ZIP": bad})
+        # With no ZIP code set, stores are not asked about at all; nor is anything asked for another country.
+        plain = BestBuy(KEY, "", Wire([BULB]))
+        self.assertFalse(plain.place)
+        with self.assertRaisesRegex(Failure, "search_unconfigured"):
+            plain.stores("6522416")
+        self.assertEqual((plain.offers(product, "GB"), plain.open.asked), ([], []))
+        # A refusal is a refusal (a bad key and a call limit are the same 403), and says nothing of the key.
+        with self.assertRaises(Failure) as refused:
+            BestBuy(KEY, "", Wire([], fail=403)).offers(product, "US")
+        self.assertEqual((str(refused.exception), refused.exception.__cause__), ("authorization_failure", None))
+        # It is asked only with a key and the owner's word that the use is permitted. A key alone asks nobody.
+        self.assertEqual(providers({"BESTBUY_KEY": KEY}), ([], False))
+        self.assertEqual(providers({"BESTBUY_KEY": KEY, "BESTBUY_PERMITTED": "Yes, probably"}), ([], False))
+        self.assertEqual(providers({"BESTBUY_PERMITTED": "yes", "DOUG_SHOPPING_ZIP": PLACE}), ([], True))
+        (made,), place = providers({"BESTBUY_KEY": KEY, "BESTBUY_PERMITTED": "yes", "DOUG_SHOPPING_ZIP": PLACE})
+        self.assertEqual((type(made), made.place, made.keep_s, made.credit, place), (BestBuy, True, 72 * 3600, "Best Buy", True))
+
+    def test_stores_are_asked_about_only_when_collection_was_and_a_zip_code_is_set(self):
+        product = "LIFX Color E26 bulb"
+        maker = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
+        pages = {maker: page(product, ["A bulb."], offer(product, "E26", 19.44))}
+        run = lambda shop, ask, **more: Research(lambda q, r: [(product, maker)], lambda url, stop: (url, pages[url]),
+                                                 lambda _: {}, (), [shop]).run(ask, b"", lambda *_: None, lambda: None, **more)
+        wire = Wire([BULB], [MAPLEWOOD])
+        got = run(BestBuy(KEY, PLACE, wire), Request("prices", product, region="US", parts="shipping,pickup"))
+        by_api, = [o for o in got["offers"] if o["origin"] == "api"]
+        self.assertEqual({k: by_api.get(k) for k in ("price", "seller", "via", "url", "shipping", "pickup", "stores", "ref")},
+                         {"price": 21.37, "seller": "Best Buy", "via": "bestbuy", "url": LINK, "shipping": 0.0, "pickup": True,
+                          "stores": [{"name": "Maplewood", "city": "Maplewood", "state": "MN", "miles": 16.594}], "ref": None})
+        self.assertEqual(got["parts"], [
+            {"part": "prices", "answered": "yes", "why": "", "have": 2},
+            {"part": "shipping", "answered": "partly", "why": "some", "have": 1, "of": 2},
+            # One of two sellers could be asked about its stores: said as that, not as a yes.
+            {"part": "pickup", "answered": "partly", "why": "some_sellers", "have": 1, "asked": 1, "of": 2}])
+        # What the API gave is handed back beside the findings, for whoever keeps the job to keep apart.
+        self.assertEqual(got["provider_data"]["bestbuy"]["offers"], [by_api])
+        # The ZIP code and the store's street are in nothing that comes back.
+        self.assertNotIn(PLACE, json.dumps(got))
+        self.assertNotIn("County Rd", json.dumps(got))
+        self.assertEqual(len(wire.asked), 2)
+        # Collection not asked about: the stores are not. No ZIP code: they cannot be, and the part says why.
+        wire = Wire([BULB], [MAPLEWOOD])
+        run(BestBuy(KEY, PLACE, wire), Request("prices", product, region="US", parts="shipping"))
+        self.assertEqual(len(wire.asked), 1)
+        wire = Wire([BULB], [MAPLEWOOD])
+        got = run(BestBuy(KEY, "", wire), Request("prices", product, region="US", parts="pickup"))
+        self.assertEqual((len(wire.asked), got["parts"][-1]),
+                         (1, {"part": "pickup", "answered": "partly", "why": "store_unknown", "have": 1, "of": 2}))
+        # For a price watch no API is asked.
+        wire = Wire([BULB])
+        got = run(BestBuy(KEY, PLACE, wire), Request("availability", product, region="US"), providers=False)
+        self.assertEqual((wire.asked, [o["origin"] for o in got["offers"]], "provider_data" in got), ([], ["page"], False))
 
     def test_apple_tower_visual_families_and_ambiguous_photo(self):
         from shopping.research import TOWERS, TOWER_DOCUMENTS
@@ -370,6 +482,126 @@ class ResearchFixtures(unittest.TestCase):
                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8",443))]
         with patch("socket.getaddrinfo", return_value=dns), self.assertRaisesRegex(Failure, "url_rejected"):
             unique_public_ip("public.example",443)
+
+
+class Retention(unittest.TestCase):
+    """A job is the worker's own record. What a shop's API answered is the shop's: kept apart, for as
+    long as its terms allow, and then removed."""
+    PRODUCT = "LIFX Color E26 bulb"
+    MAKER = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
+
+    def store(self, apis):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        pages = {self.MAKER: page(self.PRODUCT, ["A bulb."], offer(self.PRODUCT, "E26", 19.44))}
+        research = Research(lambda q, r: [(self.PRODUCT, self.MAKER)], lambda url, stop: (url, pages[url]),
+                            None, (), apis)
+        store = Store(self.dir.name, research, facts={"search": True, "place": True})
+        self.addCleanup(store.close)
+        self.clock = [1_800_000_000.0]
+        store.now = lambda: self.clock[0]
+        return store
+
+    def ask(self, store, name, **args):
+        return answer(store, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "shopping_" + name, "arguments": args}})["result"]["structuredContent"]
+
+    def done(self, store, ident):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            job = self.ask(store, "research_status", id=ident)["job"]
+            if job["state"] not in ("queued", "running"):
+                return job
+            time.sleep(0.02)
+        self.fail("the job did not end")
+
+    def test_what_an_api_answered_is_kept_apart_and_removed_when_its_time_is_up(self):
+        wire = Wire([BULB], [MAPLEWOOD])
+        store = self.store([BestBuy(KEY, PLACE, wire)])
+        theirs = ("Multicolor", "api.bestbuy.com/click", "21.37", "Maplewood", "L3A19LC08E26US")
+        me = self.ask(store, "worker")["worker"]
+        self.assertEqual((me["apis"], me["place"]), (["bestbuy"], True))
+        self.assertNotIn(PLACE, json.dumps(me))                      # that a ZIP code is set, never the code
+        ident = self.ask(store, "research", product=self.PRODUCT, mode="prices", region="US", parts="pickup")["job"]["id"]
+        job = self.done(store, ident)
+        # The job's own record has nothing of Best Buy's in it: not a name, a price, a link, a store; nor
+        # the key, nor the ZIP code.
+        kept = " ".join(str(value) for value in store.db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone())
+        for mark in (*theirs, KEY, PLACE):
+            self.assertNotIn(mark, kept, mark)
+        self.assertIn("https://api.bestbuy.com/v1/products", kept)   # that it was asked, and when, is the job's
+        # Best Buy's answer is in a table of its own, with the time its terms give it: 72 hours.
+        row, = store.db.execute("SELECT * FROM provider_data").fetchall()
+        self.assertEqual((row["job"], row["provider"], row["retrieved"], row["expires"] - row["retrieved"], row["offers"]),
+                         (ident, "bestbuy", self.clock[0], 72 * 3600, 1))
+        self.assertTrue(all(mark in row["content"] for mark in theirs))
+        # Read, the two are put together, and the answer is credited and dated.
+        result = job["result"]
+        self.assertEqual(sorted((o["price"], o["origin"]) for o in result["offers"]), [(19.44, "page"), (21.37, "api")])
+        self.assertEqual(result["providers"], [{"provider": "bestbuy", "retrieved_at": "2027-01-15T08:00:00+00:00",
+                                                "kept_until": "2027-01-18T08:00:00+00:00", "offers": 1, "removed": False}])
+        self.assertEqual([(r["part"], r["answered"], r["why"]) for r in result["parts"]],
+                         [("prices", "yes", ""), ("pickup", "partly", "some_sellers")])
+        self.assertEqual(result["market_ranges"][0]["highest_item_price"], 21.37)
+        self.assertNotIn("provider_data", result)
+        # One second short of 72 hours it is still read. One second past, it is not: the job reads as
+        # the pages left it, says that an answer was removed, and is a comparison no longer.
+        self.clock[0] += 72 * 3600 - 1
+        self.assertEqual(len(self.done(store, ident)["result"]["offers"]), 2)
+        self.clock[0] += 2
+        result = self.done(store, ident)["result"]
+        self.assertEqual([(o["price"], o["origin"]) for o in result["offers"]], [(19.44, "page")])
+        self.assertEqual((result["providers"][0]["removed"], result["providers"][0]["offers"]), (True, 1))
+        self.assertEqual(result["parts"][0], {"part": "prices", "answered": "partly", "why": "one_seller", "have": 1,
+                                              "turned_away": 0})
+        self.assertEqual(result["market_ranges"][0]["highest_item_price"], 19.44)
+        self.assertNotIn("Maplewood", json.dumps(result))
+        # And it is gone from the ledger, not only from what is read: from the row, and from the file.
+        row, = store.db.execute("SELECT * FROM provider_data").fetchall()
+        self.assertEqual((row["content"], row["removed"], row["offers"]), (None, self.clock[0], 1))
+        store.db.commit()
+        on_disk = b"".join(path.read_bytes() for path in Path(self.dir.name).iterdir() if path.is_file())
+        for mark in theirs:
+            self.assertNotIn(mark.encode(), on_disk, mark)
+        self.assertEqual(store.expire(), 0)                          # removed once
+        # An answer that passed its time while the worker was stopped is removed when it starts.
+        ident = self.ask(store, "research", product=self.PRODUCT, mode="prices", region="US")["job"]["id"]
+        self.done(store, ident)
+        self.clock[0] += 72 * 3600 + 1
+        self.assertEqual(store.expire(), 1)
+        # A price watch looks again and again and keeps what it saw: Best Buy is not asked for one.
+        wire.asked.clear()
+        self.ask(store, "create_watch", product=self.PRODUCT, currency="USD", region="US", target=100)
+        until = time.monotonic() + 6
+        while time.monotonic() < until and not self.ask(store, "list_watches")["watches"][0]["last_result"]:
+            time.sleep(0.05)
+        last = self.ask(store, "list_watches")["watches"][0]["last_result"]
+        self.assertEqual((last["offer"]["seller"], wire.asked), ("www.lifx.example", []))
+        # When a job is forgotten, so is what was kept for it.
+        with store.db:
+            store.db.execute("DELETE FROM watches")
+            store.db.execute("DELETE FROM jobs")
+            store.prune()
+        self.assertEqual(store.db.execute("SELECT count(*) FROM provider_data").fetchone()[0], 0)
+
+    def test_an_answer_with_no_stated_time_limit_is_not_kept_at_all(self):
+        class Shelf(Api):
+            name, title, seller, domains = "shelf", "Shelf API", "Shelf", ("shelf.example",)
+            address, keep_s = "https://api.shelf.example/v1/products", 3600
+
+            def offers(self, product, region):
+                return [{"title": product, "price": 5, "currency": "USD", "url": "https://www.shelf.example/p/1"}]
+        # A shop this worker does not know (it is not on the list that says whose terms are whose):
+        # asked, and its answer goes nowhere near the ledger.
+        store = self.store([Shelf()])
+        ident = self.ask(store, "research", product=self.PRODUCT, mode="prices")["job"]["id"]
+        result = self.done(store, ident)["result"]
+        self.assertEqual(([o["origin"] for o in result["offers"]], "providers" in result), (["page"], False))
+        self.assertEqual(store.db.execute("SELECT count(*) FROM provider_data").fetchone()[0], 0)
+        self.assertEqual(self.ask(store, "worker")["worker"]["apis"], [])
+        # And one that states no time at all is not even asked.
+        Shelf.keep_s = 0
+        self.assertEqual(Research(None, None, None, (), [Shelf()]).apis, ())
 
 
 class ServiceFixtures(unittest.TestCase):

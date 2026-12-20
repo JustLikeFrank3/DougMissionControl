@@ -3,6 +3,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 import signal
 import stat
 import threading
@@ -10,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .bestbuy import ZIP, BestBuy
 from .contract import MAX_IMAGE, OUTPUT_SCHEMA, TOOLS, Invalid
 from .research import Research
 from .service import VERSION, Store
@@ -111,7 +113,23 @@ def server(address, token, store):
 
 
 WORKER_SETTINGS = {"DOUG_SHOPPING_TOKEN", "SEARCH_KEY", "DOUG_SHOPPING_VISION_URL",
-                   "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST"}
+                   "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST",
+                   "BESTBUY_KEY", "BESTBUY_PERMITTED", "DOUG_SHOPPING_ZIP"}
+
+
+def providers(settings):
+    """The shops' own APIs this worker has been set up to ask, and whether a ZIP code was set for
+    them. A shop's API is asked only with both of two things in the private settings: its key, and
+    the owner's word that this use is within its terms (BESTBUY_PERMITTED=yes). A key alone asks
+    nobody. The ZIP code (DOUG_SHOPPING_ZIP) is five digits or it is refused: no street address,
+    no nine-digit code, nothing that says more of where the house is."""
+    place = settings.get("DOUG_SHOPPING_ZIP", "")
+    if place and not re.fullmatch(ZIP, place):
+        raise ValueError("DOUG_SHOPPING_ZIP must be a five-digit ZIP code and nothing else.")
+    apis = []
+    if settings.get("BESTBUY_KEY") and settings.get("BESTBUY_PERMITTED") == "yes":
+        apis.append(BestBuy(settings["BESTBUY_KEY"], place))
+    return apis, bool(place)
 
 
 def worker_settings(path):
@@ -146,14 +164,15 @@ def main():
     if vision_url and urlsplit(vision_url).hostname not in ("localhost", "127.0.0.1", "::1"):
         raise SystemExit("The image processing endpoint must be local to the shopping worker.")
     domains = os.environ.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
-    # Shops' own APIs (sources.Api) would be made here from their keys in the private settings. None
-    # is: each needs a sign-up that is the owner's to make (docs/acquisitions/shopping.md).
-    apis = ()
+    try:
+        apis, place = providers(os.environ)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, retrieve, Vision(vision_url).inspect, domains,
                         apis)
     store = Store(os.environ.get("DOUG_SHOPPING_STATE", "/var/lib/doug-shopping"), research,
                   facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url),
-                         "apis": [api.name for api in apis]})
+                         "place": place})
     with server((os.environ.get("DOUG_SHOPPING_HOST", "127.0.0.1"),
                  int(os.environ.get("DOUG_SHOPPING_PORT", "9116"))), token, store) as http:
         signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=http.shutdown, daemon=True).start())

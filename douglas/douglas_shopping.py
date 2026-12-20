@@ -21,8 +21,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from shopping.contract import (ANSWERED, ID, MAX_IMAGE, MODES, PART_WHY, PARTS, REQUEST, TOOLS, WATCH, Invalid, label,
-                               public_url)
+from shopping.contract import (ANSWERED, ID, MAX_IMAGE, MODES, PART_WHY, PARTS, PROVIDERS, REQUEST, TOOLS, WATCH,
+                               Invalid, label, public_url)
 
 OPS = {"start": "shopping_research", "status": "shopping_research_status",
        "cancel": "shopping_cancel_research", "watch": "shopping_create_watch",
@@ -85,6 +85,9 @@ PART_SAID = {
     "no_place": "no page he read says it can be collected, and he is sent no place to ask about stores nearby",
     "store_unknown": ("{have} of {of} sellers offer collection in store; which stores have it was not asked, as he "
                       "is sent no place"),
+    "some_sellers": ("stores near the ZIP code he was given were asked about for {asked} of {of} sellers; the "
+                     "others' pages do not say"),
+    "no_store_source": "a ZIP code is set for him, but no shop that answered can be asked about its stores",
     "not_named": "what it should work with was not named",
     "mentions": "no page he read says so outright; what they do say of it is in his findings",
     "probable": "probable, not confirmed",
@@ -330,7 +333,7 @@ def part_rows(detail):
         if (isinstance(row, dict) and row.get("part") in (*MODES, *PARTS) and row.get("answered") in ANSWERED
                 and (row.get("why") or "") in ("", *PART_WHY)):
             rows.append({"part": row["part"], "answered": row["answered"], "why": row.get("why") or "",
-                         **{key: row[key] for key in ("have", "of", "turned_away") if type(row.get(key)) is int},
+                         **{key: row[key] for key in ("have", "of", "asked", "turned_away") if type(row.get(key)) is int},
                          **({"mentions": row["mentions"][:3]} if isinstance(row.get("mentions"), list) else {})})
     return rows[:8]
 
@@ -342,10 +345,42 @@ def gaps(rows):
     for row in rows or ():
         if row.get("answered") not in ("partly", "no"):
             continue
-        why = PART_SAID.get(row.get("why") or "", "").format(have=row.get("have", 0), of=row.get("of", 0))
+        why = PART_SAID.get(row.get("why") or "", "").format(have=row.get("have", 0), of=row.get("of", 0),
+                                                             asked=row.get("asked", 0))
         how = "in part" if row["answered"] == "partly" else "not answered"
         said.append(f"{PART_NAMES.get(row.get('part'), str(row.get('part'))[:20])} ({how}" + (f": {why}" if why else "") + ")")
     return "Asked for and not fully answered: " + "; ".join(said) + "." if said else ""
+
+
+STAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00"
+
+
+def provider_rows(detail):
+    """Which shops' own APIs answered a job, as the worker reports it, held to its shape: a shop
+    from the list, when its answer came, until when its terms let it be kept, whether it has gone."""
+    return [{"provider": row["provider"], "retrieved_at": row["retrieved_at"], "kept_until": row["kept_until"],
+             "offers": row["offers"], "removed": row.get("removed") is True}
+            for row in (detail or {}).get("providers") or []
+            if isinstance(row, dict) and row.get("provider") in PROVIDERS and type(row.get("offers")) is int
+            and all(re.fullmatch(STAMP, str(row.get(key) or "")) for key in ("retrieved_at", "kept_until"))][:4]
+
+
+def credits(rows):
+    """Whose answer a price is, when it came from a shop's own API, and how long it is kept: the
+    attribution the shop's terms ask for, in this program's words under every reply that has one."""
+    said = []
+    for row in rows or ():
+        shop = PROVIDERS.get(row.get("provider"))
+        if not shop or not row.get("offers"):
+            continue
+        if row.get("removed"):
+            said.append(f"{shop}'s own API answered this job at {row['retrieved_at']}. Its terms let that answer be "
+                        f"kept until {row['kept_until']}; it has been removed, and is not in these findings. Ask "
+                        f"for the job again for {shop}'s price now.")
+        else:
+            said.append(f"Prices from {shop} are {shop}'s own API answer of {row['retrieved_at']}, not a page he "
+                        f"read; under {shop}'s terms it is kept until {row['kept_until']} and then removed.")
+    return " ".join(said)
 
 
 def owners_words(voice, product, spoken):
@@ -391,6 +426,8 @@ def projection(got, source=None):
                                               "listing", "visual", "value_assessment", "product_comparison")}
     if rows := part_rows(detail):
         picked["parts"] = rows           # each part of what was asked: answered, in part, or not, and why
+    if rows := provider_rows(detail):
+        picked["providers"] = rows       # which shops' own APIs answered, when, and until when that is kept
     picked["products"] = detail["products"][:2]
     picked["offers"] = cheapest(detail["offers"])
     picked["comparison_offers"] = detail["comparison_offers"][:2]
@@ -612,7 +649,7 @@ def done_line(row, got):
     found = (f"{len(detail.get('sources') or [])} sources read"
              + (f", lowest asking price {best['price']:g} {best['currency']} at {best.get('seller') or 'a seller'} "
                 f"({best['url']}, retrieved {best.get('retrieved_at')})" if best else ", no matching price verified"))
-    short_of = gaps(part_rows(detail))
+    short_of = " ".join(filter(None, [credits(provider_rows(detail)), gaps(part_rows(detail))]))
     return (f"{name} has finished research job {short}{mode}: {found}. " + (short_of + " " if short_of else "")
             + "Ask me for his findings and I will go through them with their sources.")
 
@@ -713,7 +750,8 @@ HANDED = ("[This program has just handed that research to {name}, the research w
           "shops he tried and could not read (could_not_read), and what was asked for that his findings do "
           "not cover. Where his findings list parts, go through each part that was asked for: what he found for "
           "it, or that it was answered only in part or not at all, and why. A price marked origin api is a "
-          "shop's own API answer, not a page he read: say so. Add no price, shop, fact or address that is "
+          "shop's own API answer, not a page he read: say so, name the shop as its source, and say when it was "
+          "retrieved. Add no price, shop, fact or address that is "
           "not in his findings, and do no search of your own. Nothing was bought and nothing can be: he "
           "researches, and buying is the owner's. " + TO_THE_OWNER + "]")
 HANDED_WAITING = ("[This program has just handed that research to {name}, the research worker ({role}), as the "
@@ -806,7 +844,7 @@ def footer(ctx, reply):
              if missing else "")
     # And which parts of what was asked were not answered: said here whatever he wrote, so that a
     # part nobody answered is never passed over.
-    where = " ".join(filter(None, [where, gaps(ctx.get("shopping_parts"))]))
+    where = " ".join(filter(None, [where, credits(ctx.get("shopping_providers")), gaps(ctx.get("shopping_parts"))]))
     if short in reply and name.casefold() in reply.casefold():
         return f"({where})" if where else ""
     took = ctx.get("shopping_ms")
@@ -965,6 +1003,8 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
                 {"part": part, "answered": "no", "why": "not_taken"} for part in untaken]
         # How each part stands: kept for the line under his reply.
         ctx["shopping_parts"] = got["findings"].get("parts") or []
+        # Whose API answered, and until when its answer is kept: the attribution its terms ask for.
+        ctx["shopping_providers"] = got["findings"].get("providers") or []
     # Where each price came from and when: kept for the line under his reply, in case he gives the
     # shop's name and leaves its address out.
     ctx["shopping_sources"] = [(o["url"], o.get("retrieved_at") or "") for o in (got.get("findings") or {}).get("offers") or []
@@ -976,7 +1016,8 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
         packed = json.dumps(got, ensure_ascii=False, separators=(",", ":"))
         if len(packed) > 7300:
             picked = got["findings"]
-            got["findings"] = {key: picked[key] for key in ("coverage", "identity", "sources", "unresolved", "parts")
+            got["findings"] = {key: picked[key] for key in ("coverage", "identity", "sources", "unresolved", "parts",
+                                                           "providers")
                                if key in picked}
             got["findings"]["detail"] = "Inspect the numbered sources for the supporting evidence."
             packed = json.dumps(got, ensure_ascii=False, separators=(",", ":"))

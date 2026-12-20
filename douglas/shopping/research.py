@@ -43,6 +43,11 @@ TASKS = {
 # The kinds of work that are about what a thing costs and where: a shop's own API is asked for these,
 # and a result of these is a comparison only when more than one seller's price is in it.
 PRICED = ("prices", "listings", "availability")
+# What the findings say that rests on the offers: made again whenever the offers change (conclude).
+OFFER_LINES = ("No matching completed-sale price was verified. Asking prices alone do not establish sale value.",
+               "No matching asking price or availability was verified.",
+               "Only one seller's price was verified: this is not a comparison across sellers.")
+KEPT = 24                   # how many matching offers a job's findings hold
 # How a shop answered when it would not let a program read: it is not asked again in the same job.
 # (Not a page that was missing or slow, which says nothing of the shop's other pages.)
 TURNED_AWAY = ("authorization_failure", "unsupported_interaction")
@@ -185,13 +190,13 @@ def api_offer(row, api, at):
     shipping = 0.0 if str(row.get("shipping")) in ("0", "0.0", "0.00") else dollars(row.get("shipping"))
     return {"price": price, "currency": currency, "kind": "asking", "shipping": shipping,
             "pickup": True if row.get("pickup") is True else None, "origin": "api", "via": api.name,
-            "availability": clean(row.get("availability"), 40) or None,
+            "availability": clean(row.get("availability"), 40) or None, "ref": clean(row.get("ref"), 24),
             "seller": clean(row.get("seller"), 80) or api.seller, "url": url, "retrieved_at": at,
             "title": clean(row.get("title"), 150), "model": clean(row.get("model"), 90) or None,
             "condition": clean(row.get("condition"), 40) or None, "quality": api.quality}
 
 
-def answered(mode, parts, matched, assessment, other, sources, coverage, turned_away):
+def answered(mode, parts, matched, assessment, other, sources, coverage, turned_away, place=False):
     """Each part of what was asked, and whether the findings answer it: yes, partly or no, and why
     as one word from a fixed list, with the counts it rests on. The kind of work is the first part.
     A part that was asked and not answered is said to be that: never left out."""
@@ -231,7 +236,18 @@ def answered(mode, parts, matched, assessment, other, sources, coverage, turned_
             # Which shops offer collection is on their pages. Whether a store nearby has it needs a
             # place, and no place is sent to this worker: that half is never answered here.
             have = len({o["seller"] for o in asking if o.get("pickup")})
-            row(part, "partly" if have else "no", "store_unknown" if have else "no_place", have=have, of=sellers)
+            asked = {o["seller"] for o in asking if o.get("stores") is not None}
+            if asked:
+                # A shop's API was asked about its stores near the ZIP code this worker was given.
+                near = len({o["seller"] for o in asking if o.get("stores")})
+                whole = len(asked) == sellers
+                row(part, "yes" if whole else "partly", "" if whole else "some_sellers",
+                    have=near, asked=len(asked), of=sellers)
+            elif place:
+                # A place is set, and no shop that answered can be asked about its stores.
+                row(part, "partly" if have else "no", "no_store_source", have=have, of=sellers)
+            else:
+                row(part, "partly" if have else "no", "store_unknown" if have else "no_place", have=have, of=sellers)
         elif part == "compatibility":
             verdict = (assessment or {}).get("verdict")
             if not other:
@@ -248,6 +264,37 @@ def answered(mode, parts, matched, assessment, other, sources, coverage, turned_
                 row(part, "partly" if said else "no", "mentions" if said else "not_said",
                     **({"have": len(said), "mentions": said} if said else {}))
     return rows
+
+
+def conclude(found, offers=(), compared=()):
+    """What a job's findings say that rests on its offers, made from the offers its pages gave and
+    whatever shops' API answers are handed in with them. The two are kept apart: the findings a job
+    keeps are concluded from the pages alone, an API's answer is held separately for as long as its
+    terms allow, and they are put together each time the job is read. When an answer has gone, the
+    job reads as the pages left it. Any API offers already in `found` are taken out first."""
+    got = dict(found)
+    basis, mode, currency = got["basis"], got["mode"], got["currency"]
+    fits = lambda rows: [o for o in rows if not currency or o["currency"] == currency]
+    matched = [o for o in got["offers"] if o.get("origin") != "api"] + fits(offers)
+    beside = [o for o in got["comparison_offers"] if o.get("origin") != "api"] + fits(compared)
+    unresolved = [line for line in got["unresolved"] if line not in OFFER_LINES]
+    if mode in ("listing", "prices", "value") and not any(o["kind"] == "completed_sale" for o in matched):
+        unresolved.append(OFFER_LINES[0])
+    if mode in ("listings", "prices", "availability", "value") and not matched:
+        unresolved.append(OFFER_LINES[1])
+    sellers = list(dict.fromkeys(o["seller"] for o in matched if o["kind"] == "asking"))
+    if mode == "prices" and len(sellers) == 1:
+        unresolved.append(OFFER_LINES[2])
+    problem = got["timed_out"] or any(a["status"] not in ("ok", "no_matches") for a in got["attempts"])
+    coverage = ("incomplete" if problem or unresolved and got["sources"] else
+                "evidence_found" if got["sources"] else basis["bare"])
+    # No cut here: the pages' offers were cut when the job was run, and an API's answer is short. Cut
+    # again, it would be the API's offers, last in the list, that fell off.
+    got.update(offers=matched, comparison_offers=beside, market_ranges=market_ranges(matched),
+               comparison_ranges=market_ranges(beside), unresolved=unresolved, sellers=sellers[:8], coverage=coverage,
+               parts=answered(mode, basis["parts"], matched, got["compatibility"], got["compare_to"], got["sources"],
+                              coverage, basis["turned_away"], basis["place"]))
+    return got
 
 
 def unpack(page, source):
@@ -427,10 +474,11 @@ class Research:
         self.search, self.fetch, self.vision = search, fetch, vision
         # Shops' own APIs, each asked with a key its owner signed up for: sources of offers beside
         # the pages that are read. None is set up unless the worker's settings name one.
-        self.apis = tuple(apis)
+        # One that does not say how long its answers may be kept is not asked at all.
+        self.apis = tuple(api for api in apis if api.keep_s > 0)
         self.manufacturers = set(manufacturer_domains) | MANUFACTURERS
 
-    def run(self, request, image, progress, checkpoint):
+    def run(self, request, image, progress, checkpoint, providers=True):
         attempts: list[Attempt] = []
         sources: list[Evidence] = []
         products, offers = [], []
@@ -444,6 +492,7 @@ class Research:
         parts = tuple(part for part in PARTS if part in request.parts.split(",") and part != request.mode)
         pages = 12 + 6 * ("compatibility" in parts)         # a part with searches of its own has pages of its own
         shut = set()                # shops that turned a request away in this job: not asked again in it
+        given = {}                  # what each shop's API answered: kept apart from what the pages gave
 
         def observe(action, fn, url=""):
             checkpoint()
@@ -583,7 +632,8 @@ class Research:
                 for suffix in ("manufacturer compatibility", "specifications"):
                     search(both, suffix)
             if request.mode in PRICED and product:
-                for api in self.apis:
+                # Not for a price watch (providers False): what an API gives is not kept to be tracked.
+                for api in (self.apis if providers else ()):
                     rows = observe("api", lambda: api.offers(product, request.region), api.address)
                     if rows is None:
                         continue
@@ -592,8 +642,22 @@ class Research:
                     # nothing of a page is quoted from it.
                     sources.append({"url": api.address, "retrieved_at": at, "quality": api.quality,
                                     "title": clean(api.title, 150), "excerpts": []})
-                    offers.extend(o for row in (rows if isinstance(rows, list) else [])[:20]
-                                  if (o := api_offer(row, api, at)) and o not in offers)
+                    kept = [o for row in (rows if isinstance(rows, list) else [])[:20] if (o := api_offer(row, api, at))]
+                    named = lambda o: o["title"] + " " + (o["model"] or "")
+                    mine = [o for o in kept if related(product, named(o))]
+                    if "pickup" in parts and api.place:
+                        # Which of its stores near the ZIP code have it: asked only when collection was
+                        # asked about, only where a ZIP was set for this worker, and of a few offers.
+                        for o in [o for o in mine if o["pickup"] and o["ref"]][:3]:
+                            near = observe("api", lambda: api.stores(o["ref"]), api.address)
+                            if near is not None:
+                                o["stores"] = [{"name": clean(s.get("name"), 60), "city": clean(s.get("city"), 40),
+                                                "state": clean(s.get("state"), 20), "miles": dollars(s.get("miles"))}
+                                               for s in near if isinstance(s, dict)][:3]
+                    for o in kept:
+                        o.pop("ref")
+                    given[api.name] = {"retrieved_at": at, "offers": mine[:12],
+                                       "compared": [o for o in kept if other and related(other, named(o))][:12]}
 
         except Budget:
             timed_out = True
@@ -635,38 +699,30 @@ class Research:
             unresolved.append("An exact manufacturer model or part number remains unverified.")
         if assessment and assessment["verdict"] in ("insufficient_evidence", "probable"):
             unresolved.append("Verify each relevant installation constraint before treating the products as compatible.")
-        if request.mode in ("listing", "prices", "value") and not any(o["kind"] == "completed_sale" for o in matched):
-            unresolved.append("No matching completed-sale price was verified. Asking prices alone do not establish sale value.")
-        if request.mode in ("listings", "prices", "availability", "value") and not matched:
-            unresolved.append("No matching asking price or availability was verified.")
-        sellers = list(dict.fromkeys(o["seller"] for o in matched if o["kind"] == "asking"))
-        if request.mode == "prices" and len(sellers) == 1:
-            unresolved.append("Only one seller's price was verified: this is not a comparison across sellers.")
         if visual:
             unresolved.append("Image observations are provisional. Confirm labels and seller claims with documentation.")
-        problem = timed_out or any(a["status"] not in ("ok", "no_matches") for a in attempts)
-        coverage = ("incomplete" if problem or unresolved and sources else "evidence_found" if sources else
-                    "incomplete" if not attempts or image or request.url else "no_matches")
         peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         if sys.platform == "darwin":
             peak_rss //= 1024  # Darwin reports bytes and Linux reports KiB.
-        return {"coverage": coverage, "timed_out": timed_out, "mode": request.mode, "product_query": product, "compare_to": other,
+        found = {"coverage": "", "timed_out": timed_out, "mode": request.mode, "product_query": product, "compare_to": other,
                 "region": request.region, "currency": currency, "identity": identity_status,
                 "confidence": "high" if identity_status == "verified" else "medium" if identity_status == "probable" else "low",
                 "products": (exact_products + [p for p in products if p not in exact_products])[:6],
                 "visual": visual or None, "compatibility": assessment,
                 "listing": listing_details(direct, [o for o in offers if direct and o["url"] == direct["url"]], visual, direct_page)
                 if request.mode in ("listing", "value") else None,
-                "offers": matched[:8], "comparison_offers": compared[:8], "market_ranges": market_ranges(matched),
-                "comparison_ranges": market_ranges(compared), "sources": sources,
+                "offers": matched[:KEPT], "comparison_offers": compared[:KEPT], "sources": sources,
                 "product_comparison": [{"product": candidate,
                     "products": [p for p in products if related(candidate, p["name"] + " " + p["part_number"])][:3],
                     "evidence": [s["url"] for s in sources if related(candidate, s["title"])][:4]}
                     for candidate in (product, other)] if request.mode == "compare" else None,
                 "value_assessment": value_comparison(direct, offers, matched)
                 if request.mode in ("listing", "value") else None,
-                "unresolved": unresolved, "attempts": attempts, "sellers": sellers[:8],
-                "parts": answered(request.mode, parts, matched, assessment, other, sources, coverage, len(shut)),
+                "unresolved": unresolved, "attempts": attempts,
+                # What the conclusions rest on beside the offers: kept, so that they can be made again.
+                "basis": {"parts": list(parts), "turned_away": len(shut),
+                          "place": any(api.place for api in self.apis),
+                          "bare": "incomplete" if not attempts or image or request.url else "no_matches"},
                 "metrics": {"workflow_ms": round((time.monotonic() - begin)*1000),
                             "calls": len(attempts), "search_ms": sum(a["ms"] for a in attempts if a["action"] == "search"),
                             "retrieval_ms": sum(a["ms"] for a in attempts if a["action"] == "retrieve"),
@@ -674,6 +730,12 @@ class Research:
                             "vision_ms": sum(a["ms"] for a in attempts if a["action"] == "vision"),
                             "worker_text_model_calls": 0, "worker_cpu_ms": round((time.thread_time() - cpu)*1000),
                             "worker_peak_rss_kib": peak_rss}}
+        result = conclude(found, [o for data in given.values() for o in data["offers"]],
+                          [o for data in given.values() for o in data["compared"]])
+        if given:
+            # Handed back beside the findings, not in them: whoever keeps the job keeps this apart.
+            result["provider_data"] = given
+        return result
 
 
 def urlsplit_safe(url):
