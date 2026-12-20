@@ -1,0 +1,58 @@
+[Unit]
+Description=WALL-E - Mission Control's gateway to the robot vacuum (the only thing that may command him)
+After=mosquitto.service walle-fence.service
+Requires=walle-fence.service
+BindsTo=walle-fence.service
+Wants=mosquitto.service
+
+[Service]
+Type=simple
+User=walle
+# The door (/run/walle/api.sock, 0660) belongs to this group; its one member
+# is Mission Control (deck-api). State stays 0600.
+Group=walle-api
+# Not without the fence in the kernel, rule for rule as it was loaded, whatever systemd believes of walle-fence.
+ExecStartPre=+/bin/sh -c '/usr/sbin/nft list table inet walle | cmp -s - /run/walle-fence/loaded'
+ExecStart=/usr/bin/python3 -I /opt/walle/walle.py
+# The gateway's broker password: root's file, handed over in a private tmpfs.
+LoadCredential=broker:/etc/walle/broker-walle
+StateDirectory=walle
+StateDirectoryMode=0700
+RuntimeDirectory=walle
+RuntimeDirectoryMode=0750
+Environment=WALLE_SOCKET=/run/walle/api.sock WALLE_BROKER_HOST=127.0.0.1 WALLE_BROKER_PORT=1883
+UMask=0077
+TasksMax=64
+MemoryMax=128M
+Restart=on-failure
+RestartSec=5
+
+# It talks to the broker on loopback and to nothing else, ever.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryDenyWriteExecute=yes
+InaccessiblePaths=-/etc/flightsim -/etc/rancher -/etc/douglas -/etc/dougring -/run/dougring -/var/lib/shark2mqtt -/run/tailscale -/run/k3s -/run/containerd -/run/flightdeck -/run/docker.sock
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

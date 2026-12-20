@@ -1,0 +1,15 @@
+# /etc/mosquitto/walle.acl — who may read and write what on WALL-E's broker.
+#
+# The bridge owns its own tree. It also tries to announce itself to Home
+# Assistant (homeassistant/#): there is none, and those are not granted, so
+# the broker drops them.
+user shark2mqtt
+topic readwrite shark2mqtt/#
+
+# The gateway hears everything the bridge reports and may write exactly the
+# two topics its fixed table uses. Suction, water, the bridge's other
+# command topics and everything outside the tree are refused by the broker.
+user walle
+topic read shark2mqtt/#
+topic write shark2mqtt/+/command
+topic write shark2mqtt/+/send_command

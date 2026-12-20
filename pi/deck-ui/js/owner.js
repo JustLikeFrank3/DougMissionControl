@@ -69,7 +69,8 @@ export var TOOLS = [
   ['edit', 'editing pictures', 'makes pictures'],
   ['jobcontext', 'your records', 'changes them on a yes'],
   ['repo', 'the workshop', 'clones, runs jobs, pushes on a yes'],
-  ['page_frank', 'paging you', 'rings your phone about a change that is waiting; cannot answer it']
+  ['page_frank', 'paging you', 'rings your phone about a change that is waiting; cannot answer it'],
+  ['walle', 'WALL-E', 'reads; a clean, a pause or a dock, as his own card allows']
 ];
 
 function el(tag, cls, text) {

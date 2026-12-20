@@ -540,6 +540,7 @@ class OwnerConversation:
                 previous = next((m["text"] for m in reversed(self.history()) if m["role"]=="user"), "")
                 try:
                     self.v.TURN.shopping_owner = not body.get("room_source")
+                    self.v.TURN.owner_turn = not body.get("room_source")     # WALL-E goes on the owner's word, not a room's
                     self.asking = threading.get_ident()
                     try:
                         ok, answer = self.pipe.ask(text,via,image)
@@ -557,6 +558,7 @@ class OwnerConversation:
                 finally:
                     self.v.TURN.speaker = None
                     self.v.TURN.shopping_owner = False
+                    self.v.TURN.owner_turn = False
             result = dict(self.view(), ok=ok, text=answer)
             if ok and op=="turn" and body.get("audio"):
                 try:

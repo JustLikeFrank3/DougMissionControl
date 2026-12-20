@@ -1,0 +1,30 @@
+[Unit]
+Description=WALL-E - what his services may open on loopback (see /etc/walle/fence.nft)
+Before=mosquitto.service walle.service walle-egress.service shark2mqtt.service
+
+[Service]
+# Loads the fence, keeps a copy of it as the kernel has it, then stays to
+# watch: something that empties the firewall (a reload of the machine's own
+# rules begins by doing that) takes this table with it and tells nobody.
+# Every twenty seconds the table is read and set against the copy, rule for
+# rule; gone or changed, it is loaded again. If it cannot be, this unit
+# fails and the services bound to it stop.
+#
+# The table is NOT taken away when this unit stops or fails: all it does is
+# hold four users back, and a moment with those users running and no fence
+# is the one thing this is for preventing. `setup.sh off` removes it, after
+# the services.
+Type=simple
+RuntimeDirectory=walle-fence
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/nft -f /etc/walle/fence.nft
+ExecStartPre=/bin/sh -c '/usr/sbin/nft list table inet walle > /run/walle-fence/loaded'
+ExecStart=/bin/sh -c 'while sleep 20; do /usr/sbin/nft list table inet walle 2>/dev/null | cmp -s - /run/walle-fence/loaded || { echo "the fence was gone or changed: putting it back"; /usr/sbin/nft -f /etc/walle/fence.nft && /usr/sbin/nft list table inet walle | cmp -s - /run/walle-fence/loaded || exit 1; }; done'
+# Back after a failure: the services that are installed to run (and only
+# those) are started again, so nobody has to come and do it.
+ExecStartPost=-/bin/sh -c 'for u in mosquitto walle-egress walle shark2mqtt; do systemctl is-enabled -q $$u 2>/dev/null && systemctl --no-block start $$u; done; true'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
