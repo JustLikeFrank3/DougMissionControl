@@ -70,6 +70,17 @@ export function wlDoing(r) {
 }
 
 /** Battery, and whether he is charging. */
+/* Suction, as WALL-E reports it: the bridge's word for the number, and the
+   number itself beside it, because on this model which number the app
+   calls Eco and which Normal is the thing being checked. Nothing here sets
+   it: only the SharkClean app does. */
+const WL_SUCTION = { eco: 0, normal: 1, max: 2 };
+export function wlSuction(r) {
+  const s = r && typeof r.suction === 'string' ? r.suction : '';
+  if (!s) return 'not known';
+  return Object.prototype.hasOwnProperty.call(WL_SUCTION, s) ? s + ' · number ' + WL_SUCTION[s] : s;
+}
+
 export function wlBattery(r) {
   if (!r || typeof r.battery !== 'number') return 'not known';
   return Math.round(r.battery) + '%' + (r.charging ? ' · charging' : '');
@@ -448,6 +459,7 @@ export function walleView(host, opts) {
      ['doing', wlDoing(r), r.state === 'error'],
      ['reachable', reach.text + (reach.why ? ' · ' + reach.why : ''), !!reach.kind],
      ['error', err || 'none', !!err],
+     ['suction', wlSuction(r), false],
      ['reading', wlAge(r.age_s), !(r.age_s <= OLD_S)]].forEach(function (x) {
       var d = el('div', 'card-row');
       d.appendChild(el('span', 'k', x[0]));

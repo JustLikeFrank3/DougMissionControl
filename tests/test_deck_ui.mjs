@@ -2246,6 +2246,11 @@ test('WALL-E: what he is doing, his battery and how old the reading is, in words
   assert.equal(wl.wlBattery(WL()), '100% · charging');
   assert.equal(wl.wlBattery(WL({ battery: 41.6, charging: false })), '42%');
   assert.equal(wl.wlBattery(WL({ battery: null })), 'not known', 'no number is not zero');
+  assert.equal(wl.wlSuction(WL({ suction: 'eco' })), 'eco · number 0', 'the number beside the word: which is which is being checked');
+  assert.equal(wl.wlSuction(WL({ suction: 'normal' })), 'normal · number 1');
+  assert.equal(wl.wlSuction(WL({ suction: 'max' })), 'max · number 2');
+  assert.equal(wl.wlSuction(WL()), 'not known', 'no reading is not a setting');
+  assert.equal(wl.wlSuction(WL({ suction: 'constructor' })), 'constructor', 'a word that is not one of the three is shown as it came');
   assert.equal(wl.wlAge(212), 'read 3 m ago');
   assert.equal(wl.wlAge(20), 'read 20 s ago');
   assert.equal(wl.wlAge(wl.OLD_S + 60), 'read 16 m ago · OLD');
