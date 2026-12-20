@@ -1,13 +1,16 @@
 # WALL-E — the fleet's physical operations unit
 
-**Status:** Planned. See the [status legend](../README.md#status-legend).
-Built on the branch `claude/walle` (19 December 2026) and installed
-nowhere: [what is built](#what-is-built-and-what-has-not-been-tried) says
-what exists and what has never been tried. The discovery below was
-read-only and is finished: the owner signed in on 19 December 2026 and
-`walle/discover.py` read WALL-E's record at SharkNinja
-([what it showed](#what-his-record-showed)). That sign-in is a token file on
-the workstation, not on the fleet; `walle/discover.py signout` ends it.
+**Status:** Experimental. See the [status legend](../README.md#status-legend).
+Built on the branch `claude/walle` and, on the owner's word, installed on
+19 December 2026: the services and the card on node1, the five tools on
+Douglas, every switch off. He is read, and nothing has been sent to him
+yet: [what is built](#what-is-built-and-what-has-not-been-tried) says what
+has been tried and what has not. The discovery below was read-only and is
+finished: the owner signed in on 19 December 2026 and `walle/discover.py`
+read WALL-E's record at SharkNinja
+([what it showed](#what-his-record-showed)). That sign-in was moved to
+node1 at install and lives only there (`/var/lib/shark2mqtt`); changing
+the SharkClean password ends it.
 
 WALL-E is the household's Shark Matrix robot vacuum (model UR26503CUS). He
 keeps his name. This page is the design for bringing him into Mission
@@ -384,7 +387,7 @@ this is not yet a data point.
 | 0 | This page, and the look round the home network | no | done |
 | 1 | Cloud discovery from the workstation: `walle/discover.py signin`, then `read`. His record, rooms and reported values; which service the account is on; which address on the home network is his. Nothing installed, nothing written to SharkNinja (the script has no way to write, and its test proves a write would be noticed) | no | done, 19 December 2026 |
 | 2 | Build on a branch: `walle`, the proxy, the units, setup script, deck routes and card, Douglas's five tools, tests with a stand-in SharkNinja and a stand-in broker; one security review | no | done, 19 December 2026, on `claude/walle` |
-| 3 | Install on node1, with every command switch off: broker, bridge, proxy, `walle`, the card | no | **the owner's yes to deploy** |
+| 3 | Install on node1, with every command switch off: broker, bridge, proxy, `walle`, the card; Douglas's five tools on Douglas, his switch off | no | done, 19 December 2026, on the owner's "let's deploy" |
 | 4 | Eco/Normal by reading; pause, dock and one room clean tried by the owner from Mission Control | **yes** | **the owner's yes, each time** |
 | 5 | Douglas's tools switched on: status and rooms first, then clean, pause and dock | on his word | **the owner's yes** |
 
@@ -407,30 +410,39 @@ branch). Nothing is installed, and nothing has been sent to WALL-E.
 
 The interfaces are in [agent/walle.md](../agent/walle.md).
 
+Tried at install on node1, 19 December 2026 (Debian 13, mosquitto
+2.0.21, Python 3.13.5):
+
+- **The broker.** Both accounts let in, the gateway's two topics
+  delivered, every other topic dropped by mosquitto itself, a wrong
+  password and no account refused, loopback only.
+- **The fence.** Tried as each of the four users, as root, by
+  `helper.py fence-check`: none can reach deck-api or a spare door on IPv4
+  or IPv6, and each can open exactly what is listed for it. node1 has
+  tables of its own from k3s and Tailscale and no `nftables.service`.
+- **The units**, sandboxing and all: the five are up, and the gateway's
+  door is `walle:walle-api`, 660.
+- **The bridge against SharkNinja**, through the proxy, with the moved
+  sign-in: WALL-E found, eight rooms, docked, battery and suction read.
+  At each start upstream first tries SharkNinja's older service; the
+  proxy refuses that name and upstream goes on to the current one.
+- **The panel's card**, seen through a tunnel to node1: his state, the
+  rooms, the switches. The phone page carries the same card.
+- **Douglas's route**: from Douglas, with his token, a status request
+  reaches the gateway and is refused there ("WALL-E is switched off for
+  Douglas"); a wrong token is refused by deck-api.
+
 Never tried, and to be tried in this order when the owner says so:
 
-- **Debian's mosquitto.** The workstation has no broker, so the gateway's
-  own MQTT client and the topic lists were tested against a stand-in that
-  keeps the real list file the way mosquitto does. `walle/setup.sh` proves
-  both on node1's real broker, with the bridge stopped and every switch
-  off, before it starts anything, and stops if they do not hold.
-- **The fence on node1.** The kernel accepts it as written (tried in a
-  private network namespace with numbers for the users). That each user is
-  in fact kept off deck-api is proved by `setup.sh`, by trying as each
-  (`helper.py fence-check`, whose own logic is tested and which has never
-  run as root anywhere). Whether node1 has something that empties the
-  firewall is not known; the watch in `walle-fence` is there in case, and
-  its one step is tried on a real table, though never under systemd.
-- **The units' sandboxing.** `systemd-analyze verify` takes them; they
-  have never been started.
-- **The bridge against SharkNinja from node1**, through the proxy, with
-  the moved sign-in. Upstream's code was read and is unchanged; it has
-  never run here.
-- **The screens.** The panel tab, the phone page and the iPhone card pass
-  their tests and have not been seen on a panel or a phone. The iPhone app
-  needs a build on the Mac.
 - **Any command at all.** Pause (upstream's value for it is a guess for
   this model), dock, a room clean, and the Eco/Normal question are step 4.
+- **Douglas asking**, once his switch is on: status and rooms, then a
+  clean on the owner's word and one that waits for a yes.
+- **The iPhone card.** It passes its tests and needs a build on the Mac.
+  The app as it is still reaches Douglas, and the phone page has the card
+  and the yes.
+- **The fence watch under systemd.** Its one step is tried on a real
+  table; nothing on node1 has emptied the firewall yet.
 
 Known and left as it is:
 
