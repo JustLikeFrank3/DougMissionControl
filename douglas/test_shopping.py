@@ -344,6 +344,28 @@ class ResearchFixtures(unittest.TestCase):
                     "http://retailer.example:9080/a", "https://retailer.example/account/test"):
             with self.assertRaises(Invalid):
                 public_url(url)
+        # A shop's ten-digit product number is not a telephone number: these two were never asked for
+        # on 2026-12-20, and the reason given ("not a public address") was not the real one.
+        for url in ("https://www.lowes.com/pd/LIFX-Color-1100lm-BR30-E26-Edison-Screw/5001884129",
+                    "https://www.target.com/p/lifx-color-br30-e26/-/A-1014797715",
+                    "https://www.ebay.com/itm/2859673558", "https://shop.example/p/5551234567.html"):
+            self.assertEqual(public_url(url), url)
+        # A telephone number written as one, or said to be one, still does not travel; nor does anything
+        # else that did not before: a long token, a secret word, a sign-in or checkout page.
+        for url in ("https://people.example/find/555-123-4567", "https://people.example/find/555.123.4567",
+                    "https://people.example/find/555-1234567", "https://people.example/find/555123-4567",
+                    "https://people.example/phone/5551234567", "https://people.example/tel+15551234567",
+                    "https://people.example/call-5551234567", "https://people.example/n/Mobile_5551234567",
+                    "https://shop.example/p/a1b2c3d4e5f6a7b8c9d0e1f2a3b4", "https://shop.example/p/token/5001884129",
+                    "https://shop.example/checkout/5001884129",
+                    "https://shop.example/p/my/5001884129"):
+            with self.assertRaises(Invalid, msg=url):
+                public_url(url)
+        # In product words the stricter rule stands: ten digits there are still refused.
+        from shopping.contract import label
+        for words in ("Widget 5551234567", "Widget 555-123-4567"):
+            with self.assertRaises(Invalid, msg=words):
+                label(words)
         dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.2",443)),
                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8",443))]
         with patch("socket.getaddrinfo", return_value=dns), self.assertRaisesRegex(Failure, "url_rejected"):

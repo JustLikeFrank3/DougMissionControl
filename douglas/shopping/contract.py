@@ -26,11 +26,19 @@ MAX_IMAGE = 3_500_000
 
 # Product labels only, intentionally no free-form instructions or household context.
 PRODUCT = r"^[\w][\w .+&()/’'\-]{0,119}$"
-SENSITIVE = re.compile(
-    r"\b(?:password|passwd|credential|secret|bearer|api[ -]?key|social security|ssn|"
-    r"token|home address|my|our|lives at|phone number|email|serial number)\b"
-    r"|\b\d{3}[- .]?\d{3}[- .]?\d{4}\b|\b[a-z0-9]{28,}\b"
-    r"|\b\d{1,6} .{1,45}\b(?:street|avenue|lane|boulevard|road|drive|court)\b", re.I)
+WORDS = (r"\b(?:password|passwd|credential|secret|bearer|api[ -]?key|social security|ssn|"
+         r"token|home address|my|our|lives at|phone number|email|serial number)\b")
+REST = (r"\b[a-z0-9]{28,}\b"
+        r"|\b\d{1,6} .{1,45}\b(?:street|avenue|lane|boulevard|road|drive|court)\b")
+SENSITIVE = re.compile(WORDS + r"|\b\d{3}[- .]?\d{3}[- .]?\d{4}\b|" + REST, re.I)
+# In an address, ten digits in a row are a shop's product number far more often than anybody's
+# telephone (lowes.com/pd/.../5001884129, target.com/p/.../A-1014797715): taken for a telephone number,
+# the page was never asked for and the reason given was not the real one. There a number is a
+# telephone number when it is written as one (555-123-4567, 555.1234567) or said to be one
+# (/phone/5551234567, tel+15551234567). Product words keep the stricter rule, and nothing else differs.
+PHONE_IN_PATH = (r"\b\d{3}(?:[-.]\d{3}[-.]?|\d{3}[-.])\d{4}\b"
+                 r"|(?:tel|telephone|phone|call|mobile|cell|fax|sms|whatsapp)[^a-z0-9]{0,3}1?\d{10}(?!\d)")
+SENSITIVE_PATH = re.compile(WORDS + "|" + PHONE_IN_PATH + "|" + REST, re.I)
 PURCHASE = re.compile(r"\b(?:buy it|place (?:an|the) order|send (?:an|the) offer|contact (?:the )?seller)\b", re.I)
 SECRET_PATH = re.compile(r"\b(?:login|oauth|account|checkout|password|token|invite|private|signin)\b", re.I)
 
@@ -59,7 +67,7 @@ def public_url(value: str) -> str:
                 or parsed.username is not None or parsed.password is not None
                 or parsed.port not in (None, 443 if parsed.scheme == "https" else 80)
                 or not re.fullmatch(r"/[a-zA-Z0-9_/.,+~!()\-]*", parsed.path or "/")
-                or SECRET_PATH.search(parsed.path) or SENSITIVE.search(parsed.path)):
+                or SECRET_PATH.search(parsed.path) or SENSITIVE_PATH.search(parsed.path)):
             raise ValueError()
     except (ValueError, UnicodeError):
         raise Invalid("Expected an ordinary public product or listing URL.") from None
