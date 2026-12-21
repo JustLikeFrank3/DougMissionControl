@@ -460,6 +460,52 @@ try:
 except voice.urllib.error.URLError:
     bounced = "refused"
 check("a redirect onto the home network is refused", bounced, "refused")
+# The house's access policy for sources is the research worker's table, and his own reader asks it
+# too: before the first address, and at every address a page sends him on to. Nothing is looked up
+# or sent for a source it closes, whoever gave him the address.
+asked_of_dns = []
+voice.is_public = lambda url: (asked_of_dns.append(url), True)[1]
+fetched = voice.http_get
+voice.http_get = lambda url, limit=0: (asked_of_dns.append(url), (b"<p>A bulb, 19.44.</p>", "utf-8", "text/html"))[1]
+check("a shop whose terms forbid it is not read by him either, and he is told why",
+      voice.tool_read_page("https://www.target.com/p/lifx-color-br30-e26/-/A-1014797715"),
+      "Target was not read: the house's source policy leaves it out (its terms of use forbid reading its pages "
+      "with a program, and it has no API this house may use). Nothing was asked of it. Tell the person that, and "
+      "do not look for its pages another way.")
+check("a shop that is to be asked through its own API is not read as a page",
+      voice.tool_read_page("https://www.bestbuy.com/site/lifx/6522416.p"),
+      "Best Buy was not read: the house's source policy leaves it out (its terms forbid reading its pages with a "
+      "program; its own API is the only permitted way, and that is the research worker's to ask, not yours). "
+      "Nothing was asked of it. Tell the person that, and do not look for its pages another way.")
+check("the maker's shop, Apple's support pages and an eBay listing stand the same way",
+      [voice.tool_read_page(url).split(" was not read")[0] for url in (
+          "https://www.lifx.com/products/lifx-color-800-e26-1pk", "https://support.apple.com/en-us/112316",
+          "https://www.ebay.com/itm/2859673558")], ["LIFX", "Apple", "eBay"])
+check("and nothing at all was asked for any of them", asked_of_dns, [])
+check("a source nobody has reviewed is read as before, and a name that only looks like a shop's is not that shop",
+      [voice.tool_read_page(url) for url in ("https://shop.example/p/bulb", "https://target.com.elsewhere.example/p")],
+      ["Text of https://shop.example/p/bulb: A bulb, 19.44.", "Text of https://target.com.elsewhere.example/p: A bulb, 19.44."])
+try:
+    voice.PublicRedirects().redirect_request(None, None, 302, "Found", {}, "https://www.target.com/p/x/-/A-1")
+    bounced = "followed"
+except voice.SourceLeftOut as e:
+    bounced = str(e.reason)
+check("a page cannot send him on to a source that is not read", bounced.startswith("Target was not read: "), True)
+
+
+def sent_on(url, limit=0):
+    raise voice.SourceLeftOut(voice.source_left_out("https://www.target.com/p/x/-/A-1"))
+
+
+voice.http_get = sent_on
+check("and when one tries, he says where it stopped",
+      voice.tool_read_page("https://go.example/deal").startswith("Target was not read: the house's source policy"), True)
+kept_policy, voice.SOURCE_POLICY = voice.SOURCE_POLICY, None
+check("with no policy to ask, no page is read",
+      voice.tool_read_page("https://shop.example/p/bulb"),
+      "No page was read: the house's access policy for sources could not be loaded on this machine. Tell the person that.")
+voice.SOURCE_POLICY, voice.http_get = kept_policy, fetched
+voice.is_public = lambda url: "example.org" in url
 check("an address that is not public is refused, not fetched",
       "not on the public internet" in voice.tool_read_page("http://192.168.1.1/"), True)
 real_public = load("voice2", "douglas-voice.py").is_public

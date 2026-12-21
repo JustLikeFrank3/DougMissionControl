@@ -13,9 +13,10 @@ from urllib.parse import urlsplit
 
 from .bestbuy import ZIP, BestBuy
 from .contract import MAX_IMAGE, OUTPUT_SCHEMA, TOOLS, Invalid
+from .policy import Policy
 from .research import Research
 from .service import VERSION, Store
-from .sources import Brave, Vision, retrieve
+from .sources import Brave, Reader, Vision
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
@@ -114,14 +115,15 @@ def server(address, token, store):
 
 WORKER_SETTINGS = {"DOUG_SHOPPING_TOKEN", "SEARCH_KEY", "DOUG_SHOPPING_VISION_URL",
                    "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST",
-                   "BESTBUY_KEY", "BESTBUY_PERMITTED", "DOUG_SHOPPING_ZIP"}
+                   "BESTBUY_KEY", "BESTBUY_PERMITTED", "DOUG_SHOPPING_ZIP", "DOUG_SHOPPING_UNREVIEWED"}
 
 
 def providers(settings):
     """The shops' own APIs this worker has been set up to ask, and whether a ZIP code was set for
     them. A shop's API is asked only with both of two things in the private settings: its key, and
     the owner's word that this use is within its terms (BESTBUY_PERMITTED=yes). A key alone asks
-    nobody. The ZIP code (DOUG_SHOPPING_ZIP) is five digits or it is refused: no street address,
+    nobody, and the two together ask nobody either while the access policy holds the adapter
+    (shopping/policy.py): that is lifted there, not here. The ZIP code (DOUG_SHOPPING_ZIP) is five digits or it is refused: no street address,
     no nine-digit code, nothing that says more of where the house is."""
     place = settings.get("DOUG_SHOPPING_ZIP", "")
     if place and not re.fullmatch(ZIP, place):
@@ -165,11 +167,17 @@ def main():
         raise SystemExit("The image processing endpoint must be local to the shopping worker.")
     domains = os.environ.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
     try:
+        # One access policy for the worker: the reader asks it at every address, the research before it.
+        policy = Policy(unreviewed=os.environ.get("DOUG_SHOPPING_UNREVIEWED", "robots"))
         apis, place = providers(os.environ)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, retrieve, Vision(vision_url).inspect, domains,
-                        apis)
+    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, Reader(policy), Vision(vision_url).inspect,
+                        domains, apis, policy)
+    for api in apis:
+        if api not in research.apis:
+            waits = ", ".join(policy.held().get(api.name, ())) or "not named in the access policy"
+            print(f"doug-shopping: the {api.name} API is set up and is not asked anything: held ({waits})", flush=True)
     store = Store(os.environ.get("DOUG_SHOPPING_STATE", "/var/lib/doug-shopping"), research,
                   facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url),
                          "place": place})

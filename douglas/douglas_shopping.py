@@ -23,6 +23,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from shopping.contract import (ANSWERED, ID, MAX_IMAGE, MODES, PART_WHY, PARTS, PROVIDERS, REQUEST, TOOLS, WATCH,
                                Invalid, label, public_url)
+from shopping.policy import ACCESS as SOURCE_ACCESS, NAMES as SOURCE_NAMES
 
 OPS = {"start": "shopping_research", "status": "shopping_research_status",
        "cancel": "shopping_cancel_research", "watch": "shopping_create_watch",
@@ -94,6 +95,22 @@ PART_SAID = {
     "incomplete": "his findings are incomplete",
     "not_taken": "his research service is from before a request could have parts",
 }
+# Why a source was left out by the house's access policy (shopping/policy.py), in this program's
+# words. The worker sends one word from a fixed list; nothing he wrote is repeated. Left out is not
+# refused: nothing was asked of these.
+LEFT_OUT_SAID = {
+    "terms": "the terms of use forbid reading the pages with a program, and there is no API he may use",
+    "api_not_built": ("the terms forbid reading the pages with a program; the shop's own API is the permitted way, "
+                      "and he has no connection to it"),
+    "api_held": ("the terms forbid reading the pages with a program; the connection to the shop's own API is "
+                 "written and kept switched off until its answers are credited and removed in time wherever they "
+                 "could be kept"),
+    "api_not_set_up": ("the terms forbid reading the pages with a program; the shop's own API is the permitted way, "
+                       "and it is not set up for him"),
+    "unreviewed": "nobody has read the terms, and he is set to read no source whose terms have not been read",
+    "robots": "the site's robots.txt asks programs not to read that address",
+}
+SITE = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
 WAIT_S = 12.0                 # how long a turn waits for a job it has just handed over, before going on
 SHOPPING_TURN = re.compile(
     r"\b(?:buy|shopping|purchase|price|listing|marketplace|ebay|craigslist|seller|"
@@ -333,7 +350,8 @@ def part_rows(detail):
         if (isinstance(row, dict) and row.get("part") in (*MODES, *PARTS) and row.get("answered") in ANSWERED
                 and (row.get("why") or "") in ("", *PART_WHY)):
             rows.append({"part": row["part"], "answered": row["answered"], "why": row.get("why") or "",
-                         **{key: row[key] for key in ("have", "of", "asked", "turned_away") if type(row.get(key)) is int},
+                         **{key: row[key] for key in ("have", "of", "asked", "turned_away", "left_out")
+                            if type(row.get(key)) is int},
                          **({"mentions": row["mentions"][:3]} if isinstance(row.get("mentions"), list) else {})})
     return rows[:8]
 
@@ -350,6 +368,47 @@ def gaps(rows):
         how = "in part" if row["answered"] == "partly" else "not answered"
         said.append(f"{PART_NAMES.get(row.get('part'), str(row.get('part'))[:20])} ({how}" + (f": {why}" if why else "") + ")")
     return "Asked for and not fully answered: " + "; ".join(said) + "." if said else ""
+
+
+def left_out_rows(detail):
+    """Which sources the worker's access policy left out, as he reports it, held to its shape: a
+    source from the policy's own table or a plain host name, how it stands, and one word of why."""
+    rows = []
+    for row in (detail or {}).get("skipped") or []:
+        if not isinstance(row, dict) or row.get("access") not in SOURCE_ACCESS or row.get("why") not in LEFT_OUT_SAID:
+            continue
+        source = row.get("source") if row.get("source") in SOURCE_NAMES else ""
+        site = str(row.get("site") or "").lower()
+        if not SITE.fullmatch(site):
+            if not source:
+                continue
+            site = ""
+        rows.append({"source": source, "site": site, "access": row["access"], "why": row["why"],
+                     "addresses": row["addresses"] if type(row.get("addresses")) is int else 0})
+    return rows[:12]
+
+
+def left_out(rows):
+    """Which sources were not asked, by the house's source policy, and why: this program's words,
+    said under his reply whatever he wrote. "" where none was."""
+    by_why = {}
+    for row in rows or ():
+        name = SOURCE_NAMES.get(row.get("source")) or row.get("site")
+        if name and row.get("why") in LEFT_OUT_SAID and name not in by_why.setdefault(row["why"], []):
+            by_why[row["why"]].append(name)
+    said = [f"{', '.join(names)} ({LEFT_OUT_SAID[why]})" for why, names in by_why.items()]
+    return "Left out by the house's source policy, and not asked: " + "; ".join(said) + "." if said else ""
+
+
+def unreviewed(sources):
+    """Which sources were read with nobody having read their terms: read where their robots.txt
+    allows, and said, so that the owner knows which to look at."""
+    hosts = list(dict.fromkeys(urlsplit(row.get("url") or "").hostname for row in sources or ()
+                               if isinstance(row, dict) and row.get("access") == "unreviewed"))
+    hosts = [host for host in hosts if host and SITE.fullmatch(host)]
+    more = f" and {len(hosts) - 4} more" if len(hosts) > 4 else ""
+    return (f"Read where their robots.txt allows, with nobody having read their terms: {', '.join(hosts[:4])}{more}."
+            if hosts else "")
 
 
 STAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00"
@@ -433,8 +492,14 @@ def projection(got, source=None):
     picked["comparison_offers"] = detail["comparison_offers"][:2]
     picked["sources"] = [{"source": index, "url": row["url"], "quality": row["quality"],
                           "retrieved_at": row.get("retrieved_at")}
+                         # How the source stands: "unreviewed" is a page read with nobody having read its terms.
+                         | ({"access": row["access"]} if row.get("access") in SOURCE_ACCESS else {})
                          for index, row in enumerate(detail["sources"], 1)]
-    picked["limitations"] = sorted({a["status"] for a in detail["attempts"]} - {"ok", "no_matches"})
+    # What went wrong with what he asked for. An address the policy left out is not that: it is in
+    # left_out, apart, with why.
+    picked["limitations"] = sorted({a["status"] for a in detail["attempts"]} - {"ok", "no_matches", "skipped_by_policy"})
+    if rows := left_out_rows(detail):
+        picked["left_out"] = rows
     # Which shops he tried and could not read, and how: a comparison that has one shop's price in it
     # is to say which others were asked and turned him away, not pass for a comparison of them all.
     read = {urlsplit(row["url"]).hostname for row in detail["sources"]}
@@ -649,7 +714,8 @@ def done_line(row, got):
     found = (f"{len(detail.get('sources') or [])} sources read"
              + (f", lowest asking price {best['price']:g} {best['currency']} at {best.get('seller') or 'a seller'} "
                 f"({best['url']}, retrieved {best.get('retrieved_at')})" if best else ", no matching price verified"))
-    short_of = " ".join(filter(None, [credits(provider_rows(detail)), gaps(part_rows(detail))]))
+    short_of = " ".join(filter(None, [credits(provider_rows(detail)), gaps(part_rows(detail)),
+                                      left_out(left_out_rows(detail))]))
     return (f"{name} has finished research job {short}{mode}: {found}. " + (short_of + " " if short_of else "")
             + "Ask me for his findings and I will go through them with their sources.")
 
@@ -748,7 +814,9 @@ HANDED = ("[This program has just handed that research to {name}, the research w
           "price with its currency and the seller, the shipping where it is given, the address of the source it "
           "came from, and when he retrieved it. Say what he could not verify (it is listed as unresolved), which "
           "shops he tried and could not read (could_not_read), and what was asked for that his findings do "
-          "not cover. Where his findings list parts, go through each part that was asked for: what he found for "
+          "not cover. Apart from those, say which sources were left out by the house's source policy (left_out) "
+          "and why: nothing was asked of them, which is not the same as a shop refusing him, and it is the "
+          "house's rule, not his failure. Where his findings list parts, go through each part that was asked for: what he found for "
           "it, or that it was answered only in part or not at all, and why. A price marked origin api is a "
           "shop's own API answer, not a page he read: say so, name the shop as its source, and say when it was "
           "retrieved. Add no price, shop, fact or address that is "
@@ -777,6 +845,8 @@ JOB_READ = ("[This program has just read, for you, the job that was handed to {n
             "id by its first eight characters. If it has findings, report them in a few sentences: each price "
             "with its currency and the seller, the shipping where it is given, the address of the source it came "
             "from, and when he retrieved it; what he could not verify, and which shops he tried and could not read. "
+            "Apart from those, say which sources the house's source policy left out (left_out) and why: nothing "
+            "was asked of them, which is not a refusal. "
             "Where it lists parts, say of each part that was asked for what he found, or that it was not answered "
             "and why. If it has none yet, say how it stands. "
             "Add no price, shop, fact or address that is not in it, and do no search of your own.]")
@@ -844,7 +914,8 @@ def footer(ctx, reply):
              if missing else "")
     # And which parts of what was asked were not answered: said here whatever he wrote, so that a
     # part nobody answered is never passed over.
-    where = " ".join(filter(None, [where, credits(ctx.get("shopping_providers")), gaps(ctx.get("shopping_parts"))]))
+    where = " ".join(filter(None, [where, credits(ctx.get("shopping_providers")), gaps(ctx.get("shopping_parts")),
+                                   left_out(ctx.get("shopping_left_out")), unreviewed(ctx.get("shopping_read"))]))
     if short in reply and name.casefold() in reply.casefold():
         return f"({where})" if where else ""
     took = ctx.get("shopping_ms")
@@ -1005,6 +1076,10 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
         ctx["shopping_parts"] = got["findings"].get("parts") or []
         # Whose API answered, and until when its answer is kept: the attribution its terms ask for.
         ctx["shopping_providers"] = got["findings"].get("providers") or []
+        # Which sources the house's policy left out and why, and which were read with their terms
+        # unread: both said under his reply, whatever he wrote.
+        ctx["shopping_left_out"] = got["findings"].get("left_out") or []
+        ctx["shopping_read"] = got["findings"].get("sources") or []
     # Where each price came from and when: kept for the line under his reply, in case he gives the
     # shop's name and leaves its address out.
     ctx["shopping_sources"] = [(o["url"], o.get("retrieved_at") or "") for o in (got.get("findings") or {}).get("offers") or []
@@ -1017,7 +1092,7 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
         if len(packed) > 7300:
             picked = got["findings"]
             got["findings"] = {key: picked[key] for key in ("coverage", "identity", "sources", "unresolved", "parts",
-                                                           "providers")
+                                                           "providers", "left_out")
                                if key in picked}
             got["findings"]["detail"] = "Inspect the numbered sources for the supporting evidence."
             packed = json.dumps(got, ensure_ascii=False, separators=(",", ":"))

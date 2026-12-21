@@ -14,6 +14,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .contract import CURRENCIES, Invalid, public_url
+from .policy import HOUSE, excluded
 
 MAX_BYTES = 2_000_000
 TIMEOUT = 5
@@ -259,48 +260,111 @@ def parse_page(raw, content_type):
     return page
 
 
-def retrieve(url, deadline=None):
-    for _ in range(4):
-        if deadline:
-            deadline()
+ROBOTS_BYTES = 512_000          # as much of a robots.txt as is read (the standard asks for 500 KiB)
+
+
+class Excluded(Failure):
+    """Left out by the access policy. Not a refusal: the address was not asked for at all."""
+    def __init__(self, standing):
+        super().__init__("skipped_by_policy")
+        self.standing = standing
+
+
+def public_connection(host, secure):
+    return PublicConnection(host, unique_public_ip(host, 443 if secure else 80), secure)
+
+
+class Reader:
+    """The one way a page leaves this worker. Every address is put to the access policy before
+    anything is sent to it: the first one, each one a site sends the reader on to, and the site's
+    robots.txt. A redirect is followed by hand for that reason, one address at a time."""
+
+    def __init__(self, policy, connect=public_connection):
+        self.policy, self.connect = policy, connect
+
+    def get(self, url, deadline, most, robots):
+        """One document: (the address it came from, status, kind, body). With `robots`, an address is
+        read only where its site's robots.txt allows it."""
+        for _ in range(4):
+            if deadline:
+                deadline()
+            try:
+                url = public_url(url)
+            except Invalid:
+                raise Failure("url_rejected") from None
+            parsed = urlsplit(url)
+            host, secure = parsed.hostname, parsed.scheme == "https"
+            standing = self.policy.standing(host)
+            if not standing.pages:
+                raise Excluded(standing)        # the terms decide first: its robots.txt is not asked for
+            if robots:
+                said = self.policy.robots(url, lambda address: self.robots(address, deadline))
+                if said == "disallowed":
+                    raise Excluded(excluded(standing, "robots"))
+                if said != "allowed":
+                    # It would not give a program its robots.txt, or did not answer: that is the
+                    # site's doing, not the policy's, and it is said as that.
+                    raise Failure("authorization_failure" if said == "refused" else "source_unavailable")
+            conn = self.connect(host, secure)
+            try:
+                conn.request("GET", parsed.path or "/", headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
+                response = conn.getresponse()
+                if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
+                    following = urljoin(url, response.getheader("Location"))
+                    if secure and urlsplit(following).scheme != "https":
+                        raise Failure("url_rejected")
+                    url = following
+                    continue
+                if response.status != 200:
+                    return url, response.status, "", b""
+                raw = bytearray()
+                # read1 returns after at most one socket read, so slow bodies still hit the job budget.
+                while len(raw) <= most:
+                    if deadline:
+                        deadline()
+                    chunk = response.read1(min(65_536, most + 1 - len(raw)))
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+                if response.getheader("Content-Encoding", "identity") != "identity":
+                    raise Failure("unsupported_interaction")
+                return url, 200, response.getheader("Content-Type", "").split(";", 1)[0].lower(), bytes(raw)
+            except (OSError, ValueError, http.client.HTTPException):
+                raise Failure("source_unavailable") from None
+            finally:
+                conn.close()
+        raise Failure("unsupported_interaction")
+
+    def robots(self, address, deadline=None):
+        """A site's robots.txt, for the policy. A site that answers 401, 403 or 429 would not give
+        it to a program; one that has none (another 4xx) closes nothing; one that does not answer,
+        or sends the reader somewhere this worker does not ask, could not be had."""
         try:
-            url = public_url(url)
-        except Invalid:
-            raise Failure("url_rejected") from None
-        parsed = urlsplit(url)
-        host, secure = parsed.hostname, parsed.scheme == "https"
-        conn = PublicConnection(host, unique_public_ip(host, 443 if secure else 80), secure)
+            _, status, _, raw = self.get(address, deadline, ROBOTS_BYTES, False)
+        except Failure:
+            return "unreachable", ""
+        if status == 200:
+            return "found", raw[:ROBOTS_BYTES].decode("utf-8", "replace")
+        if status in (401, 403, 429):
+            return "refused", ""
+        return ("none", "") if 400 <= status < 500 else ("unreachable", "")
+
+    def __call__(self, url, deadline=None):
+        url, status, kind, raw = self.get(url, deadline, MAX_BYTES, True)
+        if status != 200:
+            raise http_failure(status)
+        if not raw or len(raw) > MAX_BYTES:
+            raise Failure("unsupported_interaction")
         try:
-            conn.request("GET", parsed.path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
-            response = conn.getresponse()
-            if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
-                following = urljoin(url, response.getheader("Location"))
-                if secure and urlsplit(following).scheme != "https":
-                    raise Failure("url_rejected")
-                url = following
-                continue
-            if response.status != 200:
-                raise http_failure(response.status)
-            raw = bytearray()
-            # read1 returns after at most one socket read, so slow bodies still hit the job budget.
-            while len(raw) <= MAX_BYTES:
-                if deadline:
-                    deadline()
-                chunk = response.read1(min(65_536, MAX_BYTES + 1 - len(raw)))
-                if not chunk:
-                    break
-                raw.extend(chunk)
-            if not raw or len(raw) > MAX_BYTES or response.getheader("Content-Encoding", "identity") != "identity":
-                raise Failure("unsupported_interaction")
-            page = parse_page(bytes(raw), response.getheader("Content-Type", "").split(";", 1)[0].lower())
-            if not page.blocks and not page.ld and not page.meta:
-                raise Failure("unsupported_interaction")
-            return url, page
-        except (OSError, ValueError, http.client.HTTPException):
+            page = parse_page(raw, kind)
+        except ValueError:
             raise Failure("source_unavailable") from None
-        finally:
-            conn.close()
-    raise Failure("unsupported_interaction")
+        if not page.blocks and not page.ld and not page.meta:
+            raise Failure("unsupported_interaction")
+        return url, page
+
+
+retrieve = Reader(HOUSE)        # the house's own policy, for whatever is not handed another
 
 
 def image_type(raw):

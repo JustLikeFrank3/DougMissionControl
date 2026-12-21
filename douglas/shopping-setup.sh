@@ -11,7 +11,7 @@ install_worker() {
     local lib="$1" config="$2" python="$3"
     "$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || fail "Doug Shopping needs Python 3.10 or newer."
     install -d -m 755 "$lib/shopping"
-    for f in __init__.py contract.py mcp.py service.py research.py sources.py; do
+    for f in __init__.py contract.py policy.py mcp.py service.py research.py sources.py bestbuy.py; do
         install -m 644 "$here/shopping/$f" "$lib/shopping/$f"
     done
     if [ ! -e "$config" ]; then

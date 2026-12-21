@@ -14,6 +14,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from .contract import MODES, PARTS, PROVIDERS, TOOLS, Budget, Invalid, Request, label, public_url, validate
+from .policy import HOUSE
 from .research import conclude
 from .sources import image_type
 
@@ -189,6 +190,10 @@ class Store:
             "modes": list(MODES), "parts": list(PARTS), "tools": list(TOOLS),
             # Which shops' own APIs are set up beside the pages he reads: by name, never a key.
             "apis": list(self.shelf())[:8],
+            # The adapters that are written and held back by the access policy, and how sources whose
+            # terms nobody has read are treated: read where their robots.txt allows, or never.
+            "held": sorted(getattr(self.research, "policy", HOUSE).held())[:8],
+            "unreviewed": getattr(self.research, "policy", HOUSE).unreviewed,
             # Whether a ZIP code was set, for asking a shop about its stores nearby: never the code.
             "place": bool(self.facts.get("place")),
             "search": bool(self.facts.get("search")), "vision": bool(self.facts.get("vision")),

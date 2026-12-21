@@ -8,7 +8,8 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from .contract import CURRENCIES, MARKETS, PARTS, Attempt, Budget, Evidence, Invalid, domain_in, public_url
-from .sources import ISO_PRICE, SPECS, Failure, clean, product_nodes
+from .policy import HOUSE
+from .sources import ISO_PRICE, SPECS, Excluded, Failure, clean, product_nodes
 
 MANUFACTURERS = {
     "agv.com", "apple.com", "dell.com", "hp.com", "lenovo.com", "nvidia.com", "amd.com",
@@ -196,7 +197,7 @@ def api_offer(row, api, at):
             "condition": clean(row.get("condition"), 40) or None, "quality": api.quality}
 
 
-def answered(mode, parts, matched, assessment, other, sources, coverage, turned_away, place=False):
+def answered(mode, parts, matched, assessment, other, sources, coverage, turned_away, place=False, left_out=0):
     """Each part of what was asked, and whether the findings answer it: yes, partly or no, and why
     as one word from a fixed list, with the counts it rests on. The kind of work is the first part.
     A part that was asked and not answered is said to be that: never left out."""
@@ -218,10 +219,12 @@ def answered(mode, parts, matched, assessment, other, sources, coverage, turned_
             row(part, "no", none, have=0, of=of)
 
     if mode in PRICED:
+        # Two different things, counted apart: shops that were asked and refused, and sources that
+        # the access policy left out, of which nothing was asked.
         if not of:
-            row(mode, "no", "no_price", turned_away=turned_away)
+            row(mode, "no", "no_price", turned_away=turned_away, left_out=left_out)
         elif mode == "prices" and sellers == 1:
-            row(mode, "partly", "one_seller", have=1, turned_away=turned_away)   # one price is not a comparison
+            row(mode, "partly", "one_seller", have=1, turned_away=turned_away, left_out=left_out)   # one price is not a comparison
         else:
             row(mode, "yes", have=sellers)
     else:
@@ -285,7 +288,8 @@ def conclude(found, offers=(), compared=()):
     sellers = list(dict.fromkeys(o["seller"] for o in matched if o["kind"] == "asking"))
     if mode == "prices" and len(sellers) == 1:
         unresolved.append(OFFER_LINES[2])
-    problem = got["timed_out"] or any(a["status"] not in ("ok", "no_matches") for a in got["attempts"])
+    # An address the policy left out is not something that went wrong.
+    problem = got["timed_out"] or any(a["status"] not in ("ok", "no_matches", "skipped_by_policy") for a in got["attempts"])
     coverage = ("incomplete" if problem or unresolved and got["sources"] else
                 "evidence_found" if got["sources"] else basis["bare"])
     # No cut here: the pages' offers were cut when the job was run, and an API's answer is short. Cut
@@ -293,7 +297,7 @@ def conclude(found, offers=(), compared=()):
     got.update(offers=matched, comparison_offers=beside, market_ranges=market_ranges(matched),
                comparison_ranges=market_ranges(beside), unresolved=unresolved, sellers=sellers[:8], coverage=coverage,
                parts=answered(mode, basis["parts"], matched, got["compatibility"], got["compare_to"], got["sources"],
-                              coverage, basis["turned_away"], basis["place"]))
+                              coverage, basis["turned_away"], basis["place"], basis.get("left_out", 0)))
     return got
 
 
@@ -470,12 +474,16 @@ def value_comparison(direct, offers, matched):
 
 
 class Research:
-    def __init__(self, search, fetch, vision, manufacturer_domains=(), apis=()):
+    def __init__(self, search, fetch, vision, manufacturer_domains=(), apis=(), policy=None):
         self.search, self.fetch, self.vision = search, fetch, vision
         # Shops' own APIs, each asked with a key its owner signed up for: sources of offers beside
         # the pages that are read. None is set up unless the worker's settings name one.
-        # One that does not say how long its answers may be kept is not asked at all.
-        self.apis = tuple(api for api in apis if api.keep_s > 0)
+        # The access policy: asked before a page is asked for, and before an API is. `fetch` asks it
+        # again at every address it is sent on to (sources.Reader).
+        self.policy = policy or HOUSE
+        # A shop's API is asked only where the policy names that adapter for that shop and holds
+        # nothing against it, and only when it says how long its answers may be kept.
+        self.apis = tuple(api for api in apis if api.keep_s > 0 and self.policy.api(api.name))
         self.manufacturers = set(manufacturer_domains) | MANUFACTURERS
 
     def run(self, request, image, progress, checkpoint, providers=True):
@@ -493,6 +501,17 @@ class Research:
         pages = 12 + 6 * ("compatibility" in parts)         # a part with searches of its own has pages of its own
         shut = set()                # shops that turned a request away in this job: not asked again in it
         given = {}                  # what each shop's API answered: kept apart from what the pages gave
+        skipped = {}                # sources the access policy left out: nothing was asked of them
+        standings = {}              # how each host that was read stands (permitted, or not reviewed)
+        asking = {api.name for api in self.apis}
+
+        def leave_out(standing, address):
+            if standing.api and standing.api in asking:
+                return              # its pages are not read, and it is not left out: its API is asked
+            why = "api_not_set_up" if standing.api else standing.why
+            row = skipped.setdefault((standing.site, why), {"source": standing.key, "site": standing.site,
+                                                            "access": standing.access, "why": why, "addresses": set()})
+            row["addresses"].add(address)
 
         def observe(action, fn, url=""):
             checkpoint()
@@ -519,11 +538,24 @@ class Research:
             except Invalid:
                 return None
             key = urlsplit(url).netloc + urlsplit(url).path.rstrip("/")
-            if key in seen or len(seen) >= pages or urlsplit(url).hostname in shut:
+            if key in seen or urlsplit(url).hostname in shut:
+                return None
+            standing = self.policy.standing(urlsplit(url).hostname)
+            if not standing.pages:
+                # Decided before anything is sent, and it takes none of the job's pages: an address
+                # found by search and one the owner gave himself are treated alike.
+                leave_out(standing, key)
+                return None
+            if len(seen) >= pages:
                 return None
             seen.add(key)
             def fetch_page():
-                landed, page = self.fetch(url, checkpoint)
+                try:
+                    landed, page = self.fetch(url, checkpoint)
+                except Excluded as exc:
+                    # Found on the way: its robots.txt, or an address it was sent on to.
+                    leave_out(exc.standing, key)
+                    raise
                 title = page.meta.get("og:title") or page.title
                 if ACCESS.search(title) or (not list(product_nodes(page)) and
                                             any(ACCESS.search(row) for row in page.blocks[:4])):
@@ -551,7 +583,8 @@ class Research:
             host = urlsplit(landed).hostname
             quality = ("manufacturer" if domain_in(host, self.manufacturers) else
                        "marketplace" if domain_in(host, MARKETS) else "retailer_or_reference")
-            source = {"url": landed, "retrieved_at": utc(), "quality": quality,
+            # Whether anybody has read this source's terms: a page read on its robots.txt alone says so.
+            source = {"url": landed, "retrieved_at": utc(), "quality": quality, "access": self.policy.standing(host).access,
                       "title": clean(title, 150), "excerpts": ranked_excerpts(page, target or product)}
             sources.append(source)
             identities, prices = unpack(page, source)
@@ -641,7 +674,7 @@ class Research:
                     # The API's answer is a source of its own kind: the address is the API's, and
                     # nothing of a page is quoted from it.
                     sources.append({"url": api.address, "retrieved_at": at, "quality": api.quality,
-                                    "title": clean(api.title, 150), "excerpts": []})
+                                    "access": "api_only", "title": clean(api.title, 150), "excerpts": []})
                     kept = [o for row in (rows if isinstance(rows, list) else [])[:20] if (o := api_offer(row, api, at))]
                     named = lambda o: o["title"] + " " + (o["model"] or "")
                     mine = [o for o in kept if related(product, named(o))]
@@ -720,7 +753,9 @@ class Research:
                 if request.mode in ("listing", "value") else None,
                 "unresolved": unresolved, "attempts": attempts,
                 # What the conclusions rest on beside the offers: kept, so that they can be made again.
-                "basis": {"parts": list(parts), "turned_away": len(shut),
+                # Left out by the access policy, apart from what was asked and refused (attempts).
+                "skipped": [{**row, "addresses": len(row["addresses"])} for row in skipped.values()][:12],
+                "basis": {"parts": list(parts), "turned_away": len(shut), "left_out": len(skipped),
                           "place": any(api.place for api in self.apis),
                           "bare": "incomplete" if not attempts or image or request.url else "no_matches"},
                 "metrics": {"workflow_ms": round((time.monotonic() - begin)*1000),

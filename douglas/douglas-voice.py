@@ -2255,11 +2255,60 @@ def readable(text: str) -> str:
 
 # ── tools: the few things Douglas can look up ────────────────────────────
 
+def load_source_policy():
+    """The house's access policy for sources (shopping/policy.py): one table, for every road a
+    page is read by. Old Man Doug's reader asks it, and so does this program's own. It is loaded
+    by its path, as this file is not in a package; where it cannot be loaded there is no policy
+    to ask, and then no page is read."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shopping", "policy.py")
+    try:
+        spec = importlib.util.spec_from_file_location("douglas_source_policy", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception as e:
+        log(f"the access policy for sources could not be loaded ({type(e).__name__}): no page will be read")
+        return None
+
+
+SOURCE_POLICY = load_source_policy()
+# How a source that is not read is said, by how it stands in the table: this program's words.
+SOURCE_CLOSED = {
+    "prohibited": "its terms of use forbid reading its pages with a program, and it has no API this house may use",
+    "api_only": ("its terms forbid reading its pages with a program; its own API is the only permitted way, and "
+                 "that is the research worker's to ask, not yours"),
+    "unreviewed": "nobody has read its terms",
+}
+
+
+class SourceLeftOut(urllib.error.URLError):
+    """An address the house's source policy leaves out. Nothing was sent to it."""
+
+
+def source_left_out(url: str) -> str:
+    """Why an address may not be read, by the house's source policy, or "" where it may. Asked
+    before the first address and at every address a page sends this program on to. It is the
+    table alone that is asked here: a source it closes is closed to this reader too."""
+    if SOURCE_POLICY is None:
+        return ("No page was read: the house's access policy for sources could not be loaded on this machine. "
+                "Tell the person that.")
+    standing = SOURCE_POLICY.HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname)
+    if standing.pages:
+        return ""
+    name = SOURCE_POLICY.NAMES.get(standing.key) or standing.site
+    return (f"{name} was not read: the house's source policy leaves it out ({SOURCE_CLOSED[standing.access]}). "
+            "Nothing was asked of it. Tell the person that, and do not look for its pages another way.")
+
+
 class PublicRedirects(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only to another public address: a page must not be
-    able to bounce a lookup onto the home network."""
+    able to bounce a lookup onto the home network. And only to a source the
+    house's policy lets be read: a page must not be a way round that either."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if said := source_left_out(newurl):
+            raise SourceLeftOut(said)
         if not is_public(newurl):
             raise urllib.error.URLError("redirected to an address that is not public")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -2824,9 +2873,16 @@ def tool_reddit(query: str = "", subreddit: str = "", thread: str = "") -> str:
 
 def tool_read_page(url: str, find: str = "") -> str:
     url, find = str(url).strip(), " ".join(str(find or "").split())
+    # The house's source policy first: an address somebody gave him is put to it like any other,
+    # and nothing is looked up or sent for one it leaves out.
+    if said := source_left_out(url):
+        return said
     if not is_public(url):
         return "That address is not on the public internet, so it was not fetched."
-    body, cs, kind = http_get(url, MAX_IMAGE_BYTES)
+    try:
+        body, cs, kind = http_get(url, MAX_IMAGE_BYTES)
+    except SourceLeftOut as e:
+        return str(e.reason)        # sent on to a source that is not read: it stopped there
     if kind.startswith("image/"):
         if not EYES_URL:
             return "That address is a picture, and you have no way to look at pictures."
