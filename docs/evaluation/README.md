@@ -17,8 +17,8 @@ or real hardware, and the last is recorded only on the owner's word
 
 ## Software tests
 
-About 60 Python suites (`douglas/`, `pi/deck-api/`, `dougring/`, `dougvoice/`,
-`gpu/`, `avatar/`), 13 shell suites in `tests/` (which also drive the node
+About 60 Python suites (`douglas/`, `pi/deck-api/`, `dougring/`, `dougbeacon/`,
+`dougvoice/`, `gpu/`, `avatar/`), 13 shell suites in `tests/` (which also drive the node
 tests for the panel and a .NET build of the sim agent), and Jest for the iOS
 app. Each runs standalone, with no hardware:
 

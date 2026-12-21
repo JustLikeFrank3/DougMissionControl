@@ -1456,6 +1456,34 @@ html, body {
 .cam-row, .card-row { display: flex; gap: 12px; font-size: 14px; }
 .cam-row .k, .card-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
+
+/* DougBeacon (js/beacon.js): the lamp's card. The switch rows of the
+   cameras, with a dot of the lamp's own colour and narrower buttons, since
+   a row here carries up to five of them. */
+.bcnv .sw-b { width: auto; min-width: 56px; padding: 0 14px; font-size: 13px; }
+.bcnv .sw-b.bcn-step { width: 56px; padding: 0; font-size: 20px; }
+.bcnv .sw-b.bcn-mid { width: 104px; padding: 0; }
+.bcnv .sw-b.bcn-time { width: 84px; padding: 0; }
+.bcnv .sw-b.bcn-wide { width: 190px; }
+.bcnv .sw-b.none { color: var(--fg); border-style: solid; cursor: pointer; }
+.bcnv .sw { gap: 8px; }
+.bcn-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--ln); }
+.bcn-dot.none { background: none; border-style: dashed; }
+.bcn-top .bcn-dot { width: 34px; height: 34px; margin-right: 6px; }
+.bcn-top { border-top: 0; }
+.bcn-state { font-size: 24px; letter-spacing: .06em; }
+.bcn-state.ok { color: var(--gr); }
+.bcn-state.busy { color: var(--am); }
+.bcn-state.bad { color: var(--rd); }
+.bcn-top .sw-w small { font-size: 14px; white-space: normal; }
+.bcn-two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
+.bcn-two .sw-w b { font-size: 14px; color: var(--mut); }
+.bcn-two .sw-w small { font-size: 14px; color: var(--fg); white-space: normal; }
+.bcn-two .sw-w small.bad { color: var(--rd); }
+.bcn-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.bcnv .sw-b.bcn-chip, .bcnv .sw-b.bcn-span { display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: 132px; }
+.bcn-chip .bcn-dot { width: 14px; height: 14px; }
 .cam-j { font-size: 13px; padding: 2px 0; }
 
 /* Retro Lab (js/retro.js): the rows are the notices' rows, without the room

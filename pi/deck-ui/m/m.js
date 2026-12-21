@@ -15,7 +15,7 @@ import { wireHold } from '../js/ui.js';
 import { fmtAgo, fmtClock, fmtDur, fmtTime } from '../js/format.js';
 import { ownerConversation } from '../js/conversation.js';
 import { memoryView, didView } from '../js/memory.js';
-import { machineLine } from '../js/fleet.js';
+import { machineLine, beaconLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
 import { retroView } from '../js/retro.js';
 import { galleryView } from '../js/gallery.js';
@@ -299,6 +299,9 @@ function paintFleet(s) {
   if (s.dougsilentpartner) rows.push(['SILENT PARTNER', s.dougsilentpartner.up
     ? (s.dougsilentpartner.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougsilentpartner.up, false, 'dougsilentpartner']);
   var el = $('fleet'), now = Date.now() / 1000;
+  // The lamp is in /api/fleet only (it is no machine of /api/state), and only where it is installed.
+  var lamp = beaconLine(fleetView && fleetView.machines.filter(function (x) { return x.id === 'dougbeacon'; })[0], now);
+  if (lamp) rows.push(['DOUGBEACON', lamp.text, lamp.up, false, 'dougbeacon']);
   el.innerHTML = '';
   rows.forEach(function (r) {
     var d = document.createElement('div');

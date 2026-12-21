@@ -34,6 +34,7 @@ const crew = await import(pathToFileURL(path.join(UI, 'crew.js')));
 const { readFileSync } = await import('node:fs');
 const CREW = JSON.parse(readFileSync(path.join(here, 'fixtures', 'crew_cases.json'), 'utf8'));
 const use = await import(pathToFileURL(path.join(UI, 'usage.js')));
+const bcn = await import(pathToFileURL(path.join(UI, 'beacon.js')));
 
 let passed = 0;
 const failures = [];
@@ -2228,6 +2229,162 @@ test('the DECK line names each plan by its fullest window', () => {
                                                 { id: 'chatgpt', ok: true, at, windows: [w(68, 9000)] }] }, now),
     { text: 'CLAUDE — · CHATGPT 68%', level: 'ok' });
   assert.deepEqual(use.useSummary(null, now), { text: '—', level: 'none' }, 'no answer is a dash, not zero percent');
+});
+
+/* ── DougBeacon: the lamp's card ────────────────────────────────────────── */
+
+const LAMP = (more = {}) => Object.assign({
+  installed: true, up: true, ok: true, now: 1_800_000_100, mode: 'runtime', testing: false, override: null,
+  wanted: { state: 'thinking', why: 'word' }, runtime: { state: 'thinking', why: 'word' },
+  showing: { state: 'thinking', why: 'word', mode: 'runtime', since: 1_800_000_090,
+             look: { on: true, color: [0, 60, 255], brightness: 60, motion: 'breathe' } },
+  lamp: { online: true, last_ok: 1_800_000_098, last_error: '', firmware: '17.0.0', leds: 110, signal_pct: 96, retry_in_s: 0 },
+  douglas: { reach: 'ok', last_ok: 1_800_000_099, word: 'thinking', recording: '', pending: false, job: '', editor: false },
+  reasons: { word: "his pipeline's word", recording: 'a meeting is being recorded', silent: 'Douglas did not answer',
+             pending: 'something of his waits for a yes' },
+  states: ['idle', 'thinking'], motions: ['steady', 'breathe'], journal: [],
+  settings: { brightness: 100, quiet_now: false, quiet: { on: false, from: '22:00', to: '07:00', max: 15 },
+              map: { idle: { color: [0, 200, 255], brightness: 12, motion: 'steady', changed: false } } },
+}, more);
+
+test('the lamp card says what is shown, why, and who decides', () => {
+  const now = 1_800_000_100;
+  let h = bcn.beaconHead(LAMP(), now);
+  assert.deepEqual([h.title, h.cls, h.count, h.color], ['THINKING', 'ok', 'THINKING', '#003cff']);
+  assert.match(h.sub, /his pipeline's word · following Douglas/);
+
+  h = bcn.beaconHead(LAMP({ wanted: { state: 'error', why: 'silent' }, runtime: { state: 'error', why: 'silent' },
+    showing: { state: 'error', why: 'silent', mode: 'runtime', look: { on: true, color: [255, 0, 0] } } }), now);
+  assert.deepEqual([h.title, h.cls], ['ERROR', 'bad'], 'red on the lamp is red on the card');
+  assert.match(h.sub, /Douglas did not answer/);
+
+  const byHand = LAMP({ mode: 'manual', wanted: { state: 'speaking', why: 'manual' },
+    override: { kind: 'state', state: 'speaking', set: now - 60, until: now + 29 * 60 },
+    showing: { state: 'speaking', why: 'manual', mode: 'manual', look: { on: true, color: [255, 170, 90] } } });
+  h = bcn.beaconHead(byHand, now);
+  assert.deepEqual([h.title, h.cls, h.count], ['SET BY HAND: SPEAKING', 'busy', 'BY HAND']);
+  assert.match(h.sub, /follows Douglas again in 29 min/, 'when it ends is always said');
+  assert.match(h.sub, /Douglas: THINKING/, 'what he is doing is still said under what was set');
+
+  h = bcn.beaconHead(LAMP({ mode: 'manual', wanted: { state: 'off', why: 'manual' },
+    override: { kind: 'off', until: now + 600 }, showing: { state: 'off', mode: 'manual', look: { on: false } } }), now);
+  assert.deepEqual([h.title, h.count, h.color], ['SET BY HAND: OFF', 'OFF', ''], 'a lamp that is off has no colour');
+
+  h = bcn.beaconHead(LAMP({ mode: 'lamp', wanted: { state: '', why: 'lamp' }, override: { kind: 'lamp', until: now + 3600 },
+    showing: { state: '', why: 'lamp', mode: 'lamp', look: null } }), now);
+  assert.deepEqual([h.title, h.count, h.color], ['LEFT TO ITS OWN PAGE', 'OWN PAGE', '']);
+  assert.match(h.sub, /nothing is sent to it for another 60 min/);
+
+  h = bcn.beaconHead(LAMP({ mode: 'test', testing: true, wanted: { state: 'approval', why: 'test' } }), now);
+  assert.deepEqual([h.title, h.count], ['TEST: APPROVAL', 'TEST']);
+
+  h = bcn.beaconHead(LAMP({ mode: 'starting', wanted: { state: '', why: '' }, runtime: { state: '', why: '' }, showing: null }), now);
+  assert.equal(h.title, 'STARTING');
+});
+
+test('a lamp or a service that is away is never drawn as a state', () => {
+  const now = 1_800_000_100;
+  let h = bcn.beaconHead(LAMP({ lamp: { online: false, last_ok: now - 400, last_error: 'timeout', retry_in_s: 7.2 } }), now);
+  assert.deepEqual([h.cls, h.count, h.color], ['bad', 'NO LAMP', ''], 'no colour is claimed for a lamp that did not answer');
+  assert.match(h.sub, /the lamp is not answering, so it does not show this/);
+  assert.equal(h.title, 'THINKING', 'what it would show is still said');
+
+  h = bcn.beaconHead(LAMP({ wanted: { state: 'speaking', why: 'word' } }), now);
+  assert.match(h.sub, /^not on the lamp yet/, 'wanted and shown differ: said, not smoothed over');
+
+  assert.deepEqual(bcn.beaconHead(null, now).title, 'NO ANSWER');
+  h = bcn.beaconHead({ installed: false, up: false, message: 'DougBeacon is not installed on node1 (dougbeacon/setup.sh)' }, now);
+  assert.deepEqual([h.title, h.count], ['NOT INSTALLED', '—']);
+  h = bcn.beaconHead({ installed: true, up: false, message: 'DougBeacon did not answer' }, now);
+  assert.deepEqual([h.title, h.cls, h.count], ['NOT ANSWERING', 'bad', 'DOWN']);
+
+  let l = bcn.lampLine(LAMP(), now);
+  assert.deepEqual(l, { text: 'answering · last 2 s ago · WLED 17.0.0 · 110 LEDs · Wi-Fi 96 %', bad: false });
+  l = bcn.lampLine(LAMP({ lamp: { online: false, last_ok: now - 400, last_error: 'timeout', retry_in_s: 7.2 } }), now);
+  assert.deepEqual(l, { text: 'NOT ANSWERING: no answer in time · last answered 6 m ago · next try in 8 s', bad: true });
+  l = bcn.lampLine(LAMP({ lamp: { online: false, last_ok: 0, last_error: 'refused' } }), now);
+  assert.match(l.text, /last answered never/, 'never is said, not a date in 1970');
+  assert.deepEqual(bcn.lampLine({ installed: true, up: false }, now), { text: '', bad: false });
+
+  assert.deepEqual(bcn.douglasLine(LAMP(), now), { text: 'thinking', bad: false });
+  assert.deepEqual(bcn.douglasLine(LAMP({ douglas: { reach: 'ok', word: 'idle', recording: 'paused', pending: true,
+    job: 'running', editor: true } }), now),
+    { text: 'idle · recording paused · waiting for a yes · job running · work at his editor', bad: false });
+  assert.deepEqual(bcn.douglasLine(LAMP({ douglas: { reach: 'lost', last_ok: now - 45, word: 'thinking' } }), now),
+    { text: 'NOT ANSWERING · last read 45 s ago', bad: true }, 'his last word is not repeated as if it still held');
+});
+
+test('what is typed for a colour or a time is taken or refused, never guessed', () => {
+  assert.deepEqual(bcn.parseColor('#00c8ff'), [0, 200, 255]);
+  assert.deepEqual(bcn.parseColor('00C8FF'), [0, 200, 255], 'the panel keyboard has no #');
+  assert.deepEqual(bcn.parseColor(' 0cf '), [0, 204, 255]);
+  assert.deepEqual(bcn.parseColor('0, 200, 255'), [0, 200, 255]);
+  assert.deepEqual(bcn.parseColor('0 200 255'), [0, 200, 255]);
+  for (const bad of ['', 'red', '#12', '12345', '0,200', '0,200,256', '0,200,255,1', 'gggggg', null, undefined, '-1,0,0']) {
+    assert.equal(bcn.parseColor(bad), null, String(bad));
+  }
+  assert.equal(bcn.hex([0, 200, 255]), '#00c8ff');
+  for (const bad of [null, [1, 2], [1, 2, 300], ['a', 1, 2], [1, 2, -1], 'red']) assert.equal(bcn.hex(bad), '', String(bad));
+  assert.deepEqual(bcn.parseColor(bcn.hex([18, 52, 86])), [18, 52, 86], 'there and back');
+
+  assert.equal(bcn.parseClock('22:00'), '22:00');
+  assert.equal(bcn.parseClock('7'), '07:00');
+  assert.equal(bcn.parseClock('7:30'), '07:30');
+  assert.equal(bcn.parseClock('0730'), '07:30', 'the panel keyboard has no colon');
+  assert.equal(bcn.parseClock('22.15'), '22:15');
+  assert.equal(bcn.parseClock('0'), '00:00');
+  for (const bad of ['', '24', '24:00', '7:60', 'noon', '7:3', '-1', '12:00:00', null]) {
+    assert.equal(bcn.parseClock(bad), null, String(bad));
+  }
+});
+
+test('brightness steps stay on the ladder and inside what the service takes', () => {
+  assert.equal(bcn.stepPct(100, 1), 100);
+  assert.equal(bcn.stepPct(100, -1), 90);
+  assert.equal(bcn.stepPct(10, -1), 5);
+  assert.equal(bcn.stepPct(5, -1), 5, 'never under the floor');
+  assert.equal(bcn.stepPct(12, 1), 20, 'a level off the ladder steps onto it');
+  assert.equal(bcn.stepPct(12, -1), 10);
+  assert.equal(bcn.stepPct(5, -1, 1), 1, 'quiet hours may go down to 1');
+  assert.equal(bcn.stepPct(1, 1, 1), 5);
+  assert.equal(bcn.stepPct(undefined, -1), 90, 'no reading is taken as full, not as zero');
+  let b = 100;
+  const seen = [];
+  for (let i = 0; i < 20; i++) { b = bcn.stepPct(b, -1); seen.push(b); }
+  assert.ok(seen.every(x => x >= 5 && x <= 100) && seen[seen.length - 1] === 5);
+  assert.deepEqual(bcn.SPANS.map(bcn.spanSaid), ['15 MIN', '30 MIN', '1 H', '4 H', '12 H']);
+  assert.ok(bcn.SPANS.every(m => m >= 1 && m <= 1440), 'every length on offer is one the service takes');
+});
+
+test('the lamp card is redrawn for a change and not for the clock', () => {
+  const a = LAMP(), b = LAMP({ now: 1_800_000_160 });
+  b.lamp = Object.assign({}, a.lamp, { last_ok: 1_800_000_159, retry_in_s: 3 });
+  b.douglas = Object.assign({}, a.douglas, { last_ok: 1_800_000_159 });
+  assert.equal(bcn.beaconKey(a), bcn.beaconKey(b), 'a minute later, nothing else changed: a hold under way is left alone');
+  assert.notEqual(bcn.beaconKey(a), bcn.beaconKey(LAMP({ wanted: { state: 'idle', why: 'word' } })));
+  assert.notEqual(bcn.beaconKey(a), bcn.beaconKey(LAMP({ mode: 'manual' })));
+  assert.notEqual(bcn.beaconKey(a), bcn.beaconKey(LAMP({ lamp: { online: false } })));
+  const s = JSON.parse(JSON.stringify(a.settings));
+  s.brightness = 90;
+  assert.notEqual(bcn.beaconKey(a), bcn.beaconKey(LAMP({ settings: s })));
+  assert.notEqual(bcn.beaconKey(null), bcn.beaconKey({ installed: true, up: false }));
+  assert.equal(bcn.quietSaid({ on: true, from: '22:00', to: '07:00', max: 15 }, true), '22:00 to 07:00, at most 15 % · in force now');
+  assert.equal(bcn.quietSaid({ on: false, from: '22:00', to: '07:00', max: 15 }, false), 'off (22:00 to 07:00)');
+});
+
+test('the lamp has a line in the fleet only where it is installed', () => {
+  const now = 1_800_000_100;
+  assert.equal(fleet.beaconLine(undefined, now), null, 'no lamp in the fleet is no row');
+  assert.equal(fleet.beaconLine({ id: 'douglas', up: true }, now), null);
+  assert.deepEqual(fleet.beaconLine({ id: 'dougbeacon', up: true, state: 'thinking', doors: { service: true, lamp: true } }, now),
+    { text: 'showing thinking', up: true });
+  assert.deepEqual(fleet.beaconLine({ id: 'dougbeacon', up: true, state: '' }, now), { text: 'up', up: true });
+  assert.deepEqual(fleet.beaconLine({ id: 'dougbeacon', up: false, seen: now - 300, doors: { service: true, lamp: false } }, now),
+    { text: 'lamp not answering · seen 5 m', up: false });
+  assert.deepEqual(fleet.beaconLine({ id: 'dougbeacon', up: false, seen: null, doors: { service: false, lamp: false } }, now),
+    { text: 'its service is down', up: false });
+  assert.deepEqual(fleet.machineLine({ id: 'dougbeacon', up: true, state: 'thinking' }, now), { text: '', bad: false },
+    'it reports nothing of a machine, and none is invented');
 });
 
 if (failures.length) {
