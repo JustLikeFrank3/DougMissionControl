@@ -94,6 +94,17 @@ class Counts(unittest.TestCase):
         for word in ('private', 'product', 'example.com', 'rules', 'shops'):
             self.assertNotIn(word, said)
 
+    def test_a_job_asking_a_shops_own_api_is_at_a_stage_of_its_own(self):
+        # The worker's word for it is on the list, so it is passed on like the others: for the job
+        # under way, and in the list of jobs.
+        self.fill()
+        with sqlite3.connect(self.shop) as db:
+            db.execute("UPDATE jobs SET stage='api' WHERE state='running'")
+        got = acq.sample(NOW, self.shop, self.look)
+        self.assertEqual(got['job_stage'], 'api')
+        self.assertEqual([j.get('stage') for j in got['jobs'] if j['state'] == 'running'], ['api'])
+        self.assertIn('api', acq.STAGES)
+
     def test_a_ledger_from_before_jobs_were_begun_again_is_still_read(self):
         # The worker as it was installed before: no key, and no count of a job begun again.
         old = os.path.join(self.dir.name, 'old.sqlite3')

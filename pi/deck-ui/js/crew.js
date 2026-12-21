@@ -44,7 +44,7 @@ var MODE = { identify: 'identifying a product', research: 'research', listings: 
              compatibility: 'compatibility', listing: 'one listing', value: 'what it is worth',
              compare: 'a comparison', availability: 'a stock check' };
 var STAGE = { queued: 'waiting', planning: 'planning', search: 'searching', retrieve: 'reading a page',
-              vision: 'looking at a picture' };
+              api: "asking a shop's API", vision: 'looking at a picture' };
 var ENDED = { completed: 'finished', incomplete: 'ran out of time', failed: 'FAILED', cancelled: 'cancelled',
               interrupted: 'cut short by a restart' };
 var WORKERS = 2;                 // the shopping worker runs two jobs at a time

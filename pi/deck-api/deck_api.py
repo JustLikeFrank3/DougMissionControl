@@ -793,7 +793,7 @@ ACQ_WORDS = {
     "battery": ("charging", "discharging", "full", "not charging"),
     "job_mode": ("identify", "research", "listings", "prices", "compatibility", "listing", "value", "compare",
                  "availability"),
-    "job_stage": ("queued", "planning", "search", "retrieve", "vision"),
+    "job_stage": ("queued", "planning", "search", "retrieve", "api", "vision"),
     "last_state": ("completed", "incomplete", "failed", "cancelled", "interrupted"),
 }
 # The last few jobs he was handed, each by the start of its id (what Douglas gives the owner when

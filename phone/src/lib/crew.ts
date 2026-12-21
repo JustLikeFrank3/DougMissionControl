@@ -35,7 +35,8 @@ const MODE: Record<string, string> = {
   compatibility: 'compatibility', listing: 'one listing', value: 'what it is worth', compare: 'a comparison',
   availability: 'a stock check' };
 const STAGE: Record<string, string> = { queued: 'waiting', planning: 'planning', search: 'searching',
-                                        retrieve: 'reading a page', vision: 'looking at a picture' };
+                                        retrieve: 'reading a page', api: "asking a shop's API",
+                                        vision: 'looking at a picture' };
 const ENDED: Record<string, string> = { completed: 'finished', incomplete: 'ran out of time', failed: 'FAILED',
                                         cancelled: 'cancelled', interrupted: 'cut short by a restart' };
 const WORKERS = 2, QUEUE = 12, OLD_S = 45, CAP_S = 1000000, JOBS = 5;
