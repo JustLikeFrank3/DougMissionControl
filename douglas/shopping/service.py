@@ -194,6 +194,12 @@ class Store:
             # terms nobody has read are treated: read where their robots.txt allows, or never.
             "held": sorted(getattr(self.research, "policy", HOUSE).held())[:8],
             "unreviewed": getattr(self.research, "policy", HOUSE).unreviewed,
+            # The approved registry, as numbers: how many sources of each kind may be read, which
+            # approved ones still wait for a condition of theirs, and how many local archives the
+            # owner named. Never an archive's name or where it is, and never the contact.
+            "approved": {kind: len(rows) for kind, rows in getattr(self.research, "policy", HOUSE).approved().items()},
+            "waiting": sorted(getattr(self.research, "policy", HOUSE).waiting())[:16],
+            "archives": len(getattr(self.research, "policy", HOUSE).archives),
             # Whether a ZIP code was set, for asking a shop about its stores nearby: never the code.
             "place": bool(self.facts.get("place")),
             "search": bool(self.facts.get("search")), "vision": bool(self.facts.get("vision")),

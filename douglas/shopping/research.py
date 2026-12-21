@@ -8,14 +8,12 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from .contract import CURRENCIES, MARKETS, PARTS, Attempt, Budget, Evidence, Invalid, domain_in, public_url
-from .policy import HOUSE
+from .policy import HOUSE, MAKERS, PERMITTED, UNREVIEWED, excluded
 from .sources import ISO_PRICE, SPECS, Excluded, Failure, clean, product_nodes
 
-MANUFACTURERS = {
-    "agv.com", "apple.com", "dell.com", "hp.com", "lenovo.com", "nvidia.com", "amd.com",
-    "intel.com", "seikowatches.com", "citizenwatch.com", "casio.com", "garmin.com", "asus.com",
-    "corsair.com", "seasonic.com", "fractal-design.com", "yamaha.com", "shure.com",
-}
+# The makers whose own pages are ranked first, where they may be read at all: the access policy's
+# list (a maker's site is a commercial source, and is read only once its terms have been).
+MANUFACTURERS = {"apple.com", *MAKERS}
 TOWER_DOCUMENTS = {
     "power_mac_g5": "https://support.apple.com/en-us/112316",
     "mac_pro_2019": "https://support.apple.com/en-us/118461",
@@ -44,6 +42,11 @@ TASKS = {
 # The kinds of work that are about what a thing costs and where: a shop's own API is asked for these,
 # and a result of these is a comparison only when more than one seller's price is in it.
 PRICED = ("prices", "listings", "availability")
+# A search made to find sellers, and the kinds of work in which an address the owner gives is a
+# seller's: a page read for these is asked of its source as of a commercial one, whoever it is.
+# Every phrase in TASKS is one or the other, and a test holds each to what it is.
+FOR_SELLERS = re.compile(r"\b(?:retailer|price|buy|sales|marketplace|listing|stock)\b")
+LISTED = PRICED + ("listing", "value")
 # What the findings say that rests on the offers: made again whenever the offers change (conclude).
 OFFER_LINES = ("No matching completed-sale price was verified. Asking prices alone do not establish sale value.",
                "No matching asking price or availability was verified.",
@@ -531,7 +534,7 @@ class Research:
             progress(action, attempts)
             return result
 
-        def inspect(url, target, listing=False):
+        def inspect(url, target, listing=False, selling=False):
             nonlocal direct_page
             try:
                 url = public_url(url)
@@ -540,7 +543,7 @@ class Research:
             key = urlsplit(url).netloc + urlsplit(url).path.rstrip("/")
             if key in seen or urlsplit(url).hostname in shut:
                 return None
-            standing = self.policy.standing(urlsplit(url).hostname)
+            standing = self.policy.standing(urlsplit(url).hostname, selling)
             if not standing.pages:
                 # Decided before anything is sent, and it takes none of the job's pages: an address
                 # found by search and one the owner gave himself are treated alike.
@@ -551,7 +554,7 @@ class Research:
             seen.add(key)
             def fetch_page():
                 try:
-                    landed, page = self.fetch(url, checkpoint)
+                    landed, page = self.fetch(url, checkpoint, selling)
                 except Excluded as exc:
                     # Found on the way: its robots.txt, or an address it was sent on to.
                     leave_out(exc.standing, key)
@@ -586,8 +589,18 @@ class Research:
             # Whether anybody has read this source's terms: a page read on its robots.txt alone says so.
             source = {"url": landed, "retrieved_at": utc(), "quality": quality, "access": self.policy.standing(host).access,
                       "title": clean(title, 150), "excerpts": ranked_excerpts(page, target or product)}
-            sources.append(source)
             identities, prices = unpack(page, source)
+            if prices and source["access"] == UNREVIEWED:
+                # It offers the thing for sale, so it is a seller's page, and nobody has read this
+                # seller's terms: it was asked as some other kind of source and is not one. Nothing of
+                # the page is kept, and the source is not read again.
+                self.policy.found_selling(host)
+                leave_out(excluded(self.policy.standing(host), "found_selling"), key)
+                attempts[-1]["status"] = "skipped_by_policy"
+                if listing:
+                    direct_page = None      # and nothing of it is read for the listing's details either
+                return None
+            sources.append(source)
             products.extend(identities)
             offers.extend(prices)
             if len({row["name"].casefold() for row in identities}) <= 1:
@@ -614,7 +627,7 @@ class Research:
             product = product or TOWERS.get(tower, "") or catalog_seed(" ".join(
                 visual.get(key, "") for key in ("manufacturer","product","model")))
             if request.url:
-                direct = inspect(request.url, product, listing=True)
+                direct = inspect(request.url, product, listing=True, selling=request.mode in LISTED)
                 if direct and not product:
                     product = catalog_seed(direct["title"])
             documentation = tower or next((name for name, model in TOWERS.items()
@@ -622,7 +635,11 @@ class Research:
             if documentation in TOWER_DOCUMENTS:
                 tower_source = inspect(TOWER_DOCUMENTS[documentation], product)
 
-            def search(target, suffix):
+            def search(target, suffix, selling=None):
+                # What the search is for decides how its results are asked: one for sellers, or any
+                # search of a job that is about prices, finds pages that are wanted as sellers' pages.
+                if selling is None:
+                    selling = request.mode in PRICED or bool(FOR_SELLERS.search(suffix))
                 query = " ".join((target, suffix)).strip()
                 if not target or query in seen_queries:
                     return
@@ -630,12 +647,14 @@ class Research:
                 hits = observe("search", lambda: self.search(query, request.region))
                 if hits is None:
                     return
+                # Of results as near the product: a source from the approved registry first.
                 ordered = sorted(hits, key=lambda hit: (related(target, hit[0]),
+                                 self.policy.standing(urlsplit_safe(hit[1])).access == PERMITTED,
                                  domain_in(urlsplit_safe(hit[1]), self.manufacturers)), reverse=True)
                 inspected = tried = 0
                 for _, url in ordered:
                     before = len(seen)
-                    read = inspect(url, target)
+                    read = inspect(url, target, selling=selling)
                     if len(seen) == before:
                         continue                    # seen already
                     # Two pages read for each search. A shop that turns the request away has not been
@@ -663,7 +682,7 @@ class Research:
                 # Asked beside the prices: whether it works with something. Two searches of its own.
                 both = " ".join(dict.fromkeys([product, other]))
                 for suffix in ("manufacturer compatibility", "specifications"):
-                    search(both, suffix)
+                    search(both, suffix, selling=False)     # what it works with, not what it costs
             if request.mode in PRICED and product:
                 # Not for a price watch (providers False): what an API gives is not kept to be tracked.
                 for api in (self.apis if providers else ()):

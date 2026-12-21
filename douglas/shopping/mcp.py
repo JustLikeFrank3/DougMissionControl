@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from .bestbuy import ZIP, BestBuy
 from .contract import MAX_IMAGE, OUTPUT_SCHEMA, TOOLS, Invalid
-from .policy import Policy
+from .policy import COMMERCIAL_DOMAINS, Policy
 from .research import Research
 from .service import VERSION, Store
 from .sources import Brave, Reader, Vision
@@ -115,7 +115,26 @@ def server(address, token, store):
 
 WORKER_SETTINGS = {"DOUG_SHOPPING_TOKEN", "SEARCH_KEY", "DOUG_SHOPPING_VISION_URL",
                    "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST",
-                   "BESTBUY_KEY", "BESTBUY_PERMITTED", "DOUG_SHOPPING_ZIP", "DOUG_SHOPPING_UNREVIEWED"}
+                   "BESTBUY_KEY", "BESTBUY_PERMITTED", "DOUG_SHOPPING_ZIP", "DOUG_SHOPPING_UNREVIEWED",
+                   "DOUG_SHOPPING_CONTACT", "DOUG_SHOPPING_ARCHIVES"}
+
+
+def house(settings):
+    """The worker's access policy, as its private settings make it. Three things are the owner's to
+    set there, and none of them is in the repository: more makers' domains (commercial sources,
+    like the ones the policy names); a contact, for the sources whose terms ask a program to say how
+    its owner can be reached; and the local archives, each a short name and a directory's full path
+    (DOUG_SHOPPING_ARCHIVES=manuals=/srv/manuals;papers=/srv/papers)."""
+    archives = {}
+    for pair in filter(None, (pair.strip() for pair in settings.get("DOUG_SHOPPING_ARCHIVES", "").split(";"))):
+        name, separator, root = pair.partition("=")
+        if not separator:
+            raise ValueError("DOUG_SHOPPING_ARCHIVES is name=/full/path pairs with a semicolon between them.")
+        archives[name.strip()] = root.strip()
+    makers = settings.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
+    return Policy(unreviewed=settings.get("DOUG_SHOPPING_UNREVIEWED", "robots"),
+                  commercial=COMMERCIAL_DOMAINS + tuple(makers), archives=archives,
+                  contact=settings.get("DOUG_SHOPPING_CONTACT", ""))
 
 
 def providers(settings):
@@ -168,7 +187,7 @@ def main():
     domains = os.environ.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
     try:
         # One access policy for the worker: the reader asks it at every address, the research before it.
-        policy = Policy(unreviewed=os.environ.get("DOUG_SHOPPING_UNREVIEWED", "robots"))
+        policy = house(os.environ)
         apis, place = providers(os.environ)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
@@ -178,6 +197,8 @@ def main():
         if api not in research.apis:
             waits = ", ".join(policy.held().get(api.name, ())) or "not named in the access policy"
             print(f"doug-shopping: the {api.name} API is set up and is not asked anything: held ({waits})", flush=True)
+    for source, waits in policy.waiting().items():
+        print(f"doug-shopping: {source} is approved and is not read yet: waiting for {', '.join(waits)}", flush=True)
     store = Store(os.environ.get("DOUG_SHOPPING_STATE", "/var/lib/doug-shopping"), research,
                   facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url),
                          "place": place})

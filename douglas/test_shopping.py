@@ -18,10 +18,11 @@ import douglas_attribution
 import douglas_shopping
 from shopping.bestbuy import SHOW, BestBuy
 from shopping.contract import Budget, Invalid, Request, public_url
-from shopping.mcp import answer, providers, worker_settings
-from shopping.policy import (ACCESS, AGENT, API_ONLY, HOUSE, PERMITTED, PROHIBITED, RULES, SURFACES, UNREVIEWED, Policy,
-                             Rule, excluded, robots_allows, robots_rules)
-from shopping.research import Research
+from shopping.mcp import answer, house, providers, worker_settings
+from shopping.policy import (ACCESS, AGENT, API_ONLY, ARCHIVE, COMMERCIAL, COMMERCIAL_DOMAINS, DOCUMENTATION, HOUSE,
+                             KINDS, MAKERS, MARKETS, PACE_MOST, PERMITTED, PROHIBITED, PUBLICATION, REPOSITORY, RULES,
+                             SURFACES, UNREVIEWED, Policy, Rule, excluded, robots_allows, robots_asks, robots_rules)
+from shopping.research import FOR_SELLERS, LISTED, MANUFACTURERS, TASKS, Research
 from shopping.service import Store
 from shopping.sources import USER_AGENT, Api, Excluded, Failure, Reader, parse_page, unique_public_ip
 
@@ -38,8 +39,16 @@ NVIDIA = "https://nvidia.com/fixture/gpu"
 # The house's policy with the two things lifted that these tests are about the far side of: Best Buy's
 # adapter is held in the house's own policy (nothing here lifts that for the worker), and a made-up
 # shop has an API of its own. What the house's policy does is held by AccessPolicy, below.
-OPEN = Policy([Rule(**{**vars(rule), "held": ()}) for rule in RULES]
-              + [Rule("shelf", "Shelf", ("shelf.example",), API_ONLY, api="shelf")])
+# In the house's own policy no seller and no maker may be read: nobody has read their terms. What the
+# research does with a page it MAY read is what most of these tests are about, so the made-up sources
+# here (everything under .example) and the three makers the fixtures name stand as sources whose
+# terms somebody read and found to allow it. What the house's policy itself does is held by
+# AccessPolicy and Registry, below.
+READ = [Rule("fixtures", "Fixtures", ("example", "agv.com", "seikowatches.com", "dell.com", "nvidia.com"), PERMITTED,
+             reviewed="2026-12-21", basis="https://fixtures.example/terms")]
+FIXTURES = Policy([rule for rule in RULES if rule.key != "nvidia"] + READ)
+OPEN = Policy([Rule(**{**vars(rule), "held": ()}) for rule in RULES if rule.key != "nvidia"]
+              + [Rule("shelf", "Shelf", ("shelf.example",), API_ONLY, api="shelf")] + READ)
 
 
 # Best Buy's API as its documentation shows it (bestbuyapis.github.io/api-documentation), with made-up
@@ -95,12 +104,12 @@ class ResearchFixtures(unittest.TestCase):
             if isinstance(result, Failure):
                 raise result
             return result
-        def fetch(url, stop):
+        def fetch(url, stop, selling=False):
             result = pages[url]
             if isinstance(result, Failure):
                 raise result
             return url, result
-        result = Research(search, fetch, vision or (lambda _: {}), ("bracelet.example",), (), policy).run(
+        result = Research(search, fetch, vision or (lambda _: {}), ("bracelet.example",), (), policy or FIXTURES).run(
             request, image, lambda *_: None, checkpoint)
         return result, queries
 
@@ -272,7 +281,7 @@ class ResearchFixtures(unittest.TestCase):
                 {"title": product, "price": 7, "currency": "USD", "url": "https://www.shelf.example/account/secret"},
                 "nonsense"]
         pages = {maker: page(product, ["A bulb."], offer(product, "E26", 19.44))}
-        run = lambda api, ask: Research(lambda q, r: [(product, maker)], lambda url, stop: (url, pages[url]),
+        run = lambda api, ask: Research(lambda q, r: [(product, maker)], lambda url, stop, selling=False: (url, pages[url]),
                                         lambda _: {}, (), [api], OPEN).run(ask, b"", lambda *_: None, lambda: None)
         shelf = Shelf(rows)
         got = run(shelf, Request("prices", product, region="US", parts="shipping,pickup"))
@@ -351,7 +360,7 @@ class ResearchFixtures(unittest.TestCase):
         product = "LIFX Color E26 bulb"
         maker = "https://www.lifx.example/products/lifx-color-800-e26-1pk"
         pages = {maker: page(product, ["A bulb."], offer(product, "E26", 19.44))}
-        run = lambda shop, ask, **more: Research(lambda q, r: [(product, maker)], lambda url, stop: (url, pages[url]),
+        run = lambda shop, ask, **more: Research(lambda q, r: [(product, maker)], lambda url, stop, selling=False: (url, pages[url]),
                                                  lambda _: {}, (), [shop], OPEN).run(ask, b"", lambda *_: None, lambda: None, **more)
         wire = Wire([BULB], [MAPLEWOOD])
         got = run(BestBuy(KEY, PLACE, wire), Request("prices", product, region="US", parts="shipping,pickup"))
@@ -460,7 +469,7 @@ class ResearchFixtures(unittest.TestCase):
     def test_failure_classification_and_private_search_seed(self):
         product = "Widget A104"
         gone = "https://retailer.example/unavailable"
-        blocked = "https://facebook.com/marketplace/item/123/"
+        blocked = "https://market.example/item/123/"        # (a real marketplace's pages are not asked for at all)
         pages = {gone:Failure("source_unavailable"), blocked:page("Log in to Marketplace", [])}
         got, queries = self.run_worker(Request("listing", product, url=blocked), pages,
                                         lambda q: Failure("authorization_failure") if "used" in q else [("Widget", gone)])
@@ -470,9 +479,9 @@ class ResearchFixtures(unittest.TestCase):
                          {"ok","source_unavailable","unsupported_interaction","authorization_failure"})
         empty, _ = self.run_worker(Request("research", product), {}, lambda _: [])
         self.assertEqual(empty["coverage"], "no_matches")
-        def expired(url, stop):
+        def expired(url, stop, selling=False):
             raise Budget()
-        got = Research(lambda *_: [], expired, lambda _: {}).run(Request("listing", url=gone), b"",
+        got = Research(lambda *_: [], expired, lambda _: {}, policy=FIXTURES).run(Request("listing", url=gone), b"",
                                                                  lambda *_: None, lambda: None)
         self.assertTrue(got["timed_out"])
         self.assertEqual(got["attempts"][0]["status"], "time_budget_exhausted")
@@ -563,9 +572,10 @@ class AccessPolicy(unittest.TestCase):
         self.assertEqual(stands("www.bestbuy.com"), (API_ONLY, False, "api_held", "bestbuy"))
         self.assertEqual(stands("api.bestbuy.com"), (API_ONLY, False, "api_held", "bestbuy"))
         self.assertEqual(stands("www.ebay.com"), (API_ONLY, False, "api_not_built", "ebay"))
-        # Nobody has read their terms: named ones, and everything that is not in the table.
-        self.assertEqual(stands("www.homedepot.com"), (UNREVIEWED, True, "", "homedepot"))
-        self.assertEqual(stands("shop.example"), (UNREVIEWED, True, "", ""))
+        # Nobody has read their terms: named ones, and everything that is not in the table. A
+        # commercial one is never read; any other is read where its robots.txt allows.
+        self.assertEqual(stands("www.homedepot.com"), (UNREVIEWED, False, "commercial", "homedepot"))
+        self.assertEqual(stands("notes.example"), (UNREVIEWED, True, "", ""))
         # A rule is for a source's own domain and what is under it; a name that only looks like it is not it.
         self.assertEqual(stands("WWW.Target.COM."), (PROHIBITED, False, "terms", "target"))
         self.assertEqual(stands("target.com"), (PROHIBITED, False, "terms", "target"))
@@ -573,10 +583,10 @@ class AccessPolicy(unittest.TestCase):
             self.assertEqual(stands(other)[0], UNREVIEWED, other)
         # Set to read no source whose terms nobody has read: those are left out, and say why.
         strict = Policy(unreviewed="never")
-        self.assertEqual(stands("shop.example", strict), (UNREVIEWED, False, "unreviewed", ""))
-        self.assertEqual(stands("www.walmart.com", strict), (UNREVIEWED, False, "unreviewed", "walmart"))
+        self.assertEqual(stands("notes.example", strict), (UNREVIEWED, False, "unreviewed", ""))
+        self.assertEqual(stands("www.walmart.com", strict), (UNREVIEWED, False, "commercial", "walmart"))
         self.assertEqual(stands("www.target.com", strict), (PROHIBITED, False, "terms", "target"))
-        # A source whose terms allow it (none is in the house's table yet).
+        # A source whose terms allow it.
         allowed = Policy([Rule("maker", "Maker", ("maker.example",), PERMITTED, reviewed="2026-12-21",
                                basis="https://maker.example/terms")], "never")
         self.assertEqual(stands("docs.maker.example", allowed), (PERMITTED, True, "", "maker"))
@@ -586,8 +596,13 @@ class AccessPolicy(unittest.TestCase):
             self.assertIn(rule.access, ACCESS)
             if rule.access != UNREVIEWED:
                 self.assertRegex(rule.reviewed, r"^\d{4}-\d{2}-\d{2}$", rule.key)
-                self.assertTrue(rule.basis.startswith("https://") and rule.why, rule.key)
+                # Where: and for one that is closed, why; for one that is open, what it asks.
+                self.assertTrue(rule.basis.startswith("https://") and (rule.asks if rule.access == PERMITTED else rule.why),
+                                rule.key)
             self.assertEqual(HOUSE.rule("www." + rule.domains[0]), rule)
+        self.assertEqual(len({rule.key for rule in RULES}), len(RULES))
+        domains = [domain for rule in RULES for domain in rule.domains]
+        self.assertEqual(len(set(domains)), len(domains))
         with self.assertRaises(ValueError):
             Policy(unreviewed="sometimes")
         with self.assertRaises(ValueError):
@@ -621,8 +636,8 @@ class AccessPolicy(unittest.TestCase):
         made[0].open = wire
         product, maker = "LIFX Color E26 bulb", "https://www.maker.example/p/lifx-color-e26"
         research = Research(lambda q, r: [(product, maker), (product, "https://www.bestbuy.com/site/lifx/6522416.p")],
-                            lambda url, stop: (url, page(product, ["A bulb."], offer(product, "E26", 19.44))),
-                            lambda _: {}, (), made)
+                            lambda url, stop, selling=False: (url, page(product, ["A bulb."], offer(product, "E26", 19.44))),
+                            lambda _: {}, (), made, FIXTURES)
         self.assertEqual(research.apis, ())
         got = research.run(Request("prices", product, region="US", parts="pickup"), b"", lambda *_: None, lambda: None)
         self.assertEqual((wire.asked, [o["origin"] for o in got["offers"]], "provider_data" in got), ([], ["page"], False))
@@ -756,36 +771,43 @@ class AccessPolicy(unittest.TestCase):
                  (product, "https://www.ebay.com/itm/2859673558"),
                  (product, "https://www.lifx.com/products/lifx-color-800-e26-1pk"),
                  (product, "https://www.homedepot.com/p/LIFX-Color-E26/325698741"),
+                 (product, "https://www.depot.example/p/LIFX-Color-E26/325698741"),
                  (product, "https://quiet.example/p/lifx-color-e26"), (product, maker)]
         asked = []
+        # The house's table, and three made-up shops whose terms somebody read and found to allow it.
+        seen = dict(reviewed="2026-12-21", basis="https://fixtures.example/terms")
+        policy = Policy(RULES + (Rule("maker", "Maker", ("maker.example",), PERMITTED, **seen),
+                                 Rule("depot", "Depot", ("depot.example",), PERMITTED, **seen),
+                                 Rule("quiet", "Quiet", ("quiet.example",), PERMITTED, **seen)))
 
-        def fetch(url, stop):
+        def fetch(url, stop, selling=False):
             asked.append(url)
-            if "homedepot" in url:
+            if "depot.example" in url:
                 raise Failure("authorization_failure")              # asked, and it refused
             if "quiet.example" in url:
-                raise Excluded(excluded(HOUSE.standing("quiet.example"), "robots"))     # its robots.txt says no
+                raise Excluded(excluded(policy.standing("quiet.example"), "robots"))    # its robots.txt says no
             return url, page(product, ["A bulb."], offer(product, "E26", 19.44))
-        got = Research(lambda q, r: found, fetch, lambda _: {}).run(
+        got = Research(lambda q, r: found, fetch, lambda _: {}, policy=policy).run(
             Request("prices", product, region="US"), b"", lambda *_: None, lambda: None)
-        # Nothing was asked of the sources the table closes.
+        # Nothing was asked of the sources the table closes, nor of a shop nobody has reviewed.
         self.assertEqual(sorted(set(asked)), ["https://quiet.example/p/lifx-color-e26",
-                                              "https://www.homedepot.com/p/LIFX-Color-E26/325698741", maker])
+                                              "https://www.depot.example/p/LIFX-Color-E26/325698741", maker])
         # Left out by policy: which source, how it stands, why, and at how many addresses.
-        self.assertEqual(got["skipped"], [
+        self.assertCountEqual(got["skipped"], [
             {"source": "target", "site": "target.com", "access": PROHIBITED, "why": "terms", "addresses": 2},
             {"source": "bestbuy", "site": "bestbuy.com", "access": API_ONLY, "why": "api_held", "addresses": 1},
             {"source": "ebay", "site": "ebay.com", "access": API_ONLY, "why": "api_not_built", "addresses": 1},
             {"source": "lifx", "site": "lifx.com", "access": PROHIBITED, "why": "terms", "addresses": 1},
-            {"source": "", "site": "quiet.example", "access": UNREVIEWED, "why": "robots", "addresses": 1}])
+            {"source": "homedepot", "site": "homedepot.com", "access": UNREVIEWED, "why": "commercial", "addresses": 1},
+            {"source": "quiet", "site": "quiet.example", "access": PERMITTED, "why": "robots", "addresses": 1}])
         # Asked and refused is something else, and is where it always was: among the attempts.
         by_site = {urlsplit(a["url"]).hostname: a["status"] for a in got["attempts"] if a["action"] == "retrieve"}
-        self.assertEqual(by_site, {"www.homedepot.com": "authorization_failure", "quiet.example": "skipped_by_policy",
+        self.assertEqual(by_site, {"www.depot.example": "authorization_failure", "quiet.example": "skipped_by_policy",
                                    "www.maker.example": "ok"})
         self.assertEqual(got["parts"][0], {"part": "prices", "answered": "partly", "why": "one_seller", "have": 1,
-                                           "turned_away": 1, "left_out": 5})
-        # The page that was read says that nobody has reviewed its source's terms.
-        self.assertEqual([(s["url"], s["access"]) for s in got["sources"]], [(maker, UNREVIEWED)])
+                                           "turned_away": 1, "left_out": 6})
+        # The page that was read says how its source stands.
+        self.assertEqual([(s["url"], s["access"]) for s in got["sources"]], [(maker, PERMITTED)])
         # An address the owner gave himself is put to the same policy as one found by search.
         asked.clear()
         got = Research(lambda q, r: [], fetch, lambda _: {}).run(
@@ -800,7 +822,7 @@ class AccessPolicy(unittest.TestCase):
             Request("prices", product, region="US"), b"", lambda *_: None, lambda: None)
         self.assertEqual((asked, got["skipped"], len(wire.asked), sorted(o["origin"] for o in got["offers"])),
                          ([maker], [], 1, ["api", "page"]))
-        self.assertEqual([s["access"] for s in got["sources"]], [UNREVIEWED, API_ONLY])
+        self.assertEqual([s["access"] for s in got["sources"]], [PERMITTED, API_ONLY])
         # Its adapter free to be asked and not set up on this worker: said as that.
         got = Research(lambda q, r: found[2:3], fetch, lambda _: {}, (), (), OPEN).run(
             Request("prices", product, region="US"), b"", lambda *_: None, lambda: None)
@@ -808,15 +830,272 @@ class AccessPolicy(unittest.TestCase):
         # Addresses that were left out take none of the job's pages: the page after forty of them is read.
         asked.clear()
         many = [(product, f"https://www.target.com/p/lifx/-/A-{n}") for n in range(40)] + [(product, maker)]
-        got = Research(lambda q, r: many[:10] if "lifx" in q.lower() else [], lambda url, stop: fetch(url, stop), lambda _: {}).run(
+        got = Research(lambda q, r: many if "lifx" in q.lower() else [], fetch, lambda _: {}, policy=policy).run(
             Request("prices", product, region="US"), b"", lambda *_: None, lambda: None)
-        self.assertEqual(got["skipped"][0]["addresses"], 10)
-        # A worker set to read nothing unreviewed leaves the maker's page out too, and says so.
-        asked.clear()
-        got = Research(lambda q, r: found[-1:], fetch, lambda _: {}, policy=Policy(unreviewed="never")).run(
-            Request("prices", product, region="US"), b"", lambda *_: None, lambda: None)
-        self.assertEqual((asked, got["skipped"]), ([], [{"source": "", "site": "www.maker.example", "access": UNREVIEWED,
-                                                         "why": "unreviewed", "addresses": 1}]))
+        self.assertEqual((got["skipped"][0]["addresses"], set(asked)), (40, {maker}))
+
+
+class Registry(unittest.TestCase):
+    """A commercial source nobody has reviewed is never read. Research that is not about buying is
+    not shut by that: there is an approved registry of sources whose terms were read and allow it,
+    and what is neither commercial nor reviewed is still read where its robots.txt allows."""
+    PRODUCT = "Widget A104"
+
+    def run_job(self, policy, mode, found, pages, **request):
+        asked = []
+
+        def fetch(url, stop, selling=False):
+            asked.append((url, selling))
+            return url, pages[url]
+        got = Research(lambda q, r: found, fetch, lambda _: {}, policy=policy).run(
+            Request(mode, self.PRODUCT, region="US", **request), b"", lambda *_: None, lambda: None)
+        return got, asked
+
+    def test_a_commercial_source_nobody_has_reviewed_is_never_read(self):
+        stands = lambda host, selling=False, policy=HOUSE: (lambda s: (s.access, s.pages, s.why, s.site))(
+            policy.standing(host, selling))
+        # Known for what it is in three ways, none of which asks anybody anything. By name:
+        self.assertEqual(stands("www.amazon.com"), (UNREVIEWED, False, "commercial", "amazon.com"))
+        # by the lists of makers, marketplaces, sellers and publishers that sell what they publish:
+        for host, site in (("www.dell.com", "dell.com"), ("www.ebay.co.uk", "ebay.co.uk"), ("www.newegg.com", "newegg.com"),
+                           ("www.nature.com", "nature.com"), ("dl.acm.org", "dl.acm.org")):
+            self.assertEqual(stands(host), (UNREVIEWED, False, "commercial", site))
+        # and by what the page is wanted for: any source at all, asked to find a seller or a price.
+        self.assertEqual(stands("tinyshop.example", True), (UNREVIEWED, False, "commercial", "tinyshop.example"))
+        self.assertEqual(stands("tinyshop.example"), (UNREVIEWED, True, "", "tinyshop.example"))
+        # No setting opens them: the way to read a seller is to read its terms and put it in the table.
+        with self.assertRaises(ValueError):
+            Policy(unreviewed="commercial")
+        self.assertEqual(stands("www.dell.com", policy=house({"DOUG_SHOPPING_UNREVIEWED": "robots"}))[1:3], (False, "commercial"))
+        # A maker the owner adds in the worker's settings is a commercial source like the ones named here.
+        self.assertEqual(stands("www.widgets.example", policy=house({"DOUG_SHOPPING_MANUFACTURERS": "widgets.example"})),
+                         (UNREVIEWED, False, "commercial", "widgets.example"))
+        # Every maker the research ranks first and every marketplace it knows is closed until reviewed,
+        # by a row of its own or by the lists: none is read by having been forgotten.
+        self.assertEqual(MANUFACTURERS, {"apple.com", *MAKERS})
+        for domain in MANUFACTURERS | set(MARKETS) | set(COMMERCIAL_DOMAINS):
+            self.assertFalse(HOUSE.standing("www." + domain).pages, domain)
+        # A source the table permits is read whatever it is wanted for.
+        self.assertTrue(HOUSE.standing("pypi.org", True).pages)
+        # Which searches are for sellers: every phrase the research searches with is one or the other.
+        self.assertEqual({phrase: bool(FOR_SELLERS.search(phrase)) for phrases in TASKS.values() for phrase in phrases}, {
+            "exact model part number": False, "manufacturer specifications": False, "manufacturer compatibility": False,
+            "fitment dimensions manual": False, "replacement part specifications": False, "review alternatives": False,
+            "retailer price availability": True, "retailer product price": True, "used marketplace listing": True,
+            "buy retailer price": True, "completed sales": True, "used completed sales": True, "retailer price": True,
+            "retailer in stock price": True, "buy part number": True})
+        self.assertEqual(LISTED, ("prices", "listings", "availability", "listing", "value"))
+
+    def test_a_job_about_prices_reads_no_seller_nobody_reviewed_and_says_which(self):
+        shop, docs = "https://www.tinyshop.example/p/widget-a104", "https://docs.python.org/3/library/widget-a104.html"
+        pages = {shop: page(self.PRODUCT, ["In stock."], offer(self.PRODUCT, "A104", 19.44)),
+                 docs: page(self.PRODUCT, ["Widget A104 is a module."])}
+        got, asked = self.run_job(Policy(), "prices", [(self.PRODUCT, shop), (self.PRODUCT, docs)], pages)
+        # The shop was not asked. The approved source was, and was told what it was wanted for.
+        self.assertEqual(set(asked), {(docs, True)})
+        self.assertEqual(got["skipped"], [{"source": "", "site": "www.tinyshop.example", "access": UNREVIEWED,
+                                           "why": "commercial", "addresses": 1}])
+        self.assertEqual((got["offers"], [(s["url"], s["access"]) for s in got["sources"]]), ([], [(docs, PERMITTED)]))
+        self.assertEqual(got["parts"][0], {"part": "prices", "answered": "no", "why": "no_price", "turned_away": 0,
+                                           "left_out": 1})
+        # A listing the owner gives by its address is a seller's page, wherever it is.
+        got, asked = self.run_job(Policy(), "listing", [], pages, url=shop)
+        self.assertEqual((asked, [r["why"] for r in got["skipped"]]), ([], ["commercial"]))
+
+    def test_research_that_is_not_about_buying_still_reads_and_drops_a_page_that_turns_out_to_sell(self):
+        notes, shop = "https://notes.example/widget-a104", "https://www.tinyshop.example/p/widget-a104"
+        docs = "https://docs.python.org/3/library/widget-a104.html"
+        pages = {notes: page(self.PRODUCT, ["Widget A104 has a 12 mm shaft."]),
+                 shop: page(self.PRODUCT, ["Widget A104, 12 mm shaft. In stock."], offer(self.PRODUCT, "A104", 19.44)),
+                 docs: page(self.PRODUCT, ["Widget A104 is a module."])}
+        policy = Policy()
+        got, asked = self.run_job(policy, "identify", [(self.PRODUCT, shop), (self.PRODUCT, notes), (self.PRODUCT, docs)], pages)
+        # The approved source is read first, the others where their robots.txt allows, and none as a seller.
+        self.assertEqual(asked[:2], [(docs, False), (shop, False)])
+        self.assertIn((notes, False), asked)
+        # The page that offers the thing for sale is a seller's, and nobody has read this seller's
+        # terms: nothing of it is kept (no source, no product, no price), and it is said apart.
+        self.assertEqual({s["url"]: s["access"] for s in got["sources"]}, {docs: PERMITTED, notes: UNREVIEWED})
+        self.assertEqual((got["offers"], [p for p in got.get("products", []) if p["source"] == shop]), ([], []))
+        self.assertEqual(got["skipped"], [{"source": "", "site": "tinyshop.example", "access": UNREVIEWED,
+                                           "why": "found_selling", "addresses": 1}])
+        self.assertEqual([a["status"] for a in got["attempts"] if a["url"] == shop], ["skipped_by_policy"])
+        # From then on it is known for a seller, and is not asked again.
+        self.assertEqual(policy.standing("www.tinyshop.example").why, "commercial")
+        got, asked = self.run_job(policy, "identify", [(self.PRODUCT, shop), (self.PRODUCT, notes)], pages)
+        self.assertEqual(([url for url, _ in asked], [r["why"] for r in got["skipped"]]), ([notes], ["commercial"]))
+        # The same for an address the owner gives in work that is not about buying: nothing of it is kept.
+        got, asked = self.run_job(Policy(), "research", [], pages, url=shop)
+        self.assertEqual((asked, got["sources"], got["offers"], [r["why"] for r in got["skipped"]], got.get("listing")),
+                         ([(shop, False)], [], [], ["found_selling"], None))
+        # An approved source's page is kept whatever is on it, and a source in the table is never relearned.
+        policy.found_selling("docs.python.org")
+        self.assertTrue(policy.standing("docs.python.org").pages)
+        # Set to read nothing unreviewed, the worker reads the approved source and leaves the other out.
+        got, asked = self.run_job(Policy(unreviewed="never"), "identify", [(self.PRODUCT, notes), (self.PRODUCT, docs)], pages)
+        self.assertEqual(([url for url, _ in asked], [(r["site"], r["why"]) for r in got["skipped"]]),
+                         ([docs], [("notes.example", "unreviewed")]))
+
+    def test_the_approved_registry_is_a_record_of_what_was_read(self):
+        # Three of the four kinds have sources in the table. A local archive is on the house's own
+        # machines: it is named in the worker's private settings and nowhere in the repository.
+        self.assertEqual(set(HOUSE.approved()), {DOCUMENTATION, REPOSITORY, PUBLICATION})
+        self.assertEqual((ARCHIVE in KINDS, [rule.key for rule in RULES if rule.kind == ARCHIVE]), (True, []))
+        for kind, rows in HOUSE.approved().items():
+            for rule in rows:
+                self.assertRegex(rule.reviewed, r"^\d{4}-\d{2}-\d{2}$", rule.key)
+                self.assertTrue(rule.basis.startswith("https://") and rule.asks and rule.kind != COMMERCIAL, rule.key)
+        stands = lambda host, policy=HOUSE: (lambda s: (s.access, s.pages, s.why, s.kind))(policy.standing(host))
+        for host, kind in (("docs.python.org", DOCUMENTATION), ("developer.mozilla.org", DOCUMENTATION),
+                           ("project.readthedocs.io", DOCUMENTATION), ("github.com", REPOSITORY), ("pypi.org", REPOSITORY),
+                           ("arxiv.org", PUBLICATION), ("pubmed.ncbi.nlm.nih.gov", PUBLICATION), ("zenodo.org", PUBLICATION)):
+            self.assertEqual(stands(host), (PERMITTED, True, "", kind), host)
+        # Read and found closed: by its terms, or to everything but its own API.
+        self.assertEqual(stands("pmc.ncbi.nlm.nih.gov"), (API_ONLY, False, "api_not_built", PUBLICATION))
+        self.assertEqual(stands("www.npmjs.com"), (API_ONLY, False, "api_not_built", REPOSITORY))
+        self.assertEqual(stands("scholar.google.com"), (PROHIBITED, False, "terms", PUBLICATION))
+        self.assertEqual(stands("www.raspberrypi.com"), (PROHIBITED, False, "terms", DOCUMENTATION))
+        # A maker whose documentation's robots.txt welcomes programs and whose terms forbid them: the terms decide.
+        self.assertEqual(stands("docs.nvidia.com"), (PROHIBITED, False, "terms", COMMERCIAL))
+        # A row is for the hosts it names, and for nothing else of the same organisation.
+        for host in ("wiki.debian.org", "raw.githubusercontent.com", "www.google.com", "www.python.org", "kernel.org"):
+            self.assertEqual(stands(host)[:3], (UNREVIEWED, True, ""), host)
+        # Approved on a condition that is not met: not read until it is. A contact is the owner's to
+        # set; anything else is lifted in the table.
+        self.assertEqual(HOUSE.waiting(), {"wikipedia": ["contact"], "sourcehut": ["owner", "contact"]})
+        self.assertEqual(stands("en.wikipedia.org"), (PERMITTED, False, "conditions", DOCUMENTATION))
+        reachable = house({"DOUG_SHOPPING_CONTACT": "https://household.example/about"})
+        self.assertEqual((stands("en.wikipedia.org", reachable), reachable.standing("en.wikipedia.org").contact),
+                         ((PERMITTED, True, "", DOCUMENTATION), "https://household.example/about"))
+        self.assertEqual((stands("git.sr.ht", reachable), reachable.waiting()),
+                         ((PERMITTED, False, "conditions", REPOSITORY), {"sourcehut": ["owner"]}))
+        # The contact is told to the sources that ask for it, and to no other.
+        self.assertEqual(reachable.standing("docs.python.org").contact, "")
+        for wrong in ("call me", "http://household.example/about", "https://household.example/a b", "mailto:x@y.example"):
+            with self.assertRaises(ValueError):
+                house({"DOUG_SHOPPING_CONTACT": wrong})
+        self.assertEqual(house({"DOUG_SHOPPING_CONTACT": "research@household.example"}).contact, "research@household.example")
+        # Nobody becomes permitted without a record of where its terms were read.
+        with self.assertRaises(ValueError):
+            Policy([Rule("x", "X", ("x.example",), PERMITTED)])
+        with self.assertRaises(ValueError):
+            Policy([Rule("x", "X", ("x.example",), UNREVIEWED, kind="reference")])
+        # The worker says how large the registry is, and nothing of the contact or of an archive.
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory, Research(None, None, None, policy=house({
+                "DOUG_SHOPPING_CONTACT": "research@household.example", "DOUG_SHOPPING_ARCHIVES": f"manuals={directory}"})))
+            me = store.describe()["worker"]
+            store.close()
+            self.assertEqual((me["approved"], me["waiting"], me["archives"]),
+                             ({DOCUMENTATION: 12, REPOSITORY: 5, PUBLICATION: 4}, ["sourcehut"], 1))
+            self.assertNotIn("household.example", json.dumps(me))
+            self.assertNotIn(directory, json.dumps(me))
+
+    def test_the_reader_keeps_to_what_a_source_asks(self):
+        wiki, docs = "en.wikipedia.org", "docs.python.org"
+        net = Net({(wiki, "/wiki/Widget"): html("Widget A104"), (docs, "/3/widget.html"): html("Widget A104")})
+        # Wikipedia asks a program to say how its owner can be reached. With no contact set, nothing is sent.
+        with self.assertRaises(Excluded) as left:
+            Reader(Policy(), net)(f"https://{wiki}/wiki/Widget")
+        self.assertEqual((left.exception.standing.why, net.asked), ("conditions", []))
+        # With one, it is told, and only it is.
+        reader = Reader(Policy(contact="https://household.example/about"), net)
+        reader(f"https://{wiki}/wiki/Widget")
+        told = set(net.agents)
+        net.agents.clear()
+        reader(f"https://{docs}/3/widget.html")
+        self.assertEqual((told, net.agents), ({USER_AGENT[:-1] + "; https://household.example/about)"}, {USER_AGENT}))
+        # What else a robots.txt asks. A Crawl-delay is the time left between two page requests.
+        self.assertEqual(robots_asks("User-agent: *\nCrawl-delay: 15\nAllow: /\n"), (15.0, False))
+        self.assertEqual(robots_asks(f"User-agent: *\nCrawl-delay: 2\n\nUser-agent: {AGENT}\nCrawl-delay: 30\nDisallow:\n"),
+                         (30.0, False))
+        self.assertEqual(robots_asks("User-agent: *\nCrawl-delay: soon\nDisallow: /x\n"), (0.0, False))
+        now, waits = [1000.0], []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            now[0] += seconds
+        slow = Net({("slow.example", "/robots.txt"): robots("User-agent: *\nCrawl-delay: 15\nAllow: /\n"),
+                    ("slow.example", "/a"): html("Widget A104"), ("slow.example", "/b"): html("Widget A104")})
+        reader = Reader(Policy(), slow, clock=lambda: now[0], sleep=sleep)
+        reader("https://slow.example/a")
+        self.assertEqual(waits, [])                     # the first page is not kept waiting
+        reader("https://slow.example/b")
+        self.assertAlmostEqual(sum(waits), 15.0)        # the second waits its turn, in steps the job can stop at
+        self.assertLessEqual(max(waits), 0.25)
+        # A time between requests that a source's terms state is a row's own, with or without a robots.txt.
+        timed = Net({("timed.example", "/a"): html("Widget A104"), ("timed.example", "/b"): html("Widget A104")})
+        reader = Reader(Policy([Rule("timed", "Timed", ("timed.example",), PERMITTED, reviewed="2026-12-21",
+                                     basis="https://timed.example/terms", pace=2.0)]), timed, clock=lambda: now[0], sleep=sleep)
+        waits.clear()
+        reader("https://timed.example/a")
+        reader("https://timed.example/b")
+        self.assertAlmostEqual(sum(waits), 2.0)
+        # A source that asks for more time than a job may wait is left out, as its robots.txt would have it.
+        slower = Net({("slower.example", "/robots.txt"): robots("User-agent: *\nCrawl-delay: 600\n"),
+                      ("slower.example", "/a"): html("Widget A104"), ("slower.example", "/b"): html("Widget A104")})
+        reader = Reader(Policy(), slower, clock=lambda: now[0], sleep=sleep)
+        reader("https://slower.example/a")
+        with self.assertRaises(Excluded) as left:
+            reader("https://slower.example/b")
+        self.assertEqual((left.exception.standing.why, slower.asked.count(("slower.example", "/b")), PACE_MOST), ("robots", 0, 30.0))
+        # A site that asks that nothing of it is given to an AI model is not read: what this worker
+        # reads goes to one. Whether the line is in the group for everybody or above every group.
+        for text in ("User-agent: *\nContent-Signal: search=yes, ai-input=no\nAllow: /\n",
+                     "Content-signal: ai-train=no,ai-input = no\nUser-agent: *\nAllow: /\n"):
+            self.assertEqual(robots_asks(text), (0.0, True))
+            quiet = Net({("quiet.example", "/robots.txt"): robots(text), ("quiet.example", "/a"): html("Widget A104")})
+            with self.assertRaises(Excluded) as left:
+                Reader(Policy(), quiet)("https://quiet.example/a")
+            self.assertEqual((left.exception.standing.why, quiet.asked), ("robots", [("quiet.example", "/robots.txt")]))
+        self.assertEqual(robots_asks("User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=no\n"), (0.0, False))
+        self.assertEqual(robots_asks("User-agent: SomeBot\nContent-Signal: ai-input=no\n\nUser-agent: *\nAllow: /\n"), (0.0, False))
+        # A compressed answer is read, and one that unpacks past what a page may be is not.
+        import gzip
+        packed = lambda body: (200, {"Content-Type": "text/html", "Content-Encoding": "gzip"}, gzip.compress(body))
+        zipped = Net({("zip.example", "/a"): packed(b"<html><title>Widget A104</title><p>Widget A104</p></html>"),
+                      ("zip.example", "/bomb"): packed(b"<p>" + b"a" * 5_000_000), ("zip.example", "/bad"):
+                      (200, {"Content-Type": "text/html", "Content-Encoding": "gzip"}, b"not gzip at all"),
+                      ("zip.example", "/br"): (200, {"Content-Type": "text/html", "Content-Encoding": "br"}, b"x")})
+        reader = Reader(Policy(), zipped)
+        self.assertEqual(reader("https://zip.example/a")[1].title, "Widget A104")
+        for path, failure in (("/bomb", "unsupported_interaction"), ("/bad", "source_unavailable"), ("/br", "unsupported_interaction")):
+            with self.assertRaises(Failure) as failed:
+                reader("https://zip.example" + path)
+            self.assertEqual(str(failed.exception), failure, path)
+        # What a page is wanted for holds at every address the reader is sent on to: a page wanted to
+        # find a seller is not followed to a source nobody has reviewed, and nothing is asked of it.
+        onward = Net({(docs, "/go"): sent("https://tinyshop.example/p/widget"), ("tinyshop.example", "/p/widget"): html("Widget A104")})
+        with self.assertRaises(Excluded) as left:
+            Reader(Policy(), onward)(f"https://{docs}/go", None, True)
+        self.assertEqual((left.exception.standing.why, [host for host, _ in onward.asked if "tinyshop" in host]), ("commercial", []))
+        self.assertEqual(Reader(Policy(), onward)(f"https://{docs}/go")[0], "https://tinyshop.example/p/widget")
+
+    def test_a_local_archive_is_named_by_the_owner_and_a_file_is_in_it_by_where_it_really_is(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, outside = Path(directory, "manuals"), Path(directory, "private")
+            (root / "radio").mkdir(parents=True)
+            outside.mkdir()
+            (root / "radio" / "manual.txt").write_text("A manual.")
+            (outside / "letter.txt").write_text("Not in any archive.")
+            (root / "way-out").symlink_to(outside)
+            (root / "link.txt").symlink_to(outside / "letter.txt")
+            policy = house({"DOUG_SHOPPING_ARCHIVES": f"manuals={root}; papers={directory}/not-there"})
+            inside = str(root / "radio" / "manual.txt")
+            self.assertEqual(policy.archive(inside), ("manuals", os.path.realpath(inside)))
+            self.assertEqual(policy.archive(str(root / "radio" / ".." / "radio" / "manual.txt")), ("manuals", os.path.realpath(inside)))
+            # Not the archive itself, not what is beside it, not what a link in it points out to, not what is not there.
+            for path in (root, outside / "letter.txt", root / ".." / "private" / "letter.txt", root / "way-out" / "letter.txt",
+                         root / "link.txt", root / "radio" / "none.txt", Path(directory, "not-there", "x.txt"), "", "manual.txt"):
+                self.assertIsNone(policy.archive(str(path)), path)
+            # None is named in the repository: the house's own policy has no archive at all.
+            self.assertEqual((HOUSE.archives, HOUSE.archive(inside)), ({}, None))
+            for wrong in ("manuals", "manuals=relative/path", "manuals=/", "Two Words=/srv/x", f"../up={root}"):
+                with self.assertRaises(ValueError):
+                    house({"DOUG_SHOPPING_ARCHIVES": wrong})
+        # The owner's settings for all this are among the ones the worker will read from its private file.
+        from shopping.mcp import WORKER_SETTINGS
+        self.assertTrue({"DOUG_SHOPPING_CONTACT", "DOUG_SHOPPING_ARCHIVES", "DOUG_SHOPPING_UNREVIEWED"} <= WORKER_SETTINGS)
 
 
 class Retention(unittest.TestCase):
@@ -829,7 +1108,7 @@ class Retention(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         pages = {self.MAKER: page(self.PRODUCT, ["A bulb."], offer(self.PRODUCT, "E26", 19.44))}
-        research = Research(lambda q, r: [(self.PRODUCT, self.MAKER)], lambda url, stop: (url, pages[url]),
+        research = Research(lambda q, r: [(self.PRODUCT, self.MAKER)], lambda url, stop, selling=False: (url, pages[url]),
                             None, (), apis, OPEN)
         store = Store(self.dir.name, research, facts={"search": True, "place": True})
         self.addCleanup(store.close)
@@ -998,7 +1277,8 @@ class ServiceFixtures(unittest.TestCase):
         self.assertEqual(self.shopping("list_watches")["watches"][0]["state"], "cancelled")
     def test_watch_threshold_records_verified_asking_price(self):
         self.store.research = Research(lambda *_: [("Model X146",RETAIL)],
-            lambda url, stop: (url, page("Model X146",["Model X146 is in stock."],offer("Model X146","X146",90))), None)
+            lambda url, stop, selling=False: (url, page("Model X146",["Model X146 is in stock."],offer("Model X146","X146",90))),
+            None, policy=FIXTURES)
         self.shopping("create_watch",product="Model X146",currency="USD",region="US",target=100)
         end = time.monotonic() + 4
         while time.monotonic() < end:

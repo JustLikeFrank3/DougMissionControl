@@ -8,13 +8,16 @@ import shutil
 import socket
 import ssl
 import subprocess
+import threading
+import time
+import zlib
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .contract import CURRENCIES, Invalid, public_url
-from .policy import HOUSE, excluded
+from .policy import HOUSE, PACE_MOST, excluded
 
 MAX_BYTES = 2_000_000
 TIMEOUT = 5
@@ -279,12 +282,34 @@ class Reader:
     anything is sent to it: the first one, each one a site sends the reader on to, and the site's
     robots.txt. A redirect is followed by hand for that reason, one address at a time."""
 
-    def __init__(self, policy, connect=public_connection):
-        self.policy, self.connect = policy, connect
+    def __init__(self, policy, connect=public_connection, clock=time.monotonic, sleep=time.sleep):
+        self.policy, self.connect, self.clock, self.sleep = policy, connect, clock, sleep
+        self.due, self.guard = {}, threading.Lock()
 
-    def get(self, url, deadline, most, robots):
+    def paced(self, standing, pace, deadline):
+        """A source that asks a program to leave time between its requests (in its terms, or as a
+        Crawl-delay in its robots.txt) is given that time, whichever job is asking. The wait is the
+        job's own and counts against its time; a source that asks for more than a job may wait is
+        left out, as its robots.txt would have it."""
+        if not pace:
+            return
+        with self.guard:
+            now = self.clock()
+            if len(self.due) > 512:
+                self.due = {host: when for host, when in self.due.items() if when > now}    # turns long past
+            due = max(now, self.due.get(standing.host, 0.0))
+            if due - now > PACE_MOST:
+                raise Excluded(excluded(standing, "robots"))
+            self.due[standing.host] = due + pace
+        while (left := due - self.clock()) > 0:
+            if deadline:
+                deadline()
+            self.sleep(min(0.25, left))
+
+    def get(self, url, deadline, most, robots, selling=False):
         """One document: (the address it came from, status, kind, body). With `robots`, an address is
-        read only where its site's robots.txt allows it."""
+        read only where its site's robots.txt allows it. `selling` says the page is wanted to find a
+        seller, a price or a listing, and holds for every address the reader is sent on to."""
         for _ in range(4):
             if deadline:
                 deadline()
@@ -294,20 +319,25 @@ class Reader:
                 raise Failure("url_rejected") from None
             parsed = urlsplit(url)
             host, secure = parsed.hostname, parsed.scheme == "https"
-            standing = self.policy.standing(host)
+            standing = self.policy.standing(host, selling)
             if not standing.pages:
                 raise Excluded(standing)        # the terms decide first: its robots.txt is not asked for
             if robots:
-                said = self.policy.robots(url, lambda address: self.robots(address, deadline))
+                said = self.policy.robots(url, lambda address: self.robots(address, deadline, selling))
                 if said == "disallowed":
                     raise Excluded(excluded(standing, "robots"))
                 if said != "allowed":
                     # It would not give a program its robots.txt, or did not answer: that is the
                     # site's doing, not the policy's, and it is said as that.
                     raise Failure("authorization_failure" if said == "refused" else "source_unavailable")
+                self.paced(standing, max(standing.pace, self.policy.delay(url)), deadline)
             conn = self.connect(host, secure)
             try:
-                conn.request("GET", parsed.path or "/", headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
+                # Who is asking, by the worker's own name: and, for a source whose terms ask to be
+                # told, how its owner can be reached (to that source and to no other).
+                conn.request("GET", parsed.path or "/", headers={
+                    "User-Agent": USER_AGENT[:-1] + "; " + standing.contact + ")" if standing.contact else USER_AGENT,
+                    "Accept-Encoding": "gzip"})         # (asked for by name in some sources' robot policies)
                 response = conn.getresponse()
                 if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                     following = urljoin(url, response.getheader("Location"))
@@ -317,6 +347,12 @@ class Reader:
                     continue
                 if response.status != 200:
                     return url, response.status, "", b""
+                packed = response.getheader("Content-Encoding", "identity").strip().lower() or "identity"
+                if packed not in ("identity", "gzip"):
+                    raise Failure("unsupported_interaction")
+                # A compressed answer is unpacked as it arrives and never past what a page may be:
+                # a small answer that unpacks to a great deal is cut off like any page that is too long.
+                unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if packed == "gzip" else None
                 raw = bytearray()
                 # read1 returns after at most one socket read, so slow bodies still hit the job budget.
                 while len(raw) <= most:
@@ -325,22 +361,20 @@ class Reader:
                     chunk = response.read1(min(65_536, most + 1 - len(raw)))
                     if not chunk:
                         break
-                    raw.extend(chunk)
-                if response.getheader("Content-Encoding", "identity") != "identity":
-                    raise Failure("unsupported_interaction")
+                    raw.extend(unpack.decompress(chunk, most + 1 - len(raw)) if unpack else chunk)
                 return url, 200, response.getheader("Content-Type", "").split(";", 1)[0].lower(), bytes(raw)
-            except (OSError, ValueError, http.client.HTTPException):
+            except (OSError, ValueError, http.client.HTTPException, zlib.error):
                 raise Failure("source_unavailable") from None
             finally:
                 conn.close()
         raise Failure("unsupported_interaction")
 
-    def robots(self, address, deadline=None):
+    def robots(self, address, deadline=None, selling=False):
         """A site's robots.txt, for the policy. A site that answers 401, 403 or 429 would not give
         it to a program; one that has none (another 4xx) closes nothing; one that does not answer,
         or sends the reader somewhere this worker does not ask, could not be had."""
         try:
-            _, status, _, raw = self.get(address, deadline, ROBOTS_BYTES, False)
+            _, status, _, raw = self.get(address, deadline, ROBOTS_BYTES, False, selling)
         except Failure:
             return "unreachable", ""
         if status == 200:
@@ -349,8 +383,8 @@ class Reader:
             return "refused", ""
         return ("none", "") if 400 <= status < 500 else ("unreachable", "")
 
-    def __call__(self, url, deadline=None):
-        url, status, kind, raw = self.get(url, deadline, MAX_BYTES, True)
+    def __call__(self, url, deadline=None, selling=False):
+        url, status, kind, raw = self.get(url, deadline, MAX_BYTES, True, selling)
         if status != 200:
             raise http_failure(status)
         if not raw or len(raw) > MAX_BYTES:

@@ -16,7 +16,7 @@ from shopping.policy import HOUSE
 from shopping.sources import API, Brave, Excluded, Failure, MAX_BYTES, http_failure, parse_page, retrieve
 
 
-def official_proxy_fetch(url, checkpoint):
+def official_proxy_fetch(url, checkpoint, selling=False):
     # The managed proxy test is restricted to a fixed set of public Apple URLs.
     # It deliberately never hands arbitrary search or user URLs to a proxy.
     if url not in TOWER_DOCUMENTS.values():

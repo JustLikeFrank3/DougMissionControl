@@ -482,6 +482,30 @@ check("the maker's shop, Apple's support pages and an eBay listing stand the sam
           "https://www.lifx.com/products/lifx-color-800-e26-1pk", "https://support.apple.com/en-us/112316",
           "https://www.ebay.com/itm/2859673558")], ["LIFX", "Apple", "eBay"])
 check("and nothing at all was asked for any of them", asked_of_dns, [])
+check("a seller nobody has reviewed is not read by him either, whether the table names it or a list does",
+      [voice.tool_read_page(url) for url in ("https://www.amazon.com/dp/B0EXAMPLE", "https://www.dell.com/en-us/shop/x")],
+      [f"{name} was not read: the house's source policy leaves it out (it is a seller, a marketplace or a maker's own "
+       "site, and nobody here has read its terms: those are not read until somebody has). Nothing was asked of it. "
+       "Tell the person that, and do not look for its pages another way." for name in ("Amazon", "dell.com")])
+check("a source that asks to be told how its owner can be reached is not read until a contact is set",
+      voice.tool_read_page("https://en.wikipedia.org/wiki/Octopus"),
+      "Wikipedia was not read: the house's source policy leaves it out (its terms allow a program only on conditions "
+      "that are not met on this machine yet, such as saying how the program's owner can be reached). Nothing was "
+      "asked of it. Tell the person that, and do not look for its pages another way.")
+check("still nothing was asked", asked_of_dns, [])
+kept_house = voice.SOURCE_HOUSE
+voice.SOURCE_HOUSE = voice.SOURCE_POLICY.Policy(contact="https://household.example/about")
+check("with one set it is read, and told: it, and no source that did not ask",
+      (voice.tool_read_page("https://en.wikipedia.org/wiki/Octopus"), voice.agent_for("https://en.wikipedia.org/wiki/Octopus"),
+       voice.agent_for("https://docs.python.org/3/"), voice.agent_for("https://shop.example/p/bulb")),
+      ("Text of https://en.wikipedia.org/wiki/Octopus: A bulb, 19.44.",
+       voice.USER_AGENT + " (https://household.example/about)", voice.USER_AGENT, voice.USER_AGENT))
+voice.SOURCE_HOUSE = kept_house
+asked_of_dns.clear()
+check("a source from the approved registry is read",
+      voice.tool_read_page("https://docs.python.org/3/library/json.html"),
+      "Text of https://docs.python.org/3/library/json.html: A bulb, 19.44.")
+asked_of_dns.clear()
 check("a source nobody has reviewed is read as before, and a name that only looks like a shop's is not that shop",
       [voice.tool_read_page(url) for url in ("https://shop.example/p/bulb", "https://target.com.elsewhere.example/p")],
       ["Text of https://shop.example/p/bulb: A bulb, 19.44.", "Text of https://target.com.elsewhere.example/p: A bulb, 19.44."])

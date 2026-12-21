@@ -27,6 +27,7 @@ import douglas_attribution
 import douglas_capabilities
 import douglas_shopping as shop
 from shopping.mcp import answer
+from shopping.policy import PERMITTED, RULES, Policy, Rule
 from shopping.research import Research
 from shopping.service import Store
 from test_shopping import RETAIL, offer, page
@@ -425,7 +426,11 @@ class Delegation(Base):
         kept = [{"source": "target", "site": "target.com", "access": "prohibited", "why": "terms", "addresses": 2},
                 {"source": "lifx", "site": "lifx.com", "access": "prohibited", "why": "terms", "addresses": 1},
                 {"source": "bestbuy", "site": "bestbuy.com", "access": "api_only", "why": "api_held", "addresses": 1},
-                {"source": "", "site": "quiet.example", "access": "unreviewed", "why": "robots", "addresses": 1}]
+                {"source": "", "site": "quiet.example", "access": "unreviewed", "why": "robots", "addresses": 1},
+                {"source": "amazon", "site": "amazon.com", "access": "unreviewed", "why": "commercial", "addresses": 3},
+                {"source": "", "site": "dell.com", "access": "unreviewed", "why": "commercial", "addresses": 1},
+                {"source": "wikipedia", "site": "wikipedia.org", "access": "permitted", "why": "conditions", "addresses": 1},
+                {"source": "", "site": "tinyshop.example", "access": "unreviewed", "why": "found_selling", "addresses": 1}]
         # What does not fit is not passed on: a site that is a sentence, a standing or a reason that is not
         # on the list. A source the policy's own table names is said by that name, whatever came as its site.
         result["skipped"] = kept + [
@@ -450,8 +455,13 @@ class Delegation(Base):
                 "the pages with a program, and there is no API he may use); Best Buy (the terms forbid reading the "
                 "pages with a program; the connection to the shop's own API is written and kept switched off until its "
                 "answers are credited and removed in time wherever they could be kept); quiet.example (the site's "
-                "robots.txt asks programs not to read that address); eBay (the terms forbid reading the pages with a "
-                "program; the shop's own API is the permitted way, and he has no connection to it).")
+                "robots.txt asks programs not to read that address); Amazon, dell.com (a seller, a marketplace or a "
+                "maker's own site whose terms nobody here has read: those are not read until somebody has); Wikipedia "
+                "(its terms allow a program on conditions that are not met for him yet); eBay (the terms forbid reading "
+                "the pages with a program; the source's own API is the permitted way, and he has no connection to it). "
+                # One page of it was read before it was known for a seller: it is not said to have been left alone.
+                "Read once and found to be a seller's page, with nobody having read the seller's terms, so nothing "
+                "from it was kept and it is not read again: tinyshop.example.")
         under = shop.footer(v.TURN.ctx, "The cheapest is 19.99 at shop.example.")
         self.assertIn(said, under)
         self.assertIn("Read where their robots.txt allows, with nobody having read their terms: shop.example.", under)
@@ -490,8 +500,12 @@ class Delegation(Base):
         def search(*_):
             release.wait(3)
             return [("Model X146", RETAIL)]
-        fetch = lambda url, stop: (url, page("Model X146", ["Model X146 is in stock."], offer("Model X146", "X146", 90)))
-        store = Store(self.dir.name, Research(search, fetch, None), facts={"search": True})
+        fetch = lambda url, stop, selling=False: (url, page("Model X146", ["Model X146 is in stock."],
+                                                             offer("Model X146", "X146", 90)))
+        # In the house's own policy no shop is read that nobody has reviewed: here the made-up one has been.
+        reviewed = Policy(RULES + (Rule("fixtures", "Fixtures", ("example",), PERMITTED, reviewed="2026-12-21",
+                                        basis="https://fixtures.example/terms"),))
+        store = Store(self.dir.name, Research(search, fetch, None, policy=reviewed), facts={"search": True})
         call = lambda s, name, **args: answer(s, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "shopping_" + name, "arguments": args}})["result"]["structuredContent"]
         try:
@@ -523,7 +537,7 @@ class Delegation(Base):
                 ("2" * 32, "queued", "queued", ask(product="Model X146"), time.time() - 9, None, 1),
                 ("3" * 32, "running", "vision", ask(visual_hint="unknown"), time.time() - 5, time.time() - 4, 0)])
         db.close()
-        store = Store(self.dir.name, Research(lambda *_: [("Model X146", RETAIL)], fetch, None))
+        store = Store(self.dir.name, Research(lambda *_: [("Model X146", RETAIL)], fetch, None, policy=reviewed))
         try:
             until = time.monotonic() + 4
             while time.monotonic() < until and call(store, "research_status", id="1" * 32)["job"]["state"] in ("queued", "running"):

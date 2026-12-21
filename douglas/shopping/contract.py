@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from typing import Literal, TypedDict
 from urllib.parse import urlsplit
 
+from .policy import MARKETS         # the marketplaces a listing may be on: the access policy's own list
+
 
 MODES = ("identify", "research", "listings", "prices", "compatibility", "listing",
          "value", "compare", "availability")
 CURRENCIES = ("USD", "CAD", "GBP", "EUR", "AUD", "NZD", "JPY", "CHF")
 REGIONS = ("US", "CA", "GB", "DE", "FR", "IT", "AU", "NZ", "JP", "CH")
-MARKETS = ("facebook.com", "ebay.com", "ebay.co.uk", "ebay.ca", "ebay.de",
-           "craigslist.org", "mercari.com", "gumtree.com", "offerup.com")
 # What a request may ask for beside its kind of work: each is answered in the findings, or said
 # there not to have been, and why. One request is one job, however many parts it has.
 PARTS = ("shipping", "pickup", "stock", "compatibility")
@@ -159,6 +159,8 @@ WORKER_SCHEMA = {
                    "parts": {"type": "array", "items": {"type": "string"}},
                    "apis": {"type": "array", "items": {"type": "string"}}, "place": {"type": "boolean"},
                    "held": {"type": "array", "items": {"type": "string"}}, "unreviewed": {"enum": ["robots", "never"]},
+                   "approved": {"type": "object"}, "waiting": {"type": "array", "items": {"type": "string"}},
+                   "archives": {"type": "integer"},
                    "tools": {"type": "array", "items": {"type": "string"}},
                    "search": {"type": "boolean"}, "vision": {"type": "boolean"},
                    "running": {"type": "integer"}, "queued": {"type": "integer"},

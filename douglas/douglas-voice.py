@@ -2273,12 +2273,34 @@ def load_source_policy():
 
 
 SOURCE_POLICY = load_source_policy()
+
+
+def source_house():
+    """This program's own copy of the house's policy: the same table, and how this household can
+    be reached, for the sources whose terms ask a program to say (Wikipedia is one). The contact
+    is the owner's to set (DOUGLAS_CONTACT: the address of a page or of a mailbox); it is sent to
+    those sources and to no other. Without one they are not read by this program's page reader."""
+    if SOURCE_POLICY is None:
+        return None
+    try:
+        return SOURCE_POLICY.Policy(contact=E("DOUGLAS_CONTACT", ""))
+    except ValueError as e:
+        log(f"DOUGLAS_CONTACT is not the address of a page or of a mailbox, and is not used: {e}")
+        return SOURCE_POLICY.HOUSE
+
+
+SOURCE_HOUSE = source_house()
 # How a source that is not read is said, by how it stands in the table: this program's words.
 SOURCE_CLOSED = {
     "prohibited": "its terms of use forbid reading its pages with a program, and it has no API this house may use",
     "api_only": ("its terms forbid reading its pages with a program; its own API is the only permitted way, and "
                  "that is the research worker's to ask, not yours"),
     "unreviewed": "nobody has read its terms",
+    # By why it is closed, where that says more than how it stands:
+    "commercial": ("it is a seller, a marketplace or a maker's own site, and nobody here has read its terms: "
+                   "those are not read until somebody has"),
+    "conditions": ("its terms allow a program only on conditions that are not met on this machine yet, such as "
+                   "saying how the program's owner can be reached"),
 }
 
 
@@ -2293,11 +2315,12 @@ def source_left_out(url: str) -> str:
     if SOURCE_POLICY is None:
         return ("No page was read: the house's access policy for sources could not be loaded on this machine. "
                 "Tell the person that.")
-    standing = SOURCE_POLICY.HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname)
+    standing = SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname)
     if standing.pages:
         return ""
     name = SOURCE_POLICY.NAMES.get(standing.key) or standing.site
-    return (f"{name} was not read: the house's source policy leaves it out ({SOURCE_CLOSED[standing.access]}). "
+    why = SOURCE_CLOSED.get(standing.why) or SOURCE_CLOSED[standing.access]
+    return (f"{name} was not read: the house's source policy leaves it out ({why}). "
             "Nothing was asked of it. Tell the person that, and do not look for its pages another way.")
 
 
@@ -2317,12 +2340,22 @@ class PublicRedirects(urllib.request.HTTPRedirectHandler):
 WEB = urllib.request.build_opener(PublicRedirects)
 
 
+def agent_for(url: str) -> str:
+    """Who is asking, as it is sent: this program's name, and for a source whose terms ask a
+    program to say how its owner can be reached, the contact the owner set. To no other source."""
+    try:
+        standing = SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname) if SOURCE_HOUSE else None
+    except Exception:
+        standing = None
+    return f"{USER_AGENT} ({standing.contact})" if standing and standing.contact else USER_AGENT
+
+
 def http_get(url: str, limit: int = 1_000_000) -> tuple[bytes, str, str]:
     """(body, charset, content type) of a web resource. A plain, anonymous
     client: nothing about the household goes in the request beyond what the
     lookup itself needs."""
     req = urllib.request.Request(url, headers={
-        "User-Agent": USER_AGENT, "Accept-Language": "en"})
+        "User-Agent": agent_for(url), "Accept-Language": "en"})
     with WEB.open(req, timeout=TOOL_TIMEOUT_S) as r:
         return (r.read(limit), r.headers.get_content_charset() or "utf-8",
                 r.headers.get_content_type())

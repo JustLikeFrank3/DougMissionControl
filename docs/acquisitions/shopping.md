@@ -133,55 +133,38 @@ Every offer says how it was obtained: `origin` is `page` (a page the worker read
 
 ## Which sources may be asked
 
-One table says which sources the worker may ask and how: `douglas/shopping/policy.py`. Nothing else in the worker decides it. A source stands in one of four ways:
+One table says which sources the worker may ask and how, for shopping and for every other kind of research: [Which sources may be asked](sources.md) has the policy, the approved registry and the settings. What follows is what it means for shopping.
 
-| Standing | What it means | What is done |
-|---|---|---|
-| `permitted` | its terms were read and do not forbid reading its pages with a program, or it gave its permission | its pages are read where its `robots.txt` allows |
-| `api_only` | its terms forbid reading its pages with a program, and it publishes an API | its pages are never asked for. Its API is asked only through an adapter written for it, set up by the owner, with nothing still held against it |
-| `prohibited` | its terms forbid reading its pages with a program, and it has no API this house may use | nothing is asked of it |
-| `unreviewed` | nobody here has read its terms. Everything that is not in the table is this | its pages are read only where its `robots.txt` allows, and the findings and the line under Douglas's reply say that its terms were not reviewed. Or never: `DOUG_SHOPPING_UNREVIEWED=never` in the worker's private settings |
+**A commercial source nobody has reviewed is never read.** A seller, a marketplace, a maker's own site: its terms are read and it is given a row, or nothing is asked of it. No setting opens it, and its `robots.txt` does not speak for its terms.
 
-**The table, 2026-12-21.** "Read" means the site's own terms were read that day, at the address the table gives; the wording is the site's own statement about robots, spiders, scraping or automated means. None of those read makes an exception for a `robots.txt`.
+**The sellers in the table, 2026-12-21.** "Read" means the site's own terms were read that day, at the address the table gives; the wording is the site's own statement about robots, spiders, scraping or automated means.
 
 | Source | Standing | Why |
 |---|---|---|
 | Target | `prohibited` | read: forbids scraping, bots and spiders, and lets only its own approved agents query the site. No published API |
 | LIFX (the maker's own shop) | `prohibited` | read: forbids scraping, crawling and automated extraction without written permission. Its API is for its lamps, not its prices |
 | Apple | `prohibited` | read: forbids robots, spiders, page-scraping and other automatic devices on the site, support pages included |
+| NVIDIA | `prohibited` | read: forbids robots, spiders, scrapers and crawlers, on its documentation too |
 | Best Buy | `api_only`, its adapter held | read: forbids spiders and robots; automated agents only by its published methods. Its Products API is the way, and is held (below) |
 | eBay | `api_only`, no adapter | read: forbids robots, spiders, scrapers and other automated means without its permission. Its Browse API is the way, and no adapter is written |
-| Amazon, Walmart, Home Depot, Lowe's, Ace Hardware, Crutchfield | `unreviewed`, by name | not read: on 2026-12-21 each one's terms page would not answer a program (403, 503, or a "robot or human?" page). They are named so that they are said by name, and as the list of what the owner would have to read in a browser |
-| none | `permitted` | no source's terms have been read and found to allow it |
+| Amazon, Walmart, Home Depot, Lowe's, Ace Hardware, Crutchfield | `unreviewed`, by name: never read | not read: on 2026-12-21 each one's terms page would not answer a program (403, 503, or a "robot or human?" page). The list of what the owner would have to read in a browser |
+| The makers the research ranks first, the marketplaces, and other sellers a search commonly finds | `unreviewed`, by their domains: never read | not read. Lists in `policy.py` |
+| Any other source, when the page is wanted to find a seller, a price or a listing | `unreviewed`: never read | not read |
+| none | `permitted` | no seller's terms have been read and found to allow it |
 
-Every terms page that could be read forbids it: five of five, the maker's own shop among them. That is what reading shops' pages for prices comes to, and it is why the default for unreviewed sources is the owner's to look at again (below).
+Every seller's terms that could be read forbid it: six of six, a maker's own shop among them.
 
-**Where it is asked.** Before anything is sent:
-
-- *Every page request of the worker's.* The one reader (`sources.Reader`) puts each address to the policy before it sends anything to it: the first address, each address a site sends it on to (redirects are followed by hand, one at a time, for this reason), and the site's `robots.txt`. An address found by search and one the owner gave himself are the same call. A source that is not read is not asked for its `robots.txt` either.
-- *Before a page is spent.* The research asks the table first, so an address that is left out costs no request and none of the job's pages.
-- *Every question to a shop's API.* An adapter is asked only where the table names that adapter for that shop and holds nothing against it (`Policy.api`).
-- *Douglas's own page reader.* `read_page` on Douglas's machine asks the same table before the first address and at every redirect, and says why when a source is closed. It asks the table only: see "Still open".
-
-**`robots.txt`** is respected for every page that is read, by the standard (RFC 9309): the group that names this program (`DougShopping`), or else the group for everybody; the longest line that matches decides, and of two as long the one that allows; `*` and `$` as the standard gives them. It can only take away: a `robots.txt` that allows an address opens nothing the terms close. One file is asked for once in six hours, not for every page. A site that will not give a program its `robots.txt` (401, 403, 429) has refused, and that is said as a refusal; one that does not answer means nothing is read; one that has none closes nothing.
-
-**Left out is not refused.** The findings keep the two apart, and so does Douglas:
-
-| | In the findings | Under Douglas's reply |
-|---|---|---|
-| Left out by the policy: nothing was asked | `skipped`: the source, how it stands, one word of why, at how many addresses | "Left out by the house's source policy, and not asked: Target, LIFX (the terms of use forbid reading the pages with a program, and there is no API he may use); Best Buy (…the connection to the shop's own API is written and kept switched off until its answers are credited and removed in time wherever they could be kept)." |
-| Asked, and it refused | `attempts`, as before; `could_not_read` in what Douglas is handed | he is told to say which shops he tried and could not read |
-| Read with nobody having read its terms | `access: unreviewed` on the source | "Read where their robots.txt allows, with nobody having read their terms: (hosts)." |
-
-The words are the program's own (`LEFT_OUT_SAID` in `douglas_shopping.py`); the worker sends one word from a fixed list and nothing he wrote is repeated. The price part of a job counts them apart as well: `turned_away` and `left_out`.
+**So a job about prices reads no shop today.** No seller is permitted, and the one API adapter that is written is held. Such a job still searches, and its findings say which sellers were found and left out, and why. It reads a price again when a seller has been reviewed and found to allow it, or when an API is set up and nothing is held against it.
 
 **What this closes that worked before.**
 
-- *The one price of the 2026-12-20 run.* It came from lifx.com, whose terms forbid it. That page is no longer asked for.
-- *Apple's support pages*, three of which the worker has built in as references for the Mac towers it knows (`research.TOWER_DOCUMENTS`). A tower is still told by its shape; no page of Apple's stands behind it, and "a Power Mac G5 cannot run CUDA" is no longer concluded from Apple's own page. The live sample (`eval_shopping.py`) read those three pages each time it was run, most recently on 2026-12-21 before Apple's terms had been read; it now reads nothing.
-- *An eBay listing the owner gives by its address* (the `listing` and `value` kinds of work): left out, and said, until there is an adapter for eBay's API.
+- *Every price the worker has found by reading a shop's page.* The one price of the 2026-12-20 run came from lifx.com, whose terms forbid it.
+- *The makers' own pages*, which work about what a thing is or fits leaned on first. NVIDIA's terms were read and forbid it; sixteen others are closed until theirs are read.
+- *Apple's support pages*, three of which the worker has built in as references for the Mac towers it knows (`research.TOWER_DOCUMENTS`). A tower is still told by its shape; no page of Apple's stands behind it. The live sample (`eval_shopping.py`) read those three pages each time it was run, most recently on 2026-12-21 before Apple's terms had been read; it now reads nothing.
+- *A listing the owner gives by its address* (the `listing` and `value` kinds of work): left out, and said, wherever it is, until its marketplace has a row that allows it or an adapter.
+- *A price watch.* A watch asks for prices, so it now finds nothing and never matches. It is not removed or reported. Whether any watch exists on the laptop was not looked at.
 
-Held by `AccessPolicy` in `douglas/test_shopping.py` (the table, `robots.txt`, every address before anything is sent, left out apart from refused, Best Buy off whatever the settings say, the installers' file lists) and `test_a_source_left_out_by_policy_is_said_apart_from_a_shop_that_refused` in `douglas/test_delegation.py`; Douglas's own reader in `douglas/test_douglas_voice.py`.
+How a source that is left out is told apart from one that refused, and what Douglas says of each, is in [sources.md](sources.md#left-out-is-not-refused).
 
 ## More than one retailer
 
@@ -296,17 +279,16 @@ Best Buy's is the only adapter. eBay and Walmart take a postal code too; when ei
 
 In an address, ten digits in a row were taken for a telephone number, so product pages whose address ends in a ten-digit product number were never asked for (`url_rejected`, shown to nobody as the reason). In an address a number is now a telephone number when it is written as one (`555-123-4567`, `555.1234567`) or said to be one (`/phone/5551234567`, `tel+15551234567`). Product words keep the stricter rule, and every other check on an address is as it was: secret words, long tokens, street addresses, sign-in and checkout paths, credentials, ports, private hosts.
 
-The address check says whether an address is a public one. Whether its source may be asked is the access policy's ([above](#which-sources-may-be-asked)): Target's pages are left out by it, and Lowe's, whose terms nobody has read, are asked only where its `robots.txt` allows.
+The address check says whether an address is a public one. Whether its source may be asked is the access policy's ([above](#which-sources-may-be-asked)): Target's pages are left out by it, and so are Lowe's, whose terms nobody has read.
 
 ### Still open
 
-1. *Sources nobody has reviewed.* They are read where their `robots.txt` allows, and said. Every terms page that could be read forbids reading by a program, so "allowed by `robots.txt`" is probably "forbidden by terms nobody read" for many of them. `DOUG_SHOPPING_UNREVIEWED=never` reads none: the worker then reads no page at all until a source is put in the table as `permitted`. Which of the two is the owner's to say.
-2. *Six retailers' terms*, which would not answer a program: Amazon, Walmart, Home Depot, Lowe's, Ace Hardware, Crutchfield. Read in a browser, each becomes a row in the table.
-3. *Douglas's own page reader and `robots.txt`.* `read_page` asks the table, not `robots.txt`: he reads addresses people give him and addresses his own search finds, on every subject, and asking for `robots.txt` there would change what he can read every day. Whether it should is the owner's to say.
-4. *Everything under "Best Buy" above*: the four surfaces, then the sign-up, the three points behind `BESTBUY_PERMITTED`, and a first run against the real API, which may differ from its documentation.
-5. *Price watches.* A watch on a source that is now left out finds nothing and never matches; it is not removed or reported. Whether any such watch exists on the laptop was not looked at.
-6. *eBay* (6 hours, no price statistics: its offers would be kept out of `market_ranges`) and *Walmart* (terms unread) are not written.
-7. *Brave.* Whether the ledger keeping addresses that came from Brave's results is within Brave's standard terms (above) is not settled by any of this.
+1. *Sellers to review.* A job about prices reads nothing until a seller has a row that allows it. The six named in the table would not give a program their terms; the makers and the other sellers on the lists were not tried. Each is read in a browser, by the owner, and becomes a row.
+2. *What is open about sources in general* (the readings some approvals rest on, the contact, local archives, Douglas's own reader and `robots.txt`) is in [sources.md](sources.md#still-open).
+3. *Everything under "Best Buy" above*: the four surfaces, then the sign-up, the three points behind `BESTBUY_PERMITTED`, and a first run against the real API, which may differ from its documentation.
+4. *Price watches* find nothing now (above). Whether one should say so, or be paused, is open.
+5. *eBay* (6 hours, no price statistics: its offers would be kept out of `market_ranges`) and *Walmart* (terms unread) are not written.
+6. *Brave.* Whether the ledger keeping addresses that came from Brave's results is within Brave's standard terms (above) is not settled by any of this.
 
 Suggested order: Best Buy first (one sign-up, and it answers price, shipping and pickup for a retailer that refused the page), then eBay if second-hand prices are wanted, Walmart after its terms have been read. Amazon, Target, Home Depot and Lowe's stay "tried and not read".
 

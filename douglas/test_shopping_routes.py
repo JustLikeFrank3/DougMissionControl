@@ -18,6 +18,7 @@ from unittest.mock import patch
 import douglas_shopping
 from douglas_private_chat import OwnerConversation, load_runtime
 from shopping.mcp import server
+from shopping.policy import PERMITTED, RULES, Policy, Rule
 from shopping.research import Research
 from shopping.service import Store
 from test_shopping import AGV, offer, page
@@ -68,8 +69,13 @@ class Routes(unittest.TestCase):
                 return [("AGV K6 S", AGV)]
 
             images = []
-            store = Store(directory, Research(search, lambda url, _: (url, page(
-                "AGV K6 S", ["Photochromic visor."], offer("AGV K6 S", "K6S-FIXTURE", 115))), images.append))
+            # The maker in this fixture stands as one whose terms were read: in the house's own policy
+            # no maker's site is read until somebody has.
+            reviewed = Policy(RULES + (Rule("fixture", "Fixture", ("agv.com",), PERMITTED, reviewed="2026-12-21",
+                                            basis="https://fixtures.example/terms"),))
+            store = Store(directory, Research(search, lambda url, _, selling=False: (url, page(
+                "AGV K6 S", ["Photochromic visor."], offer("AGV K6 S", "K6S-FIXTURE", 115))), images.append,
+                policy=reviewed))
             stack.callback(store.close)
             token = "synthetic-worker-token-for-tests"
             worker = stack.enter_context(server(("127.0.0.1", 0), token, store))

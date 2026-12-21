@@ -100,15 +100,20 @@ PART_SAID = {
 # refused: nothing was asked of these.
 LEFT_OUT_SAID = {
     "terms": "the terms of use forbid reading the pages with a program, and there is no API he may use",
-    "api_not_built": ("the terms forbid reading the pages with a program; the shop's own API is the permitted way, "
+    "api_not_built": ("the terms forbid reading the pages with a program; the source's own API is the permitted way, "
                       "and he has no connection to it"),
     "api_held": ("the terms forbid reading the pages with a program; the connection to the shop's own API is "
                  "written and kept switched off until its answers are credited and removed in time wherever they "
                  "could be kept"),
-    "api_not_set_up": ("the terms forbid reading the pages with a program; the shop's own API is the permitted way, "
+    "api_not_set_up": ("the terms forbid reading the pages with a program; the source's own API is the permitted way, "
                        "and it is not set up for him"),
     "unreviewed": "nobody has read the terms, and he is set to read no source whose terms have not been read",
     "robots": "the site's robots.txt asks programs not to read that address",
+    "commercial": ("a seller, a marketplace or a maker's own site whose terms nobody here has read: those are "
+                   "not read until somebody has"),
+    "conditions": "its terms allow a program on conditions that are not met for him yet",
+    # Said in a sentence of its own (left_out): one page of it was read before it was known for a seller.
+    "found_selling": "",
 }
 SITE = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
 WAIT_S = 12.0                 # how long a turn waits for a job it has just handed over, before going on
@@ -396,8 +401,15 @@ def left_out(rows):
         name = SOURCE_NAMES.get(row.get("source")) or row.get("site")
         if name and row.get("why") in LEFT_OUT_SAID and name not in by_why.setdefault(row["why"], []):
             by_why[row["why"]].append(name)
+    # A source that showed itself a seller only when a page of it was read was asked, once: it is
+    # not said to have been left alone.
+    found = by_why.pop("found_selling", [])
     said = [f"{', '.join(names)} ({LEFT_OUT_SAID[why]})" for why, names in by_why.items()]
-    return "Left out by the house's source policy, and not asked: " + "; ".join(said) + "." if said else ""
+    lines = ["Left out by the house's source policy, and not asked: " + "; ".join(said) + "."] if said else []
+    if found:
+        lines.append(f"Read once and found to be a seller's page, with nobody having read the seller's terms, so "
+                     f"nothing from it was kept and it is not read again: {', '.join(found)}.")
+    return " ".join(lines)
 
 
 def unreviewed(sources):
