@@ -21,7 +21,8 @@ OUT = Path('/run/deck-acq/now.json')
 EVERY = 5
 DAY = 86400
 # The worker's own lists (douglas/shopping): a word that is not on one is not passed on.
-MODES = ('identify', 'research', 'listings', 'prices', 'compatibility', 'listing', 'value', 'compare', 'availability')
+MODES = ('identify', 'research', 'listings', 'prices', 'compatibility', 'listing', 'value', 'compare', 'availability',
+         'study')
 STAGES = ('queued', 'planning', 'search', 'retrieve', 'api', 'vision')
 ENDED = {'completed': 'jobs_done_24h', 'incomplete': 'jobs_incomplete_24h', 'failed': 'jobs_failed_24h',
          'interrupted': 'jobs_failed_24h', 'cancelled': 'jobs_cancelled_24h'}

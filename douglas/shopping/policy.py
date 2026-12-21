@@ -8,9 +8,10 @@ A source stands in one of four ways:
 
   permitted    Its terms were read and do not forbid reading its pages with a program, or it gave
                its permission. Its pages are read where its robots.txt allows.
-  api_only     Its terms forbid reading its pages with a program, and it publishes an API. Its pages
-               are never asked for. Its API is asked only through an adapter written for it, set up
-               by the owner, with nothing still held against it.
+  api_only     Its pages are not read by a program: its terms forbid that, or do not plainly allow
+               it, and it publishes an interface for programs. Its pages are never asked for. That
+               interface is asked only through an adapter written for it, with nothing still held
+               against it; where it needs a key, one the owner signed up for.
   prohibited   Its terms forbid reading its pages with a program, and it has no API this house may
                use. Nothing is asked of it.
   unreviewed   Nobody here has read its terms. Whatever is not in the table is this. A commercial
@@ -20,8 +21,10 @@ A source stands in one of four ways:
 
 A source is of a kind as well: commercial (a seller, a marketplace, a maker's own site), or one of
 the four the approved registry is kept for: technical documentation, open-source repositories,
-research publications, local archives. The registry is the rows of the table that are permitted:
-each says whose terms were read, where and on what day, and what they ask.
+research publications, local archives. The registry is the rows of the table that have an approved
+method: the source's webpages (a permitted source), or its own published interface, asked through
+an access method written for it (shopping/methods.py). Each row records the method, what the
+source's terms and documentation ask of a program that uses it, where that was read and on what day.
 
 Which sources are commercial is known in three ways, none of which asks anybody anything: the table
 and the lists below name it; or the page is being asked for to find a seller, a price or a listing
@@ -46,7 +49,14 @@ ACCESS = (PERMITTED, API_ONLY, PROHIBITED, UNREVIEWED)
 # Why a source was left out, in one word. The program that speaks for the worker has a sentence of
 # its own for each: nothing here is shown to anybody as it stands.
 WHY = ("terms", "api_not_built", "api_held", "api_not_set_up", "unreviewed", "robots", "commercial", "found_selling",
-       "conditions")
+       "conditions", "not_covered")
+# How an approved source is read: its webpages, or its own published interface.
+# What an approved source can still be waiting for, as the registry says it.
+WAITS = {"contact": "a contact the owner sets", "mailbox": "a contact that is a mailbox",
+         "owner": "the owner's own reading of its terms", "ai_input": "its robots.txt to stop asking that nothing "
+         "of it is given to an AI model"}
+PAGES, API = "pages", "api"
+METHODS = (PAGES, API)
 # What kind of source it is. The first is the one whose unreviewed sources are never read; the other
 # four are what the approved registry is kept for.
 COMMERCIAL, DOCUMENTATION, REPOSITORY, PUBLICATION, ARCHIVE = ("commercial", "documentation", "repository",
@@ -75,10 +85,27 @@ class Rule:
     api: str = ""           # the adapter written for its API, if one is
     held: tuple = ()        # what is still to be handled before that adapter may be asked anything
     kind: str = COMMERCIAL  # what kind of source it is (KINDS)
-    asks: str = ""          # for a permitted source: what its terms ask of a program that reads it
+    restrictions: str = ""  # for an approved source: what its terms and documentation ask of a
+                            # program that reads it by its approved method
     pace: float = 0.0       # and how long, in seconds, is left between two requests to it
-    contact: bool = False   # its terms ask a program to say how its owner can be reached: it is read
-                            # only when the owner has set a contact for this worker, and is sent it
+    contact: str = ""       # it asks a program to say how its owner can be reached: "any" (the address
+                            # of a page or of a mailbox) or "mailbox". It is read only when the owner
+                            # has set such a contact for this worker, and is sent it
+    reads: str = ""         # the access method written for its own published interface
+                            # (shopping/methods.py): an address of it is answered by asking that
+                            # interface, and its page is never asked for
+    how: str = ""           # the approved method, in words: which interface, and at which address
+    credit: str = ""        # what is said with anything that came from it, where its terms ask for that
+
+    @property
+    def method(self):
+        """How the source is read, where it is approved: its webpages, or its own interface."""
+        return PAGES if self.access == PERMITTED else API if self.reads else ""
+
+    @property
+    def approach(self):
+        """The approved method as the registry says it."""
+        return self.how or ("its webpages, where its robots.txt allows" if self.access == PERMITTED else "")
 
 
 # Read on the days given, in each site's own terms. "Forbids" is the site's own statement about
@@ -115,52 +142,65 @@ RULES = (
 
 # The approved registry, and what else was found on the way to it. Each source's own terms and
 # policies were read on the day given, twice and independently for every row that is permitted;
-# `basis` is where, and `asks` what they ask of a program that reads it. A row covers the hosts it
+# `basis` is where, `restrictions` what they ask of a program that reads it, and `how` the method
+# where it is not the webpages. A row covers the hosts it
 # names and nothing else of the same organisation. "Silent" is said where terms were read and say
 # nothing of programs; a source with no terms that could be found is not here at all.
 # docs/acquisitions/sources.md has each row with what was read and what was doubtful.
 READ = "2026-12-21"
+# Four of these were first approved for their webpages on a reading of their terms. Each is now
+# approved by the access its own documentation gives programs instead, and its pages are not read.
 REGISTRY = (
     # Technical documentation and reference.
     Rule("python", "Python documentation", ("docs.python.org",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://www.python.org/about/legal/", asks="nothing: its legal statements have no terms of use"),
+         basis="https://www.python.org/about/legal/", restrictions="nothing: its legal statements have no terms of use"),
     Rule("mdn", "MDN Web Docs", ("developer.mozilla.org",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
          basis="https://www.mozilla.org/en-US/about/legal/terms/mozilla/",
-         asks="not to disrupt the service, and not to gather anything about persons"),
+         restrictions="not to disrupt the service, and not to gather anything about persons"),
     Rule("debian", "Debian", ("www.debian.org", "manpages.debian.org", "packages.debian.org"), PERMITTED,
          reviewed=READ, kind=DOCUMENTATION, basis="https://www.debian.org/license",
-         asks="nothing: the site has a licence for its pages and no terms of use"),
+         restrictions="nothing: the site has a licence for its pages and no terms of use"),
     Rule("ubuntu", "Ubuntu", ("ubuntu.com",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://canonical.com/legal/terms", asks="personal, educational, non-commercial use, with its notices kept"),
+         basis="https://canonical.com/legal/terms", restrictions="personal, educational, non-commercial use, with its notices kept"),
     Rule("ietf", "RFC Editor and IETF Datatracker", ("www.rfc-editor.org", "datatracker.ietf.org"), PERMITTED,
          reviewed=READ, kind=DOCUMENTATION, basis="https://www.rfc-editor.org/retrieve/bulk/",
-         asks="nothing: both publish ways for programs to fetch what they hold"),
+         restrictions="nothing: both publish ways for programs to fetch what they hold"),
     Rule("w3c", "W3C", ("www.w3.org",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://www.w3.org/help/", asks="to slow down when it answers 429"),
+         basis="https://www.w3.org/help/", restrictions="to slow down when it answers 429"),
     Rule("readthedocs", "Read the Docs", ("readthedocs.io",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
          basis="https://about.readthedocs.com/terms-of-service/",
-         asks="nothing of a reader; each project there has its own robots.txt and licence"),
-    # Two phrases of its terms are a matter of reading: material is not to be had "through any means
-    # not intentionally made available" (its pages are public, and it publishes an index for
-    # programs), and its documents are not to be copied onto a network computer.
-    Rule("mslearn", "Microsoft Learn", ("learn.microsoft.com",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://learn.microsoft.com/en-us/legal/termsofuse",
-         asks="personal, non-commercial use; no load on its servers; its documents are not to be copied on"),
+         restrictions="nothing of a reader; each project there has its own robots.txt and licence"),
+    # Read through its MCP server and never as a page. Microsoft offers that server to AI agents,
+    # without signing in, under the Learn terms of use; its page on it says so. What those terms say of
+    # keeping its documents is kept to by keeping short excerpts with their address, and no page.
+    Rule("mslearn", "Microsoft Learn", ("learn.microsoft.com",), API_ONLY, reviewed=READ, kind=DOCUMENTATION,
+         reads="learn", basis="https://learn.microsoft.com/en-us/training/support/mcp", pace=1.0,
+         how="the Microsoft Learn MCP Server (learn.microsoft.com/api/mcp), without signing in: a "
+             "documentation page as text, and a search of the documentation",
+         restrictions="the Learn terms of use: personal, non-commercial use, no load on its servers, its documents "
+                      "not copied on, its copyright notice kept; its tools are listed before one is called; its "
+                      "rate limits are not published, so one request at a time",
+         credit="Microsoft Learn, © Microsoft"),
     Rule("sqlite", "SQLite", ("sqlite.org",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://www.sqlite.org/copyright.html", asks="nothing: code and documentation are in the public domain"),
+         basis="https://www.sqlite.org/copyright.html", restrictions="nothing: code and documentation are in the public domain"),
     Rule("rust", "Rust documentation", ("doc.rust-lang.org", "docs.rs"), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://www.rust-lang.org/policies", asks="nothing: its policies have no terms of use"),
+         basis="https://www.rust-lang.org/policies", restrictions="nothing: its policies have no terms of use"),
     Rule("postgresql", "PostgreSQL", ("www.postgresql.org",), PERMITTED, reviewed=READ, kind=DOCUMENTATION,
-         basis="https://www.postgresql.org/about/policies/", asks="nothing: its policies have no terms of use"),
-    # A general reference, filed with documentation. Its robot policy allows a program that follows
-    # it, and its User-Agent policy asks such a program to say how its owner can be reached: so it
-    # is read only once the owner has set a contact for this worker. (Its terms of use also speak of
-    # automated uses "not approved by the community": read here as being about what the robot
-    # policy does not cover.)
-    Rule("wikipedia", "Wikipedia", ("wikipedia.org",), PERMITTED, reviewed=READ, kind=DOCUMENTATION, contact=True,
-         basis="https://wikitech.wikimedia.org/wiki/Robot_policy",
-         asks="a User-Agent that names the program and says how its owner can be reached; plain article "
-              "addresses; compressed answers; to slow down when it answers 429"),
+         basis="https://www.postgresql.org/about/policies/", restrictions="nothing: its policies have no terms of use"),
+    # A general reference, filed with documentation. Read through the MediaWiki REST API on the wiki
+    # and never as a page: the Foundation's API usage guidelines say that use which follows its
+    # policies needs no permission beforehand. Its User-Agent policy asks a program to say how its
+    # owner can be reached, so nothing is asked until the owner has set a contact for this worker.
+    # (Its robots.txt closes /w/ to crawlers and its API pages provide for programs that call the
+    # API; no page that was read reconciles the two.)
+    Rule("wikipedia", "Wikipedia", ("wikipedia.org",), API_ONLY, reviewed=READ, kind=DOCUMENTATION,
+         reads="wikipedia", contact="any", pace=1.0,
+         basis="https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_API_Usage_Guidelines",
+         how="the MediaWiki REST API on the wiki itself (/w/rest.php/v1): an article's text, and a search for articles",
+         restrictions="a User-Agent that names the program and says how its owner can be reached; requests one "
+                      "after another; compressed answers; a wait when it answers 429 or 503; its text is under "
+                      "CC BY-SA 4.0 and is credited with the article's address",
+         credit="Wikipedia, under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)"),
     Rule("raspberrypi", "Raspberry Pi", ("raspberrypi.com",), PROHIBITED, "terms", READ,
          "https://www.raspberrypi.com/terms-and-conditions/", kind=DOCUMENTATION),
     # A maker. Its documentation's robots.txt allows programs and its terms forbid them: the terms decide.
@@ -168,28 +208,32 @@ REGISTRY = (
          "https://www.nvidia.com/en-us/about-nvidia/terms-of-service/"),
 
     # Open-source repositories and package indexes.
-    # Its acceptable use policies say what information from it may be used for, however it was had:
-    # by researchers, where it is public and not about persons. This worker's use is read as that.
-    Rule("github", "GitHub", ("github.com",), PERMITTED, reviewed=READ, kind=REPOSITORY,
-         basis="https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies",
-         asks="public information that is not about persons, for research; nothing sold or used to solicit; "
-              "no load on its servers"),
+    # Read through its REST API and never as a page. Its acceptable use policies say that what is had
+    # through the API is not scraping and is under the API terms (terms of service, section H).
+    # Everything under github.com stands with it: what the API has nothing for is not read at all.
+    Rule("github", "GitHub", ("github.com",), API_ONLY, reviewed=READ, kind=REPOSITORY, reads="github", pace=1.0,
+         basis="https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api",
+         how="its REST API (api.github.com), without signing in: a public repository's README, a file in "
+             "it, its latest release, and a search for repositories",
+         restrictions="60 requests an hour and ten searches a minute from one address; a User-Agent that names "
+                      "the program; when it answers 403 or 429, nothing more until the time it gives; nothing "
+                      "about persons gathered, sold or used to solicit"),
     Rule("pypi", "PyPI", ("pypi.org",), PERMITTED, reviewed=READ, kind=REPOSITORY,
          basis="https://policies.python.org/pypi.org/Acceptable-Use-Policy/",
-         asks="no excessive use, and nothing about persons sold or used to solicit"),
+         restrictions="no excessive use, and nothing about persons sold or used to solicit"),
     Rule("sourceforge", "SourceForge", ("sourceforge.net",), PERMITTED, reviewed=READ, kind=REPOSITORY,
          basis="https://slashdotmedia.com/terms-of-use/",
-         asks="that its pages' own text is not reproduced without its licence (open-source code excepted)"),
+         restrictions="that its pages' own text is not reproduced without its licence (open-source code excepted)"),
     # Its policy allows scripts on the website. Its robots.txt asks that nothing of it is given to
     # an AI model, and that is respected where it is read: so, while it says so, nothing is.
     Rule("launchpad", "Launchpad", ("launchpad.net",), PERMITTED, reviewed=READ, kind=REPOSITORY,
-         basis="https://launchpad.net/legal", asks="that a program names itself in its User-Agent"),
+         basis="https://launchpad.net/legal", restrictions="that a program names itself in its User-Agent"),
     # Its terms allow a program that names itself and its operator, for indexing, open-access
     # research or archiving, and never for profit or to train a model. Whether a household's
     # research worker is one of those is the owner's to read: held until he has.
-    Rule("sourcehut", "SourceHut", ("sr.ht",), PERMITTED, reviewed=READ, kind=REPOSITORY, contact=True,
+    Rule("sourcehut", "SourceHut", ("sr.ht",), PERMITTED, reviewed=READ, kind=REPOSITORY, contact="any",
          held=("owner",), basis="https://man.sr.ht/terms.md",
-         asks="a User-Agent naming the program and its operator; indexing, open-access research or archiving only"),
+         restrictions="a User-Agent naming the program and its operator; indexing, open-access research or archiving only"),
     Rule("bitbucket", "Bitbucket", ("bitbucket.org",), API_ONLY, "api_not_built", READ,
          "https://www.atlassian.com/legal/acceptable-use-policy", kind=REPOSITORY),
     Rule("npm", "npm", ("npmjs.com",), API_ONLY, "api_not_built", READ,
@@ -200,16 +244,22 @@ REGISTRY = (
     # Research publications.
     Rule("arxiv", "arXiv", ("arxiv.org",), PERMITTED, reviewed=READ, kind=PUBLICATION,
          basis="https://info.arxiv.org/help/robots.html",
-         asks="no indiscriminate downloading; the time its robots.txt asks between requests; to stop at a 403"),
-    # Its guidelines send a script that makes many requests to its E-utilities instead. A page now
-    # and then is what is read here.
-    Rule("pubmed", "PubMed", ("pubmed.ncbi.nlm.nih.gov",), PERMITTED, reviewed=READ, kind=PUBLICATION,
-         basis="https://www.ncbi.nlm.nih.gov/home/about/policies/",
-         asks="single records, a few; many requests belong to its E-utilities"),
+         restrictions="no indiscriminate downloading; the time its robots.txt asks between requests; to stop at a 403"),
+    # Read through NCBI's E-utilities and never as a page: its policies send programs there, and ask
+    # for the owner's mailbox with each request, so nothing is asked until he has set one. (The
+    # E-utilities' own help pages showed a program a CAPTCHA and were not read: this row rests on
+    # NCBI's policies page and the National Library of Medicine's guide to them.)
+    Rule("pubmed", "PubMed", ("pubmed.ncbi.nlm.nih.gov",), API_ONLY, reviewed=READ, kind=PUBLICATION,
+         reads="pubmed", contact="mailbox", pace=1.0, basis="https://www.ncbi.nlm.nih.gov/home/about/policies/",
+         how="NCBI's E-utilities (eutils.ncbi.nlm.nih.gov): one record's citation and abstract, and a search",
+         restrictions="no more than three requests a second; the program's name and its owner's mailbox with "
+                      "each request; large jobs at night or at weekends; the National Library of Medicine "
+                      "credited; an abstract may be under its publisher's copyright, so short excerpts only",
+         credit="PubMed, courtesy of the U.S. National Library of Medicine"),
     Rule("doaj", "DOAJ", ("doaj.org",), PERMITTED, reviewed=READ, kind=PUBLICATION,
-         basis="https://doaj.org/terms/", asks="that its site's own text is not reproduced; its records are free"),
+         basis="https://doaj.org/terms/", restrictions="that its site's own text is not reproduced; its records are free"),
     Rule("zenodo", "Zenodo", ("zenodo.org",), PERMITTED, reviewed=READ, kind=PUBLICATION,
-         basis="https://about.zenodo.org/terms/", asks="a User-Agent that names the program; no military use"),
+         basis="https://about.zenodo.org/terms/", restrictions="a User-Agent that names the program; no military use"),
     # Its articles may be fetched by a program only through its own services for that, even the open ones.
     Rule("pmc", "PubMed Central", ("pmc.ncbi.nlm.nih.gov",), API_ONLY, "api_not_built", READ,
          "https://pmc.ncbi.nlm.nih.gov/about/copyright/", kind=PUBLICATION),
@@ -260,8 +310,16 @@ class Standing:
     site: str = ""          # the source's own domain, or the host where no rule names it
     api: str = ""           # the adapter that may ask it instead, where one may
     kind: str = ""          # what kind of source it is, where that is known
+    reads: str = ""         # the access method that answers for its addresses, where one may: the
+                            # source's own published interface is asked, and its pages are not
     pace: float = 0.0       # how long is left between two requests to it, where its terms ask for that
     contact: str = ""       # how the owner can be reached, for a source whose terms ask to be told
+    credit: str = ""        # what is said with anything that came from it, where its terms ask for that
+
+    @property
+    def open(self):
+        """Whether anything of the source may be asked for: its pages, or its own interface."""
+        return self.pages or bool(self.reads)
 
 
 def robots_group(text, agent=AGENT):
@@ -354,11 +412,16 @@ class Policy:
                              "(robots), or never.")
         for rule in rules:
             if rule.access not in ACCESS or rule.kind not in KINDS or rule.held and not (
-                    rule.api or rule.access == PERMITTED):
+                    rule.api or rule.reads or rule.access == PERMITTED):
                 raise ValueError("A source stands in one of four ways and is of a known kind, and only an "
-                                 "adapter or a permitted source can be held.")
-            if rule.access == PERMITTED and not (rule.reviewed and rule.basis.startswith("https://")):
-                raise ValueError("A permitted source says where its terms were read, and on what day.")
+                                 "adapter or an approved source can be held.")
+            if rule.contact not in ("", "any", "mailbox") or rule.reads and rule.access != API_ONLY:
+                raise ValueError("A contact is any address or a mailbox, and an access method is for a "
+                                 "source whose pages are not read.")
+            if rule.method and not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", rule.reviewed) and rule.restrictions
+                                    and rule.basis.startswith("https://") and rule.approach):
+                raise ValueError("An approved source says how it is read, what that asks of a program, where "
+                                 "that was read, and on what day.")
         self.rules, self.unreviewed, self.agent, self.clock = tuple(rules), unreviewed, agent, clock
         self.commercial = tuple(str(domain).lower().strip(".") for domain in commercial if str(domain).strip("."))
         # Local archives: directories on this machine that the owner named in the worker's private
@@ -420,12 +483,16 @@ class Policy:
                                                                           "site": known or named["site"]})
             read = self.unreviewed == "robots"
             return Standing(host, UNREVIEWED, read, "" if read else "unreviewed", **named)
-        if rule.access == PERMITTED:
-            if rule.held or rule.contact and not self.contact:
+        if rule.method:
+            if self.unmet(rule):
                 # Its terms allow it on conditions that are not met yet: it is not read until they are.
-                return Standing(host, PERMITTED, False, "conditions", **named)
-            return Standing(host, PERMITTED, True, pace=rule.pace, contact=self.contact if rule.contact else "",
-                            **named)
+                return Standing(host, rule.access, False, "conditions", **named)
+            told = dict(pace=rule.pace, contact=self.contact if rule.contact else "", credit=rule.credit)
+            if rule.access == PERMITTED:
+                return Standing(host, PERMITTED, True, **told, **named)
+            # Approved by its own published interface: its pages are still not asked for, and an
+            # address of it is answered by the access method written for that interface.
+            return Standing(host, API_ONLY, False, reads=rule.reads, **told, **named)
         if rule.access == PROHIBITED:
             return Standing(host, PROHIBITED, False, rule.why or "terms", **named)
         open_api = rule.api if rule.api and not rule.held else ""
@@ -442,11 +509,18 @@ class Policy:
         """The adapters that are written and may not be asked anything yet, and what each waits for."""
         return {rule.api: list(rule.held) for rule in self.rules if rule.api and rule.held}
 
+    def unmet(self, rule):
+        """What an approved source still waits for before anything is asked of it: what is held in
+        the table, and a contact where it asks for one and the owner has set none of that kind."""
+        need = ("contact" if rule.contact and not self.contact else
+                "mailbox" if rule.contact == "mailbox" and "@" not in self.contact else "")
+        return list(rule.held) + [need] * bool(need)
+
     def waiting(self):
-        """The sources whose terms allow it on conditions that are not met yet, and what each waits
-        for: "contact" is met by the owner setting one for this worker, anything else in the table."""
-        return {rule.key: list(rule.held) + ["contact"] * bool(rule.contact and not self.contact)
-                for rule in self.rules if rule.access == PERMITTED and (rule.held or rule.contact and not self.contact)}
+        """The sources that are approved on conditions that are not met yet, and what each waits for:
+        "contact" (or "mailbox") is met by the owner setting one for this worker, anything else in
+        the table."""
+        return {rule.key: self.unmet(rule) for rule in self.rules if rule.method and self.unmet(rule)}
 
     def robots(self, url, fetch):
         """What a site's robots.txt says of one address: "allowed", "disallowed", or that it could
@@ -486,9 +560,14 @@ class Policy:
 
 
     def approved(self):
-        """The approved registry: the sources whose terms were read and allow it, by kind."""
-        return {kind: [rule for rule in self.rules if rule.access == PERMITTED and rule.kind == kind]
-                for kind in KINDS if any(rule.access == PERMITTED and rule.kind == kind for rule in self.rules)}
+        """The approved registry: the sources with an approved method, by kind."""
+        return {kind: [rule for rule in self.rules if rule.method and rule.kind == kind]
+                for kind in KINDS if any(rule.method and rule.kind == kind for rule in self.rules)}
+
+    def reader(self, name):
+        """The rule that lets an access method ask a source's own interface, or None: the source must
+        be in the table with that method written for it."""
+        return next((rule for rule in self.rules if name and rule.reads == name), None)
 
     def archive(self, path):
         """The local archive a file is in, and where the file really is: (name, path). None where it
@@ -508,7 +587,23 @@ class Policy:
 
 def excluded(standing, why):
     """The same host, left out for a reason found on the way (its robots.txt)."""
-    return replace(standing, pages=False, why=why)
+    return replace(standing, pages=False, reads="", why=why)
 
 
 HOUSE = Policy()
+
+
+def registry_table(policy=HOUSE):
+    """The approved registry as the documentation shows it (docs/acquisitions/sources.md), made from
+    the table so that the two cannot say different things: each source's approved method, what that
+    asks of a program, and the day it was reviewed, with where."""
+    waits = policy.waiting()
+    lines = ["| Source | Kind | Approved method | Restrictions | Reviewed |", "|---|---|---|---|---|"]
+    for kind, rows in policy.approved().items():
+        for rule in rows:
+            hosts = ", ".join(rule.domains)
+            waiting = f" **Not read yet: waits for {' and '.join(WAITS[w] for w in waits[rule.key])}.**" if rule.key in waits else ""
+            lines.append(f"| {rule.name} ({hosts}) | {kind} | {'API' if rule.method == API else 'pages'}: {rule.approach} "
+                         f"| {rule.restrictions}{'; credited as: ' + rule.credit if rule.credit else ''}.{waiting} "
+                         f"| {rule.reviewed}, [what was read]({rule.basis}) |")
+    return "\n".join(lines)

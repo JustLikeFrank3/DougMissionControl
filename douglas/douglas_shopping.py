@@ -23,7 +23,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from shopping.contract import (ANSWERED, ID, MAX_IMAGE, MODES, PART_WHY, PARTS, PROVIDERS, REQUEST, TOOLS, WATCH,
                                Invalid, label, public_url)
-from shopping.policy import ACCESS as SOURCE_ACCESS, NAMES as SOURCE_NAMES
+from shopping.policy import ACCESS as SOURCE_ACCESS, HOUSE as SOURCE_HOUSE, NAMES as SOURCE_NAMES
 
 OPS = {"start": "shopping_research", "status": "shopping_research_status",
        "cancel": "shopping_cancel_research", "watch": "shopping_create_watch",
@@ -112,6 +112,8 @@ LEFT_OUT_SAID = {
     "commercial": ("a seller, a marketplace or a maker's own site whose terms nobody here has read: those are "
                    "not read until somebody has"),
     "conditions": "its terms allow a program on conditions that are not met for him yet",
+    "not_covered": ("it is read through its own published interface and never as a page, and that interface has "
+                    "nothing for the address"),
     # Said in a sentence of its own (left_out): one page of it was read before it was known for a seller.
     "found_selling": "",
 }
@@ -412,6 +414,27 @@ def left_out(rows):
     return " ".join(lines)
 
 
+STUDY_ROOM, STUDY_LINE = 4200, 260      # of what the sources say, how much goes with a study's findings
+
+
+def study_credits(sources):
+    """What the sources' terms ask to be said with what came from them: from the house's own
+    table, by where each source is, and never from what a source says of itself."""
+    said = []
+    for row in sources or ():
+        host = urlsplit(row.get("url") or "").hostname if isinstance(row, dict) else None
+        credit = SOURCE_HOUSE.rule(host).credit if host and SOURCE_HOUSE.rule(host) else ""
+        if credit and credit not in said:
+            said.append(credit)
+    return said
+
+
+def owed(credit):
+    """The credit some sources' terms ask for, as it is said under a reply that uses them."""
+    credit = [line for line in credit or () if isinstance(line, str)][:4]
+    return "With text from " + "; ".join(credit) + "." if credit else ""
+
+
 def unreviewed(sources):
     """Which sources were read with nobody having read their terms: read where their robots.txt
     allows, and said, so that the owner knows which to look at."""
@@ -506,7 +529,24 @@ def projection(got, source=None):
                           "retrieved_at": row.get("retrieved_at")}
                          # How the source stands: "unreviewed" is a page read with nobody having read its terms.
                          | ({"access": row["access"]} if row.get("access") in SOURCE_ACCESS else {})
+                         # And how it was read: "api" is its own published interface, in place of its page.
+                         | ({"method": row["method"]} if row.get("method") in ("api", "pages") else {})
                          for index, row in enumerate(detail["sources"], 1)]
+    if job.get("mode") == "study":
+        # A subject, not a product: what the sources say is the whole of the findings, so it goes
+        # with them, a little of each, in the source's own words (quoted, and somebody else's).
+        room = STUDY_ROOM
+        for shown, row in zip(picked["sources"], detail["sources"]):
+            said = [str(line)[:STUDY_LINE] for line in row.get("excerpts") or () if isinstance(line, str)][:2]
+            said = said[:1] if sum(map(len, said)) > room else said
+            if not said or len(said[0]) > room:
+                continue
+            room -= sum(map(len, said))
+            shown.update(title=str(row.get("title") or "")[:120], says=said)
+        picked = {key: val for key, val in picked.items()
+                  if key in ("coverage", "product_query", "unresolved", "parts", "sources") and val not in (None, [], "")}
+        if credit := study_credits(detail["sources"]):
+            picked["credit"] = credit
     # What went wrong with what he asked for. An address the policy left out is not that: it is in
     # left_out, apart, with why.
     picked["limitations"] = sorted({a["status"] for a in detail["attempts"]} - {"ok", "no_matches", "skipped_by_policy"})
@@ -723,11 +763,18 @@ def done_line(row, got):
                    "There are no findings from it. Ask me to hand it to him again if you still want it."))
     detail = job.get("result") or {}
     best = next(iter(cheapest(detail.get("offers") or [], 1)), None)
-    found = (f"{len(detail.get('sources') or [])} sources read"
-             + (f", lowest asking price {best['price']:g} {best['currency']} at {best.get('seller') or 'a seller'} "
-                f"({best['url']}, retrieved {best.get('retrieved_at')})" if best else ", no matching price verified"))
+    read = detail.get("sources") or []
+    if row.get("mode") == "study" or job.get("mode") == "study":
+        # A subject, not a product: nothing was priced, and that is not a shortfall.
+        approved = sum(1 for source in read if isinstance(source, dict) and source.get("access") in ("permitted", "api_only"))
+        found = f"{len(read)} sources read, {approved} of them from the approved registry"
+    else:
+        found = (f"{len(read)} sources read"
+                 + (f", lowest asking price {best['price']:g} {best['currency']} at {best.get('seller') or 'a seller'} "
+                    f"({best['url']}, retrieved {best.get('retrieved_at')})" if best else ", no matching price verified"))
     short_of = " ".join(filter(None, [credits(provider_rows(detail)), gaps(part_rows(detail)),
-                                      left_out(left_out_rows(detail))]))
+                                      left_out(left_out_rows(detail)),
+                                      owed(study_credits(read)) if job.get("mode") == "study" else ""]))
     return (f"{name} has finished research job {short}{mode}: {found}. " + (short_of + " " if short_of else "")
             + "Ask me for his findings and I will go through them with their sources.")
 
@@ -927,7 +974,8 @@ def footer(ctx, reply):
     # And which parts of what was asked were not answered: said here whatever he wrote, so that a
     # part nobody answered is never passed over.
     where = " ".join(filter(None, [where, credits(ctx.get("shopping_providers")), gaps(ctx.get("shopping_parts")),
-                                   left_out(ctx.get("shopping_left_out")), unreviewed(ctx.get("shopping_read"))]))
+                                   left_out(ctx.get("shopping_left_out")), unreviewed(ctx.get("shopping_read")),
+                                   owed(ctx.get("shopping_credit"))]))
     if short in reply and name.casefold() in reply.casefold():
         return f"({where})" if where else ""
     took = ctx.get("shopping_ms")
@@ -1092,6 +1140,7 @@ def owner_call(voice, op="start", use_image=False, source=None, **args):
         # unread: both said under his reply, whatever he wrote.
         ctx["shopping_left_out"] = got["findings"].get("left_out") or []
         ctx["shopping_read"] = got["findings"].get("sources") or []
+        ctx["shopping_credit"] = got["findings"].get("credit") or []
     # Where each price came from and when: kept for the line under his reply, in case he gives the
     # shop's name and leaves its address out.
     ctx["shopping_sources"] = [(o["url"], o.get("retrieved_at") or "") for o in (got.get("findings") or {}).get("offers") or []
@@ -1151,6 +1200,9 @@ def definition(voice):
         "or model named by the owner. When the owner asks for more than the price (shipping, pickup, stock, "
         "compatibility), name those in parts, comma-separated: it is still one job, and his findings say of "
         "each part whether it was answered. "
+        "Mode study is for a subject, not a product (how something works, what a standard, a library or a paper "
+        "says): he reads the approved documentation, repositories and publications and reports what they say, "
+        "each line with its address, and nothing of buying. Put the subject, in the owner's words, in product. "
         "Keep memories and preferences local, distinguish ownership, prior ownership, consideration, research "
         "for others, and confirmed versus inferred preferences. Do not write a preference or purchase from "
         "an inquiry. If needed, use a scoped memory read to personalize after receiving evidence. "

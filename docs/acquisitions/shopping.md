@@ -133,7 +133,7 @@ Every offer says how it was obtained: `origin` is `page` (a page the worker read
 
 ## Which sources may be asked
 
-One table says which sources the worker may ask and how, for shopping and for every other kind of research: [Which sources may be asked](sources.md) has the policy, the approved registry and the settings. What follows is what it means for shopping.
+One table says which sources the worker may ask and how, for shopping and for every other kind of research: [Which sources may be asked](sources.md) has the policy, the approved registry with each source's approved method, the kind of work that is about a subject and not a product ([a study](sources.md#a-study)), and the settings. What follows is what it means for shopping.
 
 **A commercial source nobody has reviewed is never read.** A seller, a marketplace, a maker's own site: its terms are read and it is given a row, or nothing is asked of it. No setting opens it, and its `robots.txt` does not speak for its terms.
 
@@ -284,7 +284,7 @@ The address check says whether an address is a public one. Whether its source ma
 ### Still open
 
 1. *Sellers to review.* A job about prices reads nothing until a seller has a row that allows it. The six named in the table would not give a program their terms; the makers and the other sellers on the lists were not tried. Each is read in a browser, by the owner, and becomes a row.
-2. *What is open about sources in general* (the readings some approvals rest on, the contact, local archives, Douglas's own reader and `robots.txt`) is in [sources.md](sources.md#still-open).
+2. *What is open about sources in general* (the contact, the access methods against the real interfaces, local archives) is in [sources.md](sources.md#still-open).
 3. *Everything under "Best Buy" above*: the four surfaces, then the sign-up, the three points behind `BESTBUY_PERMITTED`, and a first run against the real API, which may differ from its documentation.
 4. *Price watches* find nothing now (above). Whether one should say so, or be paused, is open.
 5. *eBay* (6 hours, no price statistics: its offers would be kept out of `market_ranges`) and *Walmart* (terms unread) are not written.

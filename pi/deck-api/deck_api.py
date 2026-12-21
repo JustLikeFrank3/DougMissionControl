@@ -792,7 +792,7 @@ ACQ_NUMBERS = ("temp_c memory_pct battery_pct ssd_ok ssd_failed research recover
 ACQ_WORDS = {
     "battery": ("charging", "discharging", "full", "not charging"),
     "job_mode": ("identify", "research", "listings", "prices", "compatibility", "listing", "value", "compare",
-                 "availability"),
+                 "availability", "study"),
     "job_stage": ("queued", "planning", "search", "retrieve", "api", "vision"),
     "last_state": ("completed", "incomplete", "failed", "cancelled", "interrupted"),
 }

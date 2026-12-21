@@ -7,8 +7,10 @@ from urllib.parse import urlsplit
 from .policy import MARKETS         # the marketplaces a listing may be on: the access policy's own list
 
 
+# The kinds of work. All but the last are about a product. "study" is about a subject: what the
+# approved sources (documentation, repositories, publications) say of it, and nothing of buying.
 MODES = ("identify", "research", "listings", "prices", "compatibility", "listing",
-         "value", "compare", "availability")
+         "value", "compare", "availability", "study")
 CURRENCIES = ("USD", "CAD", "GBP", "EUR", "AUD", "NZD", "JPY", "CHF")
 REGIONS = ("US", "CA", "GB", "DE", "FR", "IT", "AU", "NZ", "JP", "CH")
 # What a request may ask for beside its kind of work: each is answered in the findings, or said
@@ -85,7 +87,7 @@ def string(maximum, **extra):
     return {"type": "string", "maxLength": maximum, **extra}
 
 
-LABEL = string(120, pattern=PRODUCT, description="Public product words only")
+LABEL = string(120, pattern=PRODUCT, description="Public product words only; for a study, the subject")
 URL = string(700, description="Public product, manual, retailer or listing URL")
 IDENT = string(32, pattern=f"^{ID}$")
 REGION = string(2, enum=list(REGIONS))

@@ -17,6 +17,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .contract import CURRENCIES, Invalid, public_url
+from .methods import Method, Unanswered, methods as access_methods
 from .policy import HOUSE, PACE_MOST, excluded
 
 MAX_BYTES = 2_000_000
@@ -273,38 +274,186 @@ class Excluded(Failure):
         self.standing = standing
 
 
+class Onward(Exception):
+    """A page sent the reader on to a source that is read through its own interface, not as a page."""
+    def __init__(self, url):
+        super().__init__("onward")
+        self.url = url
+
+
 def public_connection(host, secure):
     return PublicConnection(host, unique_public_ip(host, 443 if secure else 80), secure)
 
 
 class Reader:
-    """The one way a page leaves this worker. Every address is put to the access policy before
-    anything is sent to it: the first one, each one a site sends the reader on to, and the site's
-    robots.txt. A redirect is followed by hand for that reason, one address at a time."""
+    """The one way a request for a document leaves this worker. Every address is put to the access
+    policy before anything is sent to it: the first one, each one a site sends the reader on to, and
+    the site's robots.txt. A redirect is followed by hand for that reason, one address at a time.
 
-    def __init__(self, policy, connect=public_connection, clock=time.monotonic, sleep=time.sleep):
+    A source that the policy approves by its own published interface is never asked for a page: the
+    access method written for it (shopping/methods.py) says what to ask of that interface instead,
+    and this reader asks it, of the method's own hosts only."""
+
+    def __init__(self, policy, connect=public_connection, clock=time.monotonic, sleep=time.sleep, methods=None):
         self.policy, self.connect, self.clock, self.sleep = policy, connect, clock, sleep
-        self.due, self.guard = {}, threading.Lock()
+        self.methods = access_methods() if methods is None else methods
+        self.due, self.rest, self.guard = {}, {}, threading.Lock()
 
-    def paced(self, standing, pace, deadline):
+    def agent(self, standing):
+        """Who is asking, by the worker's own name: and, for a source that asks to be told, how its
+        owner can be reached (to that source and to no other)."""
+        return USER_AGENT[:-1] + "; " + standing.contact + ")" if standing.contact else USER_AGENT
+
+    def paced(self, standing, pace, deadline, host=""):
         """A source that asks a program to leave time between its requests (in its terms, or as a
         Crawl-delay in its robots.txt) is given that time, whichever job is asking. The wait is the
         job's own and counts against its time; a source that asks for more than a job may wait is
         left out, as its robots.txt would have it."""
         if not pace:
             return
+        host = host or standing.host
         with self.guard:
             now = self.clock()
             if len(self.due) > 512:
                 self.due = {host: when for host, when in self.due.items() if when > now}    # turns long past
-            due = max(now, self.due.get(standing.host, 0.0))
+            due = max(now, self.due.get(host, 0.0))
             if due - now > PACE_MOST:
                 raise Excluded(excluded(standing, "robots"))
-            self.due[standing.host] = due + pace
+            self.due[host] = due + pace
         while (left := due - self.clock()) > 0:
             if deadline:
                 deadline()
             self.sleep(min(0.25, left))
+
+    def taken(self, response, most, deadline):
+        """The body of an answer, and never more of it than `most`: a compressed one is unpacked as
+        it arrives, so a small answer that unpacks to a great deal is cut off like any that is too long."""
+        packed = response.getheader("Content-Encoding", "identity").strip().lower() or "identity"
+        if packed not in ("identity", "gzip"):
+            raise Failure("unsupported_interaction")
+        unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if packed == "gzip" else None
+        raw = bytearray()
+        # read1 returns after at most one socket read, so slow bodies still hit the job budget.
+        while len(raw) <= most:
+            if deadline:
+                deadline()
+            chunk = response.read1(min(65_536, most + 1 - len(raw)))
+            if not chunk:
+                break
+            raw.extend(unpack.decompress(chunk, most + 1 - len(raw)) if unpack else chunk)
+        return bytes(raw)
+
+    def send(self, method, ask, standing, deadline=None):
+        """One question to a source's own interface: (status, body). Asked only of the hosts the
+        method names as its source's own, with time left between two questions, and not at all
+        while the interface has said to wait: when it answers that there have been too many, nothing
+        more is asked of it until the time it gives."""
+        path = ask.path
+        for _ in range(3):
+            if deadline:
+                deadline()
+            host = ask.host
+            if not method.serves(host):
+                raise Failure("url_rejected")
+            with self.guard:
+                resting = self.rest.get(host, 0.0) > self.clock()
+            if resting:
+                raise Failure("rate_limited")
+            self.paced(standing, max(standing.pace, method.pace), deadline, host)
+            conn = self.connect(host, True)
+            try:
+                conn.request(ask.verb, path, body=ask.body or None, headers={
+                    "User-Agent": self.agent(standing), "Accept-Encoding": "gzip", **dict(ask.headers)})
+                response = conn.getresponse()
+                if response.status in (301, 302, 307, 308) and response.getheader("Location"):
+                    # Sent on (a repository that was renamed): followed only within the interface itself.
+                    onward = urlsplit(urljoin(f"https://{host}{path}", response.getheader("Location")))
+                    if onward.scheme != "https" or onward.hostname != host:
+                        raise Failure("unsupported_interaction")
+                    path = onward.path + ("?" + onward.query if onward.query else "")
+                    continue
+                if response.status in (403, 429, 503):
+                    wait = 60.0
+                    try:
+                        if response.getheader("Retry-After"):
+                            wait = float(response.getheader("Retry-After"))
+                        elif response.getheader("X-RateLimit-Remaining") == "0":
+                            wait = float(response.getheader("X-RateLimit-Reset")) - time.time()
+                    except (TypeError, ValueError):
+                        pass
+                    with self.guard:
+                        self.rest[host] = self.clock() + min(max(wait, 5.0), 3600.0)
+                if response.status != 200:
+                    return response.status, b""
+                return 200, self.taken(response, method.most, deadline)
+            except (OSError, ValueError, http.client.HTTPException, zlib.error):
+                raise Failure("source_unavailable") from None
+            finally:
+                conn.close()
+        raise Failure("unsupported_interaction")
+
+    def asked(self, method, ask, standing, deadline):
+        status, raw = self.send(method, ask, standing, deadline)
+        if status != 200:
+            raise http_failure(status)
+        if not raw or len(raw) > method.most:
+            raise Failure("unsupported_interaction")
+        return raw
+
+    def prepared(self, method, standing, deadline):
+        """A method that must first ask its interface what it offers does so once, and again after
+        an answer that says what it offered is no longer there."""
+        if not method.ready:
+            try:
+                method.settle(self.asked(method, method.setup(), standing, deadline))
+            except Unanswered:
+                raise Failure("source_unavailable") from None
+
+    def through(self, method, standing, url, deadline=None):
+        """An address of a source that is read through its own interface: (the address a person
+        would read, the page). The page itself is never asked for."""
+        if method.plan(url, standing.contact) is None:
+            raise Excluded(excluded(standing, "not_covered"))       # its interface has nothing for that address
+        self.prepared(method, standing, deadline)
+        ask = method.plan(url, standing.contact)                    # as the interface now says it is to be asked
+        raw = self.asked(method, ask, standing, deadline)
+        try:
+            if ask.form == "html":
+                page = parse_page(raw, "text/html")
+                page.title = clean(ask.title or page.title, 150)
+            else:
+                page = Page()
+                title, page.blocks = method.read(ask, raw)
+                page.title = clean(title, 150)
+        except (Unanswered, ValueError, KeyError, TypeError, IndexError):
+            raise Failure("source_unavailable") from None
+        if not page.blocks:
+            raise Failure("unsupported_interaction")
+        return ask.about or url, page
+
+    def finders(self):
+        """The approved sources whose own interface has a search, and may be asked now: by method."""
+        return [name for name, method in self.methods.items()
+                if type(method).find is not Method.find and (rule := self.policy.reader(name))
+                and self.policy.standing(rule.domains[0]).reads == name]
+
+    def find(self, name, words, deadline=None):
+        """A source's own search, through its interface: [(title, the address a person would read)]."""
+        method, rule = self.methods.get(name), self.policy.reader(name)
+        if not method or not rule:
+            raise Failure("search_unconfigured")
+        standing = self.policy.standing(rule.domains[0])
+        if standing.reads != name:
+            raise Excluded(standing)
+        self.prepared(method, standing, deadline)
+        ask = method.find(words, standing.contact)
+        if ask is None:
+            return []
+        raw = self.asked(method, ask, standing, deadline)
+        try:
+            return method.hits(ask, raw)
+        except (Unanswered, ValueError, KeyError, TypeError, IndexError):
+            raise Failure("source_unavailable") from None
 
     def get(self, url, deadline, most, robots, selling=False):
         """One document: (the address it came from, status, kind, body). With `robots`, an address is
@@ -321,6 +470,8 @@ class Reader:
             host, secure = parsed.hostname, parsed.scheme == "https"
             standing = self.policy.standing(host, selling)
             if not standing.pages:
+                if standing.reads and robots:
+                    raise Onward(url)           # read through its own interface: its page is not asked for
                 raise Excluded(standing)        # the terms decide first: its robots.txt is not asked for
             if robots:
                 said = self.policy.robots(url, lambda address: self.robots(address, deadline, selling))
@@ -333,10 +484,8 @@ class Reader:
                 self.paced(standing, max(standing.pace, self.policy.delay(url)), deadline)
             conn = self.connect(host, secure)
             try:
-                # Who is asking, by the worker's own name: and, for a source whose terms ask to be
-                # told, how its owner can be reached (to that source and to no other).
                 conn.request("GET", parsed.path or "/", headers={
-                    "User-Agent": USER_AGENT[:-1] + "; " + standing.contact + ")" if standing.contact else USER_AGENT,
+                    "User-Agent": self.agent(standing),
                     "Accept-Encoding": "gzip"})         # (asked for by name in some sources' robot policies)
                 response = conn.getresponse()
                 if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
@@ -347,22 +496,8 @@ class Reader:
                     continue
                 if response.status != 200:
                     return url, response.status, "", b""
-                packed = response.getheader("Content-Encoding", "identity").strip().lower() or "identity"
-                if packed not in ("identity", "gzip"):
-                    raise Failure("unsupported_interaction")
-                # A compressed answer is unpacked as it arrives and never past what a page may be:
-                # a small answer that unpacks to a great deal is cut off like any page that is too long.
-                unpack = zlib.decompressobj(16 + zlib.MAX_WBITS) if packed == "gzip" else None
-                raw = bytearray()
-                # read1 returns after at most one socket read, so slow bodies still hit the job budget.
-                while len(raw) <= most:
-                    if deadline:
-                        deadline()
-                    chunk = response.read1(min(65_536, most + 1 - len(raw)))
-                    if not chunk:
-                        break
-                    raw.extend(unpack.decompress(chunk, most + 1 - len(raw)) if unpack else chunk)
-                return url, 200, response.getheader("Content-Type", "").split(";", 1)[0].lower(), bytes(raw)
+                raw = self.taken(response, most, deadline)
+                return url, 200, response.getheader("Content-Type", "").split(";", 1)[0].lower(), raw
             except (OSError, ValueError, http.client.HTTPException, zlib.error):
                 raise Failure("source_unavailable") from None
             finally:
@@ -384,7 +519,23 @@ class Reader:
         return ("none", "") if 400 <= status < 500 else ("unreachable", "")
 
     def __call__(self, url, deadline=None, selling=False):
-        url, status, kind, raw = self.get(url, deadline, MAX_BYTES, True, selling)
+        for _ in range(3):
+            try:
+                standing = self.policy.standing(urlsplit(public_url(url)).hostname, selling)
+            except Invalid:
+                raise Failure("url_rejected") from None
+            if standing.reads:
+                method = self.methods.get(standing.reads)
+                if not method:
+                    raise Excluded(excluded(standing, "api_not_built"))
+                return self.through(method, standing, url, deadline)
+            try:
+                url, status, kind, raw = self.get(url, deadline, MAX_BYTES, True, selling)
+                break
+            except Onward as onward:
+                url = onward.url
+        else:
+            raise Failure("unsupported_interaction")
         if status != 200:
             raise http_failure(status)
         if not raw or len(raw) > MAX_BYTES:

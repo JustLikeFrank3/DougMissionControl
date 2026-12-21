@@ -72,7 +72,7 @@ class Routes(unittest.TestCase):
             # The maker in this fixture stands as one whose terms were read: in the house's own policy
             # no maker's site is read until somebody has.
             reviewed = Policy(RULES + (Rule("fixture", "Fixture", ("agv.com",), PERMITTED, reviewed="2026-12-21",
-                                            basis="https://fixtures.example/terms"),))
+                                            basis="https://fixtures.example/terms", restrictions="nothing"),))
             store = Store(directory, Research(search, lambda url, _, selling=False: (url, page(
                 "AGV K6 S", ["Photochromic visor."], offer("AGV K6 S", "K6S-FIXTURE", 115))), images.append,
                 policy=reviewed))

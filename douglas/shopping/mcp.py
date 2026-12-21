@@ -191,8 +191,9 @@ def main():
         apis, place = providers(os.environ)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, Reader(policy), Vision(vision_url).inspect,
-                        domains, apis, policy)
+    reader = Reader(policy)
+    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, reader, Vision(vision_url).inspect,
+                        domains, apis, policy, find=reader.find, finders=reader.finders)
     for api in apis:
         if api not in research.apis:
             waits = ", ".join(policy.held().get(api.name, ())) or "not named in the access policy"

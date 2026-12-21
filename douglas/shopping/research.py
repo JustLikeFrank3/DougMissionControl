@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from .contract import CURRENCIES, MARKETS, PARTS, Attempt, Budget, Evidence, Invalid, domain_in, public_url
-from .policy import HOUSE, MAKERS, PERMITTED, UNREVIEWED, excluded
+from .policy import API, COMMERCIAL, HOUSE, MAKERS, PAGES, UNREVIEWED, excluded
 from .sources import ISO_PRICE, SPECS, Excluded, Failure, clean, product_nodes
 
 # The makers whose own pages are ranked first, where they may be read at all: the access policy's
@@ -38,7 +38,12 @@ TASKS = {
     "value": ("used completed sales", "retailer price", "review alternatives"),
     "compare": ("manufacturer specifications", "retailer price"),
     "availability": ("retailer in stock price", "buy part number"),
+    # A subject, not a product: what is written about it, and nothing of who sells anything.
+    "study": ("documentation", "reference"),
 }
+# A study asks each approved source whose own interface has a search, and reads this many of what
+# each finds; and it keeps more of what a page says, since what the pages say is all it is for.
+STUDY_SOURCES, STUDY_READ, STUDY_EXCERPTS, STUDY_ENOUGH = 4, 2, 5, 3
 # The kinds of work that are about what a thing costs and where: a shop's own API is asked for these,
 # and a result of these is a comparison only when more than one seller's price is in it.
 PRICED = ("prices", "listings", "availability")
@@ -115,11 +120,11 @@ def related(product, words):
     return bool(wanted) and wanted <= terms(words)
 
 
-def ranked_excerpts(page, product, limit=3):
+def ranked_excerpts(page, product, limit=3, longest=500):
     wanted = terms(product)
     desc = page.meta.get("og:description") or page.meta.get("description", "")
     rows = dict.fromkeys([desc, *page.blocks])
-    scored = sorted((row for row in rows if 8 < len(row) <= 500 and (SPECS.search(row) or terms(row) & wanted)),
+    scored = sorted((row for row in rows if 8 < len(row) <= longest and (SPECS.search(row) or terms(row) & wanted)),
                     key=lambda row: (len(wanted & terms(row)), bool(SPECS.search(row))), reverse=True)
     return [row[:360] for row in scored[:limit]]
 
@@ -477,8 +482,11 @@ def value_comparison(direct, offers, matched):
 
 
 class Research:
-    def __init__(self, search, fetch, vision, manufacturer_domains=(), apis=(), policy=None):
+    def __init__(self, search, fetch, vision, manufacturer_domains=(), apis=(), policy=None, find=None, finders=None):
         self.search, self.fetch, self.vision = search, fetch, vision
+        # The approved sources' own searches, where their interfaces have one (sources.Reader.find):
+        # asked for a study, each through the access method the policy names for it.
+        self.find, self.finders = find, finders
         # Shops' own APIs, each asked with a key its owner signed up for: sources of offers beside
         # the pages that are read. None is set up unless the worker's settings name one.
         # The access policy: asked before a page is asked for, and before an API is. `fetch` asks it
@@ -544,7 +552,7 @@ class Research:
             if key in seen or urlsplit(url).hostname in shut:
                 return None
             standing = self.policy.standing(urlsplit(url).hostname, selling)
-            if not standing.pages:
+            if not standing.open:
                 # Decided before anything is sent, and it takes none of the job's pages: an address
                 # found by search and one the owner gave himself are treated alike.
                 leave_out(standing, key)
@@ -584,11 +592,19 @@ class Research:
             if any(s["url"].rstrip("/") == landed.rstrip("/") for s in sources):
                 return None
             host = urlsplit(landed).hostname
+            stands = self.policy.standing(host)
             quality = ("manufacturer" if domain_in(host, self.manufacturers) else
-                       "marketplace" if domain_in(host, MARKETS) else "retailer_or_reference")
+                       "marketplace" if domain_in(host, MARKETS) else
+                       stands.kind if stands.open and stands.kind and stands.kind != COMMERCIAL else "retailer_or_reference")
             # Whether anybody has read this source's terms: a page read on its robots.txt alone says so.
-            source = {"url": landed, "retrieved_at": utc(), "quality": quality, "access": self.policy.standing(host).access,
-                      "title": clean(title, 150), "excerpts": ranked_excerpts(page, target or product)}
+            # And how it was read: its page, or its own published interface in place of the page.
+            source = {"url": landed, "retrieved_at": utc(), "quality": quality, "access": stands.access,
+                      "method": API if stands.reads else PAGES, "title": clean(title, 150),
+                      # A study keeps more of what a source says, and of its longer paragraphs the start.
+                      "excerpts": (ranked_excerpts(page, target or product, STUDY_EXCERPTS, 1500)
+                                   if request.mode == "study" else ranked_excerpts(page, target or product))}
+            if stands.credit:
+                source["credit"] = stands.credit        # what its terms ask to be said with what came from it
             identities, prices = unpack(page, source)
             if prices and source["access"] == UNREVIEWED:
                 # It offers the thing for sale, so it is a seller's page, and nobody has read this
@@ -648,8 +664,8 @@ class Research:
                 if hits is None:
                     return
                 # Of results as near the product: a source from the approved registry first.
-                ordered = sorted(hits, key=lambda hit: (related(target, hit[0]),
-                                 self.policy.standing(urlsplit_safe(hit[1])).access == PERMITTED,
+                approved = lambda host: (lambda stands: stands.open and stands.access != UNREVIEWED)(self.policy.standing(host))
+                ordered = sorted(hits, key=lambda hit: (related(target, hit[0]), approved(urlsplit_safe(hit[1])),
                                  domain_in(urlsplit_safe(hit[1]), self.manufacturers)), reverse=True)
                 inspected = tried = 0
                 for _, url in ordered:
@@ -666,8 +682,27 @@ class Research:
 
             seed = product if product else other
             combined = " ".join(dict.fromkeys(filter(None, [product, other]))) if request.mode == "compatibility" else seed
-            for suffix in TASKS[request.mode]:
-                search(combined, suffix)
+            if request.mode == "study" and seed and self.find:
+                # First the approved sources themselves, each asked through its own interface for
+                # what it has on the subject: a few sources, and a few of what each finds.
+                def asked_of(name):
+                    try:
+                        return self.find(name, seed, checkpoint)
+                    except Excluded:
+                        return None             # not to be asked after all: as if it had no search
+                for name in list(self.finders() if self.finders else ())[:STUDY_SOURCES]:
+                    rule = self.policy.reader(name)
+                    hits = observe("search", lambda: asked_of(name), f"https://{rule.domains[0]}/" if rule else "")
+                    read = 0
+                    for _, url in (hits or [])[:STUDY_READ + 2]:
+                        read += int(inspect(url, seed, selling=False) is not None)
+                        if read >= STUDY_READ:
+                            break
+            # A study turns to the open web only where the approved sources gave it little: what a
+            # web search finds is mostly sources nobody here has reviewed.
+            if not (request.mode == "study" and sum(s["access"] != UNREVIEWED for s in sources) >= STUDY_ENOUGH):
+                for suffix in TASKS[request.mode]:
+                    search(combined, suffix)
             # An empty result or rejection still gets a shorter variant and a distinct search path.
             if seed and (not sources or not any(related(seed, s["title"]) for s in sources)):
                 shorter = re.sub(r"\b(?:used|new|genuine|replacement|original|aftermarket|compatible)\b", "", seed, flags=re.I)
@@ -743,12 +778,22 @@ class Research:
                 assessment["evidence"].append({"url": proof["url"], "quality": "manufacturer",
                                                "claim": "The cited specifications identify a PowerPC system."})
         unresolved = []
-        if not product:
-            unresolved.append("Identify the public product name or exact model to search comparable offers.")
-        if len(model_ids) > 1:
-            unresolved.append("Multiple manufacturer part numbers matched. Determine the variant before buying.")
-        elif identity_status != "verified":
-            unresolved.append("An exact manufacturer model or part number remains unverified.")
+        if request.mode == "study":
+            # A subject has no model to verify. What is short is said of the sources instead.
+            if not product:
+                unresolved.append("Name the subject to look up.")
+            elif not sources:
+                unresolved.append("No source that could be read says anything of the subject.")
+            elif not any(s["access"] != UNREVIEWED for s in sources):
+                unresolved.append("Nothing from the approved registry was read: every source is one whose terms "
+                                  "nobody has read.")
+        else:
+            if not product:
+                unresolved.append("Identify the public product name or exact model to search comparable offers.")
+            if len(model_ids) > 1:
+                unresolved.append("Multiple manufacturer part numbers matched. Determine the variant before buying.")
+            elif identity_status != "verified":
+                unresolved.append("An exact manufacturer model or part number remains unverified.")
         if assessment and assessment["verdict"] in ("insufficient_evidence", "probable"):
             unresolved.append("Verify each relevant installation constraint before treating the products as compatible.")
         if visual:

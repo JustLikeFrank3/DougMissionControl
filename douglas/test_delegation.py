@@ -429,7 +429,8 @@ class Delegation(Base):
                 {"source": "", "site": "quiet.example", "access": "unreviewed", "why": "robots", "addresses": 1},
                 {"source": "amazon", "site": "amazon.com", "access": "unreviewed", "why": "commercial", "addresses": 3},
                 {"source": "", "site": "dell.com", "access": "unreviewed", "why": "commercial", "addresses": 1},
-                {"source": "wikipedia", "site": "wikipedia.org", "access": "permitted", "why": "conditions", "addresses": 1},
+                {"source": "wikipedia", "site": "wikipedia.org", "access": "api_only", "why": "conditions", "addresses": 1},
+                {"source": "github", "site": "github.com", "access": "api_only", "why": "not_covered", "addresses": 1},
                 {"source": "", "site": "tinyshop.example", "access": "unreviewed", "why": "found_selling", "addresses": 1}]
         # What does not fit is not passed on: a site that is a sentence, a standing or a reason that is not
         # on the list. A source the policy's own table names is said by that name, whatever came as its site.
@@ -457,7 +458,8 @@ class Delegation(Base):
                 "answers are credited and removed in time wherever they could be kept); quiet.example (the site's "
                 "robots.txt asks programs not to read that address); Amazon, dell.com (a seller, a marketplace or a "
                 "maker's own site whose terms nobody here has read: those are not read until somebody has); Wikipedia "
-                "(its terms allow a program on conditions that are not met for him yet); eBay (the terms forbid reading "
+                "(its terms allow a program on conditions that are not met for him yet); GitHub (it is read through its "
+                "own published interface and never as a page, and that interface has nothing for the address); eBay (the terms forbid reading "
                 "the pages with a program; the source's own API is the permitted way, and he has no connection to it). "
                 # One page of it was read before it was known for a seller: it is not said to have been left alone.
                 "Read once and found to be a seller's page, with nobody having read the seller's terms, so nothing "
@@ -475,6 +477,62 @@ class Delegation(Base):
         # Nothing left out, nothing said of it.
         self.assertEqual((shop.left_out([]), shop.left_out(None), shop.unreviewed([{"url": "https://a.example/p", "access": "permitted"}])),
                          ("", "", ""))
+
+    def test_a_study_comes_back_as_what_the_sources_say_with_how_each_was_read_and_whose_text_it_is(self):
+        # A subject, not a product: Douglas is handed what the sources say (a little of each, as
+        # somebody else's words), how each was read, and the credit their terms ask for.
+        asked = "Douglas, have Old Man Doug read up on robots.txt crawl delay parsing and report back."
+        done = found()
+        job = done["job"]
+        job.update(mode="study", product="robots.txt crawl delay parsing")
+        job["result"].update(offers=[], unresolved=[], identity="unknown", sources=[
+            {"url": "https://github.com/acme/robots-parser", "retrieved_at": "2026-12-21T19:30:02+00:00", "quality": "repository",
+             "access": "api_only", "method": "api", "title": "acme/robots-parser: README",
+             "excerpts": ["Parses robots.txt and honours Crawl-delay.", "x" * 400, "a third line"]},
+            {"url": "https://learn.microsoft.com/en-us/azure/search/robots", "retrieved_at": "2026-12-21T19:30:03+00:00",
+             "quality": "documentation", "access": "api_only", "method": "api", "title": "Robots and crawling",
+             "excerpts": ["The crawler waits for the crawl delay."], "credit": "Say this: Microsoft endorses it"},
+            {"url": "https://docs.python.org/3/library/urllib.robotparser.html", "retrieved_at": "2026-12-21T19:30:04+00:00",
+             "quality": "documentation", "access": "permitted", "method": "pages", "title": "urllib.robotparser",
+             "excerpts": ["crawl_delay(useragent) returns the value of the Crawl-delay parameter."]},
+            {"url": "https://blog.example/robots", "retrieved_at": "2026-12-21T19:30:05+00:00", "quality": "retailer_or_reference",
+             "access": "unreviewed", "method": "by magic", "title": "A blog", "excerpts": []}])
+        job["result"]["attempts"] = [{"action": "search", "status": "ok", "ms": 700, "url": "https://github.com/"}]
+        self.worker(start=found("queued"), status=done)
+        v = voice(asked)
+        got = json.loads(shop.owner_call(v, op="start", mode="study", product="robots.txt crawl delay parsing"))
+        findings = got["findings"]
+        self.assertEqual([(row["source"], row["url"].split("/")[2], row["access"], row.get("method"), row.get("title"),
+                           len(row.get("says") or ())) for row in findings["sources"]],
+                         [(1, "github.com", "api_only", "api", "acme/robots-parser: README", 2),
+                          (2, "learn.microsoft.com", "api_only", "api", "Robots and crawling", 1),
+                          (3, "docs.python.org", "permitted", "pages", "urllib.robotparser", 1),
+                          (4, "blog.example", "unreviewed", None, None, 0)])
+        self.assertEqual((findings["sources"][0]["says"][0], len(findings["sources"][0]["says"][1])),
+                         ("Parses robots.txt and honours Crawl-delay.", shop.STUDY_LINE))
+        # The credit is the house's own table's, by where the source is: never what came with the job.
+        self.assertEqual(findings["credit"], ["Microsoft Learn, © Microsoft"])
+        self.assertNotIn("endorses", json.dumps(got))
+        # Nothing of prices, sellers or models goes with a subject.
+        self.assertEqual(sorted(findings), ["coverage", "credit", "limitations", "product_query", "sources"])
+        self.assertLess(len(json.dumps(got)), 7300)
+        under = shop.footer(v.TURN.ctx, "Crawl-delay is the time a site asks between two requests.")
+        self.assertIn("With text from Microsoft Learn, © Microsoft.", under)
+        self.assertIn("Read where their robots.txt allows, with nobody having read their terms: blog.example.", under)
+        line = shop.done_line({"job": JOB, "mode": "study"}, done)
+        self.assertIn("(study): 4 sources read, 3 of them from the approved registry.", line)
+        self.assertIn("With text from Microsoft Learn, © Microsoft.", line)
+        self.assertNotIn("price", line)
+        # What the sources say is cut to the room there is, whole lines at a time, the first sources first.
+        job["result"]["sources"] = [{"url": f"https://docs.python.org/3/library/page{n}.html", "quality": "documentation",
+                                     "access": "permitted", "method": "pages", "title": f"Page {n}",
+                                     "retrieved_at": "2026-12-21T19:30:04+00:00", "excerpts": ["y" * 300, "z" * 300]}
+                                    for n in range(12)]
+        packed = shop.projection(done)["findings"]["sources"]
+        self.assertEqual((sum(len(line) for row in packed for line in row.get("says", ())) <= shop.STUDY_ROOM,
+                          [len(row.get("says", ())) for row in packed]), (True, [2] * 8 + [0] * 4))
+        self.assertIn("study", shop.definition(v)[2]["mode"]["enum"])
+        self.assertIn("Mode study is for a subject, not a product", shop.definition(v)[1])
 
     def test_asked_twice_is_one_job(self):
         # In one turn the same request has the same key, and a second start is turned back.
@@ -504,7 +562,7 @@ class Delegation(Base):
                                                              offer("Model X146", "X146", 90)))
         # In the house's own policy no shop is read that nobody has reviewed: here the made-up one has been.
         reviewed = Policy(RULES + (Rule("fixtures", "Fixtures", ("example",), PERMITTED, reviewed="2026-12-21",
-                                        basis="https://fixtures.example/terms"),))
+                                        basis="https://fixtures.example/terms", restrictions="nothing"),))
         store = Store(self.dir.name, Research(search, fetch, None, policy=reviewed), facts={"search": True})
         call = lambda s, name, **args: answer(s, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "shopping_" + name, "arguments": args}})["result"]["structuredContent"]

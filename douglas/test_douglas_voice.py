@@ -397,7 +397,7 @@ FOUND = f"""<rss><channel><title>search</title>
 <item><title>Undated item</title></item></channel></rss>""".encode()
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 64
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
-voice.http_get = lambda url, limit=0: ((RSS, "utf-8", "application/rss+xml") if "rss" in url
+voice.http_get = lambda url, limit=0, page=False: ((RSS, "utf-8", "application/rss+xml") if "rss" in url
                                        else (ATOM, "utf-8", "application/atom+xml") if "atom" in url
                                        else (FOUND if "grand" in url else b"<rss><channel><title>s</title></channel></rss>",
                                              "utf-8", "application/xml") if "news.example" in url
@@ -437,6 +437,10 @@ check("feed dates of both kinds are read, and nonsense is no date",
       [1794744000, 1794744000, 0, 0])
 voice.NEWS_FEEDS = ["https://example.org/rss.xml"]
 voice.is_public = lambda url: "example.org" in url
+# Every site's robots.txt is asked for before a page of it is read. Here it stands where the network
+# would: what each site's file says, and which were asked for. A site that is not named has none.
+ROBOTS, ROBOTS_ASKED = {}, []
+voice.robots_file = lambda address: (ROBOTS_ASKED.append(address), ROBOTS.get(address, ("none", "")))[1]
 check("a page comes back as text, scripts and tags gone",
       voice.tool_read_page("https://example.org/a"), "Text of https://example.org/a: Hello World & all.")
 long_text = voice.tool_read_page("https://example.org/long")
@@ -464,9 +468,10 @@ check("a redirect onto the home network is refused", bounced, "refused")
 # too: before the first address, and at every address a page sends him on to. Nothing is looked up
 # or sent for a source it closes, whoever gave him the address.
 asked_of_dns = []
+ROBOTS_ASKED.clear()
 voice.is_public = lambda url: (asked_of_dns.append(url), True)[1]
 fetched = voice.http_get
-voice.http_get = lambda url, limit=0: (asked_of_dns.append(url), (b"<p>A bulb, 19.44.</p>", "utf-8", "text/html"))[1]
+voice.http_get = lambda url, limit=0, page=False: (asked_of_dns.append(url), (b"<p>A bulb, 19.44.</p>", "utf-8", "text/html"))[1]
 check("a shop whose terms forbid it is not read by him either, and he is told why",
       voice.tool_read_page("https://www.target.com/p/lifx-color-br30-e26/-/A-1014797715"),
       "Target was not read: the house's source policy leaves it out (its terms of use forbid reading its pages "
@@ -481,7 +486,7 @@ check("the maker's shop, Apple's support pages and an eBay listing stand the sam
       [voice.tool_read_page(url).split(" was not read")[0] for url in (
           "https://www.lifx.com/products/lifx-color-800-e26-1pk", "https://support.apple.com/en-us/112316",
           "https://www.ebay.com/itm/2859673558")], ["LIFX", "Apple", "eBay"])
-check("and nothing at all was asked for any of them", asked_of_dns, [])
+check("and nothing at all was asked for any of them, their robots.txt included", (asked_of_dns, ROBOTS_ASKED), ([], []))
 check("a seller nobody has reviewed is not read by him either, whether the table names it or a list does",
       [voice.tool_read_page(url) for url in ("https://www.amazon.com/dp/B0EXAMPLE", "https://www.dell.com/en-us/shop/x")],
       [f"{name} was not read: the house's source policy leaves it out (it is a seller, a marketplace or a maker's own "
@@ -493,18 +498,179 @@ check("a source that asks to be told how its owner can be reached is not read un
       "that are not met on this machine yet, such as saying how the program's owner can be reached). Nothing was "
       "asked of it. Tell the person that, and do not look for its pages another way.")
 check("still nothing was asked", asked_of_dns, [])
+# Four sources are approved by their own published interfaces (shopping/methods.py), and are never
+# read as pages: by him as by the research worker. What is asked of an interface stands here where
+# the network would.
+INTERFACE_ASKED = []
+
+
+def interface_answer(method, ask, standing):
+    INTERFACE_ASKED.append((ask.verb, ask.host, ask.path.split("?")[0], standing.contact))
+    if ask.host == "api.github.com":
+        return b"# Widget\n\nWidget reads robots.txt files.\n"
+    if ask.host == "en.wikipedia.org":
+        return b"<html><head><title>Octopus</title></head><body><p>An octopus has eight arms.</p></body></html>"
+    call = json.loads(ask.body)
+    if call["method"] == "tools/list":
+        return json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+            {"name": "microsoft_docs_fetch", "inputSchema": {"properties": {"url": {"type": "string"}}}},
+            {"name": "microsoft_docs_search", "inputSchema": {"properties": {"query": {"type": "string"}}}}]}}).encode()
+    return ("event: message\ndata: " + json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [
+        {"type": "text", "text": "# Blob storage\n\nBlobs are kept in containers.\n"}]}}) + "\n\n").encode()
+
+
+real_interface, voice.interface = voice.interface, interface_answer
+# From here a page that is fetched is written down apart from an address that was only looked at.
+PAGES_FETCHED = []
+voice.is_public = lambda url: True
+voice.http_get = lambda url, limit=0, page=False: (PAGES_FETCHED.append(url), (b"<p>A bulb, 19.44.</p>", "utf-8", "text/html"))[1]
 kept_house = voice.SOURCE_HOUSE
-voice.SOURCE_HOUSE = voice.SOURCE_POLICY.Policy(contact="https://household.example/about")
-check("with one set it is read, and told: it, and no source that did not ask",
-      (voice.tool_read_page("https://en.wikipedia.org/wiki/Octopus"), voice.agent_for("https://en.wikipedia.org/wiki/Octopus"),
+voice.SOURCE_HOUSE = voice.SOURCE_POLICY.Policy(contact="https://household.example/about", agent=kept_house.agent)
+check("with a contact set Wikipedia is read through its own interface, and told: it, and no source that did not ask",
+      (voice.tool_read_page("https://en.wikipedia.org/wiki/Octopus"), INTERFACE_ASKED,
        voice.agent_for("https://docs.python.org/3/"), voice.agent_for("https://shop.example/p/bulb")),
-      ("Text of https://en.wikipedia.org/wiki/Octopus: A bulb, 19.44.",
-       voice.USER_AGENT + " (https://household.example/about)", voice.USER_AGENT, voice.USER_AGENT))
+      ("Text of https://en.wikipedia.org/wiki/Octopus, as Wikipedia's own interface gives it: An octopus has eight arms.",
+       [("GET", "en.wikipedia.org", "/w/rest.php/v1/page/Octopus/html", "https://household.example/about")],
+       voice.USER_AGENT, voice.USER_AGENT))
 voice.SOURCE_HOUSE = kept_house
-asked_of_dns.clear()
-check("a source from the approved registry is read",
-      voice.tool_read_page("https://docs.python.org/3/library/json.html"),
-      "Text of https://docs.python.org/3/library/json.html: A bulb, 19.44.")
+INTERFACE_ASKED.clear()
+check("a repository on GitHub is read through GitHub's API: its page is never asked for, nor its robots.txt",
+      (voice.tool_read_page("https://github.com/acme/widget", "robots"), INTERFACE_ASKED, PAGES_FETCHED, ROBOTS_ASKED),
+      ("Text of https://github.com/acme/widget, as GitHub's own interface gives it, around the first mention of "
+       "'robots': acme/widget: README\n# Widget\nWidget reads robots.txt files.",
+       [("GET", "api.github.com", "/repos/acme/widget/readme", "")], [], []))
+INTERFACE_ASKED.clear()
+check("Microsoft Learn is read through its MCP server, whose tools are listed before one is called",
+      (voice.tool_read_page("https://learn.microsoft.com/en-us/azure/storage/blobs/overview"), INTERFACE_ASKED),
+      ("Text of https://learn.microsoft.com/en-us/azure/storage/blobs/overview, as Microsoft Learn's own interface "
+       "gives it: Blob storage\n# Blob storage\nBlobs are kept in containers.",
+       [("POST", "learn.microsoft.com", "/api/mcp", "")] * 2))
+INTERFACE_ASKED.clear()
+check("an address its interface has nothing for is not read any other way, and nothing is asked for it",
+      ([voice.tool_read_page(url) for url in ("https://github.com/acme/widget/issues/3", "https://docs.github.com/en/rest")],
+       INTERFACE_ASKED, PAGES_FETCHED),
+      (["GitHub was not read: the house's source policy leaves it out (it is read through its own published interface "
+        "and never as a page, and that interface has nothing for this address). Nothing was asked of it. Tell the "
+        "person that, and do not look for its pages another way."] * 2, [], []))
+check("PubMed waits for a mailbox, which is the owner's to set",
+      voice.tool_read_page("https://pubmed.ncbi.nlm.nih.gov/12345678/").startswith(
+          "PubMed was not read: the house's source policy leaves it out (its terms allow a program only on conditions"), True)
+kept_methods, voice.SOURCE_METHODS = voice.SOURCE_METHODS, {}
+check("with no access method on this machine such a source is not read at all, and its page still is not",
+      (voice.tool_read_page("https://github.com/acme/widget"), INTERFACE_ASKED, PAGES_FETCHED),
+      ("GitHub was not read: it is read through its own published interface and never as a page, and this machine "
+       "has no way to ask that interface. Nothing was asked of it. Tell the person that.", [], []))
+voice.SOURCE_METHODS = kept_methods
+
+
+class Refusing:
+    """Stands where an interface's connection would: it says there have been too many requests."""
+    opened = []
+
+    def open(self, request, timeout=0):
+        self.opened.append((request.get_method(), request.full_url, request.get_header("User-agent")))
+        raise voice.urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "120"}, None)
+
+
+voice.interface, kept_opener, voice.INTERFACE = real_interface, voice.INTERFACE, Refusing()
+github = voice.SOURCE_METHODS["github"]
+check("an interface that says to wait is asked nothing more until the time it gives",
+      ([voice.tool_read_page("https://github.com/acme/widget") for _ in range(2)], Refusing.opened),
+      (["GitHub was not read: its own interface said there have been too many requests for now. Nothing more is "
+        "asked of it until the time it gave. Tell the person that."] * 2,
+       [("GET", "https://api.github.com/repos/acme/widget/readme", voice.USER_AGENT)]))
+voice.INTERFACE_REST.clear()
+Refusing.opened.clear()
+try:
+    voice.interface(github, voice.SOURCE_METHODS_MODULE.Ask("elsewhere.example", "/repos/acme/widget/readme"),
+                    voice.SOURCE_HOUSE.standing("github.com"))
+    astray = "asked"
+except voice.urllib.error.URLError:
+    astray = "refused"
+check("and an access method cannot send a request anywhere but to its source's own hosts", (astray, Refusing.opened), ("refused", []))
+voice.INTERFACE, voice.interface = kept_opener, interface_answer
+voice.INTERFACE_REST.clear()
+ROBOTS_ASKED.clear()
+PAGES_FETCHED.clear()
+check("a source from the approved registry is read, once its robots.txt has been asked for",
+      (voice.tool_read_page("https://docs.python.org/3/library/json.html"), ROBOTS_ASKED),
+      ("Text of https://docs.python.org/3/library/json.html: A bulb, 19.44.", ["https://docs.python.org/robots.txt"]))
+# robots.txt, as the research worker reads it and by the same code: for the first address and for
+# every address a page sends him on to. It only takes away.
+ROBOTS.update({
+    "https://closed.example/robots.txt": ("found", "User-agent: *\nDisallow: /private/\n"),
+    "https://named.example/robots.txt": ("found", "User-agent: *\nAllow: /\n\nUser-agent: Douglas-home-assistant\nDisallow: /\n"),
+    "https://others.example/robots.txt": ("found", "User-agent: DougShopping\nDisallow: /\n\nUser-agent: *\nAllow: /\n"),
+    "https://quiet.example/robots.txt": ("found", "User-agent: *\nContent-Signal: search=yes, ai-input=no\nAllow: /\n"),
+    "https://slow.example/robots.txt": ("found", "User-agent: *\nCrawl-delay: 600\nAllow: /\n"),
+    "https://brisk.example/robots.txt": ("found", "User-agent: *\nCrawl-delay: 0.05\nAllow: /\n"),
+    "https://shut.example/robots.txt": ("refused", ""), "https://down.example/robots.txt": ("unreachable", "")})
+PAGES_FETCHED.clear()
+check("the name his robots.txt group goes by is his own, not the research worker's",
+      (voice.SOURCE_HOUSE.agent, voice.SOURCE_POLICY.AGENT), ("Douglas-home-assistant", "DougShopping"))
+check("an address a site's robots.txt closes is not read, and he is told why",
+      (voice.tool_read_page("https://closed.example/private/page"), PAGES_FETCHED),
+      ("closed.example was not read: its robots.txt asks programs not to read that address. Tell the person that, "
+       "and do not look for the page another way.", []))
+check("what the same file leaves open is read",
+      voice.tool_read_page("https://closed.example/open/page"), "Text of https://closed.example/open/page: A bulb, 19.44.")
+check("the group that names him decides for him, and a group that names another program does not",
+      [voice.tool_read_page(url).split(":")[0] for url in ("https://named.example/a", "https://others.example/a")],
+      ["named.example was not read", "Text of https"])
+check("a site that asks that nothing of it is given to an AI model is not read: what he reads goes to one",
+      voice.tool_read_page("https://quiet.example/a").startswith("quiet.example was not read: its robots.txt asks programs"), True)
+check("a robots.txt that is refused, or cannot be had, closes the site, and each is said as what it is",
+      [voice.tool_read_page(url) for url in ("https://shut.example/a", "https://down.example/a")],
+      ["shut.example was not read: it would not give a program its robots.txt, and without that nothing of it is read. "
+       "Tell the person that, and do not look for the page another way.",
+       "down.example was not read: its robots.txt could not be had just now, and without that nothing of it is read. "
+       "Tell the person that, and do not look for the page another way."])
+waited = (voice.tool_read_page("https://slow.example/a"), voice.tool_read_page("https://slow.example/b"))
+check("the time a site asks between two requests is left: the second page of a slow one is said to wait",
+      (waited[0], waited[1].startswith("slow.example was not read: it asks programs to leave time between two requests"),
+       "seconds" in waited[1]), ("Text of https://slow.example/a: A bulb, 19.44.", True, True))
+began = time.monotonic()
+brisk = [voice.tool_read_page(url) for url in ("https://brisk.example/a", "https://brisk.example/b")]
+check("and a short one is waited out within the reply",
+      (brisk, time.monotonic() - began >= 0.05),
+      (["Text of https://brisk.example/a: A bulb, 19.44.", "Text of https://brisk.example/b: A bulb, 19.44."], True))
+check("and of all those, only the pages that were read were fetched",
+      PAGES_FETCHED, ["https://closed.example/open/page", "https://others.example/a", "https://slow.example/a",
+                      "https://brisk.example/a", "https://brisk.example/b"])
+check("one robots.txt is asked for once, not for every page of its site",
+      (ROBOTS_ASKED.count("https://closed.example/robots.txt"), ROBOTS_ASKED.count("https://brisk.example/robots.txt")), (1, 1))
+
+
+def sent_to(address):
+    try:
+        voice.PageRedirects().redirect_request(None, None, 302, "Found", {}, address)
+        return "followed"
+    except voice.SourceOnward as e:
+        return "onward to " + e.url
+    except voice.SourceLeftOut as e:
+        return str(e.reason).split(":")[0]
+    except (TypeError, AttributeError):
+        return "followed"           # past every check: only the stand-in request stopped it
+
+
+check("a page that sends him on is followed only where the next site's robots.txt allows, and never to a page of a "
+      "source that is read through its interface",
+      [sent_to(url) for url in ("https://closed.example/private/x", "https://named.example/x", "https://closed.example/open/x",
+                                "https://github.com/acme/widget", "https://www.target.com/p/x/-/A-1")],
+      ["closed.example was not read", "named.example was not read", "followed",
+       "onward to https://github.com/acme/widget", "Target was not read"])
+
+
+def sent_onward(url, limit=0, page=False):
+    raise voice.SourceOnward("https://github.com/acme/widget")
+
+
+kept_get, voice.http_get = voice.http_get, sent_onward
+INTERFACE_ASKED.clear()
+check("and when a page sends him to such a source, its interface is asked in the page's place",
+      (voice.tool_read_page("https://go.example/widget").startswith("Text of https://github.com/acme/widget, as GitHub's own interface"),
+       INTERFACE_ASKED), (True, [("GET", "api.github.com", "/repos/acme/widget/readme", "")]))
+voice.http_get = kept_get
 asked_of_dns.clear()
 check("a source nobody has reviewed is read as before, and a name that only looks like a shop's is not that shop",
       [voice.tool_read_page(url) for url in ("https://shop.example/p/bulb", "https://target.com.elsewhere.example/p")],
@@ -517,7 +683,7 @@ except voice.SourceLeftOut as e:
 check("a page cannot send him on to a source that is not read", bounced.startswith("Target was not read: "), True)
 
 
-def sent_on(url, limit=0):
+def sent_on(url, limit=0, page=False):
     raise voice.SourceLeftOut(voice.source_left_out("https://www.target.com/p/x/-/A-1"))
 
 
@@ -529,6 +695,7 @@ check("with no policy to ask, no page is read",
       voice.tool_read_page("https://shop.example/p/bulb"),
       "No page was read: the house's access policy for sources could not be loaded on this machine. Tell the person that.")
 voice.SOURCE_POLICY, voice.http_get = kept_policy, fetched
+voice.interface = real_interface
 voice.is_public = lambda url: "example.org" in url
 check("an address that is not public is refused, not fetched",
       "not on the public internet" in voice.tool_read_page("http://192.168.1.1/"), True)
@@ -3556,7 +3723,7 @@ check("once the records are read, the conversation is private", voice.CONVO["pri
 real_get, real_public = voice.http_get, voice.is_public
 FETCHED = []
 voice.is_public = lambda u: True
-voice.http_get = lambda u, limit=0: (FETCHED.append(u), (b"<p>Hello there.</p>", "utf-8", "text/html"))[1]
+voice.http_get = lambda u, limit=0, page=False: (FETCHED.append(u), (b"<p>Hello there.</p>", "utf-8", "text/html"))[1]
 real_err, sys.stderr = sys.stderr, io.StringIO()
 got = voice.run_tool("read_page", {"url": "https://example.org/?q=Acme+Senior+Engineer"})
 check("so no address is fetched for the rest of it", ("Not fetched" in got, FETCHED), (True, []))

@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -17,12 +18,14 @@ from urllib.parse import parse_qs, urlsplit
 import douglas_attribution
 import douglas_shopping
 from shopping.bestbuy import SHOW, BestBuy
-from shopping.contract import Budget, Invalid, Request, public_url
+from shopping.contract import MODES, Budget, Invalid, Request, public_url
 from shopping.mcp import answer, house, providers, worker_settings
-from shopping.policy import (ACCESS, AGENT, API_ONLY, ARCHIVE, COMMERCIAL, COMMERCIAL_DOMAINS, DOCUMENTATION, HOUSE,
-                             KINDS, MAKERS, MARKETS, PACE_MOST, PERMITTED, PROHIBITED, PUBLICATION, REPOSITORY, RULES,
-                             SURFACES, UNREVIEWED, Policy, Rule, excluded, robots_allows, robots_asks, robots_rules)
-from shopping.research import FOR_SELLERS, LISTED, MANUFACTURERS, TASKS, Research
+from shopping.methods import GitHub, Learn, PubMed, Unanswered, Wikipedia, methods
+from shopping.policy import (ACCESS, AGENT, API, API_ONLY, ARCHIVE, COMMERCIAL, COMMERCIAL_DOMAINS, DOCUMENTATION, HOUSE,
+                             KINDS, MAKERS, MARKETS, METHODS, PACE_MOST, PAGES, PERMITTED, PROHIBITED, PUBLICATION,
+                             REPOSITORY, RULES, SURFACES, UNREVIEWED, Policy, Rule, excluded, registry_table,
+                             robots_allows, robots_asks, robots_rules)
+from shopping.research import FOR_SELLERS, LISTED, MANUFACTURERS, TASKS, Research, conclude
 from shopping.service import Store
 from shopping.sources import USER_AGENT, Api, Excluded, Failure, Reader, parse_page, unique_public_ip
 
@@ -45,7 +48,7 @@ NVIDIA = "https://nvidia.com/fixture/gpu"
 # terms somebody read and found to allow it. What the house's policy itself does is held by
 # AccessPolicy and Registry, below.
 READ = [Rule("fixtures", "Fixtures", ("example", "agv.com", "seikowatches.com", "dell.com", "nvidia.com"), PERMITTED,
-             reviewed="2026-12-21", basis="https://fixtures.example/terms")]
+             reviewed="2026-12-21", basis="https://fixtures.example/terms", restrictions="nothing")]
 FIXTURES = Policy([rule for rule in RULES if rule.key != "nvidia"] + READ)
 OPEN = Policy([Rule(**{**vars(rule), "held": ()}) for rule in RULES if rule.key != "nvidia"]
               + [Rule("shelf", "Shelf", ("shelf.example",), API_ONLY, api="shelf")] + READ)
@@ -523,18 +526,21 @@ class ResearchFixtures(unittest.TestCase):
 
 class Net:
     """Stands where the network would. Every request is written down, in order, as (host, path); what
-    is not in `answers` is not there (404)."""
+    is not in `answers` is not there (404). An answer may be made from what was sent (a function of
+    the request's body)."""
     def __init__(self, answers):
-        self.answers, self.asked, self.agents = answers, [], set()
+        self.answers, self.asked, self.agents, self.sent = answers, [], set(), []
 
     def __call__(self, host, secure):
         net = self
 
         class Line:
-            def request(self, method, path, headers):
+            def request(self, method, path, body=None, headers=None):
                 net.asked.append((host, path))
                 net.agents.add(headers["User-Agent"])
-                self.answer = net.answers.get((host, path), (404, {}, b""))
+                net.sent.append({"verb": method, "host": host, "path": path, "headers": dict(headers), "body": body})
+                answer = net.answers.get((host, path), (404, {}, b""))
+                self.answer = answer(body) if callable(answer) else answer
 
             def getresponse(self):
                 status, headers, body = self.answer
@@ -588,7 +594,7 @@ class AccessPolicy(unittest.TestCase):
         self.assertEqual(stands("www.target.com", strict), (PROHIBITED, False, "terms", "target"))
         # A source whose terms allow it.
         allowed = Policy([Rule("maker", "Maker", ("maker.example",), PERMITTED, reviewed="2026-12-21",
-                               basis="https://maker.example/terms")], "never")
+                               basis="https://maker.example/terms", restrictions="nothing")], "never")
         self.assertEqual(stands("docs.maker.example", allowed), (PERMITTED, True, "", "maker"))
         # The table is a record: what is not "unreviewed" says where its terms were read and on what day,
         # and nothing in it is unreviewed by accident of spelling.
@@ -597,7 +603,7 @@ class AccessPolicy(unittest.TestCase):
             if rule.access != UNREVIEWED:
                 self.assertRegex(rule.reviewed, r"^\d{4}-\d{2}-\d{2}$", rule.key)
                 # Where: and for one that is closed, why; for one that is open, what it asks.
-                self.assertTrue(rule.basis.startswith("https://") and (rule.asks if rule.access == PERMITTED else rule.why),
+                self.assertTrue(rule.basis.startswith("https://") and (rule.restrictions if rule.method else rule.why),
                                 rule.key)
             self.assertEqual(HOUSE.rule("www." + rule.domains[0]), rule)
         self.assertEqual(len({rule.key for rule in RULES}), len(RULES))
@@ -620,9 +626,13 @@ class AccessPolicy(unittest.TestCase):
         self.assertEqual(named("shopping-setup.sh"), on_the_laptop)
         asked_for = {name + ".py" for name in
                      re.findall(r"^from shopping\.(\w+) import", (here / "douglas_shopping.py").read_text(), re.M)}
-        self.assertEqual((asked_for, named("setup.sh")), ({"contract.py", "policy.py"}, {"__init__.py", "contract.py", "policy.py"}))
-        # policy.py is read by Douglas's own page reader by its path, with nothing else of the worker beside it.
-        self.assertNotRegex((here / "shopping" / "policy.py").read_text(), r"(?m)^from \.|^import shopping|^from shopping")
+        self.assertEqual((asked_for, named("setup.sh")),
+                         ({"contract.py", "policy.py"}, {"__init__.py", "contract.py", "policy.py", "methods.py"}))
+        # policy.py and methods.py are read by Douglas's own page reader by their paths, with nothing
+        # else of the worker beside them: each stands alone.
+        for alone in ("policy.py", "methods.py"):
+            self.assertNotRegex((here / "shopping" / alone).read_text(), r"(?m)^from \.|^import shopping|^from shopping")
+            self.assertIn(f'"shopping", "{alone}"', (here / "douglas-voice.py").read_text())
 
     def test_best_buy_stays_off_whatever_the_settings_say(self):
         # Held in the policy until what it answers is credited and removed in time everywhere it could
@@ -710,7 +720,7 @@ class AccessPolicy(unittest.TestCase):
             read(net, "https://shop.example/cart/1", policy)
         self.assertEqual((left.exception.standing.access, left.exception.standing.why, len(net.asked)), (UNREVIEWED, "robots", 3))
         # It is respected for a source whose terms allow reading, too.
-        allowed = Policy([Rule("maker", "Maker", ("maker.example",), PERMITTED, reviewed="2026-12-21", basis="https://maker.example/terms")])
+        allowed = Policy([Rule("maker", "Maker", ("maker.example",), PERMITTED, reviewed="2026-12-21", basis="https://maker.example/terms", restrictions="nothing")])
         net = Net({("maker.example", "/robots.txt"): robots("User-agent: DougShopping\nDisallow: /\n"), ("maker.example", "/p"): bulb})
         with self.assertRaises(Excluded) as left:
             read(net, "https://maker.example/p", allowed)
@@ -775,7 +785,7 @@ class AccessPolicy(unittest.TestCase):
                  (product, "https://quiet.example/p/lifx-color-e26"), (product, maker)]
         asked = []
         # The house's table, and three made-up shops whose terms somebody read and found to allow it.
-        seen = dict(reviewed="2026-12-21", basis="https://fixtures.example/terms")
+        seen = dict(reviewed="2026-12-21", basis="https://fixtures.example/terms", restrictions="nothing")
         policy = Policy(RULES + (Rule("maker", "Maker", ("maker.example",), PERMITTED, **seen),
                                  Rule("depot", "Depot", ("depot.example",), PERMITTED, **seen),
                                  Rule("quiet", "Quiet", ("quiet.example",), PERMITTED, **seen)))
@@ -881,6 +891,7 @@ class Registry(unittest.TestCase):
         self.assertEqual({phrase: bool(FOR_SELLERS.search(phrase)) for phrases in TASKS.values() for phrase in phrases}, {
             "exact model part number": False, "manufacturer specifications": False, "manufacturer compatibility": False,
             "fitment dimensions manual": False, "replacement part specifications": False, "review alternatives": False,
+            "documentation": False, "reference": False,
             "retailer price availability": True, "retailer product price": True, "used marketplace listing": True,
             "buy retailer price": True, "completed sales": True, "used completed sales": True, "retailer price": True,
             "retailer in stock price": True, "buy part number": True})
@@ -944,11 +955,11 @@ class Registry(unittest.TestCase):
         for kind, rows in HOUSE.approved().items():
             for rule in rows:
                 self.assertRegex(rule.reviewed, r"^\d{4}-\d{2}-\d{2}$", rule.key)
-                self.assertTrue(rule.basis.startswith("https://") and rule.asks and rule.kind != COMMERCIAL, rule.key)
+                self.assertTrue(rule.basis.startswith("https://") and rule.restrictions and rule.kind != COMMERCIAL, rule.key)
         stands = lambda host, policy=HOUSE: (lambda s: (s.access, s.pages, s.why, s.kind))(policy.standing(host))
         for host, kind in (("docs.python.org", DOCUMENTATION), ("developer.mozilla.org", DOCUMENTATION),
-                           ("project.readthedocs.io", DOCUMENTATION), ("github.com", REPOSITORY), ("pypi.org", REPOSITORY),
-                           ("arxiv.org", PUBLICATION), ("pubmed.ncbi.nlm.nih.gov", PUBLICATION), ("zenodo.org", PUBLICATION)):
+                           ("project.readthedocs.io", DOCUMENTATION), ("pypi.org", REPOSITORY),
+                           ("arxiv.org", PUBLICATION), ("zenodo.org", PUBLICATION)):
             self.assertEqual(stands(host), (PERMITTED, True, "", kind), host)
         # Read and found closed: by its terms, or to everything but its own API.
         self.assertEqual(stands("pmc.ncbi.nlm.nih.gov"), (API_ONLY, False, "api_not_built", PUBLICATION))
@@ -962,13 +973,18 @@ class Registry(unittest.TestCase):
             self.assertEqual(stands(host)[:3], (UNREVIEWED, True, ""), host)
         # Approved on a condition that is not met: not read until it is. A contact is the owner's to
         # set; anything else is lifted in the table.
-        self.assertEqual(HOUSE.waiting(), {"wikipedia": ["contact"], "sourcehut": ["owner", "contact"]})
-        self.assertEqual(stands("en.wikipedia.org"), (PERMITTED, False, "conditions", DOCUMENTATION))
+        self.assertEqual(HOUSE.waiting(), {"wikipedia": ["contact"], "sourcehut": ["owner", "contact"], "pubmed": ["contact"]})
+        self.assertEqual(stands("en.wikipedia.org"), (API_ONLY, False, "conditions", DOCUMENTATION))
+        self.assertFalse(HOUSE.standing("en.wikipedia.org").open)
         reachable = house({"DOUG_SHOPPING_CONTACT": "https://household.example/about"})
-        self.assertEqual((stands("en.wikipedia.org", reachable), reachable.standing("en.wikipedia.org").contact),
-                         ((PERMITTED, True, "", DOCUMENTATION), "https://household.example/about"))
+        told = reachable.standing("en.wikipedia.org")
+        self.assertEqual((stands("en.wikipedia.org", reachable), told.contact, told.reads, told.open),
+                         ((API_ONLY, False, "", DOCUMENTATION), "https://household.example/about", "wikipedia", True))
+        # A source that asks for a mailbox is not opened by the address of a page.
         self.assertEqual((stands("git.sr.ht", reachable), reachable.waiting()),
-                         ((PERMITTED, False, "conditions", REPOSITORY), {"sourcehut": ["owner"]}))
+                         ((PERMITTED, False, "conditions", REPOSITORY), {"sourcehut": ["owner"], "pubmed": ["mailbox"]}))
+        by_post = house({"DOUG_SHOPPING_CONTACT": "research@household.example"})
+        self.assertEqual((by_post.waiting(), by_post.standing("pubmed.ncbi.nlm.nih.gov").reads), ({"sourcehut": ["owner"]}, "pubmed"))
         # The contact is told to the sources that ask for it, and to no other.
         self.assertEqual(reachable.standing("docs.python.org").contact, "")
         for wrong in ("call me", "http://household.example/about", "https://household.example/a b", "mailto:x@y.example"):
@@ -993,14 +1009,15 @@ class Registry(unittest.TestCase):
 
     def test_the_reader_keeps_to_what_a_source_asks(self):
         wiki, docs = "en.wikipedia.org", "docs.python.org"
-        net = Net({(wiki, "/wiki/Widget"): html("Widget A104"), (docs, "/3/widget.html"): html("Widget A104")})
+        net = Net({(wiki, "/w/rest.php/v1/page/Widget/html"): html("Widget A104"), (docs, "/3/widget.html"): html("Widget A104")})
         # Wikipedia asks a program to say how its owner can be reached. With no contact set, nothing is sent.
         with self.assertRaises(Excluded) as left:
             Reader(Policy(), net)(f"https://{wiki}/wiki/Widget")
         self.assertEqual((left.exception.standing.why, net.asked), ("conditions", []))
-        # With one, it is told, and only it is.
+        # With one, it is told, and only it is. (It is asked through its own interface: its page never is.)
         reader = Reader(Policy(contact="https://household.example/about"), net)
         reader(f"https://{wiki}/wiki/Widget")
+        self.assertEqual(net.asked, [(wiki, "/w/rest.php/v1/page/Widget/html")])
         told = set(net.agents)
         net.agents.clear()
         reader(f"https://{docs}/3/widget.html")
@@ -1026,7 +1043,7 @@ class Registry(unittest.TestCase):
         # A time between requests that a source's terms state is a row's own, with or without a robots.txt.
         timed = Net({("timed.example", "/a"): html("Widget A104"), ("timed.example", "/b"): html("Widget A104")})
         reader = Reader(Policy([Rule("timed", "Timed", ("timed.example",), PERMITTED, reviewed="2026-12-21",
-                                     basis="https://timed.example/terms", pace=2.0)]), timed, clock=lambda: now[0], sleep=sleep)
+                                     basis="https://timed.example/terms", restrictions="nothing", pace=2.0)]), timed, clock=lambda: now[0], sleep=sleep)
         waits.clear()
         reader("https://timed.example/a")
         reader("https://timed.example/b")
@@ -1096,6 +1113,366 @@ class Registry(unittest.TestCase):
         # The owner's settings for all this are among the ones the worker will read from its private file.
         from shopping.mcp import WORKER_SETTINGS
         self.assertTrue({"DOUG_SHOPPING_CONTACT", "DOUG_SHOPPING_ARCHIVES", "DOUG_SHOPPING_UNREVIEWED"} <= WORKER_SETTINGS)
+
+
+
+def quick(policy, net, **more):
+    """A reader whose waiting takes no time: its clock moves on when it sleeps."""
+    now = [1000.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+    return Reader(policy, net, clock=lambda: now[0], sleep=sleep, **more)
+
+
+def said_json(data, **headers):
+    return (200, {"Content-Type": "application/json", **headers}, json.dumps(data).encode())
+
+
+class AccessMethods(unittest.TestCase):
+    """Four sources are approved by the interface their own documentation gives programs, and not by
+    a reading of their terms: GitHub's REST API, the Microsoft Learn MCP Server, the MediaWiki REST
+    API, NCBI's E-utilities. Their pages are never asked for. Everything here is a stand-in: no
+    test asks the real interface anything."""
+    MAILBOX, PAGE = "research@household.example", "https://household.example/about"
+    README = (200, {"Content-Type": "application/vnd.github.raw+json"},
+              b"# Widget A104\n\nWidget A104 is a small library for reading robots.txt files.\n")
+
+    def test_every_row_of_the_registry_records_its_method_its_restrictions_and_its_review_date(self):
+        rows = [rule for rows in HOUSE.approved().values() for rule in rows]
+        self.assertEqual((len(rows), METHODS), (21, (PAGES, API)))
+        for rule in rows:
+            self.assertIn(rule.method, METHODS, rule.key)
+            self.assertRegex(rule.reviewed, r"^\d{4}-\d{2}-\d{2}$", rule.key)
+            self.assertTrue(rule.approach and rule.restrictions and rule.basis.startswith("https://"), rule.key)
+        # Which are read by their own interface, and by which access method: one that is written.
+        by_interface = {rule.key: rule.reads for rule in rows if rule.method == API}
+        self.assertEqual(by_interface, {"mslearn": "learn", "wikipedia": "wikipedia", "github": "github", "pubmed": "pubmed"})
+        self.assertEqual(set(methods()), set(by_interface.values()))
+        self.assertEqual([rule.key for rule in rows if rule.method == PAGES and rule.reads], [])
+        # None of the four is read as a page, with or without a contact, at any of its hosts.
+        for policy in (HOUSE, Policy(contact=self.MAILBOX)):
+            for host in ("github.com", "docs.github.com", "gist.github.com", "learn.microsoft.com", "en.wikipedia.org",
+                         "de.m.wikipedia.org", "pubmed.ncbi.nlm.nih.gov"):
+                self.assertEqual((policy.standing(host).access, policy.standing(host).pages), (API_ONLY, False), host)
+        # Two may be asked as the house stands, and two wait for the owner to say how he can be reached.
+        self.assertEqual({host: HOUSE.standing(host).reads for host in ("github.com", "learn.microsoft.com",
+                                                                        "en.wikipedia.org", "pubmed.ncbi.nlm.nih.gov")},
+                         {"github.com": "github", "learn.microsoft.com": "learn", "en.wikipedia.org": "", "pubmed.ncbi.nlm.nih.gov": ""})
+        # A row is not given a method without the record of it, and a method is not for a source whose pages are read.
+        approved = dict(reviewed="2026-12-21", basis="https://x.example/terms", restrictions="nothing")
+        Policy([Rule("x", "X", ("x.example",), API_ONLY, reads="github", how="its API", **approved)])
+        for wrong in (dict(reads="github", how="its API", reviewed="2026-12-21", basis="https://x.example/terms"),
+                      dict(reads="github", how="its API", **{**approved, "reviewed": "last week"}),
+                      dict(reads="github", **approved),
+                      dict(reads="github", how="its API", **{**approved, "basis": "somebody said so"})):
+            with self.assertRaises(ValueError, msg=wrong):
+                Policy([Rule("x", "X", ("x.example",), API_ONLY, **wrong)])
+        with self.assertRaises(ValueError):
+            Policy([Rule("x", "X", ("x.example",), PERMITTED, reads="github", **approved)])
+        with self.assertRaises(ValueError):
+            Policy([Rule("x", "X", ("x.example",), PERMITTED, contact="phone", **approved)])
+        # What the documentation shows of the registry is made from the table, and is the table.
+        shown = (Path(__file__).resolve().parents[1] / "docs" / "acquisitions" / "sources.md").read_text()
+        between = shown.split("<!-- registry: made by policy.registry_table() -->\n")[1].split("\n<!-- registry ends -->")[0]
+        self.assertEqual(between.strip(), registry_table())
+        self.assertEqual(len(registry_table().splitlines()), 2 + 21)
+
+    def test_an_address_becomes_the_one_request_its_interface_documents_or_nothing(self):
+        github = GitHub()
+        ask = github.plan("https://github.com/python/cpython")
+        self.assertEqual((ask.verb, ask.host, ask.path, dict(ask.headers), ask.about),
+                         ("GET", "api.github.com", "/repos/python/cpython/readme",
+                          {"Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28"},
+                          "https://github.com/python/cpython"))
+        self.assertEqual(github.plan("https://github.com/python/cpython/blob/main/Lib/urllib/robotparser.py").path,
+                         "/repos/python/cpython/contents/Lib/urllib/robotparser.py?ref=main")
+        self.assertEqual(github.plan("https://github.com/python/cpython/releases").path, "/repos/python/cpython/releases/latest")
+        # What its API has nothing for, as this method uses it: the site's own pages, a person's page,
+        # issues and discussions (people's words), a search, another host of GitHub's.
+        for address in ("https://github.com/", "https://github.com/login", "https://github.com/python",
+                        "https://github.com/python/cpython/issues/1", "https://github.com/python/cpython/pull/2",
+                        "https://github.com/search", "https://github.com/orgs/python/people",
+                        "https://docs.github.com/en/rest", "https://gist.github.com/someone/abc",
+                        "https://raw.githubusercontent.com/python/cpython/main/README.rst",
+                        "https://github.com/python/cpython/blob/main/..%2F..%2Fx", "https://github.com.elsewhere.example/a/b"):
+            self.assertIsNone(github.plan(address), address)
+        self.assertEqual(github.read(ask, b"# CPython\n\nThe Python programming language.\n"),
+                         ("python/cpython: README", ["# CPython", "The Python programming language."]))
+        release = github.plan("https://github.com/python/cpython/releases/latest")
+        self.assertEqual(github.read(release, json.dumps({"tag_name": "v3.14.0", "name": "Python 3.14.0",
+                                                          "published_at": "2026-10-07T00:00:00Z", "body": "Final."}).encode()),
+                         ("python/cpython: latest release Python 3.14.0 v3.14.0",
+                          ["Release Python 3.14.0 v3.14.0, published 2026-10-07T00:00:00Z.", "Final."]))
+        found = github.find("robots.txt parser")
+        self.assertEqual((found.host, found.path), ("api.github.com", "/search/repositories?q=robots.txt+parser&per_page=5"))
+        self.assertEqual(github.hits(found, json.dumps({"items": [
+            {"full_name": "python/cpython", "description": "The Python programming language"},
+            {"full_name": "../../etc", "description": "not a repository"}, {"name": "nameless"}]}).encode()),
+            [("python/cpython: The Python programming language", "https://github.com/python/cpython")])
+        for answer in (b"<html>sign in</html>", b"[]", b'{"message": "rate limited"}'):
+            with self.assertRaises(Unanswered):
+                github.hits(found, answer)
+
+        wikipedia = Wikipedia()
+        ask = wikipedia.plan("https://en.m.wikipedia.org/wiki/Robots.txt")
+        self.assertEqual((ask.host, ask.path, ask.form, ask.about, ask.title),
+                         ("en.wikipedia.org", "/w/rest.php/v1/page/Robots.txt/html", "html",
+                          "https://en.wikipedia.org/wiki/Robots.txt", "Robots.txt"))
+        self.assertEqual(wikipedia.plan("https://de.wikipedia.org/wiki/AC/DC").path, "/w/rest.php/v1/page/AC%2FDC/html")
+        # Not articles: discussions, pages about people who edit, the site's own pages, its other roads.
+        for address in ("https://en.wikipedia.org/wiki/User:Someone", "https://en.wikipedia.org/wiki/Talk:Robots.txt",
+                        "https://en.wikipedia.org/wiki/User_talk:Someone", "https://en.wikipedia.org/wiki/Special:Search",
+                        "https://en.wikipedia.org/w/index.php", "https://en.wikipedia.org/", "https://www.wikipedia.org/wiki/X",
+                        "https://en.wikipedia.org.elsewhere.example/wiki/X", "https://wikipedia.org/wiki/X"):
+            self.assertIsNone(wikipedia.plan(address), address)
+        found = wikipedia.find("robots exclusion")
+        self.assertEqual((found.host, found.path), ("en.wikipedia.org", "/w/rest.php/v1/search/page?q=robots+exclusion&limit=5"))
+        self.assertEqual(wikipedia.hits(found, json.dumps({"pages": [{"key": "Robots.txt", "title": "Robots.txt",
+                                                                      "description": "Web standard"}, {"title": "keyless"}]}).encode()),
+                         [("Robots.txt: Web standard", "https://en.wikipedia.org/wiki/Robots.txt")])
+
+        pubmed = PubMed()
+        ask = pubmed.plan("https://pubmed.ncbi.nlm.nih.gov/12345678/", self.MAILBOX)
+        self.assertEqual((ask.host, urlsplit("https://x" + ask.path).path, parse_qs(urlsplit("https://x" + ask.path).query)),
+                         ("eutils.ncbi.nlm.nih.gov", "/entrez/eutils/efetch.fcgi",
+                          {"db": ["pubmed"], "id": ["12345678"], "rettype": ["abstract"], "retmode": ["text"],
+                           "tool": ["DougShopping"], "email": [self.MAILBOX]}))
+        # The address of a page is not a mailbox, and is not sent as one.
+        self.assertNotIn("email", pubmed.plan("https://pubmed.ncbi.nlm.nih.gov/12345678/", self.PAGE).path)
+        for address in ("https://pubmed.ncbi.nlm.nih.gov/", "https://pubmed.ncbi.nlm.nih.gov/?term=widgets",
+                        "https://pubmed.ncbi.nlm.nih.gov/advanced/", "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/",
+                        "https://www.ncbi.nlm.nih.gov/12345678/"):
+            self.assertIsNone(pubmed.plan(address, self.MAILBOX), address)
+        record = b"1. J Widgets. 2025;1(2):3-4.\n\nWidgets in practice.\n\nDoe J.\n\nAbstract text here.\n\nPMID: 12345678\n"
+        self.assertEqual(pubmed.read(ask, record)[0], "Widgets in practice. (PubMed 12345678)")
+        with self.assertRaises(Unanswered):
+            pubmed.read(ask, b"<html>Please verify you are a person</html>")
+        found = pubmed.find("widgets", self.MAILBOX)
+        self.assertEqual(pubmed.hits(found, json.dumps({"esearchresult": {"idlist": ["12345678", "x", "0"]}}).encode()),
+                         [("PubMed 12345678", "https://pubmed.ncbi.nlm.nih.gov/12345678/")])
+        # Each names its source's own hosts, and no other, as the ones it may ask.
+        self.assertEqual([(m.serves("api.github.com"), m.serves("github.com"), m.serves("en.wikipedia.org"),
+                           m.serves("eutils.ncbi.nlm.nih.gov"), m.serves("learn.microsoft.com"), m.serves("example.com"))
+                          for m in (github, wikipedia, pubmed, Learn())],
+                         [(True, False, False, False, False, False), (False, False, True, False, False, False),
+                          (False, False, False, True, False, False), (False, False, False, False, True, False)])
+
+    def learn_server(self, tools=("microsoft_docs_search", "microsoft_docs_fetch"), stream=False, marked=False):
+        """Stands where the Microsoft Learn MCP Server would."""
+        takes = {"microsoft_docs_search": "query", "microsoft_docs_fetch": "url"}
+
+        def answer(body):
+            call = json.loads(body)
+            if call["method"] == "tools/list":
+                result = {"tools": [{"name": name, "inputSchema": {"type": "object", "properties": {
+                    takes.get(name, "x"): {"type": "string", **({"x-mcp-header": "Doc"} if marked else {})}}}} for name in tools],
+                    "ttlMs": 60000}
+            elif call["params"]["name"] == "microsoft_docs_fetch":
+                result = {"content": [{"type": "text", "text": "# Widget A104 storage\n\nWidget A104 keeps blobs in containers.\n"}]}
+            else:
+                result = {"content": [{"type": "text", "text": json.dumps({"results": [
+                    {"title": "Widget A104 storage", "contentUrl": "https://learn.microsoft.com/en-us/azure/widget-a104/overview"},
+                    {"title": "Elsewhere", "contentUrl": "https://elsewhere.example/x"}]})}]}
+            reply = json.dumps({"jsonrpc": "2.0", "id": call["id"], "result": result})
+            if stream:
+                note = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}})
+                return (200, {"Content-Type": "text/event-stream"},
+                        f": keep-alive\n\nevent: message\ndata: {note}\n\nevent: message\ndata: {reply}\n\n".encode())
+            return (200, {"Content-Type": "application/json"}, reply.encode())
+        return answer
+
+    def test_microsoft_learn_is_asked_through_its_mcp_server_and_only_as_its_documentation_says(self):
+        host, page = "learn.microsoft.com", "https://learn.microsoft.com/en-us/azure/widget-a104/overview"
+        for stream in (False, True):
+            net = Net({(host, "/api/mcp"): self.learn_server(stream=stream)})
+            reader = quick(Policy(), net)
+            landed, got = reader(page)
+            self.assertEqual((landed, got.title, got.blocks), (page, "Widget A104 storage",
+                                                               ["# Widget A104 storage", "Widget A104 keeps blobs in containers."]))
+            # Its tools are listed before one is called, and the page itself is never asked for.
+            self.assertEqual(net.asked, [(host, "/api/mcp")] * 2)
+            listed, called = net.sent
+            self.assertEqual((listed["verb"], json.loads(listed["body"])["method"], listed["headers"]["Mcp-Method"]),
+                             ("POST", "tools/list", "tools/list"))
+            body = json.loads(called["body"])
+            self.assertEqual((body["method"], body["params"]["name"], body["params"]["arguments"]),
+                             ("tools/call", "microsoft_docs_fetch", {"url": page}))
+            # Each request whole in itself, as the protocol's revision of 2026-07-28 has it: the same
+            # version in the header and in the body, the method and the tool named in headers.
+            self.assertEqual((called["headers"]["MCP-Protocol-Version"], body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+                              called["headers"]["Mcp-Method"], called["headers"]["Mcp-Name"],
+                              body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"],
+                              called["headers"]["Accept"], called["headers"]["User-Agent"]),
+                             ("2026-07-28", "2026-07-28", "tools/call", "microsoft_docs_fetch", {},
+                              "application/json, text/event-stream", USER_AGENT))
+            self.assertNotIn("Mcp-Session-Id", called["headers"])
+            # A second address asks once more: what the server offers is not asked again.
+            reader(page + "-two")
+            self.assertEqual(len(net.sent), 3)
+            # Its search gives addresses of its own documentation, and of nothing else.
+            self.assertEqual(reader.find("learn", "widget storage"), [("Widget A104 storage", page)])
+        # A parameter the server marks to be sent as a header too is sent as one.
+        net = Net({(host, "/api/mcp"): self.learn_server(marked=True)})
+        quick(Policy(), net)(page)
+        self.assertEqual(net.sent[1]["headers"]["Mcp-Param-Doc"], page)
+        # A server that no longer offers the tools is not guessed at: nothing is fetched.
+        for tools in (("microsoft_docs_search",), ("docs_fetch", "docs_search"), ()):
+            net = Net({(host, "/api/mcp"): self.learn_server(tools=tools)})
+            with self.assertRaises(Failure) as failed:
+                quick(Policy(), net)(page)
+            self.assertEqual((str(failed.exception), len(net.sent)), ("source_unavailable", 1), tools)
+        # What is not a page of its documentation in a language is not covered, and nothing is sent for it.
+        net = Net({(host, "/api/mcp"): self.learn_server()})
+        reader = quick(Policy(), net)
+        for address in ("https://learn.microsoft.com/", "https://learn.microsoft.com/api/mcp",
+                        "https://learn.microsoft.com/en-us/", "https://learn.microsoft.com/answers/questions/1"):
+            with self.assertRaises(Excluded) as left:
+                reader(address)
+            self.assertEqual(left.exception.standing.why, "not_covered", address)
+        self.assertEqual(net.sent, [])
+        # An answer that is an error, or that asks for something more, is not read as text.
+        learn = Learn()
+        for result in ({"isError": True, "content": [{"type": "text", "text": "no such document"}]},
+                       {"resultType": "input_required"}, {"content": []}):
+            with self.assertRaises(Unanswered):
+                learn.read(learn.plan(page), json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode())
+        with self.assertRaises(Unanswered):
+            learn.read(learn.plan(page), json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32022}}).encode())
+
+    def test_an_interface_is_asked_at_its_own_hosts_only_and_not_while_it_says_to_wait(self):
+        repo = "https://github.com/acme/widget-a104"
+        net = Net({("api.github.com", "/repos/acme/widget-a104/readme"): self.README})
+        reader = quick(Policy(), net)
+        landed, got = reader(repo)
+        self.assertEqual((landed, got.title, got.blocks[-1]),
+                         (repo, "acme/widget-a104: README", "Widget A104 is a small library for reading robots.txt files."))
+        # The page was not asked for, and neither was anybody's robots.txt: that is for webpages.
+        self.assertEqual(net.asked, [("api.github.com", "/repos/acme/widget-a104/readme")])
+        self.assertEqual((net.sent[0]["headers"]["User-Agent"], net.sent[0]["headers"]["X-GitHub-Api-Version"]),
+                         (USER_AGENT, "2022-11-28"))
+        # An address its interface has nothing for is left out, and nothing is sent for it.
+        for address in ("https://github.com/acme/widget-a104/issues/3", "https://github.com/pricing", "https://docs.github.com/en/rest"):
+            with self.assertRaises(Excluded) as left:
+                reader(address)
+            self.assertEqual((left.exception.standing.why, left.exception.standing.open), ("not_covered", False), address)
+        self.assertEqual(len(net.asked), 1)
+        # A page that sends the reader on to such a source is not a way to its page: the interface is asked.
+        onward = Net({("docs.python.org", "/go"): sent(repo), ("api.github.com", "/repos/acme/widget-a104/readme"): self.README})
+        self.assertEqual(quick(Policy(), onward)("https://docs.python.org/go")[0], repo)
+        self.assertEqual([host for host, _ in onward.asked if host == "github.com"], [])
+        # A repository that was renamed is followed within the interface, and nowhere else.
+        moved = Net({("api.github.com", "/repos/acme/widget-a104/readme"): sent("/repositories/7/readme"),
+                     ("api.github.com", "/repositories/7/readme"): self.README})
+        self.assertEqual(quick(Policy(), moved)(repo)[1].title, "acme/widget-a104: README")
+        away = Net({("api.github.com", "/repos/acme/widget-a104/readme"): sent("https://elsewhere.example/readme"),
+                    ("elsewhere.example", "/readme"): self.README})
+        with self.assertRaises(Failure):
+            quick(Policy(), away)(repo)
+        self.assertEqual(away.asked, [("api.github.com", "/repos/acme/widget-a104/readme")])
+        # A method cannot send a request anywhere but to its source's own hosts.
+        class Astray(GitHub):
+            def plan(self, url, contact=""):
+                return replace(GitHub.plan(self, url, contact), host="elsewhere.example")
+        astray = Net({("elsewhere.example", "/repos/acme/widget-a104/readme"): self.README})
+        with self.assertRaises(Failure) as failed:
+            quick(Policy(), astray, methods={"github": Astray()})(repo)
+        self.assertEqual((str(failed.exception), astray.asked), ("url_rejected", []))
+        # When it says there have been too many, nothing more is asked of it until the time it gives.
+        now = [5000.0]
+        for refusal, waits in (((403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(time.time()) + 900)}, b""), 890),
+                               ((429, {"Retry-After": "120"}, b""), 120), ((403, {}, b""), 60), ((429, {"Retry-After": "99999"}, b""), 3600)):
+            limited = Net({("api.github.com", "/repos/acme/widget-a104/readme"): refusal})
+            reader = Reader(Policy(), limited, clock=lambda: now[0], sleep=lambda seconds: None)
+            with self.assertRaises(Failure) as failed:
+                reader(repo)
+            self.assertEqual(str(failed.exception), "rate_limited" if refusal[0] == 429 else "authorization_failure")
+            limited.answers[("api.github.com", "/repos/acme/widget-a104/readme")] = self.README
+            now[0] += waits - 15
+            with self.assertRaises(Failure) as failed:
+                reader(repo)
+            self.assertEqual((str(failed.exception), len(limited.asked)), ("rate_limited", 1), refusal)
+            now[0] += 30
+            self.assertEqual(reader(repo)[1].title, "acme/widget-a104: README")
+        # Time is left between two questions to one interface, whichever job is asking.
+        waited = []
+
+        def sleep(seconds):
+            waited.append(seconds)
+            now[0] += seconds
+        reader = Reader(Policy(), Net({("api.github.com", "/repos/acme/widget-a104/readme"): self.README}),
+                        clock=lambda: now[0], sleep=sleep)
+        reader(repo)
+        reader(repo)
+        self.assertAlmostEqual(sum(waited), 1.0)
+        # A source that waits for a contact is asked nothing: not its page, not its interface.
+        quiet = Net({})
+        for address in ("https://en.wikipedia.org/wiki/Robots.txt", "https://pubmed.ncbi.nlm.nih.gov/12345678/"):
+            with self.assertRaises(Excluded) as left:
+                quick(Policy(), quiet)(address)
+            self.assertEqual(left.exception.standing.why, "conditions")
+        with self.assertRaises(Excluded):
+            quick(Policy(), quiet).find("wikipedia", "robots")
+        self.assertEqual((quiet.asked, quick(Policy(), quiet).finders()), ([], ["github", "learn"]))
+        # PubMed wants a mailbox, and gets it with each request; Wikipedia gets it in who is asking.
+        record = (200, {"Content-Type": "text/plain"}, b"1. J Widgets. 2025.\n\nWidget A104 in practice.\n\nDoe J.\n\nPMID: 12345678\n")
+        path = "/entrez/eutils/efetch.fcgi?db=pubmed&id=12345678&rettype=abstract&retmode=text&tool=DougShopping&email=research%40household.example"
+        post = Net({("eutils.ncbi.nlm.nih.gov", path): record,
+                    ("en.wikipedia.org", "/w/rest.php/v1/page/Robots.txt/html"): html("Robots.txt")})
+        reader = quick(Policy(contact=self.MAILBOX), post)
+        self.assertEqual(reader("https://pubmed.ncbi.nlm.nih.gov/12345678/")[1].title, "Widget A104 in practice. (PubMed 12345678)")
+        self.assertEqual(reader("https://en.wikipedia.org/wiki/Robots.txt")[1].title, "Robots.txt")
+        self.assertEqual(post.asked, [("eutils.ncbi.nlm.nih.gov", path), ("en.wikipedia.org", "/w/rest.php/v1/page/Robots.txt/html")])
+        self.assertEqual(post.sent[1]["headers"]["User-Agent"], USER_AGENT[:-1] + "; " + self.MAILBOX + ")")
+        self.assertEqual(reader.finders(), ["github", "wikipedia", "pubmed", "learn"])
+        with self.assertRaises(Excluded):
+            quick(Policy(contact=self.PAGE), Net({}))("https://pubmed.ncbi.nlm.nih.gov/12345678/")
+
+    def test_a_study_asks_the_approved_sources_and_says_what_they_say(self):
+        subject = "Widget A104 robots parsing"
+        repo, doc = "https://github.com/acme/widget-a104", "https://learn.microsoft.com/en-us/azure/widget-a104/overview"
+        net = Net({("api.github.com", "/search/repositories?q=Widget+A104+robots+parsing&per_page=5"):
+                   said_json({"items": [{"full_name": "acme/widget-a104", "description": "Widget A104"}]}),
+                   ("api.github.com", "/repos/acme/widget-a104/readme"): self.README,
+                   ("learn.microsoft.com", "/api/mcp"): self.learn_server(),
+                   ("docs.python.org", "/3/library/widget-a104.html"):
+                       html("Widget A104 parsing follows the robots exclusion standard."),
+                   ("docs.python.org", "/robots.txt"): robots("User-agent: *\nAllow: /\n")})
+        reader = quick(Policy(), net)
+        searched = []
+
+        def web(query, region):
+            searched.append(query)
+            return []
+        research = Research(web, reader, lambda _: {}, policy=reader.policy, find=reader.find, finders=reader.finders)
+        got = research.run(Request("study", subject, url="https://docs.python.org/3/library/widget-a104.html", region="US"),
+                           b"", lambda *_: None, lambda: None)
+        # Three sources, each from the approved registry, each said with how it was read and of what kind.
+        self.assertEqual([(s["url"], s["access"], s["method"], s["quality"]) for s in got["sources"]],
+                         [("https://docs.python.org/3/library/widget-a104.html", PERMITTED, PAGES, DOCUMENTATION),
+                          (repo, API_ONLY, API, REPOSITORY), (doc, API_ONLY, API, DOCUMENTATION)])
+        self.assertIn("Widget A104 is a small library for reading robots.txt files.", got["sources"][1]["excerpts"])
+        self.assertEqual(got["sources"][2]["credit"], "Microsoft Learn, © Microsoft")
+        # No page of GitHub's or of Microsoft Learn's was asked for; the one webpage read was put to its robots.txt.
+        self.assertEqual(sorted({(host, path) for host, path in net.asked if host in ("github.com", "learn.microsoft.com")}),
+                         [("learn.microsoft.com", "/api/mcp")])
+        self.assertIn(("docs.python.org", "/robots.txt"), net.asked)
+        # With that much from the approved sources the open web is not searched; nothing is said of
+        # models, prices or sellers, which a subject has none of; and nothing was offered or priced.
+        self.assertEqual((searched, got["unresolved"], got["offers"], got["skipped"]), ([], [], [], []))
+        self.assertEqual((conclude(got)["coverage"], conclude(got)["parts"]),
+                         ("evidence_found", [{"part": "study", "answered": "yes", "why": ""}]))
+        # Where the approved sources have little, the open web is searched, and an unreviewed seller is still never read.
+        thin = Net({("learn.microsoft.com", "/api/mcp"): self.learn_server(tools=())})
+        reader = quick(Policy(), thin)
+        research = Research(lambda q, r: searched.append(q) or [("Widget A104", "https://www.amazon.com/dp/B000000000")],
+                            reader, lambda _: {}, policy=reader.policy, find=reader.find, finders=reader.finders)
+        got = research.run(Request("study", subject, region="US"), b"", lambda *_: None, lambda: None)
+        self.assertEqual(searched, [subject + " documentation", subject + " reference", subject])
+        self.assertEqual(([row["source"] for row in got["skipped"]], got["sources"], got["unresolved"]),
+                         (["amazon"], [], ["No source that could be read says anything of the subject."]))
+        self.assertEqual([host for host, _ in thin.asked if "amazon" in host], [])
+        self.assertIn("study", MODES)
 
 
 class Retention(unittest.TestCase):

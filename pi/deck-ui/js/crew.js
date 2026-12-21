@@ -42,7 +42,7 @@ function meter(k, v, u, pct, hot, us) {
 // this does not know is left out: deck-api passes on no other.
 var MODE = { identify: 'identifying a product', research: 'research', listings: 'listings', prices: 'prices',
              compatibility: 'compatibility', listing: 'one listing', value: 'what it is worth',
-             compare: 'a comparison', availability: 'a stock check' };
+             compare: 'a comparison', availability: 'a stock check', study: 'reading up on a subject' };
 var STAGE = { queued: 'waiting', planning: 'planning', search: 'searching', retrieve: 'reading a page',
               api: "asking a shop's API", vision: 'looking at a picture' };
 var ENDED = { completed: 'finished', incomplete: 'ran out of time', failed: 'FAILED', cancelled: 'cancelled',
