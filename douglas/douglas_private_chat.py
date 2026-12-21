@@ -394,6 +394,13 @@ class OwnerConversation:
                 return preview
             return self.v.knowledge.rpc(request,invoke,owner=True)
 
+    def at_work(self):
+        """For a light that shows him at work, and nothing else: whether a turn is being answered here, whether
+        a tool of his is in use in it, and how many have been since this program started. Nothing of the turn:
+        not its line, its words or which tool. Read without the lock: a turn holds that until it is answered."""
+        st = self.pipe.st
+        return {"turn": st.state != "idle", "tool": bool(st.tool), "tool_uses": int(st.tool_uses)}
+
     def history(self):
         rows = []
         for m in self.pipe.history:

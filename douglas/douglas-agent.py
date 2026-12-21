@@ -628,6 +628,14 @@ def voice_brief() -> dict:
     # of what is said in it.
     s = SECRETARY_SHORT()
     r = s.get("current") if isinstance(s, dict) and s.get("ok") else None
+    # And, for a lamp that shows him at work: that a tool of his is in use,
+    # here or in the pipeline, how many have been (for a reader that looks
+    # twice a second and would miss a short one), and that a turn is being
+    # answered in the owner's own conversation. That conversation is kept
+    # out of "state" and "line" as before, so no face and no panel moves
+    # for it. Never which tool, which line, or a word of what was asked.
+    o = owner_at_work()
+    uses = v.get("tool_uses", 0) + o["tool_uses"]
     return {"state": v["state"], "line": v.get("line") or "", "pending": bool(p),
             "page": "" if not page else "acked" if page.get("acked") else
                     "sent" if (page.get("sent") or {}).get("to") else "due",
@@ -640,9 +648,27 @@ def voice_brief() -> dict:
             **({"job": job_word(v.get("job"), time.time())} if job_word(v.get("job"), time.time()) else {}),
             **({"expression": v["expression"]} if v.get("expression") in FACE_EXPRESSIONS else {}),
             **({"muted": True} if (v.get("audio") or {}).get("muted") is True else {}),
+            **({"tool": True} if v.get("tool") or o["tool"] else {}),
+            **({"tool_uses": uses} if uses else {}),
+            **({"owner_turn": True} if o["turn"] else {}),
             **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
             **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
                if isinstance(r, dict) else {})}
+
+
+def owner_at_work() -> dict:
+    """Whether the owner's own conversation is answering a turn, whether a
+    tool is in use in it, and how many have been. It lives in this program,
+    so it is asked directly; asking never starts it, and one that cannot say
+    counts as doing nothing."""
+    conversation = _owner_conversation
+    try:
+        w = conversation.at_work() if conversation is not None else {}
+    except Exception:           # noqa: BLE001 - /voice answers whatever became of that
+        w = {}
+    uses = w.get("tool_uses")
+    return {"turn": w.get("turn") is True, "tool": w.get("tool") is True,
+            "tool_uses": uses if type(uses) is int and 0 < uses <= 1_000_000_000 else 0}
 
 
 def voice_state() -> dict:
@@ -666,7 +692,12 @@ def voice_state() -> dict:
     completed = (job and not job["running"] and report.get("state") == "done"
                  and report.get("outcome") == "complete" and ended and 0 <= now - ended < 4)
     expression, until = v.get("expression"), v.get("expression_until")
+    uses = v.get("tool_uses")
     return {"state": str(v.get("state") or "absent"),
+            # That a tool of his is in use in the pipeline, and how many have
+            # been since it started. Never which.
+            **({"tool": True} if v.get("tool") is True else {}),
+            **({"tool_uses": uses} if type(uses) is int and 0 < uses <= 1_000_000_000 else {}),
             **({"avatar_completed": True} if completed else {}),
             # How a face may be set for a moment: one known word, briefly.
             **({"expression": expression} if expression in FACE_EXPRESSIONS and isinstance(until, (int, float))

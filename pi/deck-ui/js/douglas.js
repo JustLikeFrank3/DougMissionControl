@@ -31,7 +31,7 @@ import { retroView } from './retro.js';
 import { galleryView } from './gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
-import { beaconView } from './beacon.js';
+import { beaconView } from './dougbeacon-control.js';
 import { convoLog, whoLabel } from './convo.js';
 import { meetingsView, recMark, micView } from './secretary.js';
 import { acqView, labView } from './crew.js';

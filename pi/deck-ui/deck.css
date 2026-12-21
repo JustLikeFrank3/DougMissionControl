@@ -1457,7 +1457,7 @@ html, body {
 .cam-row .k, .card-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
 
-/* DougBeacon (js/beacon.js): the lamp's card. The switch rows of the
+/* DougBeacon (js/dougbeacon-control.js): the lamp's card. The switch rows of the
    cameras, with a dot of the lamp's own colour and narrower buttons, since
    a row here carries up to five of them. */
 .bcnv .sw-b { width: auto; min-width: 56px; padding: 0 14px; font-size: 13px; }

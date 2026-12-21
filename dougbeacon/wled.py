@@ -58,6 +58,9 @@ MOTIONS = {
     "steady":  {"effects": ("Solid",), "speed": 128, "depth": 128},
     "breathe": {"effects": ("Breathe", "Fade"), "speed": 45, "depth": 128},
     "pulse":   {"effects": ("Breathe", "Fade"), "speed": 120, "depth": 128},
+    # On and off, about once in a second and a third, half of it on. WLED's
+    # Blink goes to the second colour, which is dark.
+    "blink":   {"effects": ("Blink", "Strobe"), "speed": 190, "depth": 128},
     "chase":   {"effects": ("Chase", "Chase 2", "Running", "Scan"), "speed": 40, "depth": 160},
 }
 # How dim the second colour of a chase is against the first, so that the lamp

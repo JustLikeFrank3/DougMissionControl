@@ -34,7 +34,7 @@ const crew = await import(pathToFileURL(path.join(UI, 'crew.js')));
 const { readFileSync } = await import('node:fs');
 const CREW = JSON.parse(readFileSync(path.join(here, 'fixtures', 'crew_cases.json'), 'utf8'));
 const use = await import(pathToFileURL(path.join(UI, 'usage.js')));
-const bcn = await import(pathToFileURL(path.join(UI, 'beacon.js')));
+const bcn = await import(pathToFileURL(path.join(UI, 'dougbeacon-control.js')));
 
 let passed = 0;
 const failures = [];

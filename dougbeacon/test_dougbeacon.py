@@ -222,7 +222,7 @@ class Rig:
     """A beacon, a driver and a stand-in lamp on one hand-moved clock."""
 
     def __init__(self, test: unittest.TestCase, *, names=None, segments=1, deadman_s=60, lines=frozenset(),
-                 settings=None, state_dir=None):
+                 settings=None, state_dir=None, timeout=5.0):
         self.clock = Clock()
         self.lamp = FakeLamp(self.clock.mono, names, segments)
         self.srv = lamp_server(self.lamp)
@@ -230,7 +230,9 @@ class Rig:
         test.addCleanup(self.srv.server_close)
         self.dir = state_dir or tempfile.mkdtemp()
         self.minute = 12 * 60
-        self.wled = wled.WLED("127.0.0.1", self.srv.server_port, timeout=0.3, retries=1, clock=self.clock.mono,
+        # A wait long enough that a busy machine is not taken for a silent
+        # lamp: a retry would show here as a write made twice.
+        self.wled = wled.WLED("127.0.0.1", self.srv.server_port, timeout=timeout, retries=1, clock=self.clock.mono,
                               wall=self.clock.wall, sleep=self.clock.sleep)
         self.settings = settings or db.Settings(os.path.join(self.dir, "settings.json"))
         self.beacon = db.Beacon(self.settings, lines=lines, override_path=os.path.join(self.dir, "override.json"),
@@ -316,9 +318,15 @@ class Arbitration(unittest.TestCase):
         for bad in (None, [], "idle", {}, {"state": "dancing"}, {"state": 3}):
             self.assertIsNone(db.reading(bad))
         r = db.reading({"state": "idle", "pending": "yes", "completed": 1, "job": "exploded", "line": "Not A Line",
-                        "recording": "yes", "waiting": "editor"})
+                        "recording": "yes", "waiting": "editor", "tool": "search", "tool_uses": "7",
+                        "owner_turn": "thinking"})
         self.assertEqual(r, {"word": "idle", "line": "", "recording": "", "pending": False, "editor": False,
-                             "job": "", "completed": False})
+                             "job": "", "completed": False, "tool": False, "tool_uses": None, "owner": False})
+        for uses in (True, -1, 2.0, None, [3], {"n": 3}):
+            self.assertIsNone(db.reading({"state": "idle", "tool_uses": uses})["tool_uses"], uses)
+        for yes in (1, "true", {"name": "search"}, ["search"]):                # only the plain word counts
+            got = db.reading({"state": "idle", "tool": yes, "owner_turn": yes})
+            self.assertEqual((got["tool"], got["owner"]), (False, False), yes)
 
     def test_a_recording_in_a_state_not_known_here_is_still_a_recording(self):
         for rec in ({"state": "recording"}, {"state": "stopping"}, {"state": None}, {}, {"scope": "house"}):
@@ -330,11 +338,146 @@ class Arbitration(unittest.TestCase):
 
 # ── a state, as light ────────────────────────────────────────────────────
 
+# ── at work where the pipeline's word does not say so ────────────────────
+
+class AtWork(unittest.TestCase):
+    """A turn answered in the owner's own conversation, and a tool in use:
+    what douglas-agent says of them in /voice beside the pipeline's word."""
+
+    def sig(self, word="idle", **more):
+        return db.reading(dict({"state": word, "line": "", "pending": False}, **more))
+
+    def test_a_typed_turn_is_thinking(self):
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True), reach="ok"), ("thinking", "owner"))
+        # and it stands where thinking stands: above a yes that is waited for and work that is out
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True, pending=True, job="running"), reach="ok")[0],
+                         "thinking")
+        # what the room hears and says is still above it
+        for word in ("speaking", "listening"):
+            self.assertEqual(db.arbitrate(self.sig(word, owner_turn=True), reach="ok"), (word, "word"))
+        # and so is everything that was above thinking before
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True, recording={"state": "recording"}),
+                                      reach="ok")[0], "recording")
+        self.assertEqual(db.arbitrate(self.sig("absent", owner_turn=True), reach="ok")[0], "error")
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True), reach="lost")[0], "error")
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True), reach="ok", note="completed")[0], "completed")
+
+    def test_a_tool_in_use_is_shown_inside_a_turn(self):
+        self.assertEqual(db.arbitrate(self.sig("thinking", tool=True), reach="ok"), ("delegated", "tool"))
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True, tool=True), reach="ok"), ("delegated", "tool"))
+        # one seen a moment ago counts the same
+        self.assertEqual(db.arbitrate(self.sig("thinking"), reach="ok", tooled=True), ("delegated", "tool"))
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True), reach="ok", tooled=True), ("delegated", "tool"))
+        # with no turn in hand it is nobody's that this lamp follows
+        self.assertEqual(db.arbitrate(self.sig("idle", tool=True), reach="ok", tooled=True), ("idle", "word"))
+        self.assertEqual(db.arbitrate(self.sig("idle", tool=True, pending=True), reach="ok")[0], "approval")
+        # and nothing it was below before is put under it
+        for word in ("speaking", "listening"):
+            self.assertEqual(db.arbitrate(self.sig(word, tool=True), reach="ok", tooled=True)[0], word)
+        self.assertEqual(db.arbitrate(self.sig("thinking", tool=True, recording={"state": "paused"}),
+                                      reach="ok", tooled=True)[0], "recording")
+        self.assertEqual(db.arbitrate(self.sig("thinking", tool=True), reach="ok", note="completed", tooled=True)[0],
+                         "completed")
+
+    def test_lines_that_are_not_followed(self):
+        only = frozenset({"voice", "deck"})
+        # a tool in a turn on a line this lamp does not follow is not shown
+        self.assertEqual(db.arbitrate(self.sig("thinking", line="editor", tool=True), reach="ok", lines=only,
+                                      tooled=True), ("idle", "word"))
+        self.assertEqual(db.arbitrate(self.sig("thinking", line="voice", tool=True), reach="ok", lines=only),
+                         ("delegated", "tool"))
+        # where lines are named, the owner's conversation is one to name
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True, tool=True), reach="ok", lines=only),
+                         ("idle", "word"))
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True), reach="ok",
+                                      lines=only | {db.OWNER_LINE}), ("thinking", "owner"))
+        self.assertEqual(db.arbitrate(self.sig("idle", owner_turn=True), reach="ok"), ("thinking", "owner"))
+
+    def test_an_agent_that_says_none_of_it_is_read_as_before(self):
+        old = {"state": "thinking", "line": "deck", "pending": False, "page": "", "waiting": None}
+        r = db.reading(old)
+        self.assertEqual((r["tool"], r["tool_uses"], r["owner"]), (False, None, False))
+        self.assertEqual(db.arbitrate(r, reach="ok"), ("thinking", "word"))
+        self.assertEqual(db.arbitrate(db.reading(dict(old, state="idle")), reach="ok"), ("idle", "word"))
+
+    def test_every_reason_has_its_words_for_the_card(self):
+        for sig, kw in ((self.sig("thinking", tool=True), {}), (self.sig("idle", owner_turn=True), {})):
+            self.assertIn(db.arbitrate(sig, reach="ok", **kw)[1], db.WHY)
+
+    def test_a_typed_turn_on_the_lamp_and_back(self):
+        r = Rig(self)
+        r.say("idle")
+        self.assertEqual(r.lamp.shows()[3], r.color("idle"))
+        r.run(3, "idle", owner_turn=True)
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        r.run(1, "idle")
+        self.assertEqual(r.lamp.shows()[3], r.color("idle"))
+        self.assertEqual([(j["state"], j["why"]) for j in r.driver.journal][-3:],
+                         [("idle", "word"), ("thinking", "owner"), ("idle", "word")])
+
+    def test_a_tool_is_shown_for_as_long_as_it_lasts_and_a_moment_more(self):
+        r = Rig(self)
+        r.run(1, "thinking", tool_uses=4)
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        r.run(10, "thinking", tool=True, tool_uses=5)                   # a picture looked at, say
+        self.assertEqual(r.lamp.shows()[3], r.color("delegated"))
+        r.run(db.TOOL_SHOW_S - 0.5, "thinking", tool_uses=5)            # over: still shown for a moment
+        self.assertEqual(r.lamp.shows()[3], r.color("delegated"))
+        r.run(1, "thinking", tool_uses=5)
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        self.assertEqual([j["state"] for j in r.driver.journal], ["thinking", "delegated", "thinking"])
+
+    def test_one_that_began_and_ended_between_two_reads_is_still_seen(self):
+        r = Rig(self)
+        r.run(1, "thinking", tool_uses=4)
+        r.clock.advance(0.5)
+        r.say("thinking", tool_uses=5)                                  # never read as "in use"
+        self.assertEqual(r.lamp.shows()[3], r.color("delegated"))
+        r.run(db.TOOL_SHOW_S + 0.5, "thinking", tool_uses=5)
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+
+    def test_a_count_says_nothing_by_itself(self):
+        r = Rig(self)
+        r.say("thinking", tool_uses=57)                                 # the first read after this started
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        r.clock.advance(0.5)
+        r.say("thinking", tool_uses=2)                                  # his programs restarted: it went back
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        r.clock.advance(db.TOOL_SHOW_S + 3)                             # he was not read for a while
+        r.say("thinking", tool_uses=6)
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        r.clock.advance(0.5)
+        r.say("thinking")                                               # an agent that stopped counting
+        r.clock.advance(0.5)
+        r.say("thinking", tool_uses=1)
+        self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
+        self.assertEqual([j["state"] for j in r.driver.journal], ["thinking"])
+
+    def test_it_ends_with_the_turn(self):
+        r = Rig(self)
+        r.run(1, "thinking", tool=True, tool_uses=1)
+        self.assertEqual(r.lamp.shows()[3], r.color("delegated"))
+        r.clock.advance(0.5)
+        r.say("speaking", tool_uses=1)                                  # he answers: at once, not a moment later
+        self.assertEqual(r.lamp.shows()[3], r.color("speaking"))
+        r.clock.advance(0.5)
+        r.say("idle", tool_uses=1)
+        self.assertEqual(r.lamp.shows()[3], r.color("idle"))
+
+    def test_set_by_hand_and_the_test_stay_above_it(self):
+        r = Rig(self)
+        r.say("idle")
+        self.assertEqual(r.beacon.set_override({"kind": "state", "state": "error", "minutes": 5}), "")
+        r.run(2, "idle", owner_turn=True, tool=True, tool_uses=3)
+        self.assertEqual(r.lamp.shows()[3], r.color("error"))
+        self.assertEqual(r.beacon.desired()["mode"], "manual")
+
+
 class Mapping(unittest.TestCase):
     def test_every_state_has_its_colour_and_way_of_moving(self):
         r = Rig(self)
-        want = {"idle": "Solid", "listening": "Breathe", "thinking": "Breathe", "speaking": "Solid",
-                "delegated": "Chase", "approval": "Breathe", "error": "Solid"}
+        want = {"idle": "Solid", "listening": "Breathe", "thinking": "Breathe", "speaking": "Breathe",
+                "delegated": "Breathe", "approval": "Blink", "error": "Solid"}
         said = {"idle": {}, "listening": {}, "thinking": {}, "speaking": {}, "delegated": {"job": "running"},
                 "approval": {"pending": True}}
         for state, effect in want.items():
@@ -351,33 +494,61 @@ class Mapping(unittest.TestCase):
         m = db.DEFAULT_MAP
         self.assertEqual(set(m), set(db.STATES))
         self.assertEqual({s: m[s]["motion"] for s in m},
-                         {"idle": "steady", "listening": "pulse", "thinking": "breathe", "speaking": "steady",
-                          "recording": "steady", "delegated": "chase", "approval": "pulse", "completed": "steady",
+                         {"idle": "steady", "listening": "pulse", "thinking": "breathe", "speaking": "pulse",
+                          "recording": "steady", "delegated": "pulse", "approval": "blink", "completed": "steady",
                           "error": "steady"})
         self.assertLess(m["idle"]["brightness"], 20)                      # low
-        self.assertLess(m["approval"]["speed"] * 2.55, wled.MOTIONS["pulse"]["speed"])   # a slow pulse
+        self.assertLess(wled.MOTIONS["breathe"]["speed"], wled.MOTIONS["pulse"]["speed"])   # thinking is the slow one
         red, green, blue = (lambda c: c[0]), (lambda c: c[1]), (lambda c: c[2])
         self.assertTrue(red(m["error"]["color"]) == 255 and green(m["error"]["color"]) == 0)
         self.assertTrue(green(m["completed"]["color"]) > 200 and red(m["completed"]["color"]) == 0)
-        self.assertTrue(blue(m["thinking"]["color"]) == 255 and red(m["thinking"]["color"]) == 0)
+
+    def test_the_owners_scheme(self):
+        """Ready solid green, thinking a slow pulse of yellow, speaking a pulse
+        of blue, a tool at work a pulse of purple, a yes waited for blinking
+        amber, an error solid red (2026-12-21)."""
+        m = db.DEFAULT_MAP
+        red, green, blue = (lambda s: m[s]["color"][0]), (lambda s: m[s]["color"][1]), (lambda s: m[s]["color"][2])
+        self.assertEqual([m[s]["motion"] for s in ("idle", "thinking", "speaking", "delegated", "approval", "error")],
+                         ["steady", "breathe", "pulse", "pulse", "blink", "steady"])
+        self.assertTrue(green("idle") > 200 and red("idle") == 0 and blue("idle") < 60)                    # green
+        self.assertTrue(red("thinking") == 255 and green("thinking") >= 170 and blue("thinking") == 0)      # yellow
+        self.assertTrue(blue("speaking") == 255 and red("speaking") == 0 and green("speaking") < 100)       # blue
+        self.assertTrue(blue("delegated") == 255 and 100 <= red("delegated") < 200 and green("delegated") == 0)   # purple
+        self.assertTrue(red("approval") == 255 and 60 <= green("approval") <= 130 and blue("approval") == 0)      # amber
+        self.assertTrue(red("error") == 255 and green("error") == 0 and blue("error") == 0)                 # red
+        self.assertGreaterEqual(green("thinking") - green("approval"), 60)                                   # yellow is not amber
+        self.assertNotIn("speed", m["approval"])                          # a blink at its own pace
+
+    def test_a_recording_looks_like_nothing_else(self):
+        m = db.DEFAULT_MAP
+        self.assertEqual(m["recording"]["motion"], "steady")
+        self.assertGreaterEqual(min(m["recording"]["color"]), 200)        # white: every colour in it
+        for state in db.STATES:
+            if state != "recording":
+                self.assertLessEqual(min(m[state]["color"]), 60, state)   # every other look lacks one
+        looks = [(tuple(m[s]["color"]), m[s]["motion"]) for s in db.STATES]
+        self.assertEqual(len(set(looks)), len(looks))                     # and no two states are one look
 
     def test_effects_are_found_by_name_not_by_number(self):
         r = Rig(self)
         r.say("thinking")
         self.assertEqual(r.lamp.seg[0]["fx"], NAMES.index("Breathe"))
-        shuffled = ["Solid", "Chase", "Breathe"]                         # another firmware's numbering
+        shuffled = ["Solid", "Blink", "Breathe"]                         # another firmware's numbering
         r2 = Rig(self, names=shuffled)
         r2.say("thinking")
         self.assertEqual(r2.lamp.seg[0]["fx"], 2)
-        r2.say("idle", job="running")
+        r2.say("idle", pending=True)
         self.assertEqual(r2.lamp.seg[0]["fx"], 1)
 
     def test_an_effect_the_lamp_lacks_falls_back_and_says_so(self):
-        r = Rig(self, names=["Solid", "Fade", "Scan"])
+        r = Rig(self, names=["Solid", "Fade", "Strobe", "Scan"])
         r.say("thinking")
         self.assertEqual(r.lamp.shows()[2], "Fade")                      # the next candidate for breathing
-        r.say("idle", job="running")
-        self.assertEqual(r.lamp.shows()[2], "Scan")
+        r.say("idle", pending=True)
+        self.assertEqual(r.lamp.shows()[2], "Strobe")                    # and for blinking
+        r.wled.apply({"on": True, "color": [1, 2, 3], "brightness": 50, "motion": "chase"})
+        self.assertEqual(r.lamp.shows()[2], "Scan")                      # and for a chase
         bare = Rig(self, names=["Rainbow", "Solid"])
         bare.say("thinking")
         self.assertEqual(bare.lamp.shows()[2:], ("Solid", bare.color("thinking")))
@@ -490,11 +661,13 @@ class Recording(unittest.TestCase):
         r.say("idle", **self.REC)
         self.assertTrue(self.purple(r))
         for word, more in (("thinking", {}), ("speaking", {}), ("listening", {}), ("idle", {"pending": True}),
-                           ("idle", {"job": "running"}), ("idle", {"completed": True}), ("thinking", {"pending": True})):
+                           ("idle", {"job": "running"}), ("idle", {"completed": True}), ("thinking", {"pending": True}),
+                           ("thinking", {"tool": True, "tool_uses": 3}), ("idle", {"owner_turn": True}),
+                           ("idle", {"owner_turn": True, "tool": True, "tool_uses": 9})):
             r.clock.advance(1)
             r.say(word, **dict(self.REC, **more))
             self.assertTrue(self.purple(r), (word, more))
-        r.clock.advance(1)
+        r.clock.advance(db.TOOL_SHOW_S + 1)                             # (the tool of a moment ago is over too)
         r.say("thinking")                                               # the recording is over
         self.assertEqual(r.lamp.shows()[3], r.color("thinking"))
 
@@ -728,7 +901,7 @@ class Unavailable(unittest.TestCase):
         self.assertEqual(waits, [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0])
 
     def test_a_lamp_that_does_not_answer_in_time(self):
-        r = Rig(self)
+        r = Rig(self, timeout=0.3)
         r.lamp.mode = "hang"
         started = time.monotonic()
         r.say("thinking")
@@ -1131,13 +1304,22 @@ class Transport(unittest.TestCase):
         r.wled.apply({"on": True, "color": [0, 200, 100], "brightness": 50, "motion": "pulse"})
         self.assertEqual((r.lamp.seg[0]["sx"], r.lamp.seg[0]["col"][1]), (wled.MOTIONS["pulse"]["speed"], [0, 0, 0]))
 
+    def test_a_blink_is_the_colour_and_dark(self):
+        r = Rig(self)
+        r.wled.apply({"on": True, "color": [255, 100, 0], "brightness": 60, "motion": "blink"})
+        g = r.lamp.seg[0]
+        self.assertEqual(r.lamp.shows(), (True, bri(60), "Blink", (255, 100, 0)))
+        self.assertEqual((g["sx"], g["ix"], g["col"][1]), (wled.MOTIONS["blink"]["speed"], 128, [0, 0, 0]))
+        self.assertLess(wled.MOTIONS["blink"]["speed"], 230)              # a blink, not a strobe light
+
     def test_health_for_a_screen(self):
         r = Rig(self)
         r.say("thinking")
         h = r.wled.health()
         self.assertEqual((h["online"], h["firmware"], h["leds"], h["limit_ma"], h["signal_pct"]),
                          (True, "17.0.0-standin", 110, 850, 96))
-        self.assertEqual(h["motions"], {"steady": "Solid", "breathe": "Breathe", "pulse": "Breathe", "chase": "Chase"})
+        self.assertEqual(h["motions"], {"steady": "Solid", "breathe": "Breathe", "pulse": "Breathe", "blink": "Blink",
+                                        "chase": "Chase"})
         self.assertNotIn("mac", json.dumps(h))
         self.assertNotIn("192.0.2.50", json.dumps(h))
 
@@ -1305,7 +1487,7 @@ class Program(unittest.TestCase):
             self.fail(f"never: {what} (lamp shows {lamp.shows()})")
 
         thinking, speaking = tuple(db.DEFAULT_MAP["thinking"]["color"]), tuple(db.DEFAULT_MAP["speaking"]["color"])
-        until(lambda: lamp.shows()[2:] == ("Breathe", thinking), "the lamp breathing blue")
+        until(lambda: lamp.shows()[2:] == ("Breathe", thinking), "the lamp breathing in the colour of thinking")
         fake.brief["state"] = "speaking"
         until(lambda: lamp.shows()[3] == speaking, "the lamp following him to speaking")
         until(lambda: os.path.exists(sock), "the door")

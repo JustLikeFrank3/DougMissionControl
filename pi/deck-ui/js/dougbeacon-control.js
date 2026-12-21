@@ -1,5 +1,12 @@
-/* beacon.js — DougBeacon in Mission Control: the lamp that shows what
-   Douglas is doing.
+/* dougbeacon-control.js — DougBeacon in Mission Control: the lamp that
+   shows what Douglas is doing.
+
+   The name is not free to choose. The panel's browser has a content
+   blocker, its lists block by name, and this file was first `beacon.js`,
+   which EasyPrivacy blocks: one blocked module stops every script of the
+   page, and the panel showed its frame and nothing else (2026-12-20).
+   pi/deck-api/test_ui_names.py holds every file and route of the page to
+   that.
 
    dougbeacon, on this Pi, follows Douglas by itself and keeps every rule
    about the lamp; this view only shows what it says and asks for changes.

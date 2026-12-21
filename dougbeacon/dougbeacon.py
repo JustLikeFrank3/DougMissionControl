@@ -26,7 +26,12 @@ What is shown, and what outranks what (the first that holds):
                 reads of his machine have failed for GRACE_S.
     completed   for a few seconds, when his job's own report says it is
                 done and complete. Never on anything less.
-    speaking, listening, thinking   the pipeline's word.
+    speaking, listening   the pipeline's word.
+    thinking    the pipeline's word, or a turn being answered in the owner's
+                own conversation (typed on his phone or Flight Deck), which
+                the pipeline's word never shows.
+                While either is so and a tool of his is in use, or was a
+                moment ago (TOOL_SHOW_S), it is "delegated" instead.
     approval    something of his waits for a yes.
     delegated   his workshop job is running, or his editor has work of his.
     idle
@@ -84,6 +89,8 @@ VERIFY_S = 15.0              # how often the lamp is asked whether it still show
 INFO_S = 60.0                # and how often what the lamp is, is read again
 DEADMAN_S = 60               # the lamp's own timer; 0 leaves it alone
 NOTE_QUIET_S = 5.0           # one "completed" is one flash, however long it is said
+TOOL_SHOW_S = 2.0            # a tool that was in use is shown this long: most are over inside one read
+OWNER_LINE = "owner"         # the owner's own conversation, where DOUGBEACON_LINES names what counts
 MAX_BODY = 16 * 1024
 JOURNAL_KEEP = 40            # what was shown lately, in memory only
 
@@ -92,14 +99,24 @@ WORDS = ("idle", "listening", "thinking", "speaking", "sleeping", "error", "abse
 # The colours and the ways of moving the lamp starts with. Each can be
 # changed from Mission Control; "seconds" is how long a thing shown for a
 # moment stays.
+#
+# Six of them are the owner's scheme of 2026-12-21: ready is solid green,
+# thinking a slow pulse of yellow, speaking a pulse of blue, a tool at work
+# a pulse of purple, a yes that is waited for blinking amber, an error
+# solid red. "A tool at work" is `delegated`: a job of his running, or work
+# handed to his editor, which is what the pipeline says of tools; a tool
+# called inside a turn is not told of apart from "thinking".
+#
+# Purple was the recording's until then. A recording must look like nothing
+# else, so it is white, the one look with every colour in it.
 DEFAULT_MAP = {
-    "idle":      {"color": [0, 200, 255],   "brightness": 12, "motion": "steady"},
+    "idle":      {"color": [0, 220, 30],    "brightness": 12, "motion": "steady"},
     "listening": {"color": [255, 0, 200],   "brightness": 60, "motion": "pulse"},
-    "thinking":  {"color": [0, 60, 255],    "brightness": 60, "motion": "breathe"},
-    "speaking":  {"color": [255, 170, 90],  "brightness": 70, "motion": "steady"},
-    "recording": {"color": [140, 0, 255],   "brightness": 80, "motion": "steady"},
-    "delegated": {"color": [0, 170, 140],   "brightness": 45, "motion": "chase"},
-    "approval":  {"color": [255, 140, 0],   "brightness": 60, "motion": "pulse", "speed": 28},
+    "thinking":  {"color": [255, 190, 0],   "brightness": 60, "motion": "breathe"},
+    "speaking":  {"color": [0, 60, 255],    "brightness": 70, "motion": "pulse"},
+    "recording": {"color": [255, 255, 255], "brightness": 80, "motion": "steady"},
+    "delegated": {"color": [150, 0, 255],   "brightness": 60, "motion": "pulse"},
+    "approval":  {"color": [255, 100, 0],   "brightness": 60, "motion": "blink"},
     "completed": {"color": [0, 220, 60],    "brightness": 70, "motion": "steady", "seconds": 5},
     "error":     {"color": [255, 0, 0],     "brightness": 70, "motion": "steady"},
 }
@@ -115,7 +132,8 @@ WHY = {"recording": "a meeting is being recorded", "paused": "a recording is pau
        "absent": "his voice pipeline is not running", "silent": "Douglas did not answer",
        "error": "his pipeline reports an error", "completed": "his job finished, done and complete",
        "pending": "something of his waits for a yes", "job": "his workshop job is running",
-       "editor": "his editor has work of his", "word": "his pipeline's word"}
+       "editor": "his editor has work of his", "word": "his pipeline's word",
+       "tool": "a tool of his is in use", "owner": "he is answering a typed question"}
 
 
 def log(msg: str) -> None:
@@ -135,7 +153,15 @@ def reading(brief) -> dict | None:
     rec = brief.get("recording")
     waiting = brief.get("waiting")
     line = brief.get("line")
+    uses = brief.get("tool_uses")
     return {"word": brief["state"],
+            # That a tool of his is in use, how many have been (so that one
+            # which began and ended between two reads is still noticed), and
+            # that the owner's own conversation is answering. An agent that
+            # says none of this is read as before.
+            "tool": brief.get("tool") is True,
+            "tool_uses": uses if type(uses) is int and uses >= 0 else None,
+            "owner": brief.get("owner_turn") is True,
             "line": line if isinstance(line, str) and re.fullmatch(r"[a-z]{1,16}", line) else "",
             "recording": ("paused" if rec.get("state") == "paused" else "recording") if isinstance(rec, dict) else "",
             "pending": brief.get("pending") is True,
@@ -144,11 +170,13 @@ def reading(brief) -> dict | None:
             "completed": brief.get("completed") is True}
 
 
-def arbitrate(sig: dict | None, *, reach: str, lines: frozenset = frozenset(), note: str = "") -> tuple[str, str]:
+def arbitrate(sig: dict | None, *, reach: str, lines: frozenset = frozenset(), note: str = "",
+              tooled: bool = False) -> tuple[str, str]:
     """What Douglas's own state says the lamp shows, before anything set by
     hand: (state, why). `reach` is "ok", "starting" (nothing read yet, and
     not long enough to say so) or "lost". "" for the state means nothing is
-    known yet and the lamp is left as it is."""
+    known yet and the lamp is left as it is. `tooled` says a tool of his was
+    seen in use a moment ago."""
     if reach == "starting" or (sig is None and reach == "ok"):
         return "", ""
     if reach == "lost" or sig is None:
@@ -160,8 +188,17 @@ def arbitrate(sig: dict | None, *, reach: str, lines: frozenset = frozenset(), n
     if note in STATES:
         return note, note
     quiet = bool(lines) and bool(sig["line"]) and sig["line"] not in lines
-    if sig["word"] in ("speaking", "listening", "thinking") and not quiet:
+    if sig["word"] in ("speaking", "listening") and not quiet:
         return sig["word"], "word"
+    # A turn in hand: on a line of the pipeline's, or in the owner's own
+    # conversation. A tool counts only inside one: with no turn that this
+    # lamp follows, it is some other line's.
+    house = sig["word"] == "thinking" and not quiet
+    owner = sig.get("owner", False) and (not lines or OWNER_LINE in lines)
+    if house or owner:
+        if sig.get("tool", False) or tooled:
+            return "delegated", "tool"
+        return "thinking", "word" if house else "owner"
     if sig["pending"]:
         return "approval", "pending"
     if sig["job"] == "running":
@@ -324,6 +361,7 @@ class Beacon:
         self.was_completed = False
         self.note: tuple[str, float] | None = None    # (state, until) on the monotonic clock
         self.note_at = -1e9
+        self.tool_at = -1e9                           # monotonic: a tool of his was last seen in use
         self.override: dict | None = None
         self.override_path = override_path
         self.test: dict | None = None
@@ -347,6 +385,13 @@ class Beacon:
                 self.note = ("completed", now + self.settings.entry("completed")["seconds"])
                 self.note_at = now
             self.was_completed = r["completed"]
+            # A tool in use now, or one more than at the read before: one
+            # that began and ended in between. Only against a read that is
+            # itself fresh: after a gap, or a restart at either end, the
+            # count is taken as it stands and says nothing.
+            was = self.sig["tool_uses"] if self.sig and now - (self.sig_at or -1e9) <= TOOL_SHOW_S else None
+            if r["tool"] or (was is not None and r["tool_uses"] is not None and r["tool_uses"] > was):
+                self.tool_at = now
             self.sig, self.sig_at, self.sig_wall, self.miss = r, now, self.wall(), ""
             self.silent_s, self.polled_at = 0.0, now
         return True
@@ -481,7 +526,8 @@ class Beacon:
             if self.test and now - self.test["start"] >= len(self.test["steps"]) * self.test["step_s"]:
                 self.test = None
             reach = self.reach()
-            state, why = arbitrate(self.sig, reach=reach, lines=self.lines, note=self.note[0] if self.note else "")
+            state, why = arbitrate(self.sig, reach=reach, lines=self.lines, note=self.note[0] if self.note else "",
+                                   tooled=now - self.tool_at < TOOL_SHOW_S)
             runtime = {"state": state, "why": why}
             if state == "recording":
                 # Above the test and above what was set by hand. A test that
