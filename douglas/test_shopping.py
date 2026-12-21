@@ -1257,6 +1257,47 @@ class ServiceFixtures(unittest.TestCase):
         self.assertEqual(self.shopping("research_status",id=job["id"])["job"]["state"], "cancelled")
         self.assertFalse(self.shopping("research", product="Private my password")["ok"])
         self.assertFalse(self.shopping("research", product="Public Item", transcript="hidden")["ok"])
+    def test_the_one_database_connection_is_never_used_without_the_guard(self):
+        # A job's own thread and the thread answering a call share one connection. Two threads in
+        # it at once is an error that shows up one run in many (it failed a job on CI once), so
+        # this does not wait for the collision: every use of the connection is looked at.
+        store, loose = self.store, []
+
+        class Watched:
+            def __init__(self, db):
+                self.db = db
+
+            def seen(self, name):
+                if not store.guard._is_owned():
+                    loose.append((threading.current_thread().name, name))
+
+            def __getattr__(self, name):
+                self.seen(name)
+                return getattr(self.db, name)
+
+            def __enter__(self):
+                self.seen("with")
+                return self.db.__enter__()
+
+            def __exit__(self, *args):
+                return self.db.__exit__(*args)
+        real, store.db = store.db, Watched(store.db)
+        try:
+            self.release.set()
+            job = self.shopping("research", product="Model X146", mode="prices")["job"]
+            until = time.monotonic() + 5
+            while self.shopping("research_status", id=job["id"])["job"]["state"] in ("queued", "running"):
+                self.assertLess(time.monotonic(), until)
+                time.sleep(0.01)
+            watch = self.shopping("create_watch", product="Model X146", currency="USD", region="US", target=125)
+            self.shopping("list_watches")
+            self.shopping("cancel_watch", id=watch["id"])
+            self.shopping("worker")
+            store.expire()
+        finally:
+            store.db = real
+        self.assertEqual(loose, [])
+
     def test_a_request_keeps_its_parts_and_the_worker_says_what_he_takes(self):
         me = self.shopping("worker")["worker"]
         self.assertEqual((me["parts"], me["apis"], me["version"]),

@@ -262,7 +262,10 @@ class Store:
             held = None
             try:
                 # A price watch looks again and again and keeps what it saw: a shop's API is not asked for it.
-                watched = bool(self.row(ident)["watch"])
+                # (Read with the guard held, as everything that touches the one connection is: this
+                # thread and the one answering a status call must not be in it at once.)
+                with self.guard:
+                    watched = bool(self.row(ident)["watch"])
                 result = self.research.run(request, raw, progress, checkpoint, not watched)
                 state, error = "completed", None
                 # What the APIs answered is taken out of the findings before anything is written: the
