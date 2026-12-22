@@ -129,6 +129,28 @@ def ranked_excerpts(page, product, limit=3, longest=500):
     return [row[:360] for row in scored[:limit]]
 
 
+# Words of a question that say nothing of its subject: a line is not about the subject for having one.
+FILLER = {"about", "an", "are", "as", "at", "be", "between", "by", "can", "do", "does", "from", "how", "in", "into",
+          "is", "it", "its", "of", "on", "or", "that", "this", "to", "use", "using", "what", "when", "which", "why"}
+
+
+def study_excerpts(page, subject, limit):
+    """What a source says of a subject: the lines that say most about it, in the order they stand.
+    A line counts for each word of the subject it has, and a word counts for more the fewer lines
+    of this page have it: on a page about SQLite every line says SQLite, and the lines wanted are
+    the ones that say the rest. A heading says nothing by itself and is passed over."""
+    wanted = (terms(subject) - SMALL - FILLER) or terms(subject)
+    desc = page.meta.get("og:description") or page.meta.get("description", "")
+    rows = [row for row in dict.fromkeys([desc, *page.blocks]) if 40 <= len(row) <= 1500 and not row.startswith("#")]
+    has = [wanted & terms(row) for row in rows]
+    lines = {word: sum(word in found for found in has) for word in wanted}
+    # A line of code or a name by itself says less of a subject than a sentence does.
+    said = lambda row: 1 if len(re.findall(r"[^\W\d_]{2,}", row)) >= 6 else 0.5
+    weight = lambda index: said(rows[index]) * sum(1 / lines[word] for word in has[index])
+    best = sorted((index for index, found in enumerate(has) if found), key=weight, reverse=True)[:limit]
+    return [rows[index][:360] for index in sorted(best)]
+
+
 def dollars(price):
     if isinstance(price, bool) or not isinstance(price, (float, int, str)):
         return None
@@ -581,8 +603,15 @@ class Research:
             if listing:
                 direct_page = page
             wanted = terms(target or product) - SMALL
+            # A product is named near the top of its page; a subject may come up anywhere in a document.
+            near = page.blocks[:400 if request.mode == "study" else 40]
             if (not listing and wanted and not list(product_nodes(page)) and not wanted & terms(title)
-                    and not any(wanted & terms(row) for row in page.blocks[:40])):
+                    and not any(wanted & terms(row) for row in near)):
+                if standing.reads:
+                    # What its own interface gave is the document, and the document says nothing of
+                    # the subject: nothing was refused, and the next thing it found is still read.
+                    attempts[-1]["status"] = "no_matches"
+                    return None
                 # A page that came back and says nothing of the product (a shop's "are you a person"
                 # page under an ordinary title): it was not read, and it is not a source.
                 attempts[-1]["status"] = "unsupported_interaction"
@@ -601,7 +630,7 @@ class Research:
             source = {"url": landed, "retrieved_at": utc(), "quality": quality, "access": stands.access,
                       "method": API if stands.reads else PAGES, "title": clean(title, 150),
                       # A study keeps more of what a source says, and of its longer paragraphs the start.
-                      "excerpts": (ranked_excerpts(page, target or product, STUDY_EXCERPTS, 1500)
+                      "excerpts": (study_excerpts(page, target or product, STUDY_EXCERPTS)
                                    if request.mode == "study" else ranked_excerpts(page, target or product))}
             if stands.credit:
                 source["credit"] = stands.credit        # what its terms ask to be said with what came from it
@@ -700,11 +729,12 @@ class Research:
                             break
             # A study turns to the open web only where the approved sources gave it little: what a
             # web search finds is mostly sources nobody here has reviewed.
-            if not (request.mode == "study" and sum(s["access"] != UNREVIEWED for s in sources) >= STUDY_ENOUGH):
+            enough = request.mode == "study" and sum(s["access"] != UNREVIEWED for s in sources) >= STUDY_ENOUGH
+            if not enough:
                 for suffix in TASKS[request.mode]:
                     search(combined, suffix)
             # An empty result or rejection still gets a shorter variant and a distinct search path.
-            if seed and (not sources or not any(related(seed, s["title"]) for s in sources)):
+            if seed and not enough and (not sources or not any(related(seed, s["title"]) for s in sources)):
                 shorter = re.sub(r"\b(?:used|new|genuine|replacement|original|aftermarket|compatible)\b", "", seed, flags=re.I)
                 search(" ".join(shorter.split()) or seed, "")
             alternate = re.sub(r"\bvisor\b", "face shield", combined, flags=re.I)

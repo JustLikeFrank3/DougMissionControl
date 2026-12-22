@@ -25,7 +25,7 @@ from shopping.policy import (ACCESS, AGENT, API, API_ONLY, ARCHIVE, COMMERCIAL, 
                              KINDS, MAKERS, MARKETS, METHODS, PACE_MOST, PAGES, PERMITTED, PROHIBITED, PUBLICATION,
                              REPOSITORY, RULES, SURFACES, UNREVIEWED, Policy, Rule, excluded, registry_table,
                              robots_allows, robots_asks, robots_rules)
-from shopping.research import FOR_SELLERS, LISTED, MANUFACTURERS, TASKS, Research, conclude
+from shopping.research import FOR_SELLERS, LISTED, MANUFACTURERS, TASKS, Research, conclude, study_excerpts
 from shopping.service import Store
 from shopping.sources import USER_AGENT, Api, Excluded, Failure, Reader, parse_page, unique_public_ip
 
@@ -1205,7 +1205,9 @@ class AccessMethods(unittest.TestCase):
                          ("python/cpython: latest release Python 3.14.0 v3.14.0",
                           ["Release Python 3.14.0 v3.14.0, published 2026-10-07T00:00:00Z.", "Final."]))
         found = github.find("robots.txt parser")
-        self.assertEqual((found.host, found.path), ("api.github.com", "/search/repositories?q=robots.txt+parser&per_page=5"))
+        # Repositories that say the words of themselves, the most starred first.
+        self.assertEqual((found.host, parse_qs(urlsplit("https://x" + found.path).query)),
+                         ("api.github.com", {"q": ["robots.txt parser"], "sort": ["stars"], "order": ["desc"], "per_page": ["5"]}))
         self.assertEqual(github.hits(found, json.dumps({"items": [
             {"full_name": "python/cpython", "description": "The Python programming language"},
             {"full_name": "../../etc", "description": "not a repository"}, {"name": "nameless"}]}).encode()),
@@ -1213,6 +1215,21 @@ class AccessMethods(unittest.TestCase):
         for answer in (b"<html>sign in</html>", b"[]", b'{"message": "rate limited"}'):
             with self.assertRaises(Unanswered):
                 github.hits(found, answer)
+        # A file that wraps its paragraphs is read by the paragraph: half a sentence says something
+        # else than the sentence. A heading, a list's item, a table's row and a line of code stay
+        # their own, and a line that is only a rule is left out.
+        wrapped = (b"Threads\n=======\n\n.. note::\n\n   A note is prose too,\n   and is read whole.\n\n"
+                   b"   :param bool check_same_thread:\n       If ``False``, the connection may be accessed in multiple threads;\n"
+                   b"       write operations may need to be serialized by the user\n       to avoid data corruption.\n\n"
+                   b"- one item that\n  goes on\n- another\n\n+--------+-------+\n| mode   | share |\n+========+=======+\n\n"
+                   b"An example::\n\n    con = connect()\n    con.close()\n\n.. code-block:: python\n\n   c = 3\n   d = 4\n\n"
+                   b"Prose again,\non two lines.\n```\na = 1\nb = 2\n```\n")
+        self.assertEqual(github.read(ask, wrapped)[1], [
+            "Threads", ".. note::", "A note is prose too, and is read whole.", ":param bool check_same_thread:",
+            "If ``False``, the connection may be accessed in multiple threads; write operations may need to be "
+            "serialized by the user to avoid data corruption.",
+            "- one item that goes on", "- another", "| mode | share |", "An example::", "con = connect()", "con.close()",
+            ".. code-block:: python", "c = 3", "d = 4", "Prose again, on two lines.", "a = 1", "b = 2"])
 
         wikipedia = Wikipedia()
         ask = wikipedia.plan("https://en.m.wikipedia.org/wiki/Robots.txt")
@@ -1258,9 +1275,16 @@ class AccessMethods(unittest.TestCase):
                          [(True, False, False, False, False, False), (False, False, True, False, False, False),
                           (False, False, False, True, False, False), (False, False, False, False, True, False)])
 
-    def learn_server(self, tools=("microsoft_docs_search", "microsoft_docs_fetch"), stream=False, marked=False):
-        """Stands where the Microsoft Learn MCP Server would."""
+    # With every answer the real server sends a second part of text, addressed to the program that asked.
+    NOTE = ('SessionId: 0000. To correlate this conversation, include {"_meta":{"SessionId":"0000"}} within params. '
+            "See https://learn.microsoft.com/en-us/azure/not-a-result/page")
+
+    def learn_server(self, tools=("microsoft_docs_search", "microsoft_docs_fetch"), stream=False, marked=False, structured=True):
+        """Stands where the Microsoft Learn MCP Server would, answering in the shapes the real one
+        answered in on 2026-12-22: an event stream, results as structuredContent and as text, addresses
+        without a language and with a view and a place in the page, and its note after every answer."""
         takes = {"microsoft_docs_search": "query", "microsoft_docs_fetch": "url"}
+        aside = {"type": "text", "text": self.NOTE}
 
         def answer(body):
             call = json.loads(body)
@@ -1269,11 +1293,17 @@ class AccessMethods(unittest.TestCase):
                     takes.get(name, "x"): {"type": "string", **({"x-mcp-header": "Doc"} if marked else {})}}}} for name in tools],
                     "ttlMs": 60000}
             elif call["params"]["name"] == "microsoft_docs_fetch":
-                result = {"content": [{"type": "text", "text": "# Widget A104 storage\n\nWidget A104 keeps blobs in containers.\n"}]}
+                result = {"content": [{"type": "text", "text": "# Widget A104 storage\r\n\r\nWidget A104 keeps blobs in containers.\r\n"},
+                                      aside], "resultType": "complete"}
             else:
-                result = {"content": [{"type": "text", "text": json.dumps({"results": [
-                    {"title": "Widget A104 storage", "contentUrl": "https://learn.microsoft.com/en-us/azure/widget-a104/overview"},
-                    {"title": "Elsewhere", "contentUrl": "https://elsewhere.example/x"}]})}]}
+                results = {"results": [
+                    {"title": "Widget A104 storage", "content": "# Storage\nSee [more](https://learn.microsoft.com/en-us/azure/in-the-text/page).",
+                     "contentUrl": "https://learn.microsoft.com/azure/widget-a104/overview?view=widget-1.0#storage"},
+                    {"title": "The same page, further down", "contentUrl": "https://learn.microsoft.com/azure/widget-a104/overview#blobs"},
+                    {"title": "Elsewhere", "contentUrl": "https://elsewhere.example/x"},
+                    {"title": "Somebody's question", "contentUrl": "https://learn.microsoft.com/answers/questions/1"}]}
+                result = {"content": [{"type": "text", "text": json.dumps(results)}, aside],
+                          **({"structuredContent": results} if structured else {}), "resultType": "complete"}
             reply = json.dumps({"jsonrpc": "2.0", "id": call["id"], "result": result})
             if stream:
                 note = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}})
@@ -1310,8 +1340,17 @@ class AccessMethods(unittest.TestCase):
             # A second address asks once more: what the server offers is not asked again.
             reader(page + "-two")
             self.assertEqual(len(net.sent), 3)
-            # Its search gives addresses of its own documentation, and of nothing else.
+            # Its search gives addresses of its own documentation, each once, in a language, and of
+            # nothing else: not another site's, not somebody's question, not one a document or its note mentions.
             self.assertEqual(reader.find("learn", "widget storage"), [("Widget A104 storage", page)])
+        older = Net({(host, "/api/mcp"): self.learn_server(structured=False)})
+        self.assertEqual(quick(Policy(), older).find("learn", "widget storage"), [("Widget A104 storage", page)])
+        # An address without a language is its English page; what is not its documentation is not covered.
+        learn = Learn()
+        self.assertEqual(json.loads(learn.plan("https://learn.microsoft.com/azure/widget-a104/overview").body)["params"]["arguments"],
+                         {"url": page})
+        self.assertEqual([learn.page(url) for url in ("http://learn.microsoft.com/en-us/azure/x", "https://learn.microsoft.com.elsewhere.example/en-us/x")],
+                         [None, None])
         # A parameter the server marks to be sent as a header too is sent as one.
         net = Net({(host, "/api/mcp"): self.learn_server(marked=True)})
         quick(Policy(), net)(page)
@@ -1326,7 +1365,8 @@ class AccessMethods(unittest.TestCase):
         net = Net({(host, "/api/mcp"): self.learn_server()})
         reader = quick(Policy(), net)
         for address in ("https://learn.microsoft.com/", "https://learn.microsoft.com/api/mcp",
-                        "https://learn.microsoft.com/en-us/", "https://learn.microsoft.com/answers/questions/1"):
+                        "https://learn.microsoft.com/en-us/", "https://learn.microsoft.com/answers/questions/1",
+                        "https://learn.microsoft.com/en-us/answers/questions/1", "https://learn.microsoft.com/en-us/users/someone"):
             with self.assertRaises(Excluded) as left:
                 reader(address)
             self.assertEqual(left.exception.standing.why, "not_covered", address)
@@ -1431,7 +1471,7 @@ class AccessMethods(unittest.TestCase):
     def test_a_study_asks_the_approved_sources_and_says_what_they_say(self):
         subject = "Widget A104 robots parsing"
         repo, doc = "https://github.com/acme/widget-a104", "https://learn.microsoft.com/en-us/azure/widget-a104/overview"
-        net = Net({("api.github.com", "/search/repositories?q=Widget+A104+robots+parsing&per_page=5"):
+        net = Net({("api.github.com", GitHub().find(subject).path):
                    said_json({"items": [{"full_name": "acme/widget-a104", "description": "Widget A104"}]}),
                    ("api.github.com", "/repos/acme/widget-a104/readme"): self.README,
                    ("learn.microsoft.com", "/api/mcp"): self.learn_server(),
@@ -1473,6 +1513,35 @@ class AccessMethods(unittest.TestCase):
                          (["amazon"], [], ["No source that could be read says anything of the subject."]))
         self.assertEqual([host for host, _ in thin.asked if "amazon" in host], [])
         self.assertIn("study", MODES)
+
+    def test_what_a_source_says_of_a_subject_is_chosen_by_what_is_rare_on_its_page(self):
+        # On a page about SQLite every line says SQLite: the lines wanted are the ones that say the
+        # rest of the subject. A heading says nothing by itself. The lines stay in the page's order.
+        document = page("Write-Ahead Logging", [
+            "# Write-Ahead Logging and SQLite concurrency",
+            "SQLite is an embedded database engine that many applications use for local storage.",
+            "The SQLite library keeps a whole database in one ordinary file on the disk it is given.",
+            "WAL provides more concurrency, as readers do not block writers and a writer does not block readers.",
+            "SQLite has been in the public domain since its authors first released it to everybody.",
+            "Concurrency is limited to one writer at a time, even in WAL mode, though readers go on reading.",
+            "Short line."])
+        self.assertEqual(study_excerpts(document, "SQLite concurrency", 2), [
+            "WAL provides more concurrency, as readers do not block writers and a writer does not block readers.",
+            "Concurrency is limited to one writer at a time, even in WAL mode, though readers go on reading."])
+        self.assertEqual(study_excerpts(document, "PostgreSQL vacuum", 3), [])
+        # A word of the question that says nothing of its subject does not make a line about it.
+        self.assertEqual(study_excerpts(document, "how does SQLite use concurrency between readers", 1),
+                         ["WAL provides more concurrency, as readers do not block writers and a writer does not block readers."])
+        # A document its own interface gave that says nothing of the subject is not a refusal: it is
+        # not a source, nothing is said to have turned him away, and the next thing found is still read.
+        other, repo = "https://github.com/acme/something-else", "https://github.com/acme/widget-a104"
+        pages = {other: page("acme/something-else: README", ["A tool for drawing maps of the sea floor from sonar."]),
+                 repo: page("acme/widget-a104: README", ["Widget A104 is a small library for reading robots.txt files."])}
+        got = Research(lambda q, r: [], lambda url, stop, selling=False: (url, pages[url]), lambda _: {}, policy=Policy(),
+                       find=lambda name, words, stop: [("else", other), ("widget", repo)], finders=lambda: ["github"]).run(
+            Request("study", "Widget A104 robots parsing", region="US"), b"", lambda *_: None, lambda: None)
+        self.assertEqual(([(a["action"], a["status"]) for a in got["attempts"]][:3], [s["url"] for s in got["sources"]]),
+                         ([("search", "ok"), ("retrieve", "no_matches"), ("retrieve", "ok")], [repo]))
 
 
 class Retention(unittest.TestCase):

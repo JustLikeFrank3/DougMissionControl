@@ -72,8 +72,8 @@ Four sources were first approved for their webpages on a reading of their terms 
 
 | Source | Interface | What an address becomes | What its documentation asks | Stands |
 |---|---|---|---|---|
-| GitHub | its REST API, `api.github.com`, without signing in | a repository's address: its README. A file's address (`/blob/<branch>/<path>`): the file. `/releases`: the latest release. Its search: repositories | 60 requests an hour and ten searches a minute from one address; a `User-Agent` naming the program; after a 403 or 429 nothing more until the time it gives. Its acceptable use policies say what is had through the API is not scraping and is under the API terms | may be asked |
-| Microsoft Learn | the Microsoft Learn MCP Server, `learn.microsoft.com/api/mcp`, without signing in | a documentation page's address (`/<language>/...`): the page as text, by its tool `microsoft_docs_fetch`. Its search: `microsoft_docs_search` | the Learn terms of use; tools are listed before one is called and are not taken for granted; rate limits are not published | may be asked |
+| GitHub | its REST API, `api.github.com`, without signing in | a repository's address: its README. A file's address (`/blob/<branch>/<path>`): the file. `/releases`: the latest release. Its search: repositories that say the words of themselves, the most starred first | 60 requests an hour and ten searches a minute from one address; a `User-Agent` naming the program; after a 403 or 429 nothing more until the time it gives. Its acceptable use policies say what is had through the API is not scraping and is under the API terms | may be asked |
+| Microsoft Learn | the Microsoft Learn MCP Server, `learn.microsoft.com/api/mcp`, without signing in | a documentation page's address: the page as text, by its tool `microsoft_docs_fetch` (an address that names no language is its English page; questions and answers, people's pages and the site's own are not documentation and are not covered). Its search: `microsoft_docs_search` | the Learn terms of use; tools are listed before one is called and are not taken for granted; rate limits are not published | may be asked |
 | Wikipedia | the MediaWiki REST API on the wiki, `/w/rest.php/v1` | an article's address: the article. Its search: articles | a `User-Agent` that names the program and says how its owner can be reached; requests one after another; a wait after a 429 or 503; credit under CC BY-SA 4.0 | **waits for a contact** |
 | PubMed | NCBI's E-utilities, `eutils.ncbi.nlm.nih.gov` | a record's address: its citation and abstract. Its search: records | no more than three requests a second; the program's name and its owner's mailbox with each request; credit to the National Library of Medicine | **waits for a contact that is a mailbox** |
 
@@ -84,6 +84,7 @@ How they are held to that:
 - *A page cannot lead to the page.* A page that sends the reader on to one of these sources hands the address to its access method.
 - *Told to wait, it waits.* After a 403, 429 or 503 nothing more is asked of that interface until the time it gave (`Retry-After`, or GitHub's reset time), or a minute where it gave none, and never longer than an hour. At least a second is left between two questions to one interface, whichever job is asking.
 - *Microsoft Learn's tools are asked for first.* The method lists the server's tools and goes on only if it offers the two it uses, each taking what the method gives it. A server that offers something else is not guessed at. The method speaks the Model Context Protocol's revision of 2026-07-28 (each request whole in itself, no session), which the server's release notes say it speaks.
+- *What the server says to the program is not the document.* With every answer the server sends a second piece of text addressed to the program that asked: a session id, and an instruction to send it back with later requests. That piece is never passed on as what the source says, and it is not obeyed: nothing in the server's documentation asks for it, and the worker keeps no session. An address is taken only from a search result's own field for it, never picked out of a document's text.
 - *Nothing signs in.* No key, token or account is used by any of the four. GitHub's limit without a token is 60 requests an hour; that is what the worker has.
 - *The credit goes with the text.* Wikipedia's licence, the National Library of Medicine and Microsoft ask to be credited. Douglas's program says the credit under his reply from this table, by where a source is, and never from what came with the job.
 
@@ -172,9 +173,12 @@ A kind of work about a subject and not a product: `mode: study`, the subject in 
 - It asks the approved sources first: each one whose interface has a search is asked for the subject, and two of what each finds are read, through the interface.
 - It searches the open web only where that gave fewer than three sources. What a web search finds is put to the policy like any address: a commercial source nobody reviewed is never read, an unreviewed one of another kind is read where its `robots.txt` allows and is said to be unreviewed.
 - Its findings are the sources with what they say: up to five excerpts of each, each with its address, when it was retrieved, how the source stands, the method it was read by (`pages` or `api`), its kind, and the credit its terms ask for. Nothing is said of models, prices or sellers.
+- An excerpt is a line of the source that has words of the subject. A word counts for more the fewer lines of that source have it (on a page about SQLite every line says SQLite; the lines wanted say the rest), a sentence counts for more than a line of code or a name alone, a heading is passed over, and the excerpts stay in the order the source has them.
+- A file read through an interface (a README, a page of documentation kept in a repository) is read by the paragraph, as a page is: lines indented alike are one paragraph, while a heading, an item of a list, a row of a table and a line of code each stay their own.
+- A document an interface gave that says nothing of the subject is not a source and is not a refusal: the next thing found is still read.
 - Douglas is handed a little of what each source says with the findings (as somebody else's words, quoted), and his program says the credit and which sources were read with nobody having read their terms under his reply.
 
-Its limits: the worker does not answer the question, it gathers what the sources say; excerpts are chosen by the subject's words, not by understanding; an approved source that is read as pages and has no search of its own (the Python documentation, the RFC Editor, SQLite) is reached only by an address the owner gives or by the web search.
+Its limits: the worker does not answer the question, it gathers what the sources say; excerpts are chosen by the subject's words, not by understanding, and words are matched as they are written ("shared" does not find "share"); what a source's own search finds is that source's judgement of what is relevant, and GitHub's finds whatever repositories describe themselves in those words, whoever wrote them: "repository" says where a thing was read, not that it is an authority; an approved source that is read as pages and has no search of its own (the Python documentation, the RFC Editor, SQLite) is reached only by an address the owner gives or by the web search.
 
 ## Left out is not refused
 
@@ -216,7 +220,7 @@ The four approvals that depended on how a sentence was read (GitHub, Wikipedia, 
 
 1. *A contact.* Until `DOUG_SHOPPING_CONTACT` is set the worker asks nothing of Wikipedia or PubMed, and until `DOUGLAS_CONTACT` is set neither does Douglas's page reader. It is the owner's to choose and set; none is in the repository.
 2. *Douglas's own Wikipedia lookup* asks Wikipedia's Action API under his name with no contact, as it always has. It is not his page reader and was not changed. By the reading above it should wait for a contact too.
-3. *The access methods against the real interfaces.* See "What was run" below.
+3. *The access methods against the real interfaces.* GitHub's and Microsoft Learn's were run: see "What was run" below. Wikipedia's and PubMed's have never asked the real interface anything, and will not until a contact is set.
 4. *Douglas's part of a study.* What he is handed and what his tool says of the new kind of work are tested as the program's own text. Whether his model chooses it, and what he says with it, is not tested: that needs his model, on his machine.
 5. *The makers.* Sixteen makers' sites are closed as commercial sources nobody has reviewed. Each needs its terms read to get a row of its own. A seventeenth, NVIDIA's, were read, and forbid it.
 6. *Local archives:* everything under that heading.
@@ -226,7 +230,38 @@ The four approvals that depended on how a sentence was read (GitHub, Wikipedia, 
 
 ## What was run
 
-Every test of the access methods, of `robots.txt` in Douglas's reader and of a study uses a stand-in for the network: no test asks a real interface or a real site anything. Nothing here is deployed to the worker's machine or to Douglas.
+**In the tests.** Every test of the access methods, of `robots.txt` in Douglas's reader and of a study uses a stand-in for the network: no test asks a real interface or a real site anything. Since the run below, the stand-in for Microsoft Learn's server answers in the shapes the real one answered in.
+
+**Against the real sources, on 2026-12-22.** Two small studies were run from this branch on a development machine: the worker's own server on loopback with a throwaway database, the job handed over by Douglas's own client code (`start`, then `status`), the worker's own reader with the house policy as shipped. No contact was set, no search key, no model. Nothing was deployed, so this is not the worker's machine and not Douglas: his model never saw the findings.
+
+| | "SQLite write-ahead logging concurrency", given `https://www.sqlite.org/wal.html` | "Python sqlite3 connection shared between threads", given the address of `Doc/library/sqlite3.rst` in `python/cpython` on GitHub |
+|---|---|---|
+| Asked, in order | `www.sqlite.org/robots.txt`, then the page; GitHub's API: one search, two READMEs; Microsoft Learn's MCP server: its tools, one search, two pages | GitHub's API: the file, one search (nothing found); Microsoft Learn's MCP server: its tools, one search, two pages |
+| Hosts | `www.sqlite.org`, `api.github.com`, `learn.microsoft.com` | `api.github.com`, `learn.microsoft.com` |
+| Time | about 7 seconds | about 6 seconds |
+| Found | 5 sources, all from the registry: SQLite's own page (pages), two repositories' READMEs (API), two Learn pages (API) | 3 sources, all from the registry: the file (API), two Learn pages (API) |
+| The most useful thing it said | SQLite's page: "WAL provides more concurrency as readers do not block writers and a writer does not block readers." | The file: with `check_same_thread` false "the connection may be accessed in multiple threads; write operations may need to be serialized by the user to avoid data corruption" |
+| Left out or refused | nothing | nothing |
+| What Douglas would be handed | 3,245 characters: each source with its address, standing, method and two lines of what it says (each cut at 260 characters); credit "Microsoft Learn, © Microsoft" | 2,336 characters, the same shape and credit |
+
+Neither Wikipedia nor PubMed was asked anything: both wait for a contact, and the worker said so at its start.
+
+What the first run got wrong, and what was changed for it (each with a test):
+
+1. *Microsoft Learn's search found pages and the worker could read none of them.* The server gives addresses without a language (`/dotnet/...`), with a view and a place in the page; the method only took addresses that named a language. Worse, it then picked an address out of a document's text (`/en-us/ef/core/`, a link inside a result) and asked for that. Now an address without a language is the English page, and an address comes only from a result's own field.
+2. *The server's note to the program was read as part of the page.* See "What the server says to the program is not the document" above.
+3. *A page that did not say the subject in its first forty lines was taken for a refusal* ("the site asked for a person"), and the whole source was shut for the job. That rule is for a shop's page; a document may say its subject anywhere, and one that never does is simply not a source.
+4. *The excerpts were the lines with the most common word.* On SQLite's page that was any line saying SQLite; the sentence about readers and writers was not among them. See how an excerpt is chosen, above.
+5. *A file's sentences were cut where the file wraps its lines.* "If ``False``, the connection may be accessed in multiple threads;" was an excerpt, without the half that says what to do about it.
+6. *GitHub's search, asked to look in READMEs too, found the largest lists of other projects.* It now asks only for repositories that say the words of themselves.
+
+What it still does badly, seen in these runs and not changed:
+
+- GitHub's search found two small projects that use SQLite's write-ahead log, not anything about it. They are read correctly and say little. For the second subject it found nothing.
+- Microsoft Learn's search answered the second subject with pages about another driver (`mssql-python`), which say a true thing about sharing connections and are not about `sqlite3`. Three of the five excerpts of one of them are lines of code.
+- Nothing weighs one source against another: a maker's own documentation and a stranger's README are both "from the approved registry".
+
+Not run: a study through Douglas himself (his model choosing the tool and saying the findings); the worker on its own machine; a web search (no key was set); Wikipedia and PubMed; a source telling the worker to wait (403, 429, 503), which only the stand-ins have done.
 
 ## Held by
 

@@ -35,14 +35,52 @@ class Unanswered(ValueError):
     """The interface answered, and not as its documentation says it does."""
 
 
-def rows(text, most=3000):
-    """Text as the lines it is read by: each on one line, none empty, none longer than a block."""
-    out = []
-    for line in str(text).splitlines():
-        line = " ".join(re.sub(r"<[^>]{1,300}>", " ", line).split())
-        while line and len(out) < most:
-            out.append(line[:480])
-            line = line[480:]
+# A line that begins something of its own in a text file: a heading, a row of a table, an item of
+# a list, a directive, a field. Anything else goes on with the paragraph it is in.
+BEGINS = re.compile(r"\s*(?:#|\||[-*+] |\d{1,3}[.)] |\.\. |:[\w-]+[ :]|>)")
+ITEM = re.compile(r"\s*(?:[-*+] |\d{1,3}[.)] )")
+# What announces lines that are not prose (reStructuredText): a paragraph ending "::", or a directive for code.
+CODE = re.compile(r"\.\. [\w-]*(?:code|literal|doctest|test)[\w-]*::")
+
+
+def rows(text, most=3000, longest=1400):
+    """Text as the blocks it is read by. A paragraph that a file wraps over several lines is one
+    block, as it would be on a page: half a sentence says something else than the sentence. Lines
+    belong to one paragraph while they are indented alike. A heading, an item of a list, a row of
+    a table and a line of code each stay their own; a line that is only a rule (under a heading,
+    around a table) is left out. No block is longer than `longest`: one that would be is cut at a line."""
+    out, block, fenced, depth, literal = [], [], False, None, None
+
+    def close():
+        if block and len(out) < most:
+            out.append(" ".join(block)[:longest])
+        block.clear()
+
+    for raw in str(text).splitlines():
+        line = " ".join(re.sub(r"<[^>]{1,300}>", " ", raw).split())
+        indent = len(raw) - len(raw.lstrip())
+        if line.startswith(("```", "~~~")):
+            close()
+            fenced = not fenced
+            continue
+        if literal is not None and line and indent <= literal:
+            literal = None          # back out of the lines that were announced
+        announces = not fenced and literal is None and bool(
+            CODE.match(line) or (line.endswith("::") and not line.startswith("..")))
+        if not re.search(r"[^\W_]", line):
+            close()                 # empty, or only a rule
+        else:
+            code = fenced or literal is not None
+            if code or indent != depth or BEGINS.match(line) or sum(map(len, block)) + len(line) > longest:
+                close()
+            block.append(line)
+            item = ITEM.match(raw)
+            depth = len(item.group(0)) if item else indent      # an item's next lines stand under its words
+            if code or line.startswith(("#", "|")):
+                close()
+        if announces:
+            literal = indent
+    close()
     return out
 
 
@@ -136,13 +174,16 @@ class GitHub(Method):
                 raise Unanswered()
             named = " ".join(str(data.get(key) or "") for key in ("name", "tag_name")).strip()
             return f"{ask.title} {named}"[:150], rows(
-                f"Release {named}, published {data.get('published_at') or 'at a time not given'}.\n"
+                f"Release {named}, published {data.get('published_at') or 'at a time not given'}.\n\n"
                 + str(data.get("body") or ""))
         return ask.title, rows(raw.decode("utf-8", "replace"))
 
     def find(self, words, contact=""):
-        return Ask(self.HOST, "/search/repositories?" + urlencode({"q": str(words)[:200], "per_page": 5}),
-                   self.headers(), form="json")
+        # Repositories that say the words of themselves (their name, description or topics), the
+        # most starred first. Their READMEs are not searched: tried against the real API, that
+        # found the largest lists of other projects, which say every word and are about none.
+        return Ask(self.HOST, "/search/repositories?" + urlencode(
+            {"q": str(words)[:200], "sort": "stars", "order": "desc", "per_page": 5}), self.headers(), form="json")
 
     def hits(self, ask, raw):
         data = said(raw)
@@ -230,7 +271,7 @@ class PubMed(Method):
         if not parts or "PMID" not in text:
             raise Unanswered()
         title = parts[1] if len(parts) > 1 else ask.title
-        return f"{title[:120]} ({ask.title})", rows("\n".join(parts))
+        return f"{title[:120]} ({ask.title})", rows("\n\n".join(parts))
 
     def find(self, words, contact=""):
         return Ask(self.HOST, "/entrez/eutils/esearch.fcgi?" + urlencode(
@@ -331,22 +372,41 @@ class Learn(Method):
                        for name, fields in ((self.FETCH, fetch), (self.SEARCH, search))}
         self.ready = True
 
-    def text(self, raw):
+    def answered(self, raw):
         result = self.result(raw)
         if result.get("isError"):
             self.ready = False
             raise Unanswered()
-        parts = [part.get("text") for part in result.get("content") or [] if isinstance(part, dict)
+        return result
+
+    def text(self, raw):
+        """What a tool gave: its first part of text, and no more. The server sends a second part
+        that is a note to the program that asked (a session id, and what to do with it): that is
+        not the document, and it is not passed on as what the source says."""
+        parts = [part.get("text") for part in self.answered(raw).get("content") or [] if isinstance(part, dict)
                  and part.get("type") == "text" and isinstance(part.get("text"), str)]
-        if not parts:
+        if not parts or not parts[0].strip():
             raise Unanswered()
-        return "\n".join(parts)
+        return parts[0]
+
+    # Not its documentation: questions and answers (people's words), people's pages, the site's own.
+    APART = {"answers", "users", "api", "search", "credentials", "profile", "collections", "plans", "events", "shows"}
+
+    def page(self, url):
+        """A documentation page's address as it is asked for and said: in a language (English where
+        the address names none), with no question and no place in the page. None for anything else."""
+        parsed = urlsplit(str(url))
+        path = parsed.path if re.match(r"/[a-z]{2}-[a-z]{2}/", parsed.path) else "/en-us" + parsed.path
+        if (parsed.scheme != "https" or parsed.hostname != self.HOST or path.split("/")[2:3] in ([], [""])
+                or not re.fullmatch(r"/[a-z]{2}-[a-z]{2}/[A-Za-z0-9_/.+~()\-]{1,400}", path)
+                or path.split("/")[2].lower() in self.APART):
+            return None
+        return f"https://{self.HOST}{path}"
 
     def plan(self, url, contact=""):
-        parsed = urlsplit(url)
-        if parsed.hostname != self.HOST or not re.fullmatch(r"/[a-z]{2}-[a-z]{2}/[A-Za-z0-9_/.+~()\-]{1,400}", parsed.path):
-            return None                     # a documentation page, in a language: not the site's other parts
-        address = f"https://{self.HOST}{parsed.path}"
+        address = self.page(url)
+        if address is None:
+            return None                     # a documentation page: not the site's other parts
         return self.call("tools/call", self.FETCH, {"url": address}, about=address)
 
     def read(self, ask, raw):
@@ -358,22 +418,24 @@ class Learn(Method):
         return self.call("tools/call", self.SEARCH, {"query": str(words)[:200]})
 
     def hits(self, ask, raw):
-        text = self.text(raw)
-        try:
-            found = json.loads(text)
-        except ValueError:
-            found = None
-        found = found.get("results") if isinstance(found, dict) else found
+        # The results as the server gives them to a program (structuredContent), or else as the
+        # first part of its text. An address is taken only from a result's own field for it: never
+        # picked out of what a document says.
+        result = self.answered(raw)
+        found = result.get("structuredContent")
+        if not isinstance(found, dict):
+            try:
+                found, _ = json.JSONDecoder().raw_decode(self.text(raw).lstrip())
+            except ValueError:
+                raise Unanswered() from None
+        found = found.get("results") if isinstance(found, dict) else None
         if not isinstance(found, list):
-            # Not a list it can read: the addresses it names are still its own pages.
-            found = [{"contentUrl": address} for address in re.findall(r"https://learn\.microsoft\.com/[^\s\"')>\]]+", text)]
+            raise Unanswered()
         out = []
         for row in found:
-            address = urlsplit(str(row.get("contentUrl") or "")) if isinstance(row, dict) else None
-            if address and address.hostname == self.HOST and address.scheme == "https":
-                hit = (str(row.get("title") or "Microsoft Learn")[:140], f"https://{self.HOST}{address.path}")
-                if hit[1] not in [seen for _, seen in out]:
-                    out.append(hit)
+            address = self.page(row.get("contentUrl")) if isinstance(row, dict) else None
+            if address and address not in [seen for _, seen in out]:
+                out.append((str(row.get("title") or "Microsoft Learn")[:140], address))
         return out[:5]
 
 
