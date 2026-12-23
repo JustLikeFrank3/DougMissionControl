@@ -2100,6 +2100,11 @@ test('crew: each job he was handed has a row, by the id Douglas gives for it', (
   assert.equal(crewRow(v, 'job feedface'), 'a comparison · finished 2 h 0 m ago · took 61 s · begun again after a restart');
   assert.deepEqual(v.rows.filter(r => r.bad).map(r => r.k), ['job deadbeef'], 'a failed job is red');
   assert.deepEqual(v.short.map(r => r.k), ['now', 'last day', 'job deadbeef']);
+  // A job that is asking a shop's own API is at a stage of its own, said as that.
+  const asking = crewAcq("a job asking a shop's API");
+  assert.equal(asking.says, "1 job · asking a shop's API");
+  assert.equal(crewRow(asking, 'now'), "prices · asking a shop's API · 8 s");
+  assert.equal(crewRow(asking, 'job 3e45fcdd'), "prices · asking a shop's API · 8 s");
   const bare = crewAcq('jobs with little said of them');
   assert.deepEqual([crewRow(bare, 'job aaaaaaaa'), crewRow(bare, 'job bbbbbbbb'), crewRow(bare, 'job cccccccc')],
     ['a job · running', 'a job · cut short by a restart', 'a job · ran out of time more than 11 d ago · took 75 s'],

@@ -11,7 +11,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from .contract import MODES, TOOLS, Budget, Invalid, Request, label, public_url, validate
+from datetime import datetime, timezone
+
+from .contract import MODES, PARTS, PROVIDERS, TOOLS, Budget, Invalid, Request, label, public_url, validate
+from .policy import HOUSE
+from .research import conclude
 from .sources import image_type
 
 ACTIVE = ("queued", "running")
@@ -19,14 +23,23 @@ DEADLINE = 75
 MAX_ACTIVE = 12
 MAX_WATCHES = 24
 HISTORY = 100
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 class Cancelled(Exception):
     pass
 
 
+def iso(at):
+    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
+
+
 class Store:
+    """Two kinds of thing are kept, apart. A job is this worker's own record: what was asked, how it
+    went, what the pages that were read gave. What a shop's API answered is that shop's, kept under
+    its terms: in a table of its own, for as long as the API's adapter says its terms allow and no
+    longer, and put together with the job only when the job is read."""
+
     def __init__(self, directory, research, facts=None):
         # What this worker was started with (a search key, a vision endpoint): said when it is asked
         # what it can do, never the settings themselves.
@@ -39,6 +52,10 @@ class Store:
         self.db = sqlite3.connect(path / "shopping.sqlite3", check_same_thread=False)
         os.chmod(path / "shopping.sqlite3", 0o600)
         self.db.row_factory = sqlite3.Row
+        # What is removed is overwritten in the file, not only unlisted: an answer that has passed
+        # its time is gone from the disk as well.
+        self.db.execute("PRAGMA secure_delete=ON")
+        self.now = time.time                # the clock expiry goes by
         self.research = research
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="shopping")
         self.stopping = threading.Event()
@@ -55,6 +72,11 @@ class Store:
                     id TEXT PRIMARY KEY, product TEXT, region TEXT, currency TEXT,
                     target REAL, interval_hours INTEGER, state TEXT, next_check REAL,
                     last_job TEXT, last_result TEXT
+                );
+                CREATE TABLE IF NOT EXISTS provider_data (
+                    job TEXT NOT NULL, provider TEXT NOT NULL, retrieved REAL NOT NULL,
+                    expires REAL NOT NULL, content TEXT, offers INTEGER NOT NULL DEFAULT 0, removed REAL,
+                    PRIMARY KEY (job, provider)
                 );
             """)
             have = {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}
@@ -82,8 +104,50 @@ class Store:
             for ident, request in again:
                 signal = self.running[ident] = threading.Event()
                 self.futures[ident] = self.pool.submit(self.work, ident, Request(**request), b"", signal)
+        self.expire()               # whatever passed its time while the worker was stopped
         self.clock = threading.Thread(target=self.schedule, daemon=True, name="shopping-watches")
         self.clock.start()
+
+    def shelf(self):
+        """Each API this worker asks, by name: how long its answers may be kept is the adapter's to say."""
+        return {api.name: api for api in getattr(self.research, "apis", ()) if api.name in PROVIDERS}
+
+    def keep_apart(self, ident, held):
+        """What the shops' APIs answered for a job, each under its own time limit. An answer whose API
+        states no limit, or is not one this worker knows, is not kept at all."""
+        shelf, at = self.shelf(), self.now()
+        for name, data in (held or {}).items():
+            api = shelf.get(name)
+            if not api or not api.keep_s > 0:
+                continue
+            content = {"offers": data.get("offers") or [], "compared": data.get("compared") or []}
+            self.db.execute("INSERT OR REPLACE INTO provider_data(job,provider,retrieved,expires,content,offers) "
+                            "VALUES(?,?,?,?,?,?)", (ident, name, at, at + api.keep_s, json.dumps(content),
+                                                    len(content["offers"])))
+
+    def expire(self):
+        """Remove every API answer that has passed the time its terms allow. The row stays, emptied:
+        that there was an answer, from whom, when it came and when it went is this worker's own record."""
+        with self.guard, self.db:
+            at = self.now()
+            return self.db.execute("UPDATE provider_data SET content=NULL, removed=? "
+                                   "WHERE content IS NOT NULL AND expires<=?", (at, at)).rowcount
+
+    def with_providers(self, ident, result):
+        """A job's findings as they are read: the pages' own, and with them whatever API answers are
+        still within their time. One that is past it is not read, whether or not it has been removed yet."""
+        rows = self.db.execute("SELECT * FROM provider_data WHERE job=? ORDER BY provider", (ident,)).fetchall()
+        if not rows:
+            return result
+        self.expire()
+        at = self.now()
+        live = [json.loads(row["content"]) for row in rows if row["content"] is not None and row["expires"] > at]
+        result = conclude(result, [o for data in live for o in data["offers"]],
+                          [o for data in live for o in data["compared"]])
+        result["providers"] = [{"provider": row["provider"], "retrieved_at": iso(row["retrieved"]),
+                                "kept_until": iso(row["expires"]), "offers": row["offers"],
+                                "removed": not (row["content"] is not None and row["expires"] > at)} for row in rows]
+        return result
 
     def close(self):
         self.stopping.set()
@@ -102,8 +166,12 @@ class Store:
             # Which machine did the work, and whether it was begun again after a restart.
             "worker": self.node, "resumed": bool(row["resumed"]),
             "attempts": json.loads(row["attempts"]),
-            **({"result": json.loads(row["result"] or "null")} if detailed else {}),
+            **({"result": self.read(row)} if detailed else {}),
         }
+
+    def read(self, row):
+        result = json.loads(row["result"] or "null")
+        return self.with_providers(row["id"], result) if result else result
 
     def row(self, ident):
         return self.db.execute("SELECT * FROM jobs WHERE id=?", (ident,)).fetchone()
@@ -119,7 +187,21 @@ class Store:
         running, queued = counts.get("running", 0), counts.get("queued", 0)
         return {"ok": True, "worker": {
             "node": self.node, "service": "doug-shopping", "version": VERSION,
-            "modes": list(MODES), "tools": list(TOOLS),
+            "modes": list(MODES), "parts": list(PARTS), "tools": list(TOOLS),
+            # Which shops' own APIs are set up beside the pages he reads: by name, never a key.
+            "apis": list(self.shelf())[:8],
+            # The adapters that are written and held back by the access policy, and how sources whose
+            # terms nobody has read are treated: read where their robots.txt allows, or never.
+            "held": sorted(getattr(self.research, "policy", HOUSE).held())[:8],
+            "unreviewed": getattr(self.research, "policy", HOUSE).unreviewed,
+            # The approved registry, as numbers: how many sources of each kind may be read, which
+            # approved ones still wait for a condition of theirs, and how many local archives the
+            # owner named. Never an archive's name or where it is, and never the contact.
+            "approved": {kind: len(rows) for kind, rows in getattr(self.research, "policy", HOUSE).approved().items()},
+            "waiting": sorted(getattr(self.research, "policy", HOUSE).waiting())[:16],
+            "archives": len(getattr(self.research, "policy", HOUSE).archives),
+            # Whether a ZIP code was set, for asking a shop about its stores nearby: never the code.
+            "place": bool(self.facts.get("place")),
             "search": bool(self.facts.get("search")), "vision": bool(self.facts.get("vision")),
             "running": running, "queued": queued, "capacity": MAX_ACTIVE, "deadline_s": DEADLINE,
             "accepting": running + queued < MAX_ACTIVE and not self.stopping.is_set(),
@@ -154,6 +236,7 @@ class Store:
         self.db.execute("""DELETE FROM watches WHERE id IN (
             SELECT id FROM watches WHERE state='cancelled' ORDER BY next_check DESC LIMIT -1 OFFSET ?)""",
                         (MAX_WATCHES,))
+        self.db.execute("DELETE FROM provider_data WHERE job NOT IN (SELECT id FROM jobs)")
 
     def work(self, ident, request, raw, signal):
         try:
@@ -176,9 +259,20 @@ class Store:
                     self.db.execute("UPDATE jobs SET stage=?,attempts=? WHERE id=? AND state='running'",
                                     (stage, json.dumps(attempts), ident))
 
+            held = None
             try:
-                result = self.research.run(request, raw, progress, checkpoint)
+                # A price watch looks again and again and keeps what it saw: a shop's API is not asked for it.
+                # (Read with the guard held, as everything that touches the one connection is: this
+                # thread and the one answering a status call must not be in it at once.)
+                with self.guard:
+                    watched = bool(self.row(ident)["watch"])
+                result = self.research.run(request, raw, progress, checkpoint, not watched)
                 state, error = "completed", None
+                # What the APIs answered is taken out of the findings before anything is written: the
+                # job keeps what the pages gave, and the rest goes where its time limit is kept.
+                held = result.pop("provider_data", None)
+                if held:
+                    result = conclude(result)
                 if result.get("timed_out"):
                     state, error = "incomplete", "time_budget_exhausted"
             except Cancelled:
@@ -193,10 +287,12 @@ class Store:
                 if self.row(ident)["state"] != "running":
                     return
                 if signal.is_set():
-                    result, state, error = None, "cancelled", None
+                    result, state, error, held = None, "cancelled", None, None
                 self.db.execute("UPDATE jobs SET state=?,stage=?,ended=?,result=?,error=?,attempts=COALESCE(?,attempts) WHERE id=?",
                                 (state, state, time.time(), json.dumps(result) if result else None, error,
                                  json.dumps(result["attempts"]) if result else None, ident))
+                if result:
+                    self.keep_apart(ident, held)
                 self.record_watch(ident, state, result)
         finally:
             with self.guard:
@@ -207,7 +303,7 @@ class Store:
         watch = self.db.execute("SELECT * FROM watches WHERE last_job=? AND state='active'", (ident,)).fetchone()
         if not watch:
             return
-        usable = [o for o in (result or {}).get("offers", []) if o["kind"] == "asking"
+        usable = [o for o in (result or {}).get("offers", []) if o["kind"] == "asking" and o.get("origin") != "api"
                   and o["currency"] == watch["currency"] and o["availability"] in ("InStock", "LimitedAvailability")]
         models = {offer["model"] for offer in usable if offer["model"]}
         exact = [offer for offer in usable if offer["model"]] if len(models) == 1 else []
@@ -235,7 +331,11 @@ class Store:
         return [dict(row) | {"last_result": json.loads(row["last_result"] or "null")} for row in rows]
 
     def schedule(self):
+        ticks = 0
         while not self.stopping.wait(2):
+            ticks += 1
+            if ticks % 30 == 0:
+                self.expire()               # each minute: an answer does not outstay its time by more
             with self.guard:
                 # Watches share the worker, with room left for owner requests.
                 if self.active_count() >= 2:
@@ -272,6 +372,9 @@ class Store:
                 raise Invalid("Supply a product, public URL or image.")
             if fields.get("mode") == "compare" and not fields.get("compare_to"):
                 raise Invalid("Provide both products for a comparison.")
+            if "parts" in fields:
+                # Each part once, in the list's own order: the same request is the same request.
+                fields["parts"] = ",".join(part for part in PARTS if part in fields["parts"].split(","))
             return self.enqueue(Request(**fields), raw, key=asked_as)
         with self.guard, self.db:
             if name == "shopping_research_status":

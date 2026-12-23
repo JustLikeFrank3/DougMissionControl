@@ -98,6 +98,7 @@ import urllib.parse
 import urllib.request
 import wave
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -2255,11 +2256,125 @@ def readable(text: str) -> str:
 
 # ── tools: the few things Douglas can look up ────────────────────────────
 
+def load_source_policy():
+    """The house's access policy for sources (shopping/policy.py): one table, for every road a
+    page is read by. Old Man Doug's reader asks it, and so does this program's own. It is loaded
+    by its path, as this file is not in a package; where it cannot be loaded there is no policy
+    to ask, and then no page is read."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shopping", "policy.py")
+    try:
+        spec = importlib.util.spec_from_file_location("douglas_source_policy", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception as e:
+        log(f"the access policy for sources could not be loaded ({type(e).__name__}): no page will be read")
+        return None
+
+
+SOURCE_POLICY = load_source_policy()
+
+
+def load_source_methods():
+    """The access methods (shopping/methods.py): for a source the policy approves by its own
+    published interface, what to ask of that interface in place of the page. The same file the
+    research worker's reader uses, loaded by its path. Where it cannot be loaded, those sources
+    are not read by this program at all: their pages never are."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shopping", "methods.py")
+    try:
+        spec = importlib.util.spec_from_file_location("douglas_source_methods", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception as e:
+        log(f"the access methods for sources could not be loaded ({type(e).__name__})")
+        return None
+
+
+SOURCE_METHODS_MODULE = load_source_methods()
+SOURCE_METHODS = SOURCE_METHODS_MODULE.methods() if SOURCE_METHODS_MODULE else {}
+
+
+def source_house():
+    """This program's own copy of the house's policy: the same table, the name this program goes
+    by in a robots.txt, and how this household can be reached, for the sources whose terms ask a
+    program to say (Wikipedia is one). The contact is the owner's to set (DOUGLAS_CONTACT: the
+    address of a page or of a mailbox); it is sent to those sources and to no other. Without one
+    they are not read by this program's page reader."""
+    if SOURCE_POLICY is None:
+        return None
+    named = re.split(r"[/\s]", USER_AGENT.strip(), maxsplit=1)[0] or "Douglas-home-assistant"
+    try:
+        return SOURCE_POLICY.Policy(contact=E("DOUGLAS_CONTACT", ""), agent=named)
+    except ValueError as e:
+        log(f"DOUGLAS_CONTACT is not the address of a page or of a mailbox, and is not used: {e}")
+        return SOURCE_POLICY.Policy(agent=named)
+
+
+SOURCE_HOUSE = source_house()
+# How a source that is not read is said, by how it stands in the table: this program's words.
+SOURCE_CLOSED = {
+    "prohibited": "its terms of use forbid reading its pages with a program, and it has no API this house may use",
+    "api_only": ("its terms forbid reading its pages with a program; its own API is the only permitted way, and "
+                 "that is the research worker's to ask, not yours"),
+    "unreviewed": "nobody has read its terms",
+    # By why it is closed, where that says more than how it stands:
+    "commercial": ("it is a seller, a marketplace or a maker's own site, and nobody here has read its terms: "
+                   "those are not read until somebody has"),
+    "conditions": ("its terms allow a program only on conditions that are not met on this machine yet, such as "
+                   "saying how the program's owner can be reached"),
+    "not_covered": ("it is read through its own published interface and never as a page, and that interface has "
+                    "nothing for this address"),
+}
+# What a site's robots.txt said of an address, where the page was not read for it.
+ROBOTS_CLOSED = {
+    "disallowed": "its robots.txt asks programs not to read that address",
+    "refused": "it would not give a program its robots.txt, and without that nothing of it is read",
+    "unreachable": "its robots.txt could not be had just now, and without that nothing of it is read",
+}
+ROBOTS_BYTES = 512_000          # as much of a robots.txt as is read
+ROBOTS_WAIT_MOST = 8.0          # the longest a reply waits for a site's turn (its Crawl-delay)
+PAGE_READ = {}                  # when each site was last asked for a page, for the time it asks between two
+INTERFACE_ASKED, INTERFACE_REST = {}, {}    # the same for a source's own interface, and until when it said to wait
+
+
+class SourceLeftOut(urllib.error.URLError):
+    """An address the house's source policy leaves out. Nothing was sent to it."""
+
+
+def source_left_out(url: str) -> str:
+    """Why an address may not be read, by the house's source policy, or "" where it may. Asked
+    before the first address and at every address a page sends this program on to. It is the
+    table alone that is asked here: a source it closes is closed to this reader too."""
+    if SOURCE_POLICY is None:
+        return ("No page was read: the house's access policy for sources could not be loaded on this machine. "
+                "Tell the person that.")
+    standing = SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname)
+    if standing.open:
+        return ""
+    return source_closed(standing, standing.why)
+
+
+def source_named(standing) -> str:
+    return SOURCE_POLICY.NAMES.get(standing.key) or standing.site
+
+
+def source_closed(standing, why: str) -> str:
+    said = SOURCE_CLOSED.get(why) or SOURCE_CLOSED[standing.access]
+    return (f"{source_named(standing)} was not read: the house's source policy leaves it out ({said}). "
+            "Nothing was asked of it. Tell the person that, and do not look for its pages another way.")
+
+
 class PublicRedirects(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only to another public address: a page must not be
-    able to bounce a lookup onto the home network."""
+    able to bounce a lookup onto the home network. And only to a source the
+    house's policy lets be read: a page must not be a way round that either."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if said := source_left_out(newurl):
+            raise SourceLeftOut(said)
         if not is_public(newurl):
             raise urllib.error.URLError("redirected to an address that is not public")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -2268,13 +2383,181 @@ class PublicRedirects(urllib.request.HTTPRedirectHandler):
 WEB = urllib.request.build_opener(PublicRedirects)
 
 
-def http_get(url: str, limit: int = 1_000_000) -> tuple[bytes, str, str]:
+def robots_file(address: str) -> tuple[str, str]:
+    """A site's robots.txt, for the policy: ("found", text); ("none", "") where it has none;
+    ("refused", "") where it would not give it to a program; ("unreachable", "") where it could
+    not be had. Asked for as any lookup is, and of a public address only."""
+    try:
+        if not is_public(address):
+            return "unreachable", ""
+        req = urllib.request.Request(address, headers={"User-Agent": agent_for(address)})
+        with WEB.open(req, timeout=TOOL_TIMEOUT_S) as r:
+            return "found", r.read(ROBOTS_BYTES).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return (("refused", "") if e.code in (401, 403, 429) else
+                ("none", "") if 400 <= e.code < 500 else ("unreachable", ""))
+    except Exception:
+        return "unreachable", ""
+
+
+def robots_left_out(url: str) -> str:
+    """What the site's robots.txt says of an address a page is to be read at: "" where it may be,
+    and otherwise the words for why it was not. The standard (RFC 9309), read as the research
+    worker reads it and by the same code: the group that names this program or else the one for
+    everybody, the time a site asks between two requests, and a site's wish that nothing of it
+    is given to an AI model. It only takes away: it is asked after the table has said the source
+    may be read at all."""
+    standing = SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname)
+    said = SOURCE_HOUSE.robots(url, robots_file)
+    if said != "allowed":
+        return (f"{source_named(standing)} was not read: {ROBOTS_CLOSED[said]}. "
+                "Tell the person that, and do not look for the page another way.")
+    # The time the site asks between two requests: in its robots.txt, or in its terms (the table's own).
+    wait = PAGE_READ.get(standing.host, float("-inf")) + max(SOURCE_HOUSE.delay(url), standing.pace) - time.monotonic()
+    if wait > ROBOTS_WAIT_MOST:
+        return (f"{source_named(standing)} was not read: it asks programs to leave time between two requests, "
+                f"and it was asked a moment ago. Tell the person that it can be read again in about "
+                f"{int(wait) + 1} seconds.")
+    if wait > 0:
+        time.sleep(wait)
+    while len(PAGE_READ) > 256:
+        PAGE_READ.pop(next(iter(PAGE_READ)))
+    PAGE_READ[standing.host] = time.monotonic()
+    return ""
+
+
+class SourceOnward(urllib.error.URLError):
+    """A page sent this program on to a source that is read through its own interface."""
+    def __init__(self, url):
+        super().__init__("sent on to a source that is not read as a page")
+        self.url = url
+
+
+class PageRedirects(PublicRedirects):
+    """For reading a web page: as any lookup, and each address a page sends this program on to is
+    put to its site's robots.txt as the first one was. A source that is read through its own
+    interface is not fetched as a page by being reached this way."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if said := source_left_out(newurl):
+            raise SourceLeftOut(said)
+        if not is_public(newurl):
+            raise urllib.error.URLError("redirected to an address that is not public")
+        if SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(newurl)).hostname).reads:
+            raise SourceOnward(newurl)
+        if said := robots_left_out(newurl):
+            raise SourceLeftOut(said)
+        return urllib.request.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
+
+
+PAGE_WEB = urllib.request.build_opener(PageRedirects)
+
+
+class WithinInterface(urllib.request.HTTPRedirectHandler):
+    """A source's own interface is followed only where it sends this program on within itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        onward = urllib.parse.urlsplit(str(newurl))
+        if onward.scheme != "https" or onward.hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            raise urllib.error.URLError("an interface sent the request outside itself")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+INTERFACE = urllib.request.build_opener(WithinInterface)
+
+
+def interface(method, ask, standing) -> bytes:
+    """One question to a source's own published interface: its answer. Asked only of the hosts the
+    method names as its source's own, with the time it asks left between two questions, and not at
+    all while it has said to wait."""
+    host = ask.host
+    if not method.serves(host) or not is_public(f"https://{host}/"):
+        raise urllib.error.URLError("not the interface's own host")
+    if INTERFACE_REST.get(host, 0.0) > time.monotonic():
+        raise urllib.error.HTTPError(f"https://{host}/", 429, "asked to wait", None, None)
+    wait = INTERFACE_ASKED.get(host, float("-inf")) + max(method.pace, standing.pace) - time.monotonic()
+    if wait > 0:
+        time.sleep(min(wait, ROBOTS_WAIT_MOST))
+    INTERFACE_ASKED[host] = time.monotonic()
+    agent = f"{USER_AGENT} ({standing.contact})" if standing.contact else USER_AGENT
+    req = urllib.request.Request(f"https://{host}{ask.path}", data=ask.body or None, method=ask.verb,
+                                 headers={"User-Agent": agent, "Accept-Encoding": "gzip", **dict(ask.headers)})
+    try:
+        with INTERFACE.open(req, timeout=TOOL_TIMEOUT_S) as r:
+            raw = r.read(method.most)
+            if (r.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+                # (Asked for by name in Wikimedia's policy.) Unpacked no further than an answer may be long.
+                raw = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(raw, method.most)
+            return raw
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429, 503):
+            # It said there have been too many: nothing more is asked of it until the time it gives.
+            try:
+                rest = float(e.headers.get("Retry-After") or (
+                    float(e.headers.get("X-RateLimit-Reset")) - time.time()
+                    if e.headers.get("X-RateLimit-Remaining") == "0" else 60))
+            except (TypeError, ValueError):
+                rest = 60.0
+            INTERFACE_REST[host] = time.monotonic() + min(max(rest, 5.0), 3600.0)
+        raise
+
+
+def read_through(url: str, find: str = "") -> str:
+    """An address of a source the house's policy approves by its own published interface: what
+    that interface gives for it. The page itself is never asked for."""
+    standing = SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname)
+    name, method = source_named(standing), SOURCE_METHODS.get(standing.reads)
+    if method is None:
+        return (f"{name} was not read: it is read through its own published interface and never as a page, and "
+                "this machine has no way to ask that interface. Nothing was asked of it. Tell the person that.")
+    if method.plan(url, standing.contact) is None:
+        return source_closed(standing, "not_covered")      # its interface has nothing for that address
+    try:
+        if not method.ready:
+            method.settle(interface(method, method.setup(), standing))
+        ask = method.plan(url, standing.contact)            # as the interface now says it is to be asked
+        raw = interface(method, ask, standing)
+        if ask.form == "html":
+            text = page_text(raw.decode("utf-8", "replace"))
+        else:
+            title, lines = method.read(ask, raw)
+            text = title + "\n" + "\n".join(lines)
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429, 503):
+            return (f"{name} was not read: its own interface said there have been too many requests for now. "
+                    "Nothing more is asked of it until the time it gave. Tell the person that.")
+        return (f"{name} was not read: its own interface has nothing at that address (it answered {e.code})."
+                if e.code in (404, 410) else
+                f"{name} was not read: its own interface could not answer just now (it answered {e.code}).")
+    except Exception as e:
+        log(f"{standing.reads}: its interface could not be read ({type(e).__name__})")
+        return (f"{name} was not read: its own interface did not answer as its documentation says it does. "
+                "Tell the person that; nothing was read another way.")
+    said = f"Text of {ask.about or url}, as {name}'s own interface gives it"
+    at = text.lower().find(find.lower()) if find else -1
+    if at < 0:
+        return said + (f" ({find!r} is not in it; this is how it begins)" if find else "") + ": " + text[:3500]
+    return f"{said}, around the first mention of {find!r}: " + text[max(0, at - 400):at + 3100]
+
+
+def agent_for(url: str) -> str:
+    """Who is asking, as it is sent: this program's name, and for a source whose terms ask a
+    program to say how its owner can be reached, the contact the owner set. To no other source."""
+    try:
+        standing = SOURCE_HOUSE.standing(urllib.parse.urlsplit(str(url)).hostname) if SOURCE_HOUSE else None
+    except Exception:
+        standing = None
+    return f"{USER_AGENT} ({standing.contact})" if standing and standing.contact else USER_AGENT
+
+
+def http_get(url: str, limit: int = 1_000_000, page: bool = False) -> tuple[bytes, str, str]:
     """(body, charset, content type) of a web resource. A plain, anonymous
     client: nothing about the household goes in the request beyond what the
-    lookup itself needs."""
+    lookup itself needs. `page` says a web page is being read: every address
+    it is sent on to is then put to its site's robots.txt too."""
     req = urllib.request.Request(url, headers={
-        "User-Agent": USER_AGENT, "Accept-Language": "en"})
-    with WEB.open(req, timeout=TOOL_TIMEOUT_S) as r:
+        "User-Agent": agent_for(url), "Accept-Language": "en"})
+    with (PAGE_WEB if page else WEB).open(req, timeout=TOOL_TIMEOUT_S) as r:
         return (r.read(limit), r.headers.get_content_charset() or "utf-8",
                 r.headers.get_content_type())
 
@@ -2824,9 +3107,24 @@ def tool_reddit(query: str = "", subreddit: str = "", thread: str = "") -> str:
 
 def tool_read_page(url: str, find: str = "") -> str:
     url, find = str(url).strip(), " ".join(str(find or "").split())
+    # The house's source policy first: an address somebody gave him is put to it like any other,
+    # and nothing is looked up or sent for one it leaves out.
+    if said := source_left_out(url):
+        return said
     if not is_public(url):
         return "That address is not on the public internet, so it was not fetched."
-    body, cs, kind = http_get(url, MAX_IMAGE_BYTES)
+    if SOURCE_HOUSE.standing(urllib.parse.urlsplit(url).hostname).reads:
+        return read_through(url, find)      # approved by its own interface: its page is never asked for
+    # Then the site's own robots.txt, as the research worker asks it: for the first address here,
+    # and for each address the page sends this program on to (PageRedirects).
+    if said := robots_left_out(url):
+        return said
+    try:
+        body, cs, kind = http_get(url, MAX_IMAGE_BYTES, page=True)
+    except SourceLeftOut as e:
+        return str(e.reason)        # sent on to a source that is not read: it stopped there
+    except SourceOnward as e:
+        return read_through(e.url, find)
     if kind.startswith("image/"):
         if not EYES_URL:
             return "That address is a picture, and you have no way to look at pictures."

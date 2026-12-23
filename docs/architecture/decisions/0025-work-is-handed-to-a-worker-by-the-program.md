@@ -30,7 +30,11 @@ reached by four rules, and a second worker is to follow the same four.
    the same key. The worker begins a job again, once, if his service was
    restarted under it; Douglas keeps which jobs he handed over in a file of
    his own (id, key, conversation, state; never what it was about) and goes
-   on asking after them when his own program is restarted.
+   on asking after them when his own program is restarted. A request that
+   asks for several things about one product (its price, its shipping,
+   whether it can be collected, whether it fits) is still one job: the
+   things asked go with it as parts from a fixed list, and the worker says
+   of each whether he answered it.
 
 4. **What is said about the work is the program's to say.** Under his reply
    the program adds, in its own words, which worker did it and under which
@@ -39,7 +43,9 @@ reached by four rules, and a second worker is to follow the same four.
    ends. He is told to report prices only with their source address and the
    time the worker retrieved them, to say which shops the worker tried and
    could not read, and to add none of his own; an address he leaves out is
-   added under his reply.
+   added under his reply. So is each part of the request that was not
+   answered, or only in part, with why: in the program's words, chosen by
+   the worker's one word from a fixed list.
 
 Research is all a worker may be asked for. No operation buys, orders, pays
 or signs in, on either side, and there is no setting that would add one.

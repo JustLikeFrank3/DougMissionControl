@@ -40,6 +40,23 @@ The words are the program's (`WHY` in `douglas_shopping.py`), one of a fixed lis
 
 **What he knows of the worker.** The worker answers `shopping_worker` with his machine, service, version, kinds of work, whether his search key is set, and his queue. The owner conversation's list of what Douglas can do is made from that every minute (`research by Old Man Doug (DougAcquisitions)`: working, down with the reason, or not set up), so it is in his instructions and not in his memory. See [capabilities](../agent/capabilities.md).
 
+**A request with several parts.** "Find the cheapest bulb, with shipping, local pickup and whether it works with the LAN protocol" is one request and one job: one key, one row in Douglas's ledger, one line on Mission Control, of the kind it was asked as (`prices`). What is asked beside the kind of work goes with it as `parts`, from a fixed list:
+
+| Part | Recognised by (the owner's words) | Answered from | Never answered here |
+|---|---|---|---|
+| `shipping` | shipping, shipped, postage, delivery, delivered | a shipping price on the offer, where the page gives one that holds for every buyer | a rate that depends on where the buyer is |
+| `pickup` | pickup, in-store, collect | whether the shop's page says it can be collected | which store nearby has it, unless a ZIP code is set for the worker and a shop's own API can be asked ([below](#a-zip-code-and-nothing-more-of-a-place)) |
+| `stock` | in stock, stock, available, availability | the offer's availability | |
+| `compatibility` | compatible, works with, fits, protocol | the worker's fit check against `compare_to` (what it is to work with, in the owner's own words) | a verdict from a page that only mentions it: the line is passed on with its address, as a mention |
+
+The worker's findings carry a `parts` list: the kind of work first, then each part, each `yes`, `partly` or `no` with one word of why from a fixed list (`one_seller`, `not_given`, `no_place`, `not_named`, `mentions`, …) and the counts it rests on. A part that was asked and not answered is in the list as `no`: it is never left out. Douglas is told to go through each part, and the program adds its own line under his reply whatever he wrote, in its own words (`PART_SAID` in `douglas_shopping.py`; nothing the worker wrote is repeated):
+
+> (Asked for and not fully answered: the price comparison (in part: one seller's price was verified, which is not a comparison across retailers); shipping costs (not answered: no page he read gives a shipping price that holds for every buyer); local pickup (not answered: no page he read says it can be collected, and he is sent no place to ask about stores nearby).)
+
+The same line is in what is told when a job ends after its turn, and when the job is read back later. The parts are chosen by the program from the owner's words with fixed patterns, as the request itself is; what it is to work with is asked of the model in the same one question as the product, and goes only if every word of it is the owner's. A worker from before parts (version 1.1.0) refuses the request; it is asked once more for the research alone under the same key, and the parts are said under the reply not to have been taken.
+
+Why one job and not several: shipping, pickup and stock are properties of the same offers, not research of their own, so a job each would read the same pages three times; and the key, the ledger, "what did he find?" and the line on Mission Control all mean one job. Several jobs from one request is the right shape for several *products*, which is not built.
+
 **Buying.** There is no operation that buys, orders, pays or signs in, and a product name that reads as an order ("… buy it") is refused. He researches; buying is the owner's.
 
 ## On Mission Control
@@ -51,6 +68,8 @@ job 3e45fcdd   prices · reading a page · 8 s
 job 91164071   research · waiting 6 s
 job 0a1b2c3d   prices · finished 10 m ago · took 44 s
 ```
+
+A job that is asking a shop's own API says so (`prices · asking a shop's API · 8 s`): the worker's stage word `api` is on the lists that pass it on.
 
 The id is the one Douglas gives. A job's kind, stage and state are words from fixed lists and its times are numbers: nothing of what a job is about leaves the laptop this way (`tools/peer-health/acq.py`, and `deck-api`'s own list of what it will pass on). A failed job is red.
 
@@ -108,7 +127,170 @@ The worker runs two background research threads and stores jobs and watches in a
 
 The worker generates successive searches, retrieves public evidence, and records sources, prices, compatibility, and limitations. Completed sales require explicit sale evidence. Regional assumptions and unknown shipping are reported in the findings. Unsigned-in marketplace restrictions can leave the research incomplete. Watches compare available asking prices with a target for a specific region and currency. Douglas can report watch status in conversation. The worker performs read-only public research.
 
-A price is kept only when it is the product's. An offer is matched on its own name and model, and, on a page that sells one product, on that page's title, its address and the specifications it gives: a shop names one product several ways ("SuperColor Smart Light 1-Pack" on the price, "Color Smart Bulb" in the title, `color-800-e26` in the address). A page with several products vouches for none of them. Each search reads two pages; a shop that turns the request away, or answers with an "are you a person" page, has not been read, is not a source, and the next result is tried in its place, up to five. Large retailers commonly refuse a program: the findings name each site that was tried and not read (`could_not_read`), and Douglas says so, so that one shop's price does not pass for a comparison of them all.
+A price is kept only when it is the product's. An offer is matched on its own name and model, and, on a page that sells one product, on that page's title, its address and the specifications it gives: a shop names one product several ways ("SuperColor Smart Light 1-Pack" on the price, "Color Smart Bulb" in the title, `color-800-e26` in the address). A page with several products vouches for none of them. Each search reads two pages; a shop that turns the request away, or answers with an "are you a person" page, has not been read, is not a source, and the next result is tried in its place, up to five. Large retailers commonly refuse a program: the findings name each site that was tried and not read (`could_not_read`), and Douglas says so, so that one shop's price does not pass for a comparison of them all. A shop that has refused once (a 401 or 403, or an "are you a person" page) is not asked again in the same job, and its other addresses do not use up the tries; a page that was only missing or slow says nothing of the shop's other pages. A search asks for ten results, so that there is somebody left to read after the shops that refuse. A price job with one seller's price in it says so itself (`one_seller`, and a line in `unresolved`).
+
+Every offer says how it was obtained: `origin` is `page` (a page the worker read) or `api` (a shop's own API answered; `via` names which). See [More than one retailer](#more-than-one-retailer).
+
+## Which sources may be asked
+
+One table says which sources the worker may ask and how, for shopping and for every other kind of research: [Which sources may be asked](sources.md) has the policy, the approved registry with each source's approved method, the kind of work that is about a subject and not a product ([a study](sources.md#a-study)), and the settings. What follows is what it means for shopping.
+
+**A commercial source nobody has reviewed is never read.** A seller, a marketplace, a maker's own site: its terms are read and it is given a row, or nothing is asked of it. No setting opens it, and its `robots.txt` does not speak for its terms.
+
+**The sellers in the table, 2026-12-21.** "Read" means the site's own terms were read that day, at the address the table gives; the wording is the site's own statement about robots, spiders, scraping or automated means.
+
+| Source | Standing | Why |
+|---|---|---|
+| Target | `prohibited` | read: forbids scraping, bots and spiders, and lets only its own approved agents query the site. No published API |
+| LIFX (the maker's own shop) | `prohibited` | read: forbids scraping, crawling and automated extraction without written permission. Its API is for its lamps, not its prices |
+| Apple | `prohibited` | read: forbids robots, spiders, page-scraping and other automatic devices on the site, support pages included |
+| NVIDIA | `prohibited` | read: forbids robots, spiders, scrapers and crawlers, on its documentation too |
+| Best Buy | `api_only`, its adapter held | read: forbids spiders and robots; automated agents only by its published methods. Its Products API is the way, and is held (below) |
+| eBay | `api_only`, no adapter | read: forbids robots, spiders, scrapers and other automated means without its permission. Its Browse API is the way, and no adapter is written |
+| Amazon, Walmart, Home Depot, Lowe's, Ace Hardware, Crutchfield | `unreviewed`, by name: never read | not read: on 2026-12-21 each one's terms page would not answer a program (403, 503, or a "robot or human?" page). The list of what the owner would have to read in a browser |
+| The makers the research ranks first, the marketplaces, and other sellers a search commonly finds | `unreviewed`, by their domains: never read | not read. Lists in `policy.py` |
+| Any other source, when the page is wanted to find a seller, a price or a listing | `unreviewed`: never read | not read |
+| none | `permitted` | no seller's terms have been read and found to allow it |
+
+Every seller's terms that could be read forbid it: six of six, a maker's own shop among them.
+
+**So a job about prices reads no shop today.** No seller is permitted, and the one API adapter that is written is held. Such a job still searches, and its findings say which sellers were found and left out, and why. It reads a price again when a seller has been reviewed and found to allow it, or when an API is set up and nothing is held against it.
+
+**What this closes that worked before.**
+
+- *Every price the worker has found by reading a shop's page.* The one price of the 2026-12-20 run came from lifx.com, whose terms forbid it.
+- *The makers' own pages*, which work about what a thing is or fits leaned on first. NVIDIA's terms were read and forbid it; sixteen others are closed until theirs are read.
+- *Apple's support pages*, three of which the worker has built in as references for the Mac towers it knows (`research.TOWER_DOCUMENTS`). A tower is still told by its shape; no page of Apple's stands behind it. The live sample (`eval_shopping.py`) read those three pages each time it was run, most recently on 2026-12-21 before Apple's terms had been read; it now reads nothing.
+- *A listing the owner gives by its address* (the `listing` and `value` kinds of work): left out, and said, wherever it is, until its marketplace has a row that allows it or an adapter.
+- *A price watch.* A watch asks for prices, so it now finds nothing and never matches. It is not removed or reported. Whether any watch exists on the laptop was not looked at.
+
+How a source that is left out is told apart from one that refused, and what Douglas says of each, is in [sources.md](sources.md#left-out-is-not-refused).
+
+## More than one retailer
+
+A comparison across the large retailers cannot be made by reading their pages, and will not be attempted any other way than they permit: no browser impersonation, no proxies, no header tricks, nothing that gets round a "are you a person" page. What is left is each retailer's own published API, where there is one. Looked into on 2026-12-20; "read" means read in the retailer's own documentation that day, "ran" means run from the workstation with the worker's own reader.
+
+**What the pages do (ran, 2026-12-20, one product page each, the worker's own `User-Agent`).**
+
+| Shop | Answer |
+|---|---|
+| lifx.com (the maker) | (left out since 2026-12-21: its terms forbid it) read: 19.44 USD, in stock. Its structured data says shipping 0 to the US and its banner says free shipping over $79: the worker's rule (a rate with a destination is not taken) kept a wrong figure out |
+| Ace Hardware, Crutchfield | 403 |
+| Walmart | no answer in 5 s |
+| Home Depot, Amazon, Best Buy, eBay | refused or unanswered in the live job that afternoon (not asked again) |
+| a small shop found by search | read, but its "offer" was Amazon's price behind an affiliate link: not kept, because an offer at another address is nobody's on this page |
+| Lowe's, Target | never asked that day: their product addresses end in a ten-digit number, which the worker's own address check took for a phone number (`url_rejected`). Corrected since (see below); neither has been asked live |
+
+So more searching does not make a comparison. For this product, the maker's shop is the only page that gives a price to a program.
+
+**What each retailer offers instead.**
+
+| Retailer | Official way to a price | What it needs from the owner | What it returns | Terms that matter | For this house |
+|---|---|---|---|---|---|
+| Best Buy | Products API and its stores-by-product query (read) | a key from developer.bestbuy.com. New keys are reported not to be given to free-mail addresses (their own blog post, which could not be opened: not verified), so an address at a domain of his own | `salePrice`, `regularPrice`, `shippingCost`, `freeShipping`, `onlineAvailability`, `inStorePickup`, `sku`, `modelNumber`, `url`; stores that have it, given a postal code | kept no longer than 72 hours; the source attributed, with their logo; 5 calls a second, 50,000 a day; the licence is written for apps that sell Best Buy's products to customers, and says nothing of a private tool; the key travels in the address | **open, with a question**: the best fit (a real retailer, shipping and pickup), if he is content that a household tool is within their licence |
+| eBay | Browse API, `item_summary/search` (read, from the published API description) | a developer account (free-mail addresses are reported rejected: forum posts, not verified), a production keyset, the opt-out from account-deletion notices as "not persisting eBay data" | price, `shippingOptions` (only when a country and postal code are sent), `pickupOptions`, seller and feedback, `condition`, `itemWebUrl` | listing data shown no more than 6 hours old, copies deleted when no longer needed; no price statistics or price modelling from it without written leave; 5,000 calls a day (not verified) | **open, with conditions**: its offers could not stay in the ledger or feed a price watch |
+| Walmart | walmart.io Affiliates API, lookup and search (read) | a walmart.com login, an application, an RSA key pair (the public half uploaded). An affiliate id is optional | `salePrice`, `standardShipRate`, `freeShippingOver35Dollars`, `stock`, `availableOnline`, `shipToStore`; the price is for a postal code (their head office by default); per-store data needs a further approval | the terms page and the call limits could not be read (they need a browser): to be read at sign-up | **open, terms unread** |
+| Amazon | Creators API; the Product Advertising API is retired (read) | an Associates account that keeps making qualifying sales: access lapses after 30 days without | price and availability | to be used "solely to send end users and sales to an Amazon Site"; kept 24 hours at most | **closed** to a house that sells nothing |
+| Target | none published. Its site's own backend is not an API anybody is permitted to use; its terms forbid automated reading (read) | an approved affiliate site, for a product feed | | | **closed** |
+| Home Depot | none published; a product feed for approved affiliates | the same | | | **closed** |
+| Lowe's | none published; an API portal for approved partners (reported, not verified) | | | | **closed** |
+
+Brave, whose search the worker already uses, is not a way either. Its results do have fields for a page's product and price (`product`, `product_cluster`, each with `name`, `price` and offers of `url`, `priceCurrency`, `price`; read), and `page_fetched` says how old its copy is; there is no shopping endpoint, and no shipping or stock. Whether those fields are filled for the large retailers was not checked: it takes a live query with the worker's key, which was not touched. It does not matter yet, because Brave's standard terms forbid keeping results in a database ("store, cache, or create a database of Search Results, in whole or in part"; storage rights are a custom plan, through their sales), and the worker's ledger is one. The price services that read the retailers' pages for a fee are the thing that is not done here, done by somebody else.
+
+**What is built for it.** A shop's API is a source of offers beside the pages, behind one small interface (`sources.Api`): `offers(product, region)` returns rows of plain values, and the worker does the rest (`research.api_offer`):
+
+- An offer from an API has the same things a page's offer has (seller, price, currency, shipping where given, the product's own address at that shop, when it was retrieved) and is marked `origin: api`, `via: <which>`, `quality: retailer_api` or `marketplace_api`. Douglas is told to say that it is the shop's API answer and not a page that was read.
+- The API is a source under its documented address, never with a key in it, with nothing quoted as if from a page; asking it is an attempt of its own kind (`api`), so a refusal shows as one.
+- The rule for whose price it is holds: a row is kept only when its address is the shop's own and its own name and model are the product's (`related()`), as for an offer on a page with several products. An API's answer vouches for nothing by being one.
+- It is asked once per job, for price work only (`prices`, `listings`, `availability`), never for a price watch, and the worker says which APIs are set up when asked who he is (`apis`, by name).
+
+### What is the worker's and what is the shop's
+
+A job is the worker's own record: what was asked, how it went, which addresses were asked and when, what the pages gave. What a shop's API answered is the shop's, and is kept under the shop's terms. The two are kept apart in the ledger (`service.Store`):
+
+| | Where | How long |
+|---|---|---|
+| The job, and what pages gave | `jobs` | until a hundred newer jobs have pushed it out, as before |
+| What a shop's API answered (its offers, its stores) | `provider_data`, one row for each job and shop | the time that shop's adapter states (`keep_s`), from the moment it was retrieved; then the content is removed |
+| That an API answered, when, until when it could be kept, how many offers, when it was removed | the same row, emptied | as long as the job |
+
+- The findings a job keeps are concluded from the pages alone. When the job is read, whatever API answers are still within their time are put together with them and the conclusions are made again (`research.conclude`: the offers, the price range, the sellers, whether it is a comparison, each part's answer). After its time an answer is not read, whether or not it has been removed yet; the job then reads as the pages left it, and says that an answer was removed.
+- Removal (`Store.expire`) runs when the worker starts, each minute, and whenever a job with such an answer is read. The ledger overwrites what it removes (`secure_delete`); the test reads the files afterwards and finds nothing of the answer. That is the database's own removal, not a wipe of the disk underneath it.
+- An adapter that states no time is not asked at all, and an answer from a shop that is not on the worker's list (`contract.PROVIDERS`) is not kept. A price watch never asks an API and never tracks an API's price: a watch is exactly the keeping that the terms forbid.
+- Under Douglas's reply the program says whose answer a price is, when it was retrieved and until when it is kept (`douglas_shopping.credits`); read after its time, it says the answer was removed and is not in the findings.
+
+| Shop | Kept | Said under the reply | Where it comes from |
+|---|---|---|---|
+| Best Buy | 72 hours | "Prices from Best Buy are Best Buy's own API answer of (time), not a page he read; under Best Buy's terms it is kept until (time) and then removed." | their terms: "on a temporary basis not to exceed seventy-two (72) hours"; "clearly and conspicuously attribute the source of all Content" (read, 2026-12-20) |
+
+Held by `test_what_an_api_answered_is_kept_apart_and_removed_when_its_time_is_up`, `test_an_answer_with_no_stated_time_limit_is_not_kept_at_all` and, on Douglas, `test_a_price_from_a_shops_own_api_is_credited_to_it_and_said_to_expire`.
+
+**What this does not reach.** A price that Douglas repeats in his reply is kept with the conversation, as everything he says is, and the line the owner gets when a job ends names the lowest price. Neither is removed after 72 hours. Whether a price quoted in a private conversation is "storing Content" in Best Buy's sense is part of what the owner settles before switching it on. A copy of the ledger made by a backup would also outlive the limit; none is set up for it in this repository.
+
+### Best Buy
+
+`shopping/bestbuy.py` is written from Best Buy's published documentation and held by tests whose answers are made up in the documented shape. **It has never been run against Best Buy**: no key exists, and none was asked for.
+
+**It is held off by the access policy, and no setting lifts that.** The table holds the adapter until what it answers is credited and removed in time everywhere it could come to rest, not only in the worker's ledger. With the owner's key and the owner's word both set, the worker starts, says in its log that the Best Buy API is set up and not asked anything, and asks nobody (`test_best_buy_stays_off_whatever_the_settings_say`). The hold is the `held` list on Best Buy's row in `policy.py`, and is lifted there, one surface at a time, as each is done:
+
+| Surface | Where a Best Buy price comes to rest today | What "addressed" means |
+|---|---|---|
+| `conversations` | Douglas repeats it in a reply. The reply is kept with the conversation, in the Papers and in his memory, with no time limit | a price from an API is marked as such where it is kept and is removed, or replaced by a line saying it was removed, after 72 hours; the attribution stays with it for as long as it is kept |
+| `notifications` | the line sent when a job ends names the lowest price and the seller, and is delivered to the phone | that line names no figure from an API (or is itself removed in time), and credits the shop |
+| `logs` | the worker logs nothing of an answer. What Douglas's own programs log of a lookup's result has not been checked | checked, and nothing of an answer is written to a journal |
+| `backups` | a copy of the ledger, or of Douglas's conversations, made by any backup | no backup holds an answer past its time: the table is left out of what is copied, or copies are not kept longer |
+
+When the hold is lifted, the adapter still asks nobody unless the worker's private settings hold both of:
+
+```
+BESTBUY_KEY=...            # the owner's, from developer.bestbuy.com
+BESTBUY_PERMITTED=yes      # the owner's word that this use is within Best Buy's terms
+```
+
+A key alone asks nobody. `yes` stands for these, which only the owner can settle:
+
+1. That a household tool is within a licence written for apps that sell Best Buy's products to customers.
+2. Their logo, which the terms ask for "on any page, screen, widget, or application where a Best Buy API has a presence". A line of text names them; it shows no logo.
+3. Prices repeated in conversations that are kept (above).
+
+What it asks, as the documentation gives it (read, 2026-12-20; not run):
+
+- `GET https://api.bestbuy.com/v1/products(search=word&search=word)?format=json&show=…&pageSize=10&apiKey=…`: every word of the product must match. Kept from each row: `name`, `modelNumber`, `salePrice`, `condition`, `onlineAvailability`, `inStorePickup`, `freeShipping`, `shippingCost`, and `url` as it came (their terms forbid changing their links; one that could not be passed on unchanged is dropped). The documentation gives no type for `shippingCost` or the availability fields, so anything that is not a number or a true/false is taken as not said.
+- The key travels in the address, as the API requires. The address that was asked is therefore never recorded, logged or put into an error: the source and the attempt carry the endpoint without it.
+- A 403 is a bad key or a call limit (five a second, 50,000 a day); Best Buy does not say which, and neither does the worker. A job asks once for the product, and at most three times more for stores.
+- Its links stop working after seven days (their documentation); the answer is gone after three.
+
+### A ZIP code, and nothing more of a place
+
+Which of a shop's stores have a product needs a place. One can be set for the worker, in the same private settings:
+
+```
+DOUG_SHOPPING_ZIP=55423    # five digits (this one is the example in Best Buy's documentation); anything else and the worker refuses to start
+```
+
+- It is a setting of the worker's, in a file only the worker reads. It is never taken from a request, a conversation or Douglas's memory, and a request has no field for a place.
+- It is sent to one question only: a shop's own API, asked which of its stores near that ZIP code have a product for collection (`…/products/{sku}/stores.json?postalCode=NNNNN`), and only when the request asked about pickup. No street, no name, no nine-digit code: the adapter refuses to be made with anything but five digits, and the test checks every parameter that was sent.
+- It is in nothing that comes back: the worker says only that a place is set (`place: true`). Of a store, the name, town, state and distance are kept, for stores within 50 miles; the store's street address is dropped.
+- With it, the pickup part is answered for the shops that could be asked (`some_sellers`: "asked about for 1 of 2 sellers"), and says `no_store_source` when a ZIP is set and no shop that answered can be asked. Without it, as before: `no_place`.
+
+Best Buy's is the only adapter. eBay and Walmart take a postal code too; when either is added it reads the same setting.
+
+### The address check and product numbers
+
+In an address, ten digits in a row were taken for a telephone number, so product pages whose address ends in a ten-digit product number were never asked for (`url_rejected`, shown to nobody as the reason). In an address a number is now a telephone number when it is written as one (`555-123-4567`, `555.1234567`) or said to be one (`/phone/5551234567`, `tel+15551234567`). Product words keep the stricter rule, and every other check on an address is as it was: secret words, long tokens, street addresses, sign-in and checkout paths, credentials, ports, private hosts.
+
+The address check says whether an address is a public one. Whether its source may be asked is the access policy's ([above](#which-sources-may-be-asked)): Target's pages are left out by it, and so are Lowe's, whose terms nobody has read.
+
+### Still open
+
+1. *Sellers to review.* A job about prices reads nothing until a seller has a row that allows it. The six named in the table would not give a program their terms; the makers and the other sellers on the lists were not tried. Each is read in a browser, by the owner, and becomes a row.
+2. *What is open about sources in general* (the contact, the access methods against the real interfaces, local archives) is in [sources.md](sources.md#still-open).
+3. *Everything under "Best Buy" above*: the four surfaces, then the sign-up, the three points behind `BESTBUY_PERMITTED`, and a first run against the real API, which may differ from its documentation.
+4. *Price watches* find nothing now (above). Whether one should say so, or be paused, is open.
+5. *eBay* (6 hours, no price statistics: its offers would be kept out of `market_ranges`) and *Walmart* (terms unread) are not written.
+6. *Brave.* Whether the ledger keeping addresses that came from Brave's results is within Brave's standard terms (above) is not settled by any of this.
+
+Suggested order: Best Buy first (one sign-up, and it answers price, shipping and pickup for a retailer that refused the page), then eBay if second-hand prices are wanted, Walmart after its terms have been read. Amazon, Target, Home Depot and Lowe's stay "tried and not read".
 
 ## Evaluation
 
@@ -138,5 +320,7 @@ The request that had failed that afternoon, sent in the owner conversation as th
 | With `doug-shopping` stopped | "His machine answered, but the research service on it is not running, so nothing was queued … I will not do the research myself" (10 s); no job was made |
 
 What that run does not show: a job that outlasts its turn told later on the real machines (every job ended inside the twelve seconds; the tests hold that path), and a comparison across retailers, which the worker cannot make while they refuse it. One request is one job: the parts of a request that a price job does not cover (shipping, pickup, compatibility) are said to be uncovered, not researched.
+
+Since that run, and not on the machines yet (worker 1.2.0): the parts travel with the job and come back each answered or not, a shop is asked once in a job, and one seller's price says of itself that it is not a comparison. Run on the workstation against the real pages, with a fixed list of addresses in place of the search (there is no search key there): Ace Hardware asked once and not again at its second address, Crutchfield refused, the maker's page read; one offer, 19.44 USD; `prices` in part (`one_seller`, two shops turned him away), `shipping` no (`not_given`), `pickup` no (`no_place`), `compatibility` no (`not_said`); 1.1 s. Not run: the same through Brave on the laptop, and a turn of Douglas's with the parts in it. Nothing about a shop's own API was run against a shop: Best Buy's adapter, the keeping apart and the removal are held by tests with made-up answers ([above](#what-is-the-workers-and-what-is-the-shops)).
 
 A Cloud run retrieved the three Apple documents in 194–287 ms. The live AGV case reported that search was unconfigured. These figures describe Cloud verification. Benchmark real search latency and resource use on Old Man Doug after deployment.

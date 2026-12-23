@@ -3,6 +3,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 import signal
 import stat
 import threading
@@ -10,10 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .bestbuy import ZIP, BestBuy
 from .contract import MAX_IMAGE, OUTPUT_SCHEMA, TOOLS, Invalid
+from .policy import COMMERCIAL_DOMAINS, Policy
 from .research import Research
 from .service import VERSION, Store
-from .sources import Brave, Vision, retrieve
+from .sources import Brave, Reader, Vision
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
@@ -111,7 +114,43 @@ def server(address, token, store):
 
 
 WORKER_SETTINGS = {"DOUG_SHOPPING_TOKEN", "SEARCH_KEY", "DOUG_SHOPPING_VISION_URL",
-                   "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST"}
+                   "DOUG_SHOPPING_MANUFACTURERS", "DOUG_SHOPPING_PORT", "DOUG_SHOPPING_HOST",
+                   "BESTBUY_KEY", "BESTBUY_PERMITTED", "DOUG_SHOPPING_ZIP", "DOUG_SHOPPING_UNREVIEWED",
+                   "DOUG_SHOPPING_CONTACT", "DOUG_SHOPPING_ARCHIVES"}
+
+
+def house(settings):
+    """The worker's access policy, as its private settings make it. Three things are the owner's to
+    set there, and none of them is in the repository: more makers' domains (commercial sources,
+    like the ones the policy names); a contact, for the sources whose terms ask a program to say how
+    its owner can be reached; and the local archives, each a short name and a directory's full path
+    (DOUG_SHOPPING_ARCHIVES=manuals=/srv/manuals;papers=/srv/papers)."""
+    archives = {}
+    for pair in filter(None, (pair.strip() for pair in settings.get("DOUG_SHOPPING_ARCHIVES", "").split(";"))):
+        name, separator, root = pair.partition("=")
+        if not separator:
+            raise ValueError("DOUG_SHOPPING_ARCHIVES is name=/full/path pairs with a semicolon between them.")
+        archives[name.strip()] = root.strip()
+    makers = settings.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
+    return Policy(unreviewed=settings.get("DOUG_SHOPPING_UNREVIEWED", "robots"),
+                  commercial=COMMERCIAL_DOMAINS + tuple(makers), archives=archives,
+                  contact=settings.get("DOUG_SHOPPING_CONTACT", ""))
+
+
+def providers(settings):
+    """The shops' own APIs this worker has been set up to ask, and whether a ZIP code was set for
+    them. A shop's API is asked only with both of two things in the private settings: its key, and
+    the owner's word that this use is within its terms (BESTBUY_PERMITTED=yes). A key alone asks
+    nobody, and the two together ask nobody either while the access policy holds the adapter
+    (shopping/policy.py): that is lifted there, not here. The ZIP code (DOUG_SHOPPING_ZIP) is five digits or it is refused: no street address,
+    no nine-digit code, nothing that says more of where the house is."""
+    place = settings.get("DOUG_SHOPPING_ZIP", "")
+    if place and not re.fullmatch(ZIP, place):
+        raise ValueError("DOUG_SHOPPING_ZIP must be a five-digit ZIP code and nothing else.")
+    apis = []
+    if settings.get("BESTBUY_KEY") and settings.get("BESTBUY_PERMITTED") == "yes":
+        apis.append(BestBuy(settings["BESTBUY_KEY"], place))
+    return apis, bool(place)
 
 
 def worker_settings(path):
@@ -146,9 +185,24 @@ def main():
     if vision_url and urlsplit(vision_url).hostname not in ("localhost", "127.0.0.1", "::1"):
         raise SystemExit("The image processing endpoint must be local to the shopping worker.")
     domains = os.environ.get("DOUG_SHOPPING_MANUFACTURERS", "").lower().replace(",", " ").split()
-    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, retrieve, Vision(vision_url).inspect, domains)
+    try:
+        # One access policy for the worker: the reader asks it at every address, the research before it.
+        policy = house(os.environ)
+        apis, place = providers(os.environ)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    reader = Reader(policy)
+    research = Research(Brave(os.environ.get("SEARCH_KEY", "")).search, reader, Vision(vision_url).inspect,
+                        domains, apis, policy, find=reader.find, finders=reader.finders)
+    for api in apis:
+        if api not in research.apis:
+            waits = ", ".join(policy.held().get(api.name, ())) or "not named in the access policy"
+            print(f"doug-shopping: the {api.name} API is set up and is not asked anything: held ({waits})", flush=True)
+    for source, waits in policy.waiting().items():
+        print(f"doug-shopping: {source} is approved and is not read yet: waiting for {', '.join(waits)}", flush=True)
     store = Store(os.environ.get("DOUG_SHOPPING_STATE", "/var/lib/doug-shopping"), research,
-                  facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url)})
+                  facts={"search": bool(os.environ.get("SEARCH_KEY", "")), "vision": bool(vision_url),
+                         "place": place})
     with server((os.environ.get("DOUG_SHOPPING_HOST", "127.0.0.1"),
                  int(os.environ.get("DOUG_SHOPPING_PORT", "9116"))), token, store) as http:
         signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=http.shutdown, daemon=True).start())

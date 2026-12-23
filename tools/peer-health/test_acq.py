@@ -94,6 +94,31 @@ class Counts(unittest.TestCase):
         for word in ('private', 'product', 'example.com', 'rules', 'shops'):
             self.assertNotIn(word, said)
 
+    def test_a_job_asking_a_shops_own_api_is_at_a_stage_of_its_own(self):
+        # The worker's word for it is on the list, so it is passed on like the others: for the job
+        # under way, and in the list of jobs.
+        self.fill()
+        with sqlite3.connect(self.shop) as db:
+            db.execute("UPDATE jobs SET stage='api' WHERE state='running'")
+        got = acq.sample(NOW, self.shop, self.look)
+        self.assertEqual(got['job_stage'], 'api')
+        self.assertEqual([j.get('stage') for j in got['jobs'] if j['state'] == 'running'], ['api'])
+        self.assertIn('api', acq.STAGES)
+
+    def test_every_kind_of_work_the_worker_has_is_one_mission_control_can_show(self):
+        # A study (a subject, not a product) is a kind of work like the others: its word is on this
+        # list, on deck-api's and among the deck's own words, so the job is shown as what it is.
+        from shopping.contract import MODES
+        self.assertEqual((set(acq.MODES), 'study' in MODES), (set(MODES), True))
+        deck = (HERE.parents[1] / 'pi' / 'deck-api' / 'deck_api.py').read_text()
+        said = (HERE.parents[1] / 'pi' / 'deck-ui' / 'js' / 'crew.js').read_text()
+        for mode in MODES:
+            self.assertIn(f'"{mode}"', deck[deck.index('"job_mode": ('):deck.index('"job_stage": (')], mode)
+            self.assertRegex(said[said.index('var MODE = {'):said.index('var STAGE = {')], rf"\b{mode}: '", mode)
+        with sqlite3.connect(self.shop) as db:
+            job(db, 'a' * 32, 'running', 'retrieve', 'study', NOW - 40, NOW - 31)
+        self.assertEqual(acq.sample(NOW, self.shop, self.look)['job_mode'], 'study')
+
     def test_a_ledger_from_before_jobs_were_begun_again_is_still_read(self):
         # The worker as it was installed before: no key, and no count of a job begun again.
         old = os.path.join(self.dir.name, 'old.sqlite3')

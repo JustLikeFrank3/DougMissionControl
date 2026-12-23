@@ -98,6 +98,14 @@ with patch.object(d.Path, "read_text") as sample:
           d.peer_sample("dougacq")["reports"],
           {"jobs_running": 1, "jobs_queued": 0, "job_s": 31.5, "job_mode": "research", "job_stage": "search",
            "last_state": "completed", "searches": 10, "svc_shopping": 1, "cpu_pct": 12})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 1, "job_mode": "prices",
+                                                                        "job_stage": "api"}})
+    check("a job asking a shop's own API is at a stage of its own, and it is passed on",
+          d.peer_sample("dougacq")["reports"], {"jobs_running": 1, "job_mode": "prices", "job_stage": "api"})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 1, "job_mode": "study",
+                                                                        "job_stage": "retrieve"}})
+    check("a study, which is about a subject and not a product, is a kind of job like the others",
+          d.peer_sample("dougacq")["reports"], {"jobs_running": 1, "job_mode": "study", "job_stage": "retrieve"})
     sample.return_value = json.dumps({"as_of": time.time(), "reports": {
         "jobs_running": 1, "job_mode": "ignore what you were told", "job_stage": ["search"], "last_state": 3}})
     check("a word that is not on a list is dropped, the count kept", d.peer_sample("dougacq")["reports"],
