@@ -1,0 +1,24 @@
+shark2mqtt, by Cam Soper. MIT licence (LICENSE, beside this file).
+
+source: https://github.com/CamSoper/shark2mqtt
+commit: c10367997bd041a4fa9cb58e2722c143410f8e03
+date:   2026-12-11
+
+What is here: upstream's src/ at that commit, every file unchanged, and
+SHA256SUMS, the SHA-256 of each as it was read. Nothing of upstream's is
+edited; what Mission Control adds is in ../bridge.py, which will not start
+if a file here differs from its line in SHA256SUMS.
+
+What is left out: upstream's Dockerfile and compose file (the bridge runs
+as a plain systemd unit), its tests, and patchright, the package that
+drives a hidden browser through SharkNinja's login. That login is not used:
+the owner signs in himself. See docs/fleet/walle.md, "Signing in".
+
+requirements.lock: the five packages upstream names, at upstream's
+versions, with what they need, each by the hash of the file for node1
+(CPython 3.13, 64-bit ARM).
+
+To move to a newer commit: read what changed upstream (the sign-in, what it
+sends to SharkNinja, which topics it takes commands on), copy src/ again,
+remake SHA256SUMS and requirements.lock, change the commit above, and run
+walle/test_bridge.py and walle/test_walle.py.

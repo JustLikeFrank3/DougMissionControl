@@ -11,7 +11,7 @@ import { buildTrack, renderTrack,
 import { drawAllSparks } from './js/spark.js';
 import { dspPoll } from './js/screens.js';
 import { npPoll } from './js/media.js';
-import { douglasPoll, wireDouglas, paintDouglasTile, paintDouglasCrew } from './js/douglas.js';
+import { douglasPoll, wireDouglas, paintDouglasTile, paintDouglasCrew, douglasTab } from './js/douglas.js';
 import { wireDeckFace, deckFaceNotices, deckFaceSaw } from './js/deckface.js';
 import { navNotices } from './js/notices.js';
 import { vizPoll } from './js/viz.js';
@@ -22,6 +22,7 @@ import { simPoll, simSend, wireSim } from './js/sim.js';
 import { paintAtcCue } from './js/atc.js';
 import { warningPoll } from './js/warnings.js';
 import { usePoll, wireUsage } from './js/usage.js';
+import { wireWalleIdle } from './js/walle.js';
 
 (function () {
   'use strict';
@@ -472,6 +473,16 @@ import { usePoll, wireUsage } from './js/usage.js';
   wireDouglas();
   wireDeckFace();
   wireUsage();
+  // WALL-E's line on IDLE opens his card: the DOUGLAS surface, on its WALL-E
+  // tab, beside the cameras.
+  wireWalleIdle(function () {
+    if (state && state.surface) {
+      state.surface.active = 'douglas';
+      renderSurface(state);
+    }
+    post('/api/surface', { surface: 'douglas' });
+    douglasTab('wl');
+  });
   // A refused shutdown SAYS SO. The first field deployment had the panel
   // updated and both boot agents not, so every hold was answered "the boot
   // agent did not answer" - and the panel swallowed it, which reads as a

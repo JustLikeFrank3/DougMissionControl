@@ -21,6 +21,7 @@ import { retroView } from '../js/retro.js';
 import { galleryView } from '../js/gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cardPanel } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
+import { walleView } from '../js/walle.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
 import { meetingsView, createRecorder, openStore, recMark, micView, count as recCount } from '../js/secretary.js';
@@ -1481,6 +1482,34 @@ $('cam-head').addEventListener('click', function () {
   if (camOpen) cameras.refresh(); else cameras.close();
 });
 function tickCam() { if (camOpen) cameras.refresh(); }
+
+// ── WALL-E ───────────────────────────────────────────────────────────────
+// Read on the usual rhythm whether the card is open or not, so the word
+// beside his name says when a clean of Douglas's waits for a yes; quicker
+// while he moves. A refusal from his gateway comes with its own status, 403
+// among them (a switch is off): that is an answer to show, not a reason to
+// ask for the token again.
+function wallePost(path, body) {
+  var ctl = window.AbortController ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : 0;
+  return fetch(api(path), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}), signal: ctl ? ctl.signal : undefined,
+  }).then(function (r) {
+    clearTimeout(timer);
+    return r.json().then(function (j) {
+      if (r.status === 403 && !(j && j.error === 'refused')) { showGate(); return null; }
+      return j;
+    }, function () { if (r.status === 403) showGate(); return null; });
+  }, function () { clearTimeout(timer); return null; });
+}
+var walle = walleView($('wl'), { get: getJSON, post: wallePost, count: $('wl-count') });
+$('wl-head').addEventListener('click', function () {
+  var open = $('wl-body').hidden;
+  $('wl-body').hidden = !open;
+  $('wl-head').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) walle.refresh();
+});
 // Retro Lab. Closed, the card asks only how it stands; open, it reads the
 // tab that is up, and often enough to watch a drive being read.
 var retro = retroView($('rl'), { get: getJSON, post: post, count: $('rl-count'), href: api });
@@ -1567,6 +1596,7 @@ function pollAll(on) {
     epoch++;
     flying = {};
     again = {};
+    walle.watch(false);
     return;
   }
   every('dgl', 3000, tickDouglas);
@@ -1577,6 +1607,7 @@ function pollAll(on) {
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
   every('pl', plOpen ? 20000 : 120000, tickGallery);
   every('cam', 15000, tickCam);
+  walle.watch(true);
   if (mtOpen) every('mt', 5000, tickMeetings);
 }
 

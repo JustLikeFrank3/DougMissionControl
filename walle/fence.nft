@@ -1,0 +1,34 @@
+#!/usr/sbin/nft -f
+# /etc/walle/fence.nft — what WALL-E's four services may open on this
+# machine's own loopback.
+#
+# Mission Control (deck-api) trusts loopback as the panel, so a service here
+# that could open a connection to it would be the owner. None of these four
+# can: each may open what is listed for it and nothing else on loopback. A
+# packet on a connection already made (a reply to one somebody else opened)
+# is let by. Loaded by walle-fence.service before the others start, watched
+# by it, and taken away only by `setup.sh off`.
+table inet walle
+delete table inet walle
+table inet walle {
+    chain out {
+        type filter hook output priority filter; policy accept;
+        oifname != "lo" accept
+        ct state established,related accept
+
+        # The bridge: the broker and the proxy.
+        meta skuid "shark2mqtt" tcp dport { 1883, 9133 } accept
+        meta skuid "shark2mqtt" reject
+
+        # The gateway: the broker.
+        meta skuid "walle" tcp dport 1883 accept
+        meta skuid "walle" reject
+
+        # The proxy: looking names up, if the resolver is on this machine.
+        meta skuid "walle-egress" meta l4proto { tcp, udp } th dport 53 accept
+        meta skuid "walle-egress" reject
+
+        # The broker opens nothing of its own.
+        meta skuid "mosquitto" reject
+    }
+}

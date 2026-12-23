@@ -35,11 +35,30 @@ const MODE: Record<string, string> = {
   compatibility: 'compatibility', listing: 'one listing', value: 'what it is worth', compare: 'a comparison',
   availability: 'a stock check' };
 const STAGE: Record<string, string> = { queued: 'waiting', planning: 'planning', search: 'searching',
-                                        retrieve: 'reading a page', vision: 'looking at a picture' };
+                                        retrieve: 'reading a page', api: "asking a shop's API",
+                                        vision: 'looking at a picture' };
 const ENDED: Record<string, string> = { completed: 'finished', incomplete: 'ran out of time', failed: 'FAILED',
                                         cancelled: 'cancelled', interrupted: 'cut short by a restart' };
-const WORKERS = 2, QUEUE = 12, OLD_S = 45, CAP_S = 1000000;
+const WORKERS = 2, QUEUE = 12, OLD_S = 45, CAP_S = 1000000, JOBS = 5;
 const ACQ = 'OLD MAN DOUG';
+
+/** One job he was handed, on a row: named by the start of its id, which is what Douglas gives
+    when he hands it over. Its kind, how it stands and its times; never what it is about. */
+function jobRow(j: any, age: number, at: number): CrewRow {
+  const said: string[] = [MODE[j.mode] || 'a job'];
+  if (j.state === 'queued') {
+    said.push('waiting' + (j.ago_s != null ? ' ' + span(j.ago_s + age) : ''));
+  } else if (j.state === 'running') {
+    said.push(STAGE[j.stage] && j.stage !== 'queued' ? STAGE[j.stage] : 'running');
+    if (j.run_s != null) said.push(span(j.run_s + age));
+  } else {
+    said.push((ENDED[j.state] || 'ended') + (j.ended_ago_s == null ? ''
+      : ' ' + (j.ended_ago_s >= CAP_S ? 'more than 11 d' : fmtAgo(at - j.ended_ago_s - age, at)) + ' ago'));
+    if (j.took_s != null) said.push('took ' + span(j.took_s));
+  }
+  if (j.resumed) said.push('begun again after a restart');
+  return { k: 'job ' + j.id, v: said.join(' · '), bad: j.state === 'failed' };
+}
 
 /** Old Man Doug's work and his health, from the live frame's `dougacq`.
     null on a deck that does not know him, and then nothing is shown. */
@@ -97,12 +116,15 @@ export function acqView(peer: any, now?: number): CrewView | null {
     rows.push({ k: 'waiting', v: many(r.jobs_queued, 'job') +
       (r.wait_s != null ? ' · the oldest for ' + span(r.wait_s + age) : '') });
   }
-  if (r.last_ago_s != null) {
+  const jobs: any[] = Array.isArray(r.jobs) ? r.jobs.slice(0, JOBS) : [];
+  jobs.forEach((j) => { rows.push(jobRow(j, age, at)); });
+  // With each of them on a row of its own, the last one is among them and has no line apart.
+  if (!jobs.length && r.last_ago_s != null) {
     rows.push({ k: 'last job', bad: r.last_state === 'failed',
                 v: (ENDED[r.last_state] || 'ended') + ' ' +
                    (r.last_ago_s >= CAP_S ? 'more than 11 d' : fmtAgo(at - r.last_ago_s - age, at)) + ' ago' +
                    (r.last_s != null ? ' · took ' + span(r.last_s) : '') });
-  } else if (counted) {
+  } else if (!jobs.length && counted) {
     rows.push({ k: 'last job', v: 'none kept' });
   }
   if (r.searches != null) {

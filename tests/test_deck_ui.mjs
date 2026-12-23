@@ -34,6 +34,7 @@ const crew = await import(pathToFileURL(path.join(UI, 'crew.js')));
 const { readFileSync } = await import('node:fs');
 const CREW = JSON.parse(readFileSync(path.join(here, 'fixtures', 'crew_cases.json'), 'utf8'));
 const use = await import(pathToFileURL(path.join(UI, 'usage.js')));
+const wl = await import(pathToFileURL(path.join(UI, 'walle.js')));
 const bcn = await import(pathToFileURL(path.join(UI, 'dougbeacon-control.js')));
 
 let passed = 0;
@@ -2088,6 +2089,32 @@ test('crew: a job under way is said by its kind, its stage and how long, never b
   assert.equal(crewRow(crewAcq('one job, nothing said of it'), 'now'), '1 job', 'a kind the deck was not told is not guessed');
 });
 
+test('crew: each job he was handed has a row, by the id Douglas gives for it', () => {
+  const v = crewAcq('jobs handed over');
+  assert.deepEqual(v.rows.map(r => r.k), ['now', 'last day', 'waiting', 'job 3e45fcdd', 'job 91164071', 'job 0a1b2c3d',
+    'job deadbeef', 'job feedface', 'lookups', 'watches', 'workers', 'laptop', 'drives'],
+    'five of them, newest first, and no separate line for the last one');
+  assert.equal(crewRow(v, 'now'), 'prices · reading a page · 8 s');
+  assert.equal(crewRow(v, 'job 3e45fcdd'), 'prices · reading a page · 8 s', 'under way: its kind, its stage, how long');
+  assert.equal(crewRow(v, 'job 91164071'), 'research · waiting 6 s');
+  assert.equal(crewRow(v, 'job 0a1b2c3d'), 'prices · finished 10 m ago · took 44 s');
+  assert.equal(crewRow(v, 'job deadbeef'), 'one listing · FAILED 50 m ago · took 2 s');
+  assert.equal(crewRow(v, 'job feedface'), 'a comparison · finished 2 h 0 m ago · took 61 s · begun again after a restart');
+  assert.deepEqual(v.rows.filter(r => r.bad).map(r => r.k), ['job deadbeef'], 'a failed job is red');
+  assert.deepEqual(v.short.map(r => r.k), ['now', 'last day', 'job deadbeef']);
+  // A job that is asking a shop's own API is at a stage of its own, said as that.
+  const asking = crewAcq("a job asking a shop's API");
+  assert.equal(asking.says, "1 job · asking a shop's API");
+  assert.equal(crewRow(asking, 'now'), "prices · asking a shop's API · 8 s");
+  assert.equal(crewRow(asking, 'job 3e45fcdd'), "prices · asking a shop's API · 8 s");
+  const bare = crewAcq('jobs with little said of them');
+  assert.deepEqual([crewRow(bare, 'job aaaaaaaa'), crewRow(bare, 'job bbbbbbbb'), crewRow(bare, 'job cccccccc')],
+    ['a job · running', 'a job · cut short by a restart', 'a job · ran out of time more than 11 d ago · took 75 s'],
+    'what the deck was not told is left out, not guessed');
+  assert.equal(crewRow(bare, 'last job'), undefined);
+  assert.equal(crewRow(crewAcq('idle'), 'last job'), 'finished 23 m ago · took 41 s', 'a collector that lists none keeps its one line');
+});
+
 test('crew: what is wrong with Old Man Doug is red, and named on his button', () => {
   const down = crewAcq('a worker down');
   assert.deepEqual([down.pill, down.says, down.bad], [{ text: 'CHECK', cls: 'bad' }, 'check', true]);
@@ -2229,6 +2256,358 @@ test('the DECK line names each plan by its fullest window', () => {
                                                 { id: 'chatgpt', ok: true, at, windows: [w(68, 9000)] }] }, now),
     { text: 'CLAUDE — · CHATGPT 68%', level: 'ok' });
   assert.deepEqual(use.useSummary(null, now), { text: '—', level: 'none' }, 'no answer is a dash, not zero percent');
+});
+
+/* ── WALL-E ─────────────────────────────────────────────────────────────── */
+
+const WL = (over = {}) => ({
+  installed: true, name: 'WALL-E', state: 'docked', battery: 100, charging: true, docked: true, error: null,
+  age_s: 212, reachable: true, trouble: null, needs_signin: false, rooms: ['Kitchen', 'Hall', 'Living Room'],
+  switches: { on: true, clean: true, pause: true, dock: true, douglas: false, word: false },
+  bridge: 'online', robot: 'ab12', pending: null, ...over,
+});
+
+test('WALL-E: what he is doing, his battery and how old the reading is, in words; never live', () => {
+  assert.deepEqual(['docked', 'cleaning', 'paused', 'returning', 'idle', 'error', 'unknown', 'mopping'].map(s => wl.wlDoing({ state: s })),
+    ['docked', 'cleaning', 'paused', 'returning to the dock', 'idle off the dock', 'stopped with an error', 'not known', 'not known']);
+  assert.equal(wl.wlBattery(WL()), '100% · charging');
+  assert.equal(wl.wlBattery(WL({ battery: 41.6, charging: false })), '42%');
+  assert.equal(wl.wlBattery(WL({ battery: null })), 'not known', 'no number is not zero');
+  assert.equal(wl.wlSuction(WL({ suction: 'eco' })), 'eco · number 0', 'the number beside the word: which is which is being checked');
+  assert.equal(wl.wlSuction(WL({ suction: 'normal' })), 'normal · number 1');
+  assert.equal(wl.wlSuction(WL({ suction: 'max' })), 'max · number 2');
+  assert.equal(wl.wlSuction(WL()), 'not known', 'no reading is not a setting');
+  assert.equal(wl.wlSuction(WL({ suction: 'constructor' })), 'constructor', 'a word that is not one of the three is shown as it came');
+  assert.equal(wl.wlAge(212), 'read 3 m ago');
+  assert.equal(wl.wlAge(20), 'read 20 s ago');
+  assert.equal(wl.wlAge(wl.OLD_S + 60), 'read 16 m ago · OLD');
+  assert.equal(wl.wlAge(undefined), 'how old is not known');
+  assert.ok(![0, 5, 212, 4000].some(s => /live/i.test(wl.wlAge(s))), 'a reading is never called live');
+  assert.equal(wl.wlError(WL({ error: { code: 7, text: 'Brush stuck' } })), 'Brush stuck (code 7)');
+  assert.equal(wl.wlError(WL()), '');
+});
+
+test('WALL-E: unreachable is said three ways, because they fail separately', () => {
+  assert.deepEqual(wl.wlReach(WL()), { kind: null, text: 'reachable', why: '' });
+  const net = wl.wlReach(WL({ reachable: false, trouble: 'WALL-E has not been heard from for 15 minutes' }));
+  assert.deepEqual([net.kind, net.text, net.why], ['network', 'WALL-E is off the network', 'WALL-E has not been heard from for 15 minutes']);
+  assert.equal(wl.wlReach(WL({ reachable: false, trouble: 'the bridge is offline', bridge: 'offline' })).kind, 'bridge');
+  assert.equal(wl.wlReach(WL({ reachable: false, trouble: 'no broker', bridge: 'no broker' })).text, 'the bridge is down (no broker)');
+  const si = wl.wlReach(WL({ reachable: false, trouble: 'sign-in ended', needs_signin: true, bridge: 'auth_error' }));
+  assert.deepEqual([si.kind, si.text], ['signin', 'the sign-in has ended: needs the owner to sign in again']);
+  assert.equal(wl.wlReach(WL({ bridge: 'auth_error', reachable: false, trouble: 'x' })).kind, 'signin', 'the bridge refused the sign-in');
+  assert.deepEqual([wl.wlSummary(WL({ needs_signin: true, reachable: false, trouble: 'x' })).text,
+                    wl.wlSummary(WL({ bridge: 'offline', reachable: false, trouble: 'x' })).text,
+                    wl.wlSummary(WL({ reachable: false, trouble: 'x' })).text],
+    ['SIGN IN AGAIN', 'BRIDGE DOWN', 'OFF THE NETWORK']);
+  assert.equal(wl.wlReach({ installed: false }), null, 'not installed is not unreachable');
+});
+
+test('WALL-E: the word beside his name, and the line on IDLE', () => {
+  assert.deepEqual(wl.wlSummary(WL()), { text: 'DOCKED · 100%', cls: 'ok' });
+  assert.deepEqual(wl.wlSummary(WL({ state: 'cleaning', battery: 64 })), { text: 'CLEANING · 64%', cls: 'ok' });
+  assert.deepEqual(wl.wlSummary(WL({ state: 'error', error: { code: 2, text: 'Stuck' } })), { text: 'ERROR', cls: 'bad' });
+  assert.deepEqual(wl.wlSummary(WL({ pending: { id: 'r1' } })), { text: 'WAITING FOR YOUR YES', cls: 'busy' });
+  assert.deepEqual(wl.wlSummary({ installed: false }), { text: 'NOT INSTALLED', cls: '' }, 'quiet: nothing is wrong');
+  assert.deepEqual(wl.wlSummary(null), { text: '—', cls: '' });
+  assert.deepEqual(wl.wlIdleLine(WL()), { text: 'docked · 100% · charging · read 3 m ago', cls: 'up' });
+  assert.deepEqual(wl.wlIdleLine({ installed: false }), { text: 'not installed', cls: '' });
+  assert.equal(wl.wlIdleLine(WL({ needs_signin: true, reachable: false, trouble: 'x' })).cls, 'bad');
+  assert.match(wl.wlIdleLine(WL({ pending: { id: 'r1' } })).text, /^Douglas asked for a clean · waiting for your yes/);
+  assert.deepEqual([wl.wlBusy(WL()), wl.wlBusy(WL({ state: 'cleaning' })), wl.wlBusy(WL({ state: 'returning' })),
+                    wl.wlBusy(WL({ pending: { id: 'r1' } })), wl.wlBusy({ installed: false, state: 'cleaning' })],
+    [false, true, true, true, false], 'read quicker while he moves or a request waits');
+  assert.ok(wl.BUSY_MS < wl.EVERY_MS);
+});
+
+test('WALL-E: a clean is the rooms picked in his own order, and two passes needs rooms', () => {
+  const rooms = ['Kitchen', 'Hall', 'Living Room'];
+  assert.deepEqual(wl.wlCleanBody(rooms, [], 1), { body: { rooms: [], passes: 1 } }, 'none picked is the whole floor');
+  assert.deepEqual(wl.wlCleanBody(rooms, ['Living Room', 'Kitchen'], 1), { body: { rooms: ['Kitchen', 'Living Room'], passes: 1 } });
+  assert.deepEqual(wl.wlCleanBody(rooms, ['Hall'], 2), { body: { rooms: ['Hall'], passes: 2 } });
+  assert.ok(wl.wlCleanBody(rooms, [], 2).why, 'two passes of the whole floor is not asked for');
+  assert.deepEqual(wl.wlCleanBody(rooms, ['Attic'], 1), { body: { rooms: [], passes: 1 } }, 'a room he does not have is never sent');
+});
+
+test('WALL-E: what came of a command, and the journal in a line', () => {
+  assert.equal(wl.wlRefusal({ ok: true, started: 'clean', rooms: [], passes: 1 }), '');
+  assert.equal(wl.wlRefusal({ switches: { on: true } }), '', 'a switch answers with the switches');
+  assert.equal(wl.wlRefusal({ error: 'refused', why: 'Clean is switched off.' }), 'Clean is switched off.');
+  assert.equal(wl.wlRefusal(null), 'node1 did not answer');
+  const now = 1_797_600_000;
+  assert.deepEqual(wl.wlJournalLine({ at: (now - 120) * 1000, role: 'owner', what: 'clean', rooms: ['Kitchen'], passes: 2,
+                                      screen: 'panel', result: 'ok' }, now),
+    { text: '2 m ago · you · clean · Kitchen · two passes · on the panel · ok', bad: false });
+  assert.deepEqual(wl.wlJournalLine({ at: (now - 30) * 1000, role: 'douglas', what: 'clean', rooms: [],
+                                      result: 'refused: Douglas is switched off' }, now),
+    { text: '30 s ago · Douglas · clean · the whole floor · refused: Douglas is switched off', bad: true });
+  assert.equal(wl.wlJournalLine({ at: (now - 5) * 1000, role: 'owner', what: 'switch', switch: 'word', after: true,
+                                  result: 'ok' }, now).text, '5 s ago · you · switch · A clean goes on my word on · ok');
+});
+
+/* A stand-in page, enough of one for the card and the hold. Every
+   innerHTML written that is not '' is kept, so that a test can say no
+   words from the account were ever put on the page as markup. */
+function walleDoc() {
+  const markup = [];
+  class El {
+    constructor(tag) {
+      this.tag = tag; this.children = []; this.hidden = false; this.disabled = false; this.textContent = '';
+      this.attrs = {}; this.on = {}; this.cls = new Set(); this.style = {}; this.dataset = {};
+      const own = this;
+      this.classList = {
+        add: (...c) => c.forEach(x => own.cls.add(x)), remove: c => own.cls.delete(c), contains: c => own.cls.has(c),
+        toggle: (c, want) => { (want ? own.cls.add(c) : own.cls.delete(c)); return !!want; },
+      };
+    }
+    get className() { return [...this.cls].join(' '); }
+    set className(v) { this.cls = new Set(String(v).split(/\s+/).filter(Boolean)); }
+    set innerHTML(v) { if (v) markup.push(v); this.children = []; }
+    appendChild(e) { this.children.push(e); return e; }
+    addEventListener(t, f) { (this.on[t] = this.on[t] || []).push(f); }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    fire(t) { (this.on[t] || []).forEach(f => f({ preventDefault() {} })); }
+    click() { if (!this.disabled) this.fire('click'); }
+    all() { return this.children.flatMap(c => [c, ...c.all()]); }
+    querySelector(sel) { return this.all().find(e => e.cls.has(sel.replace(/^\./, ''))) || null; }
+    get text() { return this.textContent + this.children.map(c => c.text).join(''); }
+  }
+  return { createElement: t => new El(t), markup };
+}
+
+/* A hold, held to the end: the clock moves on past it at the first frame. */
+function hold(b) {
+  let clock = 0;
+  const was = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame, performance.now];
+  globalThis.requestAnimationFrame = f => { clock += 5000; f(); return 0; };
+  globalThis.cancelAnimationFrame = () => {};
+  performance.now = () => clock;
+  try { b.fire('pointerdown'); } finally {
+    [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = was;
+    performance.now = was[2];
+  }
+}
+
+function walleRig(reading, replies = {}) {
+  const doc = globalThis.document = walleDoc();
+  const host = doc.createElement('div'), count = doc.createElement('small'), posts = [];
+  let now = reading;
+  const view = wl.walleView(host, {
+    count, countClass: 'ntc-n',
+    get: p => ({ then: f => f(p === '/api/walle' ? now : { journal: replies.journal || [] }) }),
+    post: (p, body) => { posts.push([p, body]); return { then: f => f(p in replies ? replies[p] : { ok: true }) }; },
+  });
+  const all = () => host.all();
+  const by = c => all().find(e => e.cls.has(c));
+  const btn = t => all().find(e => e.tag === 'button' && e.text === t);
+  const row = k => { const r = by('wl-rows').children.find(d => d.children[0].textContent === k); return r && r.children[1]; };
+  return { doc, host, count, posts, view, all, by, btn, row, set: r => { now = r; },
+           done: () => { view.close(); delete globalThis.document; } };
+}
+
+test('WALL-E card: each state from a reading, with his battery, the error in words and how old it is', () => {
+  const rig = walleRig(null);
+  try {
+    for (const [state, words] of [['docked', 'docked'], ['cleaning', 'cleaning'], ['paused', 'paused'],
+                                  ['returning', 'returning to the dock'], ['idle', 'idle off the dock']]) {
+      rig.view.paint(WL({ state }));
+      assert.equal(rig.row('doing').textContent, words, state);
+      assert.equal(rig.by('wl-head').children[1].textContent, words.toUpperCase());
+    }
+    rig.view.paint(WL({ state: 'error', battery: 37, charging: false, error: { code: 7, text: 'Brush is stuck' }, age_s: 40 }));
+    assert.deepEqual([rig.row('doing').textContent, rig.row('battery').textContent, rig.row('error').textContent,
+                      rig.row('error').cls.has('bad'), rig.row('reading').textContent, rig.count.textContent, rig.count.className],
+      ['stopped with an error', '37%', 'Brush is stuck (code 7)', true, 'read 40 s ago', 'ERROR', 'ntc-n bad']);
+    rig.view.paint(WL());
+    assert.deepEqual([rig.row('battery').textContent, rig.row('error').textContent, rig.row('reachable').textContent,
+                      rig.row('reading').textContent], ['100% · charging', 'none', 'reachable', 'read 3 m ago']);
+    assert.ok(!/live/i.test(rig.host.text), 'nothing on the card calls a reading live');
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: off the network, the bridge down and the sign-in ended are three different lines', () => {
+  const rig = walleRig(null);
+  try {
+    rig.view.paint(WL({ reachable: false, trouble: 'not heard from for 15 minutes' }));
+    assert.equal(rig.row('reachable').textContent, 'WALL-E is off the network · not heard from for 15 minutes');
+    assert.ok(rig.row('reachable').cls.has('bad'));
+    rig.view.paint(WL({ reachable: false, trouble: 'the bridge is not running', bridge: 'offline' }));
+    assert.equal(rig.row('reachable').textContent, 'the bridge is down · the bridge is not running');
+    rig.view.paint(WL({ reachable: false, trouble: 'SharkNinja refused the sign-in', bridge: 'auth_error', needs_signin: true }));
+    assert.equal(rig.row('reachable').textContent,
+      'the sign-in has ended: needs the owner to sign in again · SharkNinja refused the sign-in');
+    assert.equal(rig.count.textContent, 'SIGN IN AGAIN');
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: not installed is quiet, with no controls', () => {
+  const rig = walleRig(null);
+  try {
+    rig.view.paint({ installed: false });
+    const shown = rig.host.children.filter(e => !e.hidden);
+    assert.deepEqual(shown.map(e => e.textContent), ['WALL-E is not installed on node1.']);
+    assert.deepEqual([rig.count.textContent, rig.count.className], ['NOT INSTALLED', 'ntc-n']);
+    assert.ok(rig.by('wl-ctl').hidden && rig.by('wl-sw').hidden && rig.by('wl-ask').hidden, 'no rooms, no CLEAN, no switches');
+    rig.view.paint(null);
+    assert.equal(rig.host.children.find(e => !e.hidden).textContent, 'node1 did not answer.');
+    // His gateway not answering, as deck-api passes it on: not a reading, and never "reachable".
+    rig.view.paint({ error: 'refused', why: 'WALL-E\'s gateway did not answer (TimeoutError)', installed: true });
+    assert.deepEqual([rig.host.children.filter(e => !e.hidden).map(e => e.textContent), rig.count.textContent, rig.count.className],
+      [['WALL-E could not be read: WALL-E\'s gateway did not answer (TimeoutError)'], 'NO READING', 'ntc-n bad']);
+    assert.equal(wl.wlIdleLine({ error: 'refused', why: 'no gateway', installed: true }).cls, 'bad');
+    assert.equal(wl.wlBusy({ error: 'refused', why: 'x', installed: true, state: 'cleaning' }), false);
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: a room name with markup in it is shown as text, never as markup or in an attribute', () => {
+  const bad = '<img src=x onerror="alert(1)">Den';
+  const rig = walleRig(null, { journal: [{ at: Date.now(), role: 'douglas', what: 'asked', rooms: [bad], words: bad, result: 'waiting: <b>x</b>' }] });
+  try {
+    rig.view.paint(WL({ rooms: ['Kitchen', bad], error: { code: 1, text: '<script>x</script>' },
+                        pending: { id: 'r9', rooms: [bad], passes: 1, line: 'voice', words: 'clean the ' + bad, why: '<i>w</i>', left_s: 100 } }));
+    rig.btn('THE JOURNAL').click();
+    const chip = rig.all().find(e => e.cls.has('wl-chip') && e.textContent === bad);
+    assert.ok(chip, 'the chip carries the name as its text');
+    assert.equal(rig.by('wl-words').textContent, '“clean the ' + bad + '”', 'the owner\'s words, quoted, as text');
+    assert.ok(rig.by('cam-j').textContent.includes(bad), 'and the journal');
+    assert.deepEqual(rig.doc.markup, [], 'nothing was ever written as markup');
+    assert.ok(!rig.all().some(e => Object.values(e.attrs).some(v => /<|Den|script/.test(v))), 'nor into an attribute');
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: rooms picked build the clean, held to start; a touch on CLEAN sends nothing', () => {
+  const rig = walleRig(WL());
+  try {
+    rig.view.paint(WL());
+    const clean = rig.all().find(e => e.attrs['aria-label'] === 'hold to start a clean');
+    clean.click();
+    assert.deepEqual(rig.posts, [], 'CLEAN is held, not tapped');
+    hold(clean);
+    assert.deepEqual(rig.posts.pop(), ['/api/walle/clean', { rooms: [], passes: 1 }], 'none picked: the whole floor');
+    rig.btn('Living Room').click();
+    rig.btn('Kitchen').click();
+    assert.equal(rig.by('wl-plan').textContent, 'Will clean Kitchen, Living Room · one pass');
+    hold(clean);
+    assert.deepEqual(rig.posts.pop(), ['/api/walle/clean', { rooms: ['Kitchen', 'Living Room'], passes: 1 }],
+      'in his own order, not the order they were touched');
+    assert.match(rig.by('wl-ctl').children.find(e => e.cls.has('mem-note')).textContent, /^Sent: clean Kitchen, Living Room\./);
+    rig.view.paint(WL({ age_s: 30 }));
+    hold(clean);
+    assert.deepEqual(rig.posts.pop()[1].rooms, ['Kitchen', 'Living Room'], 'a new reading keeps what was picked');
+    const dock = rig.all().find(e => e.attrs['aria-label'] === 'hold to send WALL-E to the dock');
+    dock.click();
+    assert.deepEqual(rig.posts, [], 'DOCK is held too');
+    hold(dock);
+    rig.btn('PAUSE').click();
+    assert.deepEqual(rig.posts, [['/api/walle/dock', {}], ['/api/walle/pause', {}]], 'PAUSE stops him, and is a touch');
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: two passes needs rooms', () => {
+  const rig = walleRig(WL());
+  try {
+    rig.view.paint(WL());
+    const two = rig.btn('TWO PASSES'), clean = rig.all().find(e => e.attrs['aria-label'] === 'hold to start a clean');
+    assert.equal(two.disabled, true, 'with no room picked there is no second pass to choose');
+    rig.btn('Hall').click();
+    assert.equal(two.disabled, false);
+    two.click();
+    assert.equal(rig.by('wl-plan').textContent, 'Will clean Hall · two passes');
+    hold(clean);
+    assert.deepEqual(rig.posts.pop(), ['/api/walle/clean', { rooms: ['Hall'], passes: 2 }]);
+    rig.btn('Hall').click();
+    assert.deepEqual([two.disabled, rig.by('wl-plan').textContent], [true, 'Will clean the whole floor · one pass'],
+      'the last room unpicked: back to one pass');
+    hold(clean);
+    assert.deepEqual(rig.posts.pop(), ['/api/walle/clean', { rooms: [], passes: 1 }]);
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: a refusal says why, in the gateway\'s words; a switch off is said before it is pressed', () => {
+  const rig = walleRig(WL(), { '/api/walle/pause': { error: 'refused', why: 'He is docked: there is nothing to pause.' } });
+  try {
+    rig.view.paint(WL());
+    rig.btn('PAUSE').click();
+    const note = rig.by('wl-ctl').children.find(e => e.cls.has('mem-note'));
+    assert.deepEqual([note.textContent, note.cls.has('bad')], ['Not sent: He is docked: there is nothing to pause.', true]);
+    rig.view.paint(WL({ switches: { on: true, clean: false, pause: true, dock: false, douglas: false, word: false } }));
+    assert.equal(rig.by('wl-off').textContent, 'Switched off below: Clean, Dock.');
+    assert.deepEqual([rig.all().find(e => e.attrs['aria-label'] === 'hold to start a clean').disabled, rig.btn('PAUSE').disabled],
+      [true, false]);
+    rig.view.paint(WL({ switches: { on: false, clean: true, pause: true, dock: true, douglas: false, word: false } }));
+    assert.equal(rig.by('wl-off').textContent, 'WALL-E is switched off below: nothing can be sent to him.');
+    assert.equal(rig.btn('PAUSE').disabled, true);
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: a clean Douglas asked for shows what, his words and why, and APPROVE and DENY send its id', () => {
+  const rig = walleRig(WL());
+  try {
+    const p = { id: 'req-7f3a', rooms: ['Living Room'], passes: 2, line: 'voice', words: 'clean the living room twice',
+                why: 'two passes were not in your words', left_s: 142 };
+    rig.set(WL({ pending: p }));                 // still waiting when it is read again after APPROVE
+    rig.view.paint(WL({ pending: p }));
+    const ask = rig.by('wl-ask');
+    assert.equal(ask.hidden, false);
+    assert.deepEqual([rig.by('apv-h').textContent, rig.by('apv-t').textContent, rig.by('wl-words').textContent],
+      ['DOUGLAS ASKED FOR A CLEAN · WAITING FOR YOUR YES', 'Clean Living Room · two passes', '“clean the living room twice”']);
+    assert.ok(ask.children.some(e => e.textContent === 'WHY IT WAITS · two passes were not in your words'));
+    assert.ok(ask.children.some(e => e.textContent === 'YOUR WORDS · on the voice line'));
+    assert.match(rig.by('apv-u').textContent, /^14[12] s left$/);
+    assert.equal(rig.count.textContent, 'WAITING FOR YOUR YES');
+    const approve = ask.all().find(e => e.attrs['aria-label'] === 'hold to approve the clean Douglas asked for');
+    approve.click();
+    assert.deepEqual(rig.posts, [], 'APPROVE is held');
+    hold(approve);
+    rig.btn('DENY').click();
+    assert.deepEqual(rig.posts, [['/api/walle/yes', { id: 'req-7f3a' }], ['/api/walle/no', { id: 'req-7f3a' }]]);
+    rig.view.paint(WL({ pending: { ...p, left_s: 0 } }));
+    assert.deepEqual([rig.by('apv-u').textContent, approve.disabled], ['no longer waiting', true]);
+    rig.view.paint(WL());
+    assert.equal(ask.hidden, true, 'answered or gone: nothing waits');
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: the switches send {name, on}: a touch switches off, a hold switches on', () => {
+  const rig = walleRig(WL());
+  try {
+    rig.view.paint(WL());
+    const rows = rig.by('wl-sw').children;
+    assert.deepEqual(rows.map(r => r.children[0].children[0].textContent),
+      ['WALL-E', 'Clean', 'Pause', 'Dock', 'Douglas may ask', 'A clean goes on my word']);
+    rig.all().find(e => e.attrs['aria-label'] === 'switch WALL-E off').click();
+    const on = rig.all().find(e => e.attrs['aria-label'] === 'hold to switch Douglas may ask on');
+    on.click();
+    assert.equal(rig.posts.length, 1, 'switching on is not a touch');
+    hold(on);
+    hold(rig.all().find(e => e.attrs['aria-label'] === 'hold to switch A clean goes on my word on'));
+    assert.deepEqual(rig.posts, [['/api/walle/switch', { name: 'on', on: false }],
+                                 ['/api/walle/switch', { name: 'douglas', on: true }],
+                                 ['/api/walle/switch', { name: 'word', on: true }]]);
+    rig.view.paint(WL({ switches: { on: false, clean: false, pause: false, dock: false, douglas: false, word: false } }));
+    assert.ok(rig.by('wl-sw').children.every(r => r.cls.has('off')), 'everything off until switched on');
+  } finally { rig.done(); }
+});
+
+test('WALL-E card: the journal is read when it is opened', () => {
+  const at = Date.now() - 60000;
+  const rig = walleRig(WL(), { journal: [{ at, role: 'owner', what: 'dock', screen: 'phone', result: 'ok' },
+                                          { at, role: 'douglas', what: 'clean', rooms: ['Hall'], result: 'refused: Clean is switched off' }] });
+  try {
+    rig.view.paint(WL());
+    assert.equal(rig.by('wl-journal').hidden, true);
+    rig.btn('THE JOURNAL').click();
+    const lines = rig.by('wl-journal').children;
+    assert.deepEqual(lines.map(l => l.textContent), ['60 s ago · you · dock · on the phone · ok',
+                                                     '60 s ago · Douglas · clean · Hall · refused: Clean is switched off']);
+    assert.ok(lines[1].cls.has('bad'));
+  } finally { rig.done(); }
+});
+
+test('WALL-E: the view writes no markup but the fixed line on IDLE', () => {
+  const src = readFileSync(path.join(UI, 'walle.js'), 'utf8');
+  const writes = src.match(/innerHTML\s*=\s*[^;]+/g);
+  assert.deepEqual(writes.filter(w => !/=\s*''$/.test(w)), ["innerHTML = '<i></i><b>wall-e</b><span></span>'"]);
 });
 
 /* ── DougBeacon: the lamp's card ────────────────────────────────────────── */

@@ -7,11 +7,15 @@
    and make the one glanceable fact (is anything on?) readable from across
    the room.
 
-   Everything here rides the SSE frame the page already holds. No polling of
-   its own, no timers beyond the clock's once-a-second tick. */
+   Everything here rides the SSE frame the page already holds, but for
+   WALL-E's line under the fleet: what it says (and whether a clean of
+   Douglas's waits for a yes) is the owner's reading, which js/walle.js
+   asks /api/walle for while this surface shows, never faster than every
+   few seconds. */
 
 import { $, wireHold, post } from './ui.js';
 import { fmtClock } from './format.js';
+import { walleIdleTile, walleIdlePoll } from './walle.js';
 
 var idleTimer = null;
 
@@ -26,6 +30,7 @@ export function wireIdle(fireBoot) {
 export function idlePoll(on) {
   if (on && !idleTimer) { idleTickClock(); idleTimer = setInterval(idleTickClock, 1000); }
   else if (!on && idleTimer) { clearInterval(idleTimer); idleTimer = null; }
+  walleIdlePoll(on);
 }
 
 function idleTickClock() {
@@ -79,4 +84,7 @@ export function paintIdle(s) {
     d.querySelector('span').textContent = r[1];
     el.appendChild(d);
   });
+  // WALL-E: a line of its own across the grid, the same element every frame.
+  var wl = walleIdleTile();
+  if (wl) el.appendChild(wl);
 }

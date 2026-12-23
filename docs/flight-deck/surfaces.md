@@ -110,7 +110,9 @@ not) and his disk. At the head of that column are three buttons, and the
 column shows the readings of the one chosen: Douglas himself, **Old Man
 Doug**, the laptop that does his acquisitions (jobs running, waiting, done
 and failed in the last day, what the job under way is doing and for how
-long, his lookups and watches, and the laptop's own health), or
+long, a row for each of his last five jobs by the id Douglas gives for it
+(its kind, how it stands, its times; never what it is about), his lookups
+and watches, and the laptop's own health), or
 **PhotoLab**, which is what the workstation's eGPU is called while it makes
 his pictures: its load, memory and temperature as the deck reads them under
 Linux and under Windows alike, the last hour of its load, and whether it is

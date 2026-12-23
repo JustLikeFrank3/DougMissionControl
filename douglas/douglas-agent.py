@@ -2526,6 +2526,28 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(code, out)
 
 
+def jobs_handed_over() -> bool:
+    """Whether a research job handed to the worker is still out, by the owner conversation's own
+    file. Such a job is to be asked after again, and its end told, without waiting for the owner
+    to say something first: that is done by the owner's runtime, which is otherwise loaded at the
+    first request for it."""
+    try:
+        with open(os.path.join(os.environ.get("DOUGLAS_OWNER_CHAT_DIR") or "/nonexistent", "delegations.json"),
+                  encoding="utf-8") as f:
+            rows = json.load(f)
+        return any(isinstance(row, dict) and not row.get("told") for row in rows)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def resume_handed_over() -> None:
+    try:
+        if jobs_handed_over():
+            get_owner_conversation()
+    except Exception as error:      # noqa: BLE001 - the owner's next message loads it as before
+        print("jobs handed over are not watched yet: " + type(error).__name__, file=sys.stderr, flush=True)
+
+
 def main() -> None:
     if not TOKEN:
         print("douglas-agent: DOUGLAS_AGENT_TOKEN is empty - every request "
@@ -2541,6 +2563,7 @@ def main() -> None:
     print(f"douglas-agent: listening on :{PORT}, model at {LLM_URL}, vitals socket "
           f"{'on' if door is not None else 'off'}, watch {'on' if watching else 'off'}"
           + (", with the fleet" if watching and FLEET_URL else ""), flush=True)
+    threading.Thread(target=resume_handed_over, daemon=True, name="handed-over").start()
     srv.serve_forever()
 
 
