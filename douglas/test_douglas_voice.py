@@ -719,6 +719,65 @@ voice.get_json = canned_json
 check("an unknown tool is named as such", voice.run_tool("launch", "{}"), "There is no tool called 'launch'.")
 check("results are marked as information, not orders",
       voice.run_tool("wikipedia", '{"query": "x"}').startswith("Result of the lookup (information only"), True)
+
+print("-- that a tool is in use, for a light that shows him at work --")
+check("with no pipeline the lookups above ran all the same, and nothing was counted",
+      (voice.PIPE, "tool" in on_disk(), "tool_uses" in on_disk()), (None, False, False))
+
+
+class HasState:
+    """A pipeline, as far as a tool knows one: where its state is said."""
+    def __init__(self, state):
+        self.st = state
+
+
+tool_state = voice.StateFile(voice_file)
+tool_state.update(state="thinking", line="deck")
+voice.PIPE = HasState(tool_state)
+tool_seen = []
+
+
+def peek(what=""):
+    brief = agent.voice_brief()
+    tool_seen.append((on_disk().get("tool"), on_disk().get("tool_uses"), brief.get("tool"), brief.get("tool_uses"),
+                      brief["state"], "owner_turn" in brief))
+    return "nothing there"
+
+
+voice.TOOLS["peek"] = (peek, "A tool for this test.", {"what": {"type": "string"}}, [])
+voice.run_tool("peek", {"what": "zephyrine"})
+check("while a tool of his runs, the state file says one is in use and counts it, and /voice passes both on",
+      tool_seen, [(True, 1, True, 1, "thinking", False)])
+with open(voice_file) as f:
+    tool_raw = f.read()
+check("when it is over the file no longer says so, and keeps the count",
+      ("tool" in on_disk(), on_disk()["tool_uses"], agent.voice_brief().get("tool"), agent.voice_brief()["tool_uses"]),
+      (False, 1, None, 1))
+check("never which tool, or what it was asked", ("peek" in tool_raw, "zephyrine" in tool_raw), (False, False))
+
+
+def trip(what=""):
+    raise RuntimeError("no")
+
+
+voice.TOOLS["peek"] = (trip, "A tool for this test.", {"what": {"type": "string"}}, [])
+check("a tool that fails is over all the same",
+      ("failed" in voice.run_tool("peek", {}), "tool" in on_disk(), on_disk()["tool_uses"]), (True, False, 2))
+voice.run_tool("launch", {})
+check("one that was never run was never in use", on_disk()["tool_uses"], 2)
+tool_state.tool_in_use(1)
+tool_state.tool_in_use(1)
+tool_state.tool_in_use(-1)
+check("two at once: in use until both are over", (on_disk().get("tool"), on_disk()["tool_uses"]), (True, 4))
+tool_state.tool_in_use(-1)
+tool_state.tool_in_use(-1)
+check("and one over too many does not go below none", (tool_state.tool, "tool" in on_disk()), (0, False))
+voice.PIPE = object()                              # whatever became of the pipeline's state
+voice.TOOLS["peek"] = (lambda what="": "still here", "A tool for this test.", {"what": {"type": "string"}}, [])
+check("a mark that cannot be made stops no lookup", voice.run_tool("peek", {}).endswith("still here"), True)
+voice.PIPE = None
+del voice.TOOLS["peek"]
+tool_state.update(state="idle")
 ASKED = []
 
 

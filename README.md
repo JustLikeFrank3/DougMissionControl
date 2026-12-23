@@ -72,6 +72,7 @@ Status key: ✅ deployed · 🟡 deployed, not yet validated on real hardware ·
 | ✅ | **His face**: a portrait animated by his own voice, rendered on the workstation GPU | [avatar](docs/avatar/README.md) |
 | ✅ | **Voice-driven dual boot**: Alexa → Pi → WOL / UEFI BootNext → the right OS → greeting → game | [boot](docs/boot/README.md) |
 | 🟡 | **Retro Lab**: images old drives, floppies and cartridges into a content-addressed archive; recovers HFS/HFS+/APFS/FileVault/Amiga/FAT/NTFS/ext; converts, searches, and runs old machines in emulators | [recovery](docs/recovery/README.md) |
+| 🟡 | **A lamp that shows what he is doing** (DougBeacon): a WLED lamp follows his state by itself, with recording above everything; set by hand, tested and dimmed from the panel | [DougBeacon](docs/fleet/dougbeacon.md) |
 | 🔧 | **Wake word** ("hey jarvis" stand-in) and a single owner for the room's microphone | [wake word](docs/voice/wake-word.md) |
 | 🔧 | **The workstation's GPU as a fleet resource**, with resumable jobs that fall back to CPU | [GPU](docs/inference/workstation-gpu.md) |
 | 📐 | **DougAquisitions**: a research node and recovery station on a 2012 MacBook Pro | [acquisitions](docs/acquisitions/README.md) |

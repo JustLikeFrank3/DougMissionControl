@@ -87,6 +87,11 @@ following its journald output. flightsim-boot.sh is unmodified.
     GET  /api/cameras            DougRing: switches, cameras, health, journal (owner)
     POST /api/cameras            {"op":"switch|enable|disable|name|forget|refresh", ...}
     POST /api/cameras/image      {"camera":"<id or name>"}: a picture, now (owner)
+    GET  /api/beacon             DougBeacon, the lamp: what it shows and why, whether
+                                 it answers, brightness, quiet hours, the map (owner)
+    POST /api/beacon             {"op":"override|release|test|settings", ...}: set by
+                                 hand for a time, back to following Douglas, a test,
+                                 the owner's settings; dougbeacon checks each
     GET  /api/eyes/cameras       Douglas's switched-on cameras (DECK_CAMERA_TOKEN)
     POST /api/eyes/image         {"camera":"<id or name>"}: a picture for him to
                                  look at (DECK_CAMERA_TOKEN); X-Observation says
@@ -342,6 +347,10 @@ if DECK_WALLE_TOKEN and DECK_WALLE_TOKEN in (DECK_TOKEN, DECK_READ_TOKEN, DECK_C
     print("deck-api: DECK_WALLE_TOKEN is the same as another token - ignored, WALL-E's tools "
           "stay shut until it is a token of its own", file=sys.stderr, flush=True)
     DECK_WALLE_TOKEN = ""
+# DougBeacon's door on this Pi (dougbeacon/dougbeacon.py), the lamp that
+# shows what Douglas is doing. Opened for the owner only, on the deck's token:
+# Douglas has no route to it, since the lamp follows him and is not his to set.
+DOUGBEACON_SOCKET = cfg("DOUGBEACON_SOCKET", "/run/dougbeacon/api.sock")
 # This Pi's own services worth knowing the health of, by unit name.
 FLEET_UNITS = tuple(cfg("FLEET_UNITS", "deck-api fauxmo k3s tailscaled").split())
 # Where the phone page is on HTTPS, if pi/mobile-https.sh has put it there:
@@ -2738,6 +2747,7 @@ FLEET_ROLES = {
     "dougacq": ("OLD MAN DOUGLAS", "DougAcquisitions: 2012 MacBook Pro for research and recovery"),
     "dougsilentpartner": ("SILENT PARTNER", "Mac Pro archive server"),
     "walle": ("WALL-E", "physical operations"),
+    "dougbeacon": ("DOUGBEACON", "the lamp in the room: shows what Douglas is doing"),
 }
 # What is taken out of an event's text before a reader sees it: where a
 # machine is (an address of either kind, a hardware address, a name on the
@@ -2849,6 +2859,13 @@ def _fleet_made() -> dict:
                   reports=s[key].get("reports", {}), as_of=s[key].get("as_of"))
           for key in FLEET_PEERS),
     ]
+    # The lamp, where it is installed: whether it answers, when it last did,
+    # and the one word for what it shows. It is put last, so that nothing
+    # above has moved.
+    lamp = beacon_fleet()
+    if lamp:
+        machines.append(machine("dougbeacon", lamp["up"], lamp["seen"], state=lamp["showing"],
+                                doors={"service": lamp["service"], "lamp": lamp["lamp"]}))
     if d["up"] and DOUGLAS_AGENT_TOKEN:
         # His machine's own account of itself, where it gives one. Only its
         # health: never what was said to him, and never what he remembers.
@@ -3295,6 +3312,82 @@ def walle_mcp(req: object) -> tuple[int, dict | None, str]:
     return 200, {"jsonrpc": "2.0", "id": rid, "result": {
         "content": [{"type": "text", "text": json.dumps(out)}], "isError": code != 200}}, \
         f"{name}{' yes' if yes else ' no' if no else ''}: HTTP {code}"
+
+
+# ── DougBeacon: the lamp, through the service that drives it ─────────────
+# dougbeacon (dougbeacon/dougbeacon.py) runs on this Pi, follows Douglas's
+# state by itself and keeps every rule about the lamp. deck-api only carries
+# the owner's requests to its socket: what it shows, a look set by hand for
+# a time, a test, the brightness, quiet hours and the map. Nothing here
+# decides what the lamp shows, and a lamp or a service that is away is an
+# answer like any other: nothing else on the deck waits for it.
+BEACON_OPS = {"override": "/override", "release": "/release", "test": "/test", "settings": "/settings"}
+BEACON_ANSWER_MAX = 200_000
+BEACON_ABSENT = "DougBeacon is not installed on node1 (dougbeacon/setup.sh)"
+
+
+def beacon_ask(method: str, path: str, body: dict | None = None, timeout: float = 8) -> tuple[int, dict]:
+    """(status, answer) from dougbeacon's socket, as the owner. 503 and why
+    when it cannot be asked."""
+    if not os.path.exists(DOUGBEACON_SOCKET):
+        return 503, {"ok": False, "installed": False, "message": BEACON_ABSENT}
+    data = json.dumps(body).encode() if body is not None else b""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    raw = b""
+    try:
+        s.connect(DOUGBEACON_SOCKET)
+        s.sendall((f"{method} {path} HTTP/1.0\r\nX-DougBeacon-Role: owner\r\n"
+                   f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n").encode() + data)
+        while len(raw) <= BEACON_ANSWER_MAX:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    except OSError as e:
+        return 503, {"ok": False, "installed": True, "message": "DougBeacon did not answer", "why": type(e).__name__}
+    finally:
+        s.close()
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    try:
+        code = int(head.split()[1])
+        out = json.loads(payload) if len(raw) <= BEACON_ANSWER_MAX else None
+    except (IndexError, ValueError):
+        out = None
+    if not isinstance(out, dict):
+        return 502, {"ok": False, "installed": True, "message": "DougBeacon answered nonsense"}
+    return code, out
+
+
+def beacon_view() -> dict:
+    """GET /api/beacon: everything the owner's card shows, or that the lamp's
+    service is not installed or not answering."""
+    code, out = beacon_ask("GET", "/status")
+    return dict(out, installed=out.get("installed", True), up=code == 200)
+
+
+def beacon_change(body: dict) -> tuple[int, dict]:
+    """One of the owner's requests, passed on as it is; dougbeacon checks it."""
+    op = body.get("op")
+    if not isinstance(op, str) or op not in BEACON_OPS:
+        return 400, {"ok": False, "message": "op is one of " + ", ".join(sorted(BEACON_OPS))}
+    return beacon_ask("POST", BEACON_OPS[op], {k: v for k, v in body.items() if k != "op"})
+
+
+def beacon_fleet() -> dict | None:
+    """The lamp as one line of the fleet. None where it is not installed.
+    Up means its service answers and the lamp answers its service."""
+    if not os.path.exists(DOUGBEACON_SOCKET):
+        return None
+    code, st = beacon_ask("GET", "/status", timeout=2)
+    lamp = st.get("lamp") if code == 200 and isinstance(st.get("lamp"), dict) else {}
+    showing = st.get("showing") if code == 200 and isinstance(st.get("showing"), dict) else {}
+    seen = lamp.get("last_ok")
+    word = showing.get("state")
+    return {"service": code == 200, "lamp": lamp.get("online") is True,
+            "up": code == 200 and lamp.get("online") is True,
+            "seen": seen if isinstance(seen, (int, float)) and not isinstance(seen, bool) else None,
+            "showing": word if isinstance(word, str) and re.fullmatch(r"[a-z]{0,16}", word) else ""}
 
 
 # -- push: a notice or a waiting yes, on a phone whose app is closed ---------
@@ -4545,6 +4638,11 @@ class Handler(BaseHTTPRequestHandler):
             code, out = walle_view() if path == "/api/walle" else walle_ask("GET", "/journal", "owner")
             return self._json(code, out)
 
+        if path == "/api/beacon":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            return self._json(200, beacon_view())
+
         # What he remembers and what he did, for the owner to read.
         if path == "/api/douglas/memory":
             if not self._paired_panel() and (not DECK_TOKEN or not hmac.compare_digest(self._token(query).encode(), DECK_TOKEN.encode())):
@@ -4881,6 +4979,11 @@ class Handler(BaseHTTPRequestHandler):
             # Which request, from which screen, and how it went: never the
             # rooms or the reason, which are the account's words.
             self._note(f"walle {what} from the {screen}: HTTP {code}")
+            return self._json(code, out)
+
+        if path == "/api/beacon":
+            code, out = beacon_change(body)
+            self._note(f"beacon {body.get('op')}: HTTP {code}")
             return self._json(code, out)
 
         if path in ("/api/push/register", "/api/push/forget"):

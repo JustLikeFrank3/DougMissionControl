@@ -113,6 +113,54 @@ with tempfile.TemporaryDirectory() as d:
     check("the file says the model is free", asked().get("state"), "idle")
     check("and the Secretary may use it again", talking(), False)
 
+    print("== a tool of his is in use while he answers the owner")
+    check("with nothing asked he is not at work, and no tool has been used",
+          app.at_work(), {"turn": False, "tool": False, "tool_uses": 0})
+    at_tool, let_go, calls = threading.Event(), threading.Event(), []
+
+    def probe(what=""):
+        at_tool.set()
+        let_go.wait(20)
+        return "It has 42 pages."
+    v.TOOLS["ledger_probe"] = (probe, "Counts the pages of a ledger.", {"what": {"type": "string"}}, [])
+
+    def model_that_looks(messages):
+        if not calls:                                         # the tool once, however often the model is asked
+            calls.append(v.run_tool("ledger_probe", {"what": "zephyrine"}))
+        return "Forty-two."
+    app.pipe.llm = model_that_looks
+    reply = {}
+    thread = threading.Thread(target=lambda: reply.update(app.call(
+        dict(op="turn", text="How many pages has the zephyrine ledger?", via="deck",
+             request_id="owner-turn-00002"))), daemon=True)
+    thread.start()
+    check("the tool is running", at_tool.wait(10), True)
+    began = time.monotonic()
+    check("he says so: a turn in hand, a tool in use, one so far",
+          app.at_work(), {"turn": True, "tool": True, "tool_uses": 1})
+    check("and says it without waiting for the turn to be over", time.monotonic() - began < 1, True)
+    said = said_now()
+    check("the Secretary's file says what it said before: the state and when, nothing of a tool",
+          (sorted(asked()), asked().get("state"), "ledger_probe" in said, "zephyrine" in said, "tool" in said),
+          (["state", "ts"], "thinking", False, False, False))
+    check("and the house's own file still has nothing of it", house.exists(), False)
+    let_go.set()
+    thread.join(20)
+    check("the owner has the answer, and the tool's was given to the model",
+          (reply.get("ok"), reply.get("text"), "42 pages" in (calls or [""])[0]), (True, "Forty-two.", True))
+    check("afterwards no turn and no tool, and the count stays",
+          app.at_work(), {"turn": False, "tool": False, "tool_uses": 1})
+
+    def boom(what=""):
+        raise RuntimeError("the ledger is shut")
+    v.TOOLS["ledger_probe"] = (boom, "Counts the pages of a ledger.", {"what": {"type": "string"}}, [])
+    found = v.run_tool("ledger_probe", {"what": "zephyrine"})
+    check("a tool that fails is over all the same", ("failed" in found, app.at_work()["tool"], app.at_work()["tool_uses"]),
+          (True, False, 2))
+    found = v.run_tool("no_such_tool", {})
+    check("and one that was never run was never in use", (app.at_work()["tool"], app.at_work()["tool_uses"]), (False, 2))
+    del v.TOOLS["ledger_probe"]
+
     print("== a state too old to be a turn in hand is not one")
     beacon.write_text(json.dumps({"state": "thinking", "ts": time.time() - 120}))
     check("a program that died mid-turn does not hold the model for good", talking(), False)

@@ -32,6 +32,7 @@ import { galleryView } from './gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
 import { walleView } from './walle.js';
+import { beaconView } from './dougbeacon-control.js';
 import { convoLog, whoLabel } from './convo.js';
 import { meetingsView, recMark, micView } from './secretary.js';
 import { acqView, labView } from './crew.js';
@@ -52,6 +53,7 @@ function talkSay(msg, ms) {
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, gallery = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
+var beacon = null;
 var meetings = null, rec = { cur: null, at: 0, timer: null }, walle = null;
 // Whose readings fill the right-hand column: his own ('douglas'), Old Man
 // Doug's ('acq') or the workstation's card's ('lab'). The live frame is
@@ -158,6 +160,7 @@ function tickMemory() {
   if (tab === 'did') did.refresh();
   if (tab === 'cam' && cameras) cameras.refresh();
   if (walle && tab !== 'wl') walle.refresh();      // the word beside the tab; on it, the card reads itself
+  if (beacon && tab !== 'bcn') beacon.refresh();       // off its tab: only the word beside it
   if (tab === 'mt' && meetings) meetings.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
   if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
@@ -166,6 +169,7 @@ function tickMemory() {
 }
 
 function memoryPoll(on) {
+  if (beacon) beacon.watch(on && tab === 'bcn');       // the lamp's card is live only while it is looked at
   if (!on === !memTimer) return;
   if (memTimer) { clearInterval(memTimer); memTimer = null; }
   if (on) { tickMemory(); memTimer = setInterval(tickMemory, MEM_MS); }
@@ -191,6 +195,8 @@ function showTab(name) {
   if (cameras) { if (name === 'cam') cameras.refresh(); else cameras.close(); }
   if ($('dgl-wl')) $('dgl-wl').hidden = name !== 'wl';
   if (walle) walle.watch(surfaceOn && name === 'wl');
+  if ($('dgl-bcn')) $('dgl-bcn').hidden = name !== 'bcn';
+  if (beacon) beacon.watch(surfaceOn && name === 'bcn');
   $('dgl-did').hidden = name !== 'did';
   syncConversation();
   if (name === 'convo' && convo) convo.toBottom();
@@ -491,6 +497,13 @@ export function wireDouglas() {
     post: post, changed: tick,
     name: function (title, done) { openKeyboard('NAME THE CONVERSATION', done, title); },
   });
+  // The lamp: read while its tab shows, and once now for the word beside it.
+  if ($('dgl-bcn')) {
+    beacon = beaconView($('dgl-bcn'), {
+      get: getJSON, post: post, count: $('dgl-bcn-count'),
+      type: function (title, text, save) { openKeyboard(title, save, text); },
+    });
+  }
   // The panel is loopback: the picture route needs no token here.
   cameras = camerasView($('dgl-cam'), {
     get: getJSON, post: post, count: $('dgl-cam-count'),

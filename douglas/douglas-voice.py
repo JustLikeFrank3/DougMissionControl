@@ -731,6 +731,8 @@ class StateFile:
         self.eyes = False               # a vision model is configured
         self.shot = 0                   # the long side of a photo he can use, if more than a screen sends
         self.heard: dict | None = None  # the last time it listened: how long, how loud, how many words
+        self.tool = 0                   # how many of his tools are in use at this moment
+        self.tool_uses = 0              # and how many have been since this program started
         self.more = None                # what else the screens are shown, worked out afresh at every write
         self._lock = threading.Lock()
 
@@ -744,6 +746,12 @@ class StateFile:
         return {**more, "state": self.state, "line": self.line, "satellite": self.satellite, "eyes": self.eyes,
                 "shot": self.shot,
                 "ts": time.time(), "last_turn": self.last_turn, "heard": self.heard,
+                # That a tool of his is in use, and how many have been: for a
+                # light that shows him at work. Never which, or what for. The
+                # count is for a reader that looks now and then: one that was
+                # over between two looks still moved it.
+                **({"tool": True} if self.tool else {}),
+                **({"tool_uses": self.tool_uses} if self.tool_uses else {}),
                 **({"avatar_error_until": self.avatar_error_until} if self.avatar_error_until > time.time() else {}),
                 **({"expression": self.expression, "expression_until": self.expression_until}
                    if self.expression and self.expression_until > time.time() else {})}
@@ -759,6 +767,15 @@ class StateFile:
             self.expression_until = time.time() + max(1.0, min(float(seconds), EXPRESSION_MOST_S))
             self._write()
         return True
+
+    def tool_in_use(self, step: int) -> None:
+        """A tool of his has begun (1) or is over (-1). Said at once, like
+        a change of state: it is over in a second as often as not."""
+        with self._lock:
+            self.tool = max(0, self.tool + (1 if step > 0 else -1))
+            if step > 0:
+                self.tool_uses = self.tool_uses % 1_000_000_000 + 1
+            self._write()
 
     def update(self, **kw) -> None:
         """Change any of state / line / satellite / last_turn; writes if
@@ -9875,6 +9892,18 @@ def run_tool(name: str, args, quiet: bool = False, theirs: bool = False) -> str:
         knowledge_metric("tool", name=name if name in TOOLS else "unknown", ms=round(took * 1000))
 
 
+def tool_mark(step: int) -> None:
+    """Have the state of the pipeline this tool runs in say that a tool is
+    in use (1) or no longer is (-1). In the owner's conversation that is the
+    owner's own pipeline, whose state never reaches the house's file. A mark
+    that cannot be made stops no lookup."""
+    try:
+        if PIPE is not None:
+            PIPE.st.tool_in_use(step)
+    except Exception as e:      # noqa: BLE001
+        log(f"that a tool is in use could not be said: {type(e).__name__}")
+
+
 def turn_spent(ctx: dict, began: float):
     """Which of the turn's allowances is used up, as (rule, spent, limit), or None."""
     for rule, spent, limit in (("tool_budget", float(ctx.get("tool_s") or 0), TOOL_BUDGET_S),
@@ -9989,6 +10018,7 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
     # One plain word, or nothing: it goes into the record of what he did,
     # and a sentence of his choosing there would be him writing his own record.
     what = what if re.fullmatch(r"[a-z_]{1,24}", what) else ""
+    tool_mark(1)                # from here it is in use: one that was refused above never was
     try:
         result = fn(**keep)
     except Exception as e:      # whatever a lookup trips on, the turn goes on
@@ -9998,6 +10028,8 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
             search_event("ran", name, args, "", theirs, outcome="error", error=type(e).__name__,
                          ms=round((time.time() - began) * 1000))
         return f"The {name} lookup failed: {str(e)[:120] or type(e).__name__}"
+    finally:
+        tool_mark(-1)
     audit("tool", name, what, True, (time.time() - began) * 1000, "the person's asking" if theirs else "his own")
     if name in PRIVATE_SOURCES or name in knowledge.READS:
         taint(result)

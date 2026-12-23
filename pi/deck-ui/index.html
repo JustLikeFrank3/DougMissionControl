@@ -582,6 +582,7 @@
             <button data-tab="sw">TOOLS <small id="dgl-sw-count"></small></button>
             <button data-tab="cam">CAMERAS <small id="dgl-cam-count"></small></button>
             <button data-tab="wl">WALL-E <small id="dgl-wl-count"></small></button>
+            <button data-tab="bcn">BEACON <small id="dgl-bcn-count"></small></button>
             <button data-tab="mem">MEMORY <small id="dgl-mem-count"></small></button>
             <button data-tab="mt">MEETINGS <small id="dgl-mt-count"></small></button>
             <button data-tab="rl">RETRO LAB <small id="dgl-rl-count"></small></button>
@@ -603,6 +604,10 @@
                (held), PAUSE, a clean Douglas asked for, the switches and the
                journal. The gateway on node1 keeps the rules. js/walle.js. -->
           <div class="dgl-ntc" id="dgl-wl" hidden></div>
+          <!-- DougBeacon: the lamp that shows what he is doing. It follows
+               him by itself (dougbeacon, on this Pi); here the owner sees
+               what it shows and sets it by hand. js/dougbeacon-control.js. -->
+          <div class="dgl-ntc" id="dgl-bcn" hidden></div>
           <div class="dgl-mem" id="dgl-mem" hidden></div>
           <!-- Meetings recorded and written down on Douglas: read here,
                and what is proposed from one answered here. The panel has

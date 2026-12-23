@@ -22,6 +22,7 @@ flowchart LR
         boot["flightsim-boot.sh"]
         deck["deck-api :8088 + deck-ui"]
         ring["dougring (Ring cameras)"]
+        beacon["dougbeacon (the lamp's driver)"]
     end
 
     subgraph douglas["douglas · GEEKOM A9 Mega · Ryzen AI Max+ 395 · 128 GB"]
@@ -49,6 +50,7 @@ flowchart LR
     end
 
     dv["dougvoice · Pi Zero 2 W · Wyoming satellite :10700"]
+    lamp(("dougbeacon · WLED lamp"))
 
     Alexa --> fauxmo --> boot
     deck --> boot
@@ -61,6 +63,9 @@ flowchart LR
     voice --> llm & speech & draw & work & retro
     voice -. "satellite" .- dv
     dv -- "PTT" --> agent
+    beacon -- "agent token, reads /voice" --> agent
+    beacon -- "WLED JSON API" --> lamp
+    deck -- "owner socket" --> beacon
     ChatGPT --> cgpt --> voice
     Editor --> voice
     agent -- "read token" --> deck
@@ -82,6 +87,7 @@ others through a narrow door:
 | Workshop jobs | `douglas-job` runs as another user in a unit with an empty network namespace, a read-only system and Landlock on every command | Code from GitHub runs next to the owner's keys |
 | Internet-facing line | `douglas-chatgpt` behind Tailscale Funnel: a secret path, a throwaway user, memory reads only | The only published endpoint |
 | Fleet visibility | `DECK_READ_TOKEN` opens `GET /api/fleet` and nothing else | Douglas sees the machines and can't boot or shut them down |
+| The lamp | `dougbeacon` reads Douglas's state and drives one WLED lamp; it may talk to those two addresses and nothing else, and its socket opens to `deck-api` as the owner | The lamp follows Douglas without his calling anything, and a lamp or its driver that fails can't touch inference, voice or recording ([DougBeacon](../fleet/dougbeacon.md)) |
 | Off-switches | `douglas-switch` is the only writer of the capability file, and its door opens only to `douglas-agent` | Nothing said to Douglas can switch a tool back on |
 
 The full model, threat by threat, is in [security](../security/README.md).
