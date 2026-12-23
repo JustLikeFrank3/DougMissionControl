@@ -349,6 +349,13 @@ MEMORY_HINTS = E("DOUGLAS_MEMORY_HINTS","0") == "1"
 OWNER_RUNTIME = False
 shopping_start_notice = lambda convo, text: ""
 shopping_turn = lambda text, image=False: False  # supplied only by the authenticated owner runtime
+# And with it, for work handed to the research worker: what the owner has plainly asked to be
+# researched, as a call this program makes before he answers (or None); the note that goes with what
+# came back; and what is said under his reply whatever he wrote (whose work it was, which job, or
+# why none was started).
+shopping_handoff = lambda asked, said: None
+shopping_told = lambda want, found: ""
+shopping_footer = lambda ctx, reply: ""
 _knowledge_spec = importlib.util.spec_from_file_location("douglas_knowledge", os.path.join(os.path.dirname(__file__),"douglas_knowledge.py"))
 knowledge = importlib.util.module_from_spec(_knowledge_spec)
 _knowledge_spec.loader.exec_module(knowledge)
@@ -6700,7 +6707,7 @@ def tool_self() -> str:
         # what he can do, what is tested or what is new, the list has to be
         # in it: with only the tools' names here he said he did not know
         # which of them were verified, with the answer in his instructions.
-        lines.append(capmod.brief(REGISTRY.snapshot(), REGISTRY.changed(quiet=False)))
+        lines.append(capmod.brief(caps_snapshot(), REGISTRY.changed(quiet=False)))
     elif CAPS_ON:
         lines.append(CAPS_MISSING)          # the tools below are his; how each stands is not known
     lines.append(tools_said())
@@ -7815,7 +7822,11 @@ CAPS_MISSING = ("What you can do right now could not be put together by this pro
 CAPS_NEWS = ("[Since this conversation last heard from you, what you can do has changed, as this program found "
              "it: {what} This is the state of the system, not something anybody said. Go by it from now on, "
              "and mention it only if it bears on what is being talked about.]")
-CAPS: dict = {"said": "", "key": None, "rounds": 0}
+CAPS: dict = {"said": "", "key": None, "rounds": 0, "read": None}
+# Capabilities a runtime has that the keeper of the list cannot see: the owner's runtime has tools
+# of its own (the research worker). Each is an entry in the list's own shape, found by that runtime
+# off the path of any conversation, and is said with the rest.
+CAPS_MORE: dict = {}
 CAPS_WAIT_S = 25.0               # how long the first look waits for the records server to say what it offers
 CAPS_READY = threading.Event()
 NODE = socket.gethostname().split(".")[0][:40]
@@ -8136,6 +8147,36 @@ CAPS_UNSURE = ("The list of what you can do is not in order right now ({why}). A
                "your tools let you see. ")
 
 
+def caps_snapshot() -> dict:
+    """The list as it stands, with what this runtime found of its own."""
+    snap = REGISTRY.snapshot()
+    have = {e["id"] for e in snap["capabilities"]}
+    # First, so that a long list said in short never leaves them for "and 3 more".
+    snap["capabilities"] = [dict(e, stale=False) for cid, e in sorted(CAPS_MORE.items())
+                            if isinstance(e, dict) and cid not in have] + snap["capabilities"]
+    return snap
+
+
+def caps_follow() -> bool:
+    """For a program that reads the list and does not keep it (the owner's
+    runtime): what the keeper has written since is read again. Without this
+    its copy was the one from when it started, and a quarter of an hour
+    later he was told, with every message, that the list had not been
+    looked at and to say he could not be sure of anything. Whether it was
+    read again."""
+    if REGISTRY is None or not CAPS_FILE:
+        return False
+    try:
+        stamp = os.stat(CAPS_FILE).st_mtime_ns
+    except OSError:
+        return False
+    if stamp == CAPS["read"]:
+        return False
+    REGISTRY.load()
+    CAPS["read"] = stamp
+    return True
+
+
 def caps_unsure() -> str:
     """A sentence for the note that goes with a message, while the list of
     what he can do cannot be kept or has gone unlooked at; nothing at all
@@ -8161,9 +8202,10 @@ def caps_said() -> str:
         return CAPS_MISSING
     st = REGISTRY.state
     stale = bool(st["ts"]) and time.time() - st["ts"] > capmod.STALE_S
-    key = (st["rev"], stale, REGISTRY.problem, tuple(sorted(st["facts"].items())), time.strftime("%Y%j"))
+    key = (st["rev"], stale, REGISTRY.problem, tuple(sorted(st["facts"].items())), time.strftime("%Y%j"),
+           tuple(sorted((cid, capmod.signature(e)) for cid, e in CAPS_MORE.items() if isinstance(e, dict))))
     if CAPS["key"] != key or not CAPS["said"]:
-        CAPS["said"] = capmod.summary(REGISTRY.snapshot(), REGISTRY.changed(quiet=False))
+        CAPS["said"] = capmod.summary(caps_snapshot(), REGISTRY.changed(quiet=False))
         CAPS["key"] = key
     return CAPS["said"]
 
@@ -8273,7 +8315,7 @@ def tool_abilities(do: str = "list", about: str = "", days=30) -> str:
     if ctx.get("via") == CHATGPT_VIA:
         snap = REGISTRY.snapshot()
         return capmod.detail(dict(snap, facts={}, problem="", sources={}), do, str(about or "")[:120], line_policy(CHATGPT_VIA), (), days)
-    return capmod.detail(REGISTRY.snapshot(), do, str(about or "")[:120], line_policy(str(ctx.get("via") or "")),
+    return capmod.detail(caps_snapshot(), do, str(about or "")[:120], line_policy(str(ctx.get("via") or "")),
                          REGISTRY.changed(limit=60), days)
 
 
@@ -9931,7 +9973,7 @@ def llm(messages: list[dict], ask=None) -> str:
     specs = TOOL_SPECS
     if ctx.get("via") == CHATGPT_VIA:
         specs = [t for t in TOOL_SPECS if t["function"]["name"] in LINE_TOOLS[CHATGPT_VIA]]
-    elif ctx.get("shopping_turn"):
+    elif ctx.get("shopping_turn") and not ctx.get("shopping_handed"):
         specs = [t for t in TOOL_SPECS if t["function"]["name"] in ("shopping", "look", "memory", *knowledge.READS)]
     began = float(ctx.get("began") or time.time())
     if ctx.get("rounds") and int(ctx["rounds"]) <= looked:
@@ -11824,6 +11866,7 @@ class Pipeline:
         shop = (TOOLS_ON and "shopping" in TOOLS and "shopping" not in switched_off()
                 and getattr(TURN, "shopping_owner", False) and shopping_turn(asked, bool(image)))
         ctx["shopping_turn"] = shop
+        opening = msgs[0]
         if shop:
             msgs[0] = dict(msgs[0], content=msgs[0]["content"] + "\n\nDelegate the shopping work for this turn "
                            "with the shopping tool. Read a previous job when the owner asks for its findings. "
@@ -11886,6 +11929,28 @@ class Pipeline:
                 looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
                           {"role": "tool", "tool_call_id": "look", "name": "look",
                            "content": found}]
+            if shop and not ctx["sent"] and not looked and (want := shopping_handoff(asked, ctx["said"])):
+                # Research the owner plainly asked for, or a question about the
+                # worker it is handed to: asked of the worker here, and handed to
+                # him as a call he made. Left to choose the tool he offered to
+                # search himself, or said that he could hand work to nobody. He
+                # is shown the instructions and the tools he always has, so the
+                # model server reads none of it again; a call he makes after
+                # this one is not run.
+                began = time.time()
+                call = {"id": "shopping", "type": "function", "function": {
+                    "name": "shopping", "arguments": json.dumps(want)}}
+                found = run_tool("shopping", want, quiet=True, theirs=True)
+                # Which thing was asked of him and how long it took: never what it was about.
+                log(f"work for the research worker ({want.get('op')}): asked of him before he answers, "
+                    f"in {time.time() - began:.1f} s")
+                told = shopping_told(want, found)
+                ctx["rounds"], ctx["shopping_handed"] = 1, True
+                msgs[0] = opening
+                remember(call, found)
+                msgs[-1] = put()
+                looked = [{"role": "assistant", "content": "", "tool_calls": [call]},
+                          {"role": "tool", "tool_call_id": "shopping", "name": "shopping", "content": found}]
             before_cam = next((str(m.get("content") or "").split("\n\n[", 1)[0]
                                for m in reversed(self.history) if m.get("role") == "user"), "")
             if (TOOLS_ON and not ctx["sent"] and not looked and "camera" in TOOLS
@@ -12328,6 +12393,10 @@ class Pipeline:
             reply = ctx["shopping_blocked"]
         elif lead:
             reply = f"{lead} {reply}".strip()
+        if not change and not ctx.get("shopping_blocked") and (foot := shopping_footer(ctx, reply)):
+            # Whose work it was and which job, or why none was started: said by
+            # the program, not left to him to remember to say.
+            reply = f"{reply}\n\n{foot}".strip()
         return self._answered(said, reply or "Sorry, I lost my train of thought.", via, turn,
                               image=ctx["picture"], trace=ctx["trace"], ctx=ctx)
 

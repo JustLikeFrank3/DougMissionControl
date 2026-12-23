@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import socket
 import sqlite3
 import threading
 import time
@@ -10,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from .contract import TOOLS, Budget, Invalid, Request, label, public_url, validate
+from .contract import MODES, TOOLS, Budget, Invalid, Request, label, public_url, validate
 from .sources import image_type
 
 ACTIVE = ("queued", "running")
@@ -18,6 +19,7 @@ DEADLINE = 75
 MAX_ACTIVE = 12
 MAX_WATCHES = 24
 HISTORY = 100
+VERSION = "1.1.0"
 
 
 class Cancelled(Exception):
@@ -25,7 +27,12 @@ class Cancelled(Exception):
 
 
 class Store:
-    def __init__(self, directory, research):
+    def __init__(self, directory, research, facts=None):
+        # What this worker was started with (a search key, a vision endpoint): said when it is asked
+        # what it can do, never the settings themselves.
+        self.facts = dict(facts or {})
+        self.node = socket.gethostname().split(".")[0][:40]
+        self.began = time.time()
         path = Path(directory)
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.guard = threading.RLock()
@@ -50,8 +57,31 @@ class Store:
                     last_job TEXT, last_result TEXT
                 );
             """)
-            self.db.execute("""UPDATE jobs SET state='interrupted', stage='interrupted', ended=?,
-                               error='worker_restarted' WHERE state IN ('queued','running')""", (time.time(),))
+            have = {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}
+            for column, kind in (("key", "TEXT"), ("resumed", "INTEGER DEFAULT 0")):
+                if column not in have:
+                    self.db.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_key ON jobs(key) WHERE key IS NOT NULL")
+            # A job that was waiting or under way when the worker stopped is run again, once, from
+            # the request that was kept: whoever delegated it still holds its id. Not one that has
+            # been through this before (a job that takes the worker down is not tried for ever), and
+            # not one that was only a picture, which was never kept.
+            again = []
+            for row in self.db.execute("""SELECT id, request, resumed FROM jobs
+                                          WHERE state IN ('queued','running') ORDER BY created""").fetchall():
+                request = json.loads(row["request"])
+                if not row["resumed"] and (request.get("product") or request.get("url")):
+                    again.append((row["id"], request))
+            marks = ",".join("?" * len(again))
+            self.db.execute(f"""UPDATE jobs SET state='interrupted', stage='interrupted', ended=?,
+                                error='worker_restarted' WHERE state IN ('queued','running')
+                                AND id NOT IN ({marks})""", (time.time(), *(ident for ident, _ in again)))
+            self.db.executemany("""UPDATE jobs SET state='queued', stage='queued', started=NULL, resumed=1,
+                                   attempts='[]' WHERE id=?""", [(ident,) for ident, _ in again])
+        with self.guard:
+            for ident, request in again:
+                signal = self.running[ident] = threading.Event()
+                self.futures[ident] = self.pool.submit(self.work, ident, Request(**request), b"", signal)
         self.clock = threading.Thread(target=self.schedule, daemon=True, name="shopping-watches")
         self.clock.start()
 
@@ -69,6 +99,8 @@ class Store:
         return {key: row[key] for key in ("id", "state", "stage", "created", "started", "ended", "error", "watch")} | {
             "mode": request["mode"], "product": request["product"], "compare_to": request["compare_to"],
             "elapsed_ms": round(((row["ended"] or time.time()) - row["created"]) * 1000),
+            # Which machine did the work, and whether it was begun again after a restart.
+            "worker": self.node, "resumed": bool(row["resumed"]),
             "attempts": json.loads(row["attempts"]),
             **({"result": json.loads(row["result"] or "null")} if detailed else {}),
         }
@@ -79,14 +111,34 @@ class Store:
     def active_count(self):
         return self.db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
 
-    def enqueue(self, request, raw=b"", watch=None, next_check=None):
+    def describe(self):
+        """Which machine this is, what it was set up to do and whether it can take a job now."""
         with self.guard:
+            counts = dict(self.db.execute("""SELECT state, count(*) FROM jobs
+                                             WHERE state IN ('queued','running') GROUP BY state""").fetchall())
+        running, queued = counts.get("running", 0), counts.get("queued", 0)
+        return {"ok": True, "worker": {
+            "node": self.node, "service": "doug-shopping", "version": VERSION,
+            "modes": list(MODES), "tools": list(TOOLS),
+            "search": bool(self.facts.get("search")), "vision": bool(self.facts.get("vision")),
+            "running": running, "queued": queued, "capacity": MAX_ACTIVE, "deadline_s": DEADLINE,
+            "accepting": running + queued < MAX_ACTIVE and not self.stopping.is_set(),
+            "started": self.began}}
+
+    def enqueue(self, request, raw=b"", watch=None, next_check=None, key=None):
+        with self.guard:
+            if key:
+                # Asked a second time with the same key (the first answer was lost on the way):
+                # the job that was queued then, and no second one.
+                same = self.db.execute("SELECT * FROM jobs WHERE key=?", (key,)).fetchone()
+                if same:
+                    return {"ok": True, "duplicate": True, "job": self.job(same)}
             if self.active_count() >= MAX_ACTIVE:
                 return {"ok": False, "error": "queue_full"}
             ident = uuid.uuid4().hex
             with self.db:
-                self.db.execute("INSERT INTO jobs(id,state,stage,request,created,watch) VALUES(?,?,?,?,?,?)",
-                                (ident, "queued", "queued", json.dumps(asdict(request)), time.time(), watch))
+                self.db.execute("INSERT INTO jobs(id,state,stage,request,created,watch,key) VALUES(?,?,?,?,?,?,?)",
+                                (ident, "queued", "queued", json.dumps(asdict(request)), time.time(), watch, key))
                 if watch:
                     self.db.execute("UPDATE watches SET last_job=?, next_check=? WHERE id=?", (ident, next_check, watch))
                 self.prune()
@@ -202,8 +254,11 @@ class Store:
         if not isinstance(name, str) or name not in TOOLS:
             raise Invalid("Unknown shopping tool.")
         validate(args, TOOLS[name][1])
+        if name == "shopping_worker":
+            return self.describe()
         if name == "shopping_research":
             fields = dict(args)
+            asked_as = fields.pop("request_key", None)
             for key in ("product", "compare_to", "url"):
                 if key in fields:
                     fields[key] = (public_url if key == "url" else label)(fields[key])
@@ -217,7 +272,7 @@ class Store:
                 raise Invalid("Supply a product, public URL or image.")
             if fields.get("mode") == "compare" and not fields.get("compare_to"):
                 raise Invalid("Provide both products for a comparison.")
-            return self.enqueue(Request(**fields), raw)
+            return self.enqueue(Request(**fields), raw, key=asked_as)
         with self.guard, self.db:
             if name == "shopping_research_status":
                 if "id" in args:

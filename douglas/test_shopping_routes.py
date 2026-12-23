@@ -119,6 +119,9 @@ class Routes(unittest.TestCase):
             self.assertEqual(post(HTTPSConnection(WORKER_NAME, worker.server_port), "/mcp", {},
                                   Authorization="Bearer "+token, Origin="https://example.org")[0], 403)
 
+            # A turn that hands a job over waits a few seconds for it (test_delegation.py). Not here: this
+            # is about what goes on while a job is still running.
+            stack.enter_context(patch.object(douglas_shopping, "WAIT_S", 0))
             v = load_runtime()
             v.MEMORY_ROUTING = "legacy"
             v.SWITCHES_FILE = "/nonexistent"
@@ -131,17 +134,19 @@ class Routes(unittest.TestCase):
             v.looked_at = lambda *_a, **_kw: "An AGV K6 S listing."
             app.pipe.wanted = lambda *_args, **_kwargs: self.fail("ordinary search ran before shopping")
             self.assertIn("shopping", v.TOOLS)
-            evidence = []
+            evidence, shown = [], []
 
             def model(messages, tools=None, *_):
                 request = [m["content"] for m in messages if m["role"] == "user"][-1]
+                shown.append(request)
                 if "Hello" in request:
                     return {"content":"Hello, Frank."}
                 if messages[-1].get("role") == "tool" and messages[-1]["name"] == "shopping":
                     seen = messages[-1]["content"]
                     if not seen.removeprefix(v.LOOKED_UP).startswith("{"):
                         return {"content":"I queued the shopping job."}
-                    evidence.append(json.loads(seen.removeprefix(v.LOOKED_UP)))
+                    # (What the program fetched for him ends with a line that it was this turn's last lookup.)
+                    evidence.append(json.JSONDecoder().raw_decode(seen.removeprefix(v.LOOKED_UP))[0])
                     return {"content":"Observed USD 115 asking price." if "findings" in request else "Research delegated."}
                 self.assertTrue(any(spec["function"]["name"] == "shopping" for spec in tools))
                 args = ({"op":"status", "id":ident} if "findings" in request else
@@ -186,9 +191,16 @@ class Routes(unittest.TestCase):
                 self.assertIn("fresh conversation", reply)
                 self.assertNotIn("queued", reply)
             app.call({"op":"new"})
-            self.assertEqual(ask(turn["text"], turn["request_id"])["text"], "Research delegated.")
+            reply = ask(turn["text"], turn["request_id"])["text"]
             self.assertTrue(started.wait(1))
             ident = evidence[0]["job"]["id"]
+            # His words, and under them the program's: whose job it is, which, and that it is still out.
+            self.assertTrue(reply.startswith("Research delegated."), reply)
+            self.assertIn(f"Old Man Doug has research job {ident[:8]}", reply)
+            self.assertIn("Mission Control", reply)
+            self.assertEqual(evidence[0]["by"]["worker"], "Old Man Doug")
+            self.assertEqual(evidence[0]["by"]["role"], "DougAcquisitions")
+            self.assertEqual(evidence[0]["job"]["state"], "queued")
             before = time.monotonic()
             self.assertEqual(ask("Hello", "shopping-002")["text"], "Hello, Frank.")
             self.assertLess(time.monotonic()-before, 1)
@@ -205,6 +217,45 @@ class Routes(unittest.TestCase):
                 ask("Find me the shopping findings.", "shopping-003")
             self.assertEqual(evidence[-1]["findings"]["offers"][0]["url"], AGV)
             self.assertEqual(evidence[-1]["findings"]["offers"][0]["kind"], "asking")
+            # The findings were read by the program (nobody chose a tool), are the job that was handed
+            # over from this conversation, and say where and when each thing was found.
+            self.assertEqual(evidence[-1]["job"]["id"], ident)
+            self.assertTrue(evidence[-1]["findings"]["sources"][0]["retrieved_at"])
+            self.assertTrue(evidence[-1]["findings"]["offers"][0]["retrieved_at"])
+            self.assertTrue(evidence[-1]["job"]["ended_at"])
+
+            # Asked by the worker's name, the program hands the work over itself: the model is never
+            # asked to choose a tool, and cannot answer that it has nobody to hand work to. The worker
+            # is done within the turn, so the findings are in the same reply, and said to be his.
+            def product_named(messages, tools=None, *_):
+                self.assertIs(tools, None)
+                self.assertEqual([m["role"] for m in messages], ["system", "user"])
+                self.assertIn("cheapest AGV K6 S", messages[-1]["content"])
+                self.assertNotIn("Research delegated", messages[-1]["content"])      # the owner's words only
+                return {"content": '{"product": "AGV K6 S", "mode": "prices"}'}
+            before = len(evidence)
+            with patch.object(douglas_shopping, "WAIT_S", 5), patch.object(v, "complete", product_named):
+                reply = ask("Have Old Man Doug find the cheapest AGV K6 S and report back.", "shopping-by-name")["text"]
+            self.assertIn("handed that research to Old Man Doug, the research worker (DougAcquisitions)", shown[-1])
+            self.assertEqual(len(evidence), before + 1)
+            named = evidence[-1]
+            self.assertEqual(named["job"]["state"], "completed")
+            self.assertNotEqual(named["job"]["id"], ident)
+            self.assertEqual(named["findings"]["offers"][0]["price"], 115)
+            self.assertIn(f"(Research by Old Man Doug, DougAcquisitions: job {named['job']['id'][:8]}, completed", reply)
+            self.assertEqual(status(named["job"]["id"])["mode"], "prices")
+            # A job that ends after its turn is told in the conversation, in a line of his that the
+            # program wrote, and the lines before it keep their times.
+            app.delegated({"job": ident, "mode": "prices", "chat": app.pipe.chat["id"], "via": "deck"},
+                          douglas_shopping.call("status", {"id": ident}))
+            rows = app.history()
+            self.assertEqual(rows[-1]["role"], "assistant")
+            self.assertIn(f"Old Man Doug has finished research job {ident[:8]} (prices)", rows[-1]["text"])
+            self.assertIn("115 USD", rows[-1]["text"])
+            self.assertIn(AGV, rows[-1]["text"])
+            # (Shown what the job found, as a note with a message of nobody's: it is not on the screens.)
+            self.assertIn("A job you handed to the research worker has ended", app.pipe.history[-2]["content"])
+            self.assertEqual((rows[-3]["role"], rows[-2]["role"]), ("user", "assistant"))
             image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip+8AAAAASUVORK5CYII="
             ask("Evaluate this AGV K6 S listing screenshot.", "shopping-004", image=image)
             photo_job = evidence[-1]["job"]["id"]

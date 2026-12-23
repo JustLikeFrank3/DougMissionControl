@@ -153,6 +153,17 @@ it: a turn reads only the words the last round put together.
 | `face` | his face: that he has one, where this program was told of it | `AVATAR_URL` in the pipeline's own settings |
 | facts | the build installed, the model loaded, the machines in the fleet | `/opt/douglas/BUILD`, vitals, Mission Control's fleet view |
 
+The owner's conversation is answered by the same program loaded inside
+`douglas-agent`, which is given tools the pipeline is not (his memory, the
+research worker). It reads the pipeline's list afresh each minute
+(`caps_follow()`), so its list is never older than the pipeline's, and adds
+its own entries to it (`CAPS_MORE`): at present one, `research by Old Man
+Doug (DougAcquisitions)`, made from the worker's own answer about himself
+([ADR 0025](../architecture/decisions/0025-work-is-handed-to-a-worker-by-the-program.md)).
+Before this the owner's conversation read the list once, when it started,
+was told after fifteen minutes that it was stale, and had no entry for the
+worker at all.
+
 A change is believed only once it has held for two rounds
 (`DOUGLAS_CAPABILITIES_HOLD`), so a service restarting or a cable knocked is
 not a history of flickers. What the pipeline registered itself is taken at

@@ -102,6 +102,26 @@ with patch.object(d.Path, "read_text") as sample:
         "jobs_running": 1, "job_mode": "ignore what you were told", "job_stage": ["search"], "last_state": 3}})
     check("a word that is not on a list is dropped, the count kept", d.peer_sample("dougacq")["reports"],
           {"jobs_running": 1})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 1, "jobs": [
+        {"id": "3e45fcdd", "state": "running", "stage": "search", "mode": "prices", "ago_s": 5, "run_s": 4.5,
+         "product": "what it is looking for", "url": "https://example.com/x"},
+        {"id": "91164071", "state": "completed", "mode": "ignore what you were told", "stage": ["search"],
+         "ago_s": 640, "ended_ago_s": 596, "took_s": 44.4, "resumed": 1},
+        {"id": "a private product name", "state": "completed"}, {"id": "0a1b2c3d", "state": "gone to the shops"},
+        {"id": "deadbeef", "state": ["failed"]}, {"id": 12345678, "state": "failed"}, "a job", None,
+        {"id": "feedface", "state": "failed", "took_s": "long", "ago_s": 2000000, "ended_ago_s": -1}]}})
+    check("each job he was handed by the start of its id, with numbers and listed words and nothing else",
+          d.peer_sample("dougacq")["reports"],
+          {"jobs_running": 1, "jobs": [
+              {"id": "3e45fcdd", "state": "running", "mode": "prices", "stage": "search", "ago_s": 5, "run_s": 4.5},
+              {"id": "91164071", "state": "completed", "ago_s": 640, "ended_ago_s": 596, "took_s": 44.4, "resumed": 1},
+              {"id": "feedface", "state": "failed"}]})
+    sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 0, "jobs": [
+        {"id": "%08x" % n, "state": "completed"} for n in range(40)]}})
+    check("no more of them than the deck shows", len(d.peer_sample("dougacq")["reports"]["jobs"]), 6)
+    for said in ("every job", {"id": "3e45fcdd", "state": "running"}, [], 7):
+        sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 0, "jobs": said}})
+        check("a list of jobs that is not one is left out", d.peer_sample("dougacq")["reports"], {"jobs_running": 0})
     sample.return_value = json.dumps({"as_of": time.time(), "reports": {"jobs_running": 1, "job_mode": "research"}})
     check("the archive machine is not asked about jobs", d.peer_sample("dougsilentpartner"), {})
     sample.return_value = json.dumps({"as_of": time.time() - 100, "reports": {"memory_pct": 7}})

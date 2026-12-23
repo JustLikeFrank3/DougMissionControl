@@ -796,6 +796,30 @@ ACQ_WORDS = {
     "job_stage": ("queued", "planning", "search", "retrieve", "vision"),
     "last_state": ("completed", "incomplete", "failed", "cancelled", "interrupted"),
 }
+# The last few jobs he was handed, each by the start of its id (what Douglas gives the owner when
+# he hands one over), its kind, how it stands and its times. The same rule holds for each: a
+# number, or a word from a list. An id is random and says nothing of what the job is about.
+ACQ_JOB_WORDS = {"mode": ACQ_WORDS["job_mode"], "stage": ACQ_WORDS["job_stage"],
+                 "state": ("queued", "running") + ACQ_WORDS["last_state"]}
+ACQ_JOB_NUMBERS = ("ago_s", "run_s", "took_s", "ended_ago_s", "resumed")
+ACQ_JOBS = 6
+
+
+def acq_jobs(said) -> list:
+    jobs = []
+    for job in said if isinstance(said, list) else ():
+        if not (isinstance(job, dict) and isinstance(job.get("id"), str) and re.fullmatch(r"[0-9a-f]{8}", job["id"])
+                and isinstance(job.get("state"), str) and job["state"] in ACQ_JOB_WORDS["state"]):
+            continue
+        kept = {"id": job["id"], "state": job["state"]}
+        kept.update({k: job[k] for k in ("mode", "stage")
+                     if isinstance(job.get(k), str) and job[k] in ACQ_JOB_WORDS[k]})
+        kept.update({k: job[k] for k in ACQ_JOB_NUMBERS
+                     if type(job.get(k)) in (int, float) and 0 <= job[k] <= 1000000})
+        jobs.append(kept)
+        if len(jobs) == ACQ_JOBS:
+            break
+    return jobs
 
 
 def peer_sample(key: str) -> dict:
@@ -811,8 +835,10 @@ def peer_sample(key: str) -> dict:
                   if type(values.get(k)) in (int, float) and 0 <= values[k] <= 1000000}
         # A word is passed on only when it is one of a short list this file keeps.
         for k, known in (ACQ_WORDS.items() if key == "dougacq" else ()):
-            if values.get(k) in known:
+            if isinstance(values.get(k), str) and values[k] in known:
                 report[k] = values[k]
+        if key == "dougacq" and (jobs := acq_jobs(values.get("jobs"))):
+            report["jobs"] = jobs
         return {"reports": report, "as_of": at} if report else {}
     except (OSError, TypeError, ValueError, KeyError, AttributeError):
         return {}

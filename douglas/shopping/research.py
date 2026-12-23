@@ -90,10 +90,13 @@ def terms(text):
     return set(re.findall(r"[^\W_]+", text.casefold()))
 
 
+SMALL = {"for", "and", "with", "the", "used", "new", "a"}
+
+
 def related(product, words):
     product = re.sub(r"\bface shield\b", "visor", normal(product), flags=re.I)
     words = re.sub(r"\bface shield\b", "visor", normal(words), flags=re.I)
-    wanted = terms(product) - {"for", "and", "with", "the", "used", "new", "a"}
+    wanted = terms(product) - SMALL
     return bool(wanted) and wanted <= terms(words)
 
 
@@ -337,6 +340,7 @@ class Research:
         sources: list[Evidence] = []
         products, offers = [], []
         seen, seen_queries = set(), set()
+        about = {}                  # a page that is about one product: what its title and address say of it
         begin = time.monotonic()
         cpu = time.thread_time()
         product, other = normal(request.product), normal(request.compare_to)
@@ -384,6 +388,13 @@ class Research:
             landed, page, title = resolved
             if listing:
                 direct_page = page
+            wanted = terms(target or product) - SMALL
+            if (not listing and wanted and not list(product_nodes(page)) and not wanted & terms(title)
+                    and not any(wanted & terms(row) for row in page.blocks[:40])):
+                # A page that came back and says nothing of the product (a shop's "are you a person"
+                # page under an ordinary title): it was not read, and it is not a source.
+                attempts[-1]["status"] = "unsupported_interaction"
+                return None
             seen.add(urlsplit(landed).netloc + urlsplit(landed).path.rstrip("/"))
             if any(s["url"].rstrip("/") == landed.rstrip("/") for s in sources):
                 return None
@@ -396,6 +407,13 @@ class Research:
             identities, prices = unpack(page, source)
             products.extend(identities)
             offers.extend(prices)
+            if len({row["name"].casefold() for row in identities}) <= 1:
+                # A shop names one product several ways: "SuperColor Smart Light 1-Pack" on the price,
+                # "Color Smart Bulb 800lm" in the page's title, "color-800-e26" in its address, "E26" among
+                # its specifications. On a page that sells one product they are all that product. A page
+                # with several products vouches for none of them: each is matched on its own name.
+                about[landed] = " ".join([source["title"], re.sub(r"[^a-z0-9]+", " ", urlsplit(landed).path.lower()),
+                                          *(str(value) for row in identities[:1] for value in row["specifications"].values())])
             return source
 
         tower = request.visual_hint
@@ -431,12 +449,17 @@ class Research:
                     return
                 ordered = sorted(hits, key=lambda hit: (related(target, hit[0]),
                                  domain_in(urlsplit_safe(hit[1]), self.manufacturers)), reverse=True)
-                inspected = 0
+                inspected = tried = 0
                 for _, url in ordered:
                     before = len(seen)
-                    inspect(url, target)
-                    inspected += int(len(seen) != before)
-                    if inspected >= 2:
+                    read = inspect(url, target)
+                    if len(seen) == before:
+                        continue                    # seen already
+                    # Two pages read for each search. A shop that turns the request away has not been
+                    # read, and the next result is tried in its place: a few of them, not all.
+                    tried += 1
+                    inspected += int(read is not None)
+                    if inspected >= 2 or tried >= 5:
                         break
 
             seed = product if product else other
@@ -468,10 +491,11 @@ class Research:
                            else "probable" if exact_products or tower in TOWERS or visual.get("model")
                            else "insufficient_evidence")
         # Keep results from different products out of the same price range.
+        said = lambda o: " ".join([o["title"], o["model"] or "", about.get(o["url"], "")])
         matched = [o for o in offers if (not currency or o["currency"] == currency)
-                   and ((product and related(product, o["title"] + " " + (o["model"] or ""))) or
+                   and ((product and related(product, said(o))) or
                         (not request.product and direct and o["url"] == direct["url"]))]
-        compared = [o for o in offers if other and related(other, o["title"] + " " + (o["model"] or ""))
+        compared = [o for o in offers if other and related(other, said(o))
                     and (not currency or o["currency"] == currency)]
         assessment = comparison(product, other, sources) if request.mode in ("compatibility", "listing", "value") else None
         if assessment and re.search(r"Power Mac G5", product, re.I) and re.search(r"CUDA", product + " " + other, re.I):

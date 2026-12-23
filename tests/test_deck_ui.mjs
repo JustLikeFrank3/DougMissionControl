@@ -2087,6 +2087,27 @@ test('crew: a job under way is said by its kind, its stage and how long, never b
   assert.equal(crewRow(crewAcq('one job, nothing said of it'), 'now'), '1 job', 'a kind the deck was not told is not guessed');
 });
 
+test('crew: each job he was handed has a row, by the id Douglas gives for it', () => {
+  const v = crewAcq('jobs handed over');
+  assert.deepEqual(v.rows.map(r => r.k), ['now', 'last day', 'waiting', 'job 3e45fcdd', 'job 91164071', 'job 0a1b2c3d',
+    'job deadbeef', 'job feedface', 'lookups', 'watches', 'workers', 'laptop', 'drives'],
+    'five of them, newest first, and no separate line for the last one');
+  assert.equal(crewRow(v, 'now'), 'prices · reading a page · 8 s');
+  assert.equal(crewRow(v, 'job 3e45fcdd'), 'prices · reading a page · 8 s', 'under way: its kind, its stage, how long');
+  assert.equal(crewRow(v, 'job 91164071'), 'research · waiting 6 s');
+  assert.equal(crewRow(v, 'job 0a1b2c3d'), 'prices · finished 10 m ago · took 44 s');
+  assert.equal(crewRow(v, 'job deadbeef'), 'one listing · FAILED 50 m ago · took 2 s');
+  assert.equal(crewRow(v, 'job feedface'), 'a comparison · finished 2 h 0 m ago · took 61 s · begun again after a restart');
+  assert.deepEqual(v.rows.filter(r => r.bad).map(r => r.k), ['job deadbeef'], 'a failed job is red');
+  assert.deepEqual(v.short.map(r => r.k), ['now', 'last day', 'job deadbeef']);
+  const bare = crewAcq('jobs with little said of them');
+  assert.deepEqual([crewRow(bare, 'job aaaaaaaa'), crewRow(bare, 'job bbbbbbbb'), crewRow(bare, 'job cccccccc')],
+    ['a job · running', 'a job · cut short by a restart', 'a job · ran out of time more than 11 d ago · took 75 s'],
+    'what the deck was not told is left out, not guessed');
+  assert.equal(crewRow(bare, 'last job'), undefined);
+  assert.equal(crewRow(crewAcq('idle'), 'last job'), 'finished 23 m ago · took 41 s', 'a collector that lists none keeps its one line');
+});
+
 test('crew: what is wrong with Old Man Doug is red, and named on his button', () => {
   const down = crewAcq('a worker down');
   assert.deepEqual([down.pill, down.says, down.bad], [{ text: 'CHECK', cls: 'bad' }, 'check', true]);
