@@ -30,8 +30,8 @@ What the app has that the page does not:
 
 Where the page is one long column, the app gives each part of the deck a
 page of its own, reached from the menu button in the top bar: WORKSTATION,
-DOUGLAS, NOTICES, MEMORY, CONVERSATIONS, WHAT HE MAY USE, CAMERAS, FLEET and
-THIS PHONE. The menu says what there is to say beside each (ONLINE, 2 NEW,
+DOUGLAS, NOTICES, MEMORY, CONVERSATIONS, WHAT HE MAY USE, CAMERAS, WALL-E,
+FLEET and THIS PHONE. The menu says what there is to say beside each (ONLINE, 2 NEW,
 WAITING FOR A YES), the button carries a mark when something wants looking
 at, and the app opens on the page it was last on. A notification that is
 tapped opens the page it is about.

@@ -27,6 +27,7 @@ import { PhotoLabPage } from './src/cards/Gallery';
 import { PapersPage } from './src/cards/Papers';
 import { PushCard } from './src/cards/Push';
 import { EventsCard, FleetCard, NowPlayingCard } from './src/cards/Small';
+import { WallECard, WalleWaitingCard } from './src/cards/WallE';
 import { WorkstationCard } from './src/cards/Workstation';
 import { Conn, Deck, DeckProvider, useActive, useConnection, useDeck } from './src/deck';
 import { useDouglas } from './src/douglas';
@@ -230,7 +231,7 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
                   keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         {page === 'workstation' ? <><WorkstationCard /><NowPlayingCard /></> : null}
         {page === 'douglas' ? <DouglasCard dgl={dgl} part="chat" /> : null}
-        {page === 'approval' ? <ApprovalCard dgl={dgl} want={want} /> : null}
+        {page === 'approval' ? <><ApprovalCard dgl={dgl} want={want} /><WalleWaitingCard /></> : null}
         {page === 'voice' ? <DouglasCard dgl={dgl} part="voice" /> : null}
         {page === 'meetings' ? (
           <MeetingsCard meet={meet} heard={heard.current} sec={d.agent ? d.secretary || null : null}
@@ -243,6 +244,7 @@ function Main({ share, conn, onForget }: { share: ReturnType<typeof useShareInte
         {page === 'photolab' ? <PhotoLabPage /> : null}
         {page === 'tools' ? <SwitchesCard alone tools={voice ? voice.tools || null : null} changed={dgl.refresh} /> : null}
         {page === 'cameras' ? <CamerasCard alone /> : null}
+        {page === 'walle' ? <WallECard /> : null}
         {page === 'retro' ? <RetroCard /> : null}
         {page === 'fleet' ? (
           <><ComputeCard compute={d.agent ? d.compute || null : null} changed={dgl.refresh} /><FleetCard /><EventsCard /></>

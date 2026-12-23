@@ -91,7 +91,14 @@ following its journald output. flightsim-boot.sh is unmodified.
     POST /api/eyes/image         {"camera":"<id or name>"}: a picture for him to
                                  look at (DECK_CAMERA_TOKEN); X-Observation says
                                  which camera, when, and how old
-    GET  /api/push               whether notices can be pushed to a phone, and to
+    GET  /api/walle              WALL-E, the robot vacuum: the owner's reading
+                                 ({"installed": false} when he is not on node1)
+    GET  /api/walle/journal      what was asked of him and what he did (owner)
+    POST /api/walle/switch|clean|pause|dock|yes|no   the owner's requests; deck-api
+                                 adds which screen they came from
+    POST /api/walle/mcp          Douglas's five WALL-E tools, MCP over JSON-RPC
+                                 (DECK_WALLE_TOKEN, which opens nothing else)
+    GET  /api/push              whether notices can be pushed to a phone, and to
                                  how many; and how Douglas's pages have gone
     POST /api/push/register      {"token":"<Apple's device token>","env":"development|production"}
     POST /api/push/forget        {"token":"..."}
@@ -325,6 +332,16 @@ if DECK_CAMERA_TOKEN and DECK_CAMERA_TOKEN in (DECK_TOKEN, DECK_READ_TOKEN):
     print("deck-api: DECK_CAMERA_TOKEN is the same as another token - ignored",
           file=sys.stderr, flush=True)
     DECK_CAMERA_TOKEN = ""
+# WALL-E's door on this Pi (walle/walle.py), and a fourth token, for
+# Douglas's five WALL-E tools: it opens POST /api/walle/mcp and nothing else,
+# and nothing else opens that route. Shared with another token it would be
+# that token's too, so then it counts as unset and the route stays shut.
+WALLE_SOCKET = cfg("WALLE_SOCKET", "/run/walle/api.sock")
+DECK_WALLE_TOKEN = cfg("DECK_WALLE_TOKEN", "")
+if DECK_WALLE_TOKEN and DECK_WALLE_TOKEN in (DECK_TOKEN, DECK_READ_TOKEN, DECK_CAMERA_TOKEN):
+    print("deck-api: DECK_WALLE_TOKEN is the same as another token - ignored, WALL-E's tools "
+          "stay shut until it is a token of its own", file=sys.stderr, flush=True)
+    DECK_WALLE_TOKEN = ""
 # This Pi's own services worth knowing the health of, by unit name.
 FLEET_UNITS = tuple(cfg("FLEET_UNITS", "deck-api fauxmo k3s tailscaled").split())
 # Where the phone page is on HTTPS, if pi/mobile-https.sh has put it there:
@@ -468,6 +485,9 @@ class Deck:
                         "host": DOUGLAS_HOST, "last_alive": None},
             "voice": {"up": False, "ssh": False, "satellite": False,
                       "host": VOICE_HOST, "last_alive": None},
+            # WALL-E, as his gateway reads him to the owner (fetch_walle):
+            # never the owner's words, which are read on GET /api/walle.
+            "walle": {"installed": False, "answering": False, "last_alive": None},
             # Which copy of this file is actually running. `git pull` updates
             # the checkout; only setup-deck.sh updates /opt/flightdeck, and
             # confusing the two costs an afternoon.
@@ -1857,6 +1877,7 @@ def poll_once(prev_os):
     douglas = fetch_douglas()
     voice = fetch_voice()
     who_is_gone(douglas, voice)
+    walle = fetch_walle()
     readings = {key: job.result() for key, job in peers.items()}
 
     def apply(s):
@@ -1874,6 +1895,7 @@ def poll_once(prev_os):
         s.update(readings)
         s["douglas"] = douglas
         s["voice"] = voice
+        s["walle"] = walle
         s["pi"] = read_pi_metrics()
         # Latest reading only. The browser holds the rolling window.
         s["telemetry"] = {"ts": time.time(), "source": source,
@@ -1883,6 +1905,7 @@ def poll_once(prev_os):
 
     if changed and prev_os is not None:
         DECK.event("probe", f"workstation: {prev_os} -> {os_now}")
+    walle_tell(walle)
 
     refresh_evals(os_now)
 
@@ -2714,6 +2737,7 @@ FLEET_ROLES = {
     "mobile": ("DOUGMOBILE", "MacBook: comes and goes"),
     "dougacq": ("OLD MAN DOUGLAS", "DougAcquisitions: 2012 MacBook Pro for research and recovery"),
     "dougsilentpartner": ("SILENT PARTNER", "Mac Pro archive server"),
+    "walle": ("WALL-E", "physical operations"),
 }
 # What is taken out of an event's text before a reader sees it: where a
 # machine is (an address of either kind, a hardware address, a name on the
@@ -2833,6 +2857,19 @@ def _fleet_made() -> dict:
             machines[2].update(as_of=got.get("ts"), reports={
                 k: got[k] for k in ("host", "gpu", "llm", "disks") if got.get(k) is not None},
                 services=got.get("units"))
+    if s["walle"].get("installed"):
+        # Only once his gateway is on this Pi: before that he is not part of
+        # the fleet. His state as read to the owner on the last round, cut to
+        # what a reader may see: never the rooms, the switches, or anything
+        # of a request waiting for a yes.
+        wl = s["walle"]
+        machines.append(machine(
+            "walle", wl.get("answering") is True and wl.get("reachable") is True, wl.get("last_alive"),
+            state=wl.get("state") if wl.get("answering") else "unknown",
+            as_of=wl.get("as_of"), age_s=wl.get("age_s"),
+            reports={k: wl.get(k) for k in ("battery", "charging", "docked", "error", "trouble", "needs_signin")}
+            if wl.get("answering") else {},
+            trouble=None if wl.get("answering") else wl.get("why")))
     events = [{"ts": e.get("ts"), "level": e.get("level"), "source": e.get("source"),
                "text": A_TOKEN.sub(r"\1=...", AN_ADDRESS.sub("(an address)", str(e.get("text") or "")))[:200]}
               for e in s["events"][:20]]
@@ -2930,6 +2967,334 @@ def cameras_change(body: dict) -> tuple[int, dict]:
         return 400, {"ok": False, "message": "which camera (id)"}
     return dougring_json("POST", f"/cameras/{quote(cid, safe='')}/{op}", "owner",
                          {"name": str(body.get("name") or "")[:40]} if op == "name" else {})
+
+
+# ── WALL-E: the robot vacuum, through the program that keeps his rules ────
+# walle (walle/walle.py) runs on this Pi behind a Unix socket and keeps every
+# rule itself: the switches, the room list, the owner's word, the waiting
+# yes, the journal. deck-api carries requests to it and says who is asking:
+# the owner (the panel, the phone page, the iPhone app, on the deck's own
+# token) or Douglas (on DECK_WALLE_TOKEN, through his five tools at
+# /api/walle/mcp). See docs/agent/walle.md for the shapes.
+#
+# Every path that reaches the socket is one of the fixed few below; no
+# caller's text is ever part of a path or a header. Room names, his error
+# text and the owner's words are data from an account or a person: they are
+# passed on, never written to the journal here.
+
+WALLE_PATHS = {("GET", "/status"), ("GET", "/rooms"), ("GET", "/journal"),
+               ("POST", "/switch"), ("POST", "/clean"), ("POST", "/pause"), ("POST", "/dock"),
+               ("POST", "/yes"), ("POST", "/no")}
+WALLE_ROLES = ("owner", "douglas")
+WALLE_ANSWER_MAX = 1_000_000           # the journal, a hundred entries, is the largest answer
+WALLE_ABSENT = "WALL-E is not installed on node1: his gateway's socket is not there"
+WALLE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+WALLE_SWITCH = re.compile(r"[a-z]{1,16}")
+WALLE_ROOMS_MAX = 32                   # the bridge's own limit, and the gateway's
+WALLE_ROOM_MAX = 64
+WALLE_WORDS_MAX = 400
+WALLE_LINE_MAX = 32
+WALLE_OWNER_POSTS = ("switch", "clean", "pause", "dock", "yes", "no")
+# What of his reading goes into the frame every screen is sent. Not the
+# owner's words, nor the line they were said on: those are read on
+# GET /api/walle, behind the deck's token, like Douglas's own waiting change.
+WALLE_FRAME = ("name", "state", "battery", "charging", "docked", "error", "age_s", "reachable",
+               "trouble", "needs_signin", "rooms", "switches", "bridge", "robot", "robots_seen",
+               "suction", "signal", "model")
+
+
+def walle_installed() -> bool:
+    return os.path.exists(WALLE_SOCKET)
+
+
+def walle_ask(method: str, path: str, role: str, body: dict | None = None,
+              timeout: float | None = None) -> tuple[int, dict]:
+    """(status, answer) from walle's socket. A refusal comes back as walle
+    gave it; when walle cannot be asked, 503 and why, in the same shape."""
+    if (method, path) not in WALLE_PATHS or role not in WALLE_ROLES:
+        return 400, {"error": "refused", "why": "not something WALL-E is asked"}
+    # A reading is quick. A command waits for the broker to take it, which
+    # walle allows five seconds.
+    timeout = timeout or (3.0 if method == "GET" else 10.0)
+    data = json.dumps(body or {}).encode() if method == "POST" else b""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    raw = b""
+    try:
+        s.connect(WALLE_SOCKET)
+        s.sendall((f"{method} {path} HTTP/1.0\r\nX-WallE-Role: {role}\r\n"
+                   f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n").encode() + data)
+        while len(raw) <= WALLE_ANSWER_MAX:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    except FileNotFoundError:
+        return 503, {"error": "refused", "why": WALLE_ABSENT}
+    except OSError as e:
+        return 503, {"error": "refused", "why": f"WALL-E's gateway did not answer ({type(e).__name__})"}
+    finally:
+        s.close()
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    try:
+        code = int(head.split(b"\r\n", 1)[0].split()[1])
+        out = json.loads(payload) if len(raw) <= WALLE_ANSWER_MAX else None
+    except (IndexError, ValueError):
+        out = None
+    if not isinstance(out, dict):
+        return 502, {"error": "refused", "why": "WALL-E's gateway answered nonsense"}
+    return code, out
+
+
+def walle_view() -> tuple[int, dict]:
+    """GET /api/walle: the owner's reading, or that he is not installed."""
+    if not walle_installed():
+        return 200, {"installed": False}
+    code, out = walle_ask("GET", "/status", "owner")
+    return code, dict(out, installed=True)
+
+
+def walle_clean_args(args: dict) -> tuple[dict | None, str]:
+    """rooms and passes for a clean, each of its type, or (None, why). Absent
+    is absent: walle decides what none means (the whole floor, one pass)."""
+    out = {}
+    if "rooms" in args:
+        rooms = args["rooms"]
+        if (not isinstance(rooms, list) or len(rooms) > WALLE_ROOMS_MAX
+                or not all(isinstance(r, str) and 0 < len(r) <= WALLE_ROOM_MAX for r in rooms)):
+            return None, f"rooms is a list of at most {WALLE_ROOMS_MAX} names from his room list"
+        out["rooms"] = rooms
+    if "passes" in args:
+        passes = args["passes"]
+        if type(passes) is not int or passes not in (1, 2):
+            return None, "passes is 1 or 2"
+        out["passes"] = passes
+    return out, ""
+
+
+def walle_owner(what: str, body: dict, screen: str) -> tuple[int, dict]:
+    """One of the owner's requests, from only its documented fields. `screen`
+    is deck-api's own word for where it came from, never the body's."""
+    if what == "switch":
+        name, on = body.get("name"), body.get("on")
+        if not isinstance(name, str) or not WALLE_SWITCH.fullmatch(name) or not isinstance(on, bool):
+            return 400, {"error": "refused", "why": "a switch is a name and on, true or false"}
+        return walle_ask("POST", "/switch", "owner", {"name": name, "on": on, "screen": screen})
+    if what == "clean":
+        args, why = walle_clean_args({k: body[k] for k in ("rooms", "passes") if body.get(k) is not None})
+        if args is None:
+            return 400, {"error": "refused", "why": why}
+        return walle_ask("POST", "/clean", "owner", dict(args, screen=screen))
+    if what in ("pause", "dock"):
+        return walle_ask("POST", f"/{what}", "owner", {"screen": screen})
+    if what in ("yes", "no"):
+        pid = body.get("id")
+        if not isinstance(pid, str) or not WALLE_ID.fullmatch(pid):
+            return 400, {"error": "refused", "why": "which request (id)"}
+        return walle_ask("POST", f"/{what}", "owner", {"id": pid, "screen": screen})
+    return 404, {"error": "not found"}
+
+
+def fetch_walle() -> dict:
+    """His reading for the frame, once a round: one question to the local
+    socket, and nothing at all when he is not installed."""
+    prev = DECK.state.get("walle") or {}
+    if not walle_installed():
+        return {"installed": False, "answering": False, "last_alive": prev.get("last_alive")}
+    code, out = walle_ask("GET", "/status", "owner")
+    if code != 200:
+        return {"installed": True, "answering": False, "last_alive": prev.get("last_alive"),
+                "why": str(out.get("why") or out.get("error") or f"HTTP {code}")[:200]}
+    now = time.time()
+    frame = {k: out.get(k) for k in WALLE_FRAME}
+    p = out.get("pending")
+    frame["pending"] = ({k: p.get(k) for k in ("id", "rooms", "passes", "why", "left_s")}
+                        if isinstance(p, dict) else None)
+    return dict(frame, installed=True, answering=True, as_of=now,
+                last_alive=now if out.get("reachable") is True else prev.get("last_alive"))
+
+
+# What the phone has been told: the id of the request it last heard was
+# waiting, and his error code as last seen (None before the first look, so
+# that a deck-api that has just started does not ring for an old error).
+_walle_told: dict = {"pending": "", "error": None}
+
+
+def walle_tell(now: dict) -> None:
+    """A notice on the phone, and a line in the events, when a request starts
+    waiting for the owner's yes, and when WALL-E starts reporting an error.
+    What goes through Apple says neither the rooms nor anybody's words: those
+    are read in the app."""
+    if not now.get("answering"):
+        return
+    p = now.get("pending")
+    pid = str(p.get("id") or "") if isinstance(p, dict) else ""
+    if pid and pid != _walle_told["pending"]:
+        DECK.event("walle", "WALL-E: a clean Douglas asked for is waiting for the owner's yes", "warn")
+        push_soon("WALL-E is waiting for a yes",
+                  "A clean Douglas asked for. Open the app to read it and answer.", "walle", "walle-yes")
+    _walle_told["pending"] = pid
+    err = now.get("error")
+    code = err.get("code") if isinstance(err, dict) and isinstance(err.get("code"), int) else 0
+    if code and _walle_told["error"] == 0:
+        DECK.event("walle", f"WALL-E reports an error (code {code})", "warn")
+        push_soon("WALL-E reports an error", f"Error {code}. Open the app to see it.", "walle", "walle-error")
+    _walle_told["error"] = code
+
+
+# Douglas's side: an MCP server over plain HTTP, JSON-RPC 2.0, one answer per
+# request, no stream and no session. Five tools and nothing else; who is
+# speaking travels in params._meta.walle, set by his program, never in the
+# arguments, which the model writes.
+WALLE_MCP_MAX = 16 * 1024
+MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+_NOTHING = {"type": "object", "properties": {}, "additionalProperties": False}
+WALLE_TOOLS = (
+    {"name": "walle_status", "title": "WALL-E: how he is",
+     "description": "WALL-E's state (docked, cleaning, paused, returning, idle, error), battery, "
+                    "whether he is charging and reachable, any error in words, and how old the "
+                    "reading is. A reading is never live.",
+     "inputSchema": _NOTHING},
+    {"name": "walle_rooms", "title": "WALL-E: his rooms",
+     "description": "The rooms on WALL-E's map, by name, as the SharkClean app has them. "
+                    "Choose rooms for a clean from this list.",
+     "inputSchema": _NOTHING},
+    {"name": "walle_clean", "title": "WALL-E: clean",
+     "description": "Start a clean. rooms: names from walle_rooms; none is the whole floor. "
+                    "passes: 1, or 2 for a deeper clean of named rooms. It goes at once only when "
+                    "the owner asked for exactly those rooms in his own words; otherwise it waits "
+                    "three minutes for his yes, and the answer says so.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "rooms": {"type": "array", "maxItems": WALLE_ROOMS_MAX,
+                   "items": {"type": "string", "minLength": 1, "maxLength": WALLE_ROOM_MAX}},
+         "passes": {"type": "integer", "enum": [1, 2]}}}},
+    {"name": "walle_pause", "title": "WALL-E: pause",
+     "description": "Pause a clean in progress.", "inputSchema": _NOTHING},
+    {"name": "walle_dock", "title": "WALL-E: go home",
+     "description": "Send WALL-E back to his dock.", "inputSchema": _NOTHING},
+)
+WALLE_TOOL_CALLS = {"walle_status": ("GET", "/status"), "walle_rooms": ("GET", "/rooms"),
+                    "walle_clean": ("POST", "/clean"), "walle_pause": ("POST", "/pause"),
+                    "walle_dock": ("POST", "/dock")}
+WALLE_TOOL_ARGS = {"walle_clean": ("rooms", "passes")}
+
+
+WALLE_TURN = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+def walle_meta(params: dict) -> tuple[dict | None, str]:
+    """Who is speaking, from params._meta.walle, each of its type: (fields, "")
+    or (None, why). owner_line counts only as the JSON value true."""
+    meta = params.get("_meta")
+    meta = {} if meta is None else meta
+    if not isinstance(meta, dict):
+        return None, "_meta is an object"
+    w = meta.get("walle")
+    w = {} if w is None else w
+    if not isinstance(w, dict):
+        return None, "_meta.walle is an object"
+    line, words, yes, no = w.get("line", ""), w.get("words", ""), w.get("yes"), w.get("no")
+    turn = w.get("turn", "")
+    if not isinstance(line, str) or len(line) > WALLE_LINE_MAX:
+        return None, f"_meta.walle.line is the line's name, at most {WALLE_LINE_MAX} characters"
+    if not isinstance(words, str):
+        return None, "_meta.walle.words is the owner's words, as a string"
+    out = {"line": line, "owner_line": w.get("owner_line") is True,
+           # Words past the cap are not passed on at all rather than cut:
+           # cutting could take a "don't" off the end and turn a request that
+           # would wait into one that goes. Without them a clean waits for
+           # the owner's yes, and a spoken yes is not one.
+           "words": words if len(words) <= WALLE_WORDS_MAX else "",
+           # The mark Douglas's program gives the turn. walle takes a yes
+           # only under another mark than the request's.
+           "turn": turn if isinstance(turn, str) and WALLE_TURN.fullmatch(turn) else ""}
+    if yes is not None and no is not None:
+        return None, "_meta.walle carries a yes or a no, never both"
+    for key, value in (("yes", yes), ("no", no)):
+        if value is not None:
+            if not isinstance(value, str) or not WALLE_ID.fullmatch(value):
+                return None, f"_meta.walle.{key} is the waiting request's id"
+            out[key] = value
+    return out, ""
+
+
+def walle_mcp(req: object) -> tuple[int, dict | None, str]:
+    """One JSON-RPC message from Douglas's program: (HTTP status, answer or
+    None for a notification, a word for the journal line)."""
+    def error(code: int, message: str, rid=None, status: int = 200):
+        return status, {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}, "error"
+
+    if not isinstance(req, dict):
+        return error(-32600, "one JSON-RPC request at a time, as an object", status=400)
+    method = req.get("method")
+    if req.get("jsonrpc") != "2.0" or not isinstance(method, str):
+        return error(-32600, "not a JSON-RPC 2.0 request", status=400)
+    if "id" not in req:
+        # A notification: nothing is answered and nothing is done, whatever
+        # it is. notifications/initialized is the one a client sends.
+        return 202, None, "notification"
+    rid = req["id"]
+    if isinstance(rid, bool) or not isinstance(rid, (str, int)):
+        return error(-32600, "the request's id is a string or a whole number", status=400)
+    params = req.get("params")
+    params = {} if params is None else params
+    if not isinstance(params, dict):
+        return error(-32602, "params is an object", rid)
+
+    def result(value: dict):
+        return 200, {"jsonrpc": "2.0", "id": rid, "result": value}, method
+
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        return result({"protocolVersion": asked if asked in MCP_VERSIONS else MCP_VERSIONS[0],
+                       "capabilities": {"tools": {"listChanged": False}},
+                       "serverInfo": {"name": "walle", "title": "WALL-E", "version": "0.1"}})
+    if method == "ping":
+        return result({})
+    if method == "tools/list":
+        return result({"tools": json.loads(json.dumps(WALLE_TOOLS))})
+    if method != "tools/call":
+        return error(-32601, "no such method", rid)
+
+    name = params.get("name")
+    if not isinstance(name, str) or name not in WALLE_TOOL_CALLS:
+        return error(-32602, "no such tool", rid)
+    args = params.get("arguments")
+    args = {} if args is None else args
+    if not isinstance(args, dict):
+        return error(-32602, "arguments is an object", rid)
+    extra = set(args) - set(WALLE_TOOL_ARGS.get(name, ()))
+    if extra:
+        return error(-32602, f"{name} takes no such argument", rid)
+    said, why = walle_meta(params)
+    if said is None:
+        return error(-32602, why, rid)
+    yes, no = said.pop("yes", None), said.pop("no", None)
+    if yes is not None or no is not None:
+        # The owner's spoken yes or no to a waiting request: sent by his
+        # program, never offered to the model, and only ever as a bare
+        # walle_clean.
+        if name != "walle_clean" or args:
+            return error(-32602, "a yes or a no is walle_clean with no arguments", rid)
+        if yes is not None:
+            method_path, body = ("POST", "/yes"), {"id": yes, **said}
+        else:
+            method_path, body = ("POST", "/no"), {"id": no, "line": said["line"], "owner_line": said["owner_line"]}
+    else:
+        method_path = WALLE_TOOL_CALLS[name]
+        if name == "walle_clean":
+            got, why = walle_clean_args(args)
+            if got is None:
+                return error(-32602, why, rid)
+            body = dict(got, **said)
+        elif method_path[0] == "POST":
+            body = {"line": said["line"], "owner_line": said["owner_line"]}
+        else:
+            body = None
+    code, out = walle_ask(*method_path, "douglas", body)
+    return 200, {"jsonrpc": "2.0", "id": rid, "result": {
+        "content": [{"type": "text", "text": json.dumps(out)}], "isError": code != 200}}, \
+        f"{name}{' yes' if yes else ' no' if no else ''}: HTTP {code}"
 
 
 # -- push: a notice or a waiting yes, on a phone whose app is closed ---------
@@ -3674,7 +4039,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if not DECK_TOKEN:
             return False
-        return self._token(query) == DECK_TOKEN
+        return hmac.compare_digest(self._token(query).encode(), DECK_TOKEN.encode())
 
     def _local_panel(self):
         return (self.client_address[0] == "127.0.0.1" and not self._proxied()
@@ -3836,6 +4201,61 @@ class Handler(BaseHTTPRequestHandler):
         """Douglas's camera token, looked at here and nowhere else."""
         given = self._token(query)
         return bool(DECK_CAMERA_TOKEN) and hmac.compare_digest(given.encode(), DECK_CAMERA_TOKEN.encode())
+
+    def _may_ask_walle(self, query: dict) -> bool:
+        """Douglas's WALL-E token, looked at here and nowhere else. Nothing
+        else opens his route: not the deck's token, not loopback."""
+        given = self._token(query)
+        return bool(DECK_WALLE_TOKEN) and hmac.compare_digest(given.encode(), DECK_WALLE_TOKEN.encode())
+
+    def _screen(self, query: dict) -> str:
+        """Which of the owner's screens a request came from, for WALL-E's
+        journal, told the way this file already tells them apart: the panel
+        is loopback that no proxy passed on; the phone page carries the
+        token in its address (?token=); the iPhone app sends it only in an
+        Authorization header. Never taken from the body."""
+        if self.client_address[0] in ("127.0.0.1", "::1") and not self._proxied():
+            return "panel"
+        if (query.get("token") or [""])[0]:
+            return "phone"
+        if self._token(query):
+            return "app"
+        return "remote"
+
+    def _walle_mcp(self, query: dict) -> None:
+        """POST /api/walle/mcp: Douglas's five WALL-E tools, always as the
+        role douglas, on DECK_WALLE_TOKEN alone."""
+        # No browser has any business here: a request a page made (it says
+        # where from) is refused, so a page cannot be turned against it.
+        if not self._may_ask_walle(query) or self.headers.get("Origin"):
+            self._drop_body()
+            return self._json(403, {"error": "forbidden"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 < n <= WALLE_MCP_MAX:
+            self.close_connection = True
+            return self._json(413, {"jsonrpc": "2.0", "id": None,
+                                    "error": {"code": -32600, "message": "request too large"}})
+        try:
+            raw = self.rfile.read(n)
+        except OSError:
+            self.close_connection = True
+            return None
+        try:
+            req = json.loads(raw) if len(raw) == n else None
+            bad = req is None
+        except ValueError:
+            bad = True
+        if bad:
+            return self._json(400, {"jsonrpc": "2.0", "id": None,
+                                    "error": {"code": -32700, "message": "not JSON"}})
+        code, out, what = walle_mcp(req)
+        self._note(f"walle mcp {what}")
+        if out is None:
+            return self._send(202, b"", "application/json")
+        return self._json(code, out)
 
     def _picture(self, role: str, body: dict) -> None:
         """A picture from dougring, passed through with what it says of it."""
@@ -4112,6 +4532,18 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
             return self._json(200, cameras_view())
+
+        # Douglas's WALL-E route answers POST only: no stream, no session.
+        if path == "/api/walle/mcp":
+            if not self._may_ask_walle(query):
+                return self._json(403, {"error": "forbidden"})
+            return self._send(405, b'{"error": "POST only"}', "application/json", {"Allow": "POST"})
+
+        if path in ("/api/walle", "/api/walle/journal"):
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            code, out = walle_view() if path == "/api/walle" else walle_ask("GET", "/journal", "owner")
+            return self._json(code, out)
 
         # What he remembers and what he did, for the owner to read.
         if path == "/api/douglas/memory":
@@ -4406,6 +4838,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, cut_short)
             return self._picture("douglas", body)
 
+        # Douglas's WALL-E tools hold their own token, not the deck's: routed
+        # before the gate below, and to nothing but walle's socket.
+        if url.path == "/api/walle/mcp":
+            return self._walle_mcp(query)
+
         if not self._authorised(query):
             # Refused, and its body has to go somewhere first. Left unread on
             # a connection that is kept open - and a proxy in front keeps its
@@ -4426,6 +4863,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/cameras":
             code, out = cameras_change(body)
             self._note(f"cameras {body.get('op')}: HTTP {code}")
+            return self._json(code, out)
+        if path.startswith("/api/walle/") and path[len("/api/walle/"):] in WALLE_OWNER_POSTS:
+            what = path[len("/api/walle/"):]
+            # These move a machine. A request let in as the panel, on loopback
+            # with no token, has to be the panel's own page asking: not a page
+            # from somewhere else open in a browser on this Pi (it says where
+            # it is from), and not a name pointed at this machine (the panel
+            # asks for 127.0.0.1 and nothing else).
+            tokened = bool(DECK_TOKEN) and hmac.compare_digest(self._token(query).encode(), DECK_TOKEN.encode())
+            if not tokened and not (self._local_panel()
+                                    and self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none")):
+                self._note(f"walle {what}: refused, not the panel's own page")
+                return self._json(403, {"error": "forbidden"})
+            screen = self._screen(query)
+            code, out = walle_owner(what, body, screen)
+            # Which request, from which screen, and how it went: never the
+            # rooms or the reason, which are the account's words.
+            self._note(f"walle {what} from the {screen}: HTTP {code}")
             return self._json(code, out)
 
         if path in ("/api/push/register", "/api/push/forget"):

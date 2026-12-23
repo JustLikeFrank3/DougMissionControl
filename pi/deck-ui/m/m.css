@@ -443,6 +443,35 @@ h2 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .18em; color:
 .cam-jh { font-size: 12px; font-weight: 400; color: var(--mut); margin: 8px 0 2px; letter-spacing: .08em; }
 .cam-j { font-size: 12px; padding: 2px 0; }
 
+/* WALL-E (js/walle.js): the switches, the rows and the waiting request are
+   the cameras', the card's and the approval's own. */
+.wlv { display: flex; flex-direction: column; gap: 10px; }
+.wlv [hidden] { display: none; }
+.wl-head { display: flex; align-items: baseline; gap: 10px; }
+.wl-head b { font-weight: 400; font-size: 16px; letter-spacing: .12em; }
+.wl-head span { font-size: 12px; letter-spacing: .14em; color: var(--cy); }
+.wl-head.warn span { color: var(--am); }
+.wl-head.bad span { color: var(--rd); }
+.wlv .wl-rows { display: flex; flex-direction: column; gap: 4px; }
+.wlv .wl-ask { margin: 0; }
+.wl-words { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wl-ctl { display: flex; flex-direction: column; gap: 8px; }
+.wl-ctl .cam-jh { margin: 0; }
+.wl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.wl-chip { min-height: 44px; padding: 0 14px; background: var(--pan); border: 1px solid var(--ln);
+           color: var(--mut); font-size: 14px; letter-spacing: .04em; cursor: pointer; overflow-wrap: anywhere; }
+.wl-chip.on { color: var(--cy); border-color: var(--cy); }
+.wl-chip:disabled { opacity: .35; cursor: default; }
+.wl-pass { font-size: 12px; letter-spacing: .12em; }
+.wl-plan { font-size: 13px; overflow-wrap: anywhere; }
+.wl-off { font-size: 12px; color: var(--am); }
+.wl-off:empty { display: none; }
+.wlv .mem-acts .hold-btn { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.wlv .mem-acts .hold { opacity: .35; }
+.wlv .mem-acts .warn { border-color: var(--am); }
+.wlv .mem-acts button:disabled { opacity: .35; cursor: default; }
+.wl-jb { align-self: flex-start; padding: 0 14px; }
+
 /* PhotoLab (js/gallery.js) on a phone; what it shares with the panel is in
    gallery.css. Two across, and one artwork takes the whole screen. */
 .glv .gl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
