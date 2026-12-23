@@ -12,7 +12,7 @@ image model is loaded and no graphics card is used: an SVG is written by the
 language model that is already running and drawn by `rsvg-convert` on the
 processor in a fraction of a second.
 
-The decision is [0025](../architecture/decisions/0025-vector-artwork.md).
+The decision is [0026](../architecture/decisions/0026-vector-artwork.md).
 
 ## The parts
 

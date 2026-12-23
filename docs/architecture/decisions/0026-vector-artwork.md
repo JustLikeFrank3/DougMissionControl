@@ -1,4 +1,4 @@
-# 0025: A drawing he writes is checked, never repaired, and kept with its source
+# 0026: A drawing he writes is checked, never repaired, and kept with its source
 
 Status: **proposed**
 
