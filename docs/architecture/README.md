@@ -33,7 +33,7 @@ flowchart LR
         work["douglas-work / douglas-job (fenced)"]
         retro["douglas-retro (Retro Lab)"]
         sec["douglas-secretary"]
-        gal[("douglas-gallery (pictures kept, no network)")]
+        gal[("douglas-gallery (pictures kept, SVG drawn on the CPU, no network)")]
         comp["douglas-compute"]
         mcp["douglas-mcp :9112 (read-only)"]
         cgpt["douglas-chatgpt :9120 → Funnel :443"]

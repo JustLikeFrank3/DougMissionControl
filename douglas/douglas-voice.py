@@ -260,6 +260,14 @@ PICTURE_ID = re.compile(r"p-[0-9a-f]{12}")
 # Empty, or nobody answering: he draws and shows pictures as he always did,
 # and what the gallery did not take waits to be handed in.
 GALLERY_SOCKET = E("GALLERY_SOCKET", "")
+# The studio (douglas-studio): where a card is made from a photograph. Its
+# door for this program. Empty: there is no studio tool, and nothing changes.
+STUDIO_SOCKET = E("STUDIO_SOCKET", "")
+# Vector artwork (docs/agent/artwork.md): a drawing he writes himself, as SVG,
+# checked, drawn on the processor and kept by the gallery. "1" turns the tool
+# on, where there is a gallery to keep it. Otherwise nothing changes.
+ARTWORK = E("ARTWORK", "") == "1"
+ARTWORK_TOKENS = max(1000, min(12000, int(E("ARTWORK_TOKENS", "6000") or 6000)))   # the room a drawing is written in
 GALLERY_TIMEOUT_S = float(E("GALLERY_TIMEOUT_S", "8"))
 GALLERY_ID = re.compile(r"g-[0-9a-f]{16}")
 IMAGE_SHAPES = {"square": (1024, 1024), "wide": (1216, 832), "tall": (832, 1216)}
@@ -358,6 +366,13 @@ shopping_turn = lambda text, image=False: False  # supplied only by the authenti
 shopping_handoff = lambda asked, said: None
 shopping_told = lambda want, found: ""
 shopping_footer = lambda ctx, reply: ""
+try:                                     # what is and is not a drawing (douglas_svg.py): without it, no artwork tool
+    _svg_spec = importlib.util.spec_from_file_location(
+        "douglas_svg", os.path.join(os.path.dirname(__file__), "douglas_svg.py"))
+    douglas_svg = importlib.util.module_from_spec(_svg_spec)
+    _svg_spec.loader.exec_module(douglas_svg)
+except Exception:                        # noqa: BLE001 - not there, or broken: the rest goes on as it did
+    douglas_svg = None
 _knowledge_spec = importlib.util.spec_from_file_location("douglas_knowledge", os.path.join(os.path.dirname(__file__),"douglas_knowledge.py"))
 knowledge = importlib.util.module_from_spec(_knowledge_spec)
 _knowledge_spec.loader.exec_module(knowledge)
@@ -4473,6 +4488,11 @@ def tool_edit(instruction: str = "") -> str:
         return "Nothing was changed: say what should change in the picture."
     if ctx is None or not ctx.get("later"):
         return "A picture cannot be edited from here."
+    if ("studio" in TOOLS and "studio" not in switched_off()
+            and STUDIO_CARD.search(str((ctx.get("said") or [""])[-1]))):
+        return ("Not edited. A card with the people or animals of a photograph on it is not made by editing: the "
+                "editing model redraws them. Call studio instead: do=start for a photograph that was just sent, "
+                "do=revise to change a card already made.")
     image = SEEN["image"]
     if not image:
         return ("There is no picture in this conversation to edit. Ask the person to send "
@@ -4531,6 +4551,376 @@ def tool_draw(prompt: str = "", shape: str = "square") -> str:
             + (": if asked how it looks, use look." if EYES_URL else "."))
 
 
+# ── vector artwork: a drawing he writes himself ──────────────────────────
+#
+# An SVG is a picture written out as text, and he can write one. Written into
+# a reply it is raw code on the person's screen, and a reply has room for
+# about two thousand characters of it: the first card he wrote that way
+# stopped in the middle of a shape and could never be shown. So a drawing has
+# its own way in. It is submitted with this tool, whole; or it is written at
+# the drawing board, a call to the model that has room for a whole drawing
+# and is for nothing else, on its own thread. Either way the same door
+# decides: douglas_svg checks that it is complete and holds nothing that
+# could run, load or link, the gallery draws it on the processor (no image
+# model, no graphics card) and keeps the source beside the picture exactly as
+# he wrote it. A drawing that is cut off is refused and said to be: nothing
+# of it is published, and nothing is added to it to make it whole.
+#
+# As with a card, the states are told apart: submitted (being written: it
+# does not exist), made (kept and shown), or not made, with the reason.
+ARTWORK_DO = ("make", "revise", "recover", "status")
+ARTWORK_SIZES = {"tv": (3840, 2160), "card": (2100, 1500), "card_tall": (1500, 2100), "square": (2160, 2160),
+                 "phone": (2160, 3840)}
+ARTWORK_ATTEMPTS = 2                 # a drawing is written at most this many times
+ARTWORK_FONTS = ("Lato", "Z003", "C059", "P052", "URW Bookman", "URW Gothic", "Nimbus Sans", "Nimbus Roman",
+                 "DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono")
+ARTWORK_BOARD = threading.Lock()     # one drawing is written at a time
+ARTWORK_GOING: dict = {}             # conversation -> {"title", "since", "try"}: what is being written
+ARTWORK_LAST: dict = {}              # conversation -> the newest artwork of it (g-…), for "change it"
+ARTWORK_KNOWN = {"at": 0.0, "got": {}}
+ARTWORK_NOT_SEEN = ("You have not seen it drawn, so say nothing about how it came out, and do not bring up "
+                    "that you have not seen it.")
+ARTWORK_IN_REPLY = ("[You wrote SVG code into your reply. The person would see raw code, not a picture, and a "
+                    "reply has no room for a whole drawing. Call artwork with do=make and a brief of what the "
+                    "drawing shows, and say in a sentence that it is being made. Write no SVG in your reply.]")
+
+
+def artwork_on() -> bool:
+    return bool(ARTWORK and GALLERY_SOCKET and douglas_svg is not None)
+
+
+def artwork_ready() -> dict:
+    """What the gallery says of drawing vectors: {"ready", "fonts"}. Asked
+    again after ten minutes, or at once while it is not ready."""
+    if ARTWORK_KNOWN["got"].get("ready") and time.time() - ARTWORK_KNOWN["at"] < 600:
+        return ARTWORK_KNOWN["got"]
+    got = gallery_asked({"op": "vector"}, timeout=20)
+    ARTWORK_KNOWN.update(at=time.time(), got=got if got.get("ok") else {})
+    return ARTWORK_KNOWN["got"]
+
+
+def artwork_canvas(size: str) -> tuple[int, int]:
+    """A named size, or WIDTHxHEIGHT; the television's when it is neither."""
+    size = str(size or "").strip().lower()
+    if size in ARTWORK_SIZES:
+        return ARTWORK_SIZES[size]
+    m = re.fullmatch(r"(\d{2,5})\s*[x×]\s*(\d{2,5})", size)
+    if m and 64 <= int(m.group(1)) <= 8000 and 64 <= int(m.group(2)) <= 8000:
+        return int(m.group(1)), int(m.group(2))
+    return ARTWORK_SIZES["tv"]
+
+
+def artwork_messages(job: dict, again: str = "") -> list[dict]:
+    """What the drawing board is given: the rules the door holds a drawing
+    to, said before it is written, the brief, and for a change the drawing
+    as it stands. `again`: why the try before this one was not taken."""
+    w, h = job["canvas"]
+    have = {f.split(",")[0].strip() for f in artwork_ready().get("fonts") or []}
+    fonts = [f for f in ARTWORK_FONTS if f in have]
+    # Measured on his own drawings: about two characters to a token, and he
+    # writes up to half as much again as the room he is told of, however
+    # much that is (given 8000 tokens he was cut off at 14,000 characters,
+    # seven minutes in). So he is told of a good deal less than there is,
+    # and of a number of shapes, which he keeps to better than a length; and
+    # the room itself is kept small enough that a try that runs out has not
+    # cost long. Asked again "more simply" he has finished in a quarter of it.
+    room = ARTWORK_TOKENS * 9 // 8
+    rules = (
+        "You are Douglas at your drawing board. You write one complete SVG drawing and nothing else: no words "
+        "before it, none after it, no code fence.\n"
+        "The program checks the drawing before anyone sees it, and a drawing that breaks a rule is refused whole, "
+        "not repaired:\n"
+        f"- It starts with <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" width=\"{w}\" "
+        f"height=\"{h}\"> and ends with </svg>. Every element is closed.\n"
+        "- Shapes only: path, rect, circle, ellipse, line, polyline, polygon, text, tspan, g, defs, symbol, use, "
+        "linearGradient, radialGradient, stop, pattern, clipPath, mask, marker, filter and its fe* parts, style, "
+        "title. No script, no image, no foreignObject, no links, no animation, no event handlers.\n"
+        "- Nothing from outside the drawing: every href and every url() names an id inside it (#name). No "
+        "@import, no @font-face, no web address anywhere.\n"
+        + ("- Fonts on this machine: " + ", ".join(fonts) + ". Use those names, each with serif or sans-serif "
+           "after it.\n" if fonts else "- Fonts: serif, sans-serif or monospace only.\n")
+        + "- Words in the picture are <text> elements, spelled exactly as asked. Put a <title> first.\n"
+        f"- Room: draw it like a screen-printed poster, bold and simple, in no more than about 90 elements: "
+        f"aim for about {room * 3 // 4} characters and never more than {room}. A drawing that runs out "
+        "before </svg> is thrown away whole, however good it was, so finish it: when you are near the end of "
+        "your room, close what is open and write </svg>. Be rich and economical at once: gradients for skies "
+        "and light, a <symbol> or a <pattern> and <use> for whatever repeats (snowflakes, stars, lights, "
+        "trees), groups with a transform, a few bold shapes over many small ones, whole numbers and no "
+        "decimals. Fill the whole canvas, and put the words in before the small details.")
+    if job.get("base"):
+        ask = ("Here is the drawing as it stands. It is your own work, kept exactly as you wrote it:\n\n"
+               + job["base"] + "\n\nThe change asked for: " + job["brief"] + "\n\nWrite the complete drawing "
+               "again with that change made. Everything that was not asked to change stays exactly as it is.")
+    else:
+        ask = (f"Canvas: {w} x {h}." + (f" Title: {job['title']}." if job.get("title") else "")
+               + "\nThe drawing: " + job["brief"])
+    if again:
+        ask += "\n\n[Your last try was not taken. " + again + "]"
+    return [{"role": "system", "content": rules}, {"role": "user", "content": ask}]
+
+
+def vector_hand_in(svg: str, record: dict, about: dict | None = None, at: float | None = None) -> dict:
+    """A drawing to the gallery, which checks it at its own door, draws it
+    and keeps the source beside the picture. The gallery's answer: the
+    artwork's id and its picture, or why it was not taken. What goes with it
+    is what goes with any picture he makes, by the same rules."""
+    ctx = getattr(TURN, "ctx", None) or {}
+    about = about or {}
+    if ctx.get("guest") or about.get("guest"):
+        return {"ok": False, "text": "A guest's conversation is not kept, and vector artwork is kept: not made."}
+    record = dict(record)
+    if ctx.get("unkept") or about.get("unkept"):
+        record.pop("prompt_effective", None)         # the drawing is kept; no word of the conversation with it
+        record.pop("prompt_original", None)
+    else:
+        said = (ctx.get("said") or [""])[-1] if ctx else about.get("asked", "")
+        record.setdefault("prompt_original", str(said or "")[:4000] or None)
+        record.setdefault("conversation", ctx.get("chat") or about.get("chat") or None)
+    record.setdefault("line", ctx.get("via") or about.get("via") or None)
+    record.setdefault("backend", "local")
+    record = {k: v for k, v in record.items() if v is not None}
+    got = gallery_asked({"op": "register", "svg": svg, "record": record, "origin": "svg", "at": at or time.time()},
+                        timeout=120)
+    if not got:
+        return {"ok": False, "text": "The gallery is not answering, so the drawing could not be checked or kept."}
+    got["record"] = record
+    return got
+
+
+def artwork_kept(got: dict, about: dict | None = None) -> tuple[str, bytes]:
+    """The picture the gallery drew, kept for the screens: its id and bytes
+    ("" when there is none to keep)."""
+    try:
+        data = base64.b64decode(str(got.get("picture") or ""))
+    except ValueError:
+        data = b""
+    if picture_type(data) != "image/png":
+        return "", b""
+    MADE.record = dict(got.get("record") or {}, origin="svg", about=about or {})
+    return keep_picture(data), data                  # the same picture again to the gallery: its id for the screens
+
+
+def artwork_written(job: dict, about: dict | None = None) -> dict:
+    """A drawing written at the drawing board and handed in. {"ok", "id",
+    "pid", "data", "why", "tries"}: made and kept, or not, and why. A try
+    that is cut off, or that the door refuses, is written once more with the
+    reason in front of him; nothing is ever published in part."""
+    why, got, going, went = "", {}, ARTWORK_GOING.get(job.get("chat") or "", {}), []
+    for attempt in range(1, ARTWORK_ATTEMPTS + 1):
+        going["try"] = attempt
+        began = time.time()
+        TURN.slot, TURN.phase = job.get("slot"), "artwork"
+        try:
+            text = str(complete(artwork_messages(job, why), max_tokens=ARTWORK_TOKENS).get("content") or "")
+        except (OSError, RuntimeError, ValueError, KeyError) as e:
+            return {"ok": False, "why": f"the model did not answer ({type(e).__name__})", "tries": attempt}
+        finally:
+            TURN.slot = None
+        ran_out = getattr(TURN, "finish", "") == "length"
+        whole = douglas_svg.block(text)
+        log(f"artwork: try {attempt}: {len(text)} characters in {time.time() - began:.0f} s"
+            + (", ran out of room" if ran_out else "") + ("" if whole else ", no complete drawing in it"))
+        if whole is None:
+            if ran_out or douglas_svg.cut_off(text):
+                why = (f"It was cut off: it ran out of room after {len(text)} characters and never reached </svg>. "
+                       f"Draw it again much more simply, in under {max(2000, len(text) // 2)} characters and "
+                       "no more than 50 elements: fewer and bolder shapes, <use> for everything that repeats.")
+                got = {"code": "cut_off", "text": f"the drawing was cut off after {len(text)} characters, before "
+                       "it was complete"}
+            else:
+                why = "There was no SVG in what you wrote. Write the drawing itself, from <svg to </svg>."
+                got = {"code": "empty", "text": "no drawing was written"}
+            went.append(got["code"])
+            continue
+        record = {"prompt_effective": job["brief"][:4000], "model": LLM_MODEL, "parent": job.get("parent"),
+                  "size": "%dx%d" % job["canvas"], "total_s": round(time.time() - job["since"], 1),
+                  "decision": "revised" if job.get("base") else "drawn"}
+        got = vector_hand_in(whole, record, about)
+        if got.get("ok") and got.get("id"):
+            pid, data = artwork_kept(got, about)
+            return {"ok": True, "id": got["id"], "pid": pid, "data": data, "new": got.get("new"),
+                    "canvas": got.get("canvas"), "tries": attempt}
+        if got.get("gone"):
+            return {"ok": False, "why": "that exact drawing was purged from the gallery by the owner, and stays gone",
+                    "tries": attempt}
+        went.append(str(got.get("code") or "failed"))
+        # Why, in the journal: the checker's words are about the drawing's
+        # code (an element, an attribute), never about what it shows.
+        log(f"artwork: try {attempt} was not taken ({went[-1]}): {str(got.get('text') or '')[:160]}")
+        if got.get("code") in (None, "", "not_set_up", "not_drawn"):
+            break                                    # nothing a second drawing would mend
+        why = ("The program refused it: " + str(got.get("text") or "")[:400] + " Write it again without that, "
+               f"in no more characters than before ({len(whole)}).")
+    return {"ok": False, "why": str(got.get("text") or "it could not be made")[:400], "code": got.get("code") or "",
+            "tries": going.get("try", 1), "went": went}
+
+
+def artwork_newest(chat: str) -> str:
+    """The newest vector artwork to change: this conversation's, or the
+    gallery's newest where that is not known."""
+    if ARTWORK_LAST.get(chat):
+        return ARTWORK_LAST[chat]
+    for it in gallery_asked({"op": "find", "q": ""}).get("items") or []:
+        if it.get("origin") == "svg":
+            return str(it.get("id") or "")
+    return ""
+
+
+def tool_artwork(do: str = "", title: str = "", brief: str = "", svg: str = "", size: str = "",
+                 artwork: str = "", change: str = "") -> str:
+    """Vector artwork of his own: submitted whole, or written at the drawing
+    board and delivered when it is done. Nothing here waits for a drawing."""
+    ctx = getattr(TURN, "ctx", None)
+    do = str(do or "").strip().lower()
+    if do not in ARTWORK_DO:
+        return "The artwork tool does: " + ", ".join(ARTWORK_DO) + ". Nothing was done."
+    if ctx is None:
+        return "Artwork cannot be made from here."
+    if not artwork_on():
+        return "Vector artwork is not set up here. Nothing was made."
+    chat = str(ctx.get("chat") or "")
+    going = ARTWORK_GOING.get(chat)
+    if do == "status":
+        if going:
+            return (f"“{going['title']}” is SUBMITTED and still being written ({studio_minutes(time.time() - going['since'])} "
+                    f"so far, try {going.get('try', 1)} of {ARTWORK_ATTEMPTS}). It does not exist yet.")
+        last = ARTWORK_LAST.get(chat)
+        return (f"Nothing is being drawn. The newest artwork of this conversation is {last}, which is made and kept."
+                if last else "Nothing is being drawn, and no artwork has been made in this conversation.")
+    if not artwork_ready().get("ready"):
+        return ("Nothing was made: the gallery cannot draw vector artwork right now (its renderer is not "
+                "answering). Say so; do not write the SVG into your reply instead.")
+    title = " ".join(str(title or "").split())[:80]
+
+    def shown(got: dict, what: str) -> str:
+        """A drawing the gallery took in this turn: under the reply, and said."""
+        ARTWORK_LAST[chat] = got["id"]
+        note = ""
+        if ctx.get("picture"):
+            note = (" One picture a turn, so it is not under this reply: show it with the gallery tool "
+                    f"(show={got['id']}) when the person asks.")
+        else:
+            pid, data = artwork_kept(got)
+            if pid:
+                ctx["picture"] = pid
+                SEEN.update(image=data, full=b"")
+        return (f"Done: {what}, checked, drawn and kept in the gallery as {got['id']} (canvas {got.get('canvas')}"
+                + ("" if got.get("new", True) else "; it is the same picture as one already kept") + ")."
+                + (note or " It is under your reply as a picture. ") + "The person can open it full screen, and "
+                "save the SVG or a 4K PNG of it from PhotoLab. " + ARTWORK_NOT_SEEN)
+
+    def refused(got: dict) -> str:
+        cut = got.get("code") == "cut_off"
+        return ("NOTHING WAS PUBLISHED. " + str(got.get("text") or "The drawing was not taken.")
+                + (" A drawing does not fit in a tool call of yours: call artwork again with do=make and a brief "
+                   "(no svg), and it is written at the drawing board, where there is room." if cut else "")
+                + " Tell the person plainly that no picture was made" + (" yet." if cut else ", and why."))
+
+    def direct(source: str, parent: str = "") -> str:
+        whole = douglas_svg.block(str(source))
+        if whole is None:
+            return refused({"code": "cut_off", "text": "The SVG you submitted is cut off: it never reaches </svg>."}
+                           if douglas_svg.cut_off(str(source)) else
+                           {"text": "There is no SVG in what you submitted (it starts with <svg and ends with </svg>)."})
+        got = vector_hand_in(whole, {"prompt_effective": (change or brief or title)[:4000] or None,
+                                     "model": LLM_MODEL, "parent": parent or None,
+                                     "decision": "revised" if parent else "drawn"})
+        if got.get("ok") and got.get("id"):
+            if title and got.get("new"):
+                pass                                 # the drawing's own <title> is the artwork's
+            return shown(got, "the revised drawing" if parent else "the drawing")
+        if got.get("gone"):
+            return "NOTHING WAS PUBLISHED: that exact drawing was purged from the gallery by the owner, and stays gone."
+        return refused(got)
+
+    def submit(job: dict) -> str:
+        later = ctx.get("artwork_later")
+        if later is None:
+            return "A drawing cannot be written from here. Nothing was submitted."
+        if going or not ARTWORK_BOARD.acquire(blocking=False):
+            return ("Not submitted: one drawing at a time, and "
+                    + (f"“{going['title']}”" if going else "another") + " is still being written. "
+                    "Say so, and offer this one as the next.")
+        job.update(chat=chat, since=time.time())
+        ARTWORK_GOING[chat] = {"title": job["title"] or "untitled", "since": job["since"], "try": 1}
+        try:
+            later(job)
+        except Exception:                            # noqa: BLE001 - the board is given back whatever it was
+            ARTWORK_GOING.pop(chat, None)
+            ARTWORK_BOARD.release()
+            return "Nothing was submitted: the drawing could not be started."
+        minutes = max(2, round(ARTWORK_TOKENS / 22 / 60))
+        return (f"SUBMITTED, not made: “{job['title'] or 'untitled'}” is being written now and takes up to about "
+                f"{minutes} minutes. It does not exist yet. When it is done it arrives on the person's screens by "
+                "itself as a picture; if it cannot be made you are told why. Say that it is being made and "
+                "roughly how long, in a sentence or two, and what you have in mind. Do not say it is done, do "
+                "not describe how it looks, and write no SVG in your reply.")
+
+    if do == "recover":
+        rows = (ctx.get("artwork_history") or (lambda: []))()
+        whole, cut = [], 0
+        for row in rows:
+            text = str((row or {}).get("answer") or "")
+            if "<svg" not in text:
+                continue
+            block = douglas_svg.block(text)
+            if block is None:
+                cut += 1
+            else:
+                whole.append((block, row.get("at")))
+        if not whole:
+            return ("Nothing was recovered. " + (
+                f"{cut} drawing{'s' if cut != 1 else ''} in this conversation's history stop before </svg>: "
+                "written into a reply, cut off, never complete. There is no whole source to recover, and nothing "
+                "is added to make one. It can only be drawn again (do=make)." if cut else
+                "There is no SVG in this conversation's kept history."))
+        kept, not_taken, last = [], [], {}
+        for block, at in whole[-4:]:
+            got = vector_hand_in(block, {"source": "recovered", "decision": "recovered, unaltered"},
+                                 at=at if isinstance(at, (int, float)) else None)
+            if got.get("ok") and got.get("id"):
+                kept.append(got["id"])
+                last = got
+            else:
+                not_taken.append(str(got.get("text") or "not taken")[:160])
+        said = []
+        if kept:
+            said.append(shown(last, f"{len(kept)} earlier drawing{'s' if len(kept) != 1 else ''} recovered from this "
+                              "conversation exactly as written (" + ", ".join(kept) + "), nothing redrawn"))
+        if not_taken:
+            said.append("Not recovered, and why: " + "; ".join(not_taken) + ".")
+        if cut:
+            said.append(f"{cut} more stop before </svg> and cannot be recovered: they were never complete.")
+        return " ".join(said)
+
+    if do == "revise":
+        ident = str(artwork or "").strip() or artwork_newest(chat)
+        if not ident:
+            return "Nothing was changed: there is no vector artwork to change yet. Make one first (do=make)."
+        src = gallery_asked({"op": "source", "id": ident}, timeout=20)
+        if not src.get("ok") or not src.get("svg"):
+            return "Nothing was changed: " + str(src.get("text") or "the gallery did not give that artwork's source.")
+        if str(svg or "").strip():
+            return direct(svg, parent=src["id"])
+        change = " ".join(str(change or brief or "").split())[:1500]
+        if not change:
+            return "Nothing was changed: say what to change (change=…)."
+        try:
+            w, h = (int(n) for n in str(src.get("canvas") or "").split("x"))
+        except ValueError:
+            w, h = ARTWORK_SIZES["tv"]
+        return submit({"title": title or str(src.get("title") or "")[:80], "brief": change, "canvas": (w, h),
+                       "base": src["svg"], "parent": src["id"]})
+
+    if str(svg or "").strip():
+        return direct(svg)
+    brief = " ".join(str(brief or "").split())[:3000]
+    if not brief:
+        return ("Nothing was made: give a brief (what the drawing shows, its mood, its colours, any words on it), "
+                "or the complete svg.")
+    return submit({"title": title, "brief": brief, "canvas": artwork_canvas(size)})
+
+
 def gallery_when(at) -> str:
     try:
         return time.strftime("%-d %B %Y", time.localtime(float(at)))
@@ -4585,6 +4975,354 @@ def tool_gallery(find: str = "", show: str = "") -> str:
              "It is under your reply on the screen the person is using.")
     return (f"Done: that earlier picture ({gallery_when(item.get('at'))}) is shown again, exactly as it was made. "
             + where + " Nothing new was drawn, so do not say you drew it now.")
+
+
+# ── the studio: a card made from a photograph ────────────────────────────
+#
+# A card with the household on it is not an edit. Asked for one on
+# 2026-12-19, the editing model redrew a photograph four times: two people
+# became four, the dog went missing, the lettering came out as letters that
+# spell nothing. douglas-studio (douglas-studio.py, docs/agent/studio.md)
+# makes a card another way: who is in the photograph is kept, pixel for
+# pixel, a world is painted around them, and the lettering is set as type.
+#
+# What is his here is the idea: the scene, the layout, the words. What is
+# the program's is every fact. A card is proposed (words of his), submitted
+# (the studio has it, and nothing is known of how it looks) or made (it is
+# on the person's screens, put there by this program). He is told which, in
+# the tool's answer and in the note that follows a finished round, and never
+# anything else: a card that is not made does not exist.
+
+STUDIO_DO = ("start", "cast", "make", "revise", "status", "show", "final", "cancel")
+STUDIO_MOST = 3                      # cards asked for at once
+STUDIO_WAIT_S = float(E("STUDIO_WAIT_S", "1500"))       # the longest a round is waited for
+# One word from his eyes about what the image model painted, before any
+# lettering of ours is on it. They are often right about this and not
+# always: a yes has the plate painted once more, and is said to the person
+# as what his eyes think, never as a fact.
+STUDIO_LETTERING = ("Is there any writing anywhere in this picture: letters, words, a title, a "
+                    "caption, or a sign with text on it? Answer with one word, yes or no.")
+# A card asked for in so many words, of a photograph that came with the
+# message: the studio's work, and never the editing model's (see above).
+STUDIO_CARD = re.compile(
+    r"\b(christmas|xmas|holiday|greetings?|birthday|new\s+year'?s?|valentine'?s?|thank[- ]you|anniversary|easter"
+    r"|halloween|invitation|post)\s*cards?\b"
+    r"|\bcards?\s+(for|from|of|with)\s+(us|our|my|the\s+family|christmas|the\s+holidays)\b", re.I)
+STUDIO_WANTED = ("[The person is asking for a card made from the photograph that came with this message. A card "
+                 "with real people or animals on it is made with the studio tool, never with edit or draw: call "
+                 "studio now, with do set to start.]")
+STUDIO_MADE: dict = {}               # the cards shown this run, by sha256: a card is not a photograph
+STUDIO_NOT_SEEN = ("You have not seen it, so say nothing about how it looks, and do not bring up that "
+                   "you have not seen it.")
+
+
+def studio_asked(msg: dict, timeout: float = 30.0) -> dict:
+    """One question at the studio's door, and its answer; {} when there is
+    no studio, or none to be had."""
+    if not STUDIO_SOCKET:
+        return {}
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(timeout)
+    try:
+        s.connect(STUDIO_SOCKET)
+        s.sendall(json.dumps(msg).encode() + b"\n")
+        with s.makefile("rb") as f:
+            got = json.loads(f.readline(48_000_000) or b"{}")
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+    finally:
+        s.close()
+
+
+def studio_picture(got: dict, field: str = "picture") -> bytes:
+    try:
+        data = base64.b64decode(str(got.get(field) or ""))
+    except ValueError:
+        return b""
+    return data if picture_type(data) in ("image/jpeg", "image/png") else b""
+
+
+def studio_shown(data: bytes) -> None:
+    STUDIO_MADE[hashlib.sha256(data).hexdigest()] = True
+    while len(STUDIO_MADE) > 64:
+        STUDIO_MADE.pop(next(iter(STUDIO_MADE)))
+
+
+def studio_looked_over(project: str, c: dict) -> bool:
+    """His eyes on what the image model painted for one candidate, and what
+    they said written down with it. True if it is being painted again."""
+    letter = c.get("candidate")
+    plate = studio_picture(studio_asked({"op": "plate", "project": project, "candidate": letter}, timeout=30))
+    if not plate:
+        return False
+    try:
+        word = re.match(r"\W*(yes|no)\b", eyes_asked(fitted(plate), STUDIO_LETTERING, max_tokens=12), re.I)
+        said = word.group(1).lower() if word else "unsure"
+    except Exception as e:                       # noqa: BLE001 - the eyes are another service
+        log(f"studio: his eyes could not look a plate over ({type(e).__name__})")
+        said = "unsure"
+    studio_asked({"op": "note", "project": project, "candidate": letter, "check": "unasked_lettering",
+                  "said": said, "by": "eyes"}, timeout=20)
+    log(f"studio: {letter} looked over for lettering nobody asked for: {said}")
+    if said != "yes":
+        return False
+    again = studio_asked({"op": "redo", "project": project, "candidate": letter, "round": c.get("round"),
+                          "why": "unasked lettering"}, timeout=20)
+    return bool(again.get("ok"))
+
+
+def studio_cast_words(cast: dict) -> str:
+    found = cast.get("found") or {}
+    parts = [f"{n} {one if n == 1 else many}" for n, one, many in (
+        (int(found.get("person") or 0), "person", "people"), (int(found.get("dog") or 0), "dog", "dogs"),
+        (int(found.get("cat") or 0), "cat", "cats")) if n]
+    return ", ".join(parts) or "nobody"
+
+
+def studio_minutes(seconds) -> str:
+    try:
+        n = max(1, math.ceil(float(seconds) / 60.0))
+    except (TypeError, ValueError):
+        n = 2
+    return "about a minute" if n == 1 else f"about {n} minutes"
+
+
+def studio_told(c: dict) -> str:
+    """One candidate, as the studio tells it, in a line for him."""
+    line = f"{c.get('candidate')} ({str(c.get('title') or 'untitled')[:60]!r}, {c.get('orientation')}): {c.get('state')}"
+    if c.get("state") == "submitted":
+        line += f", {c.get('doing') or 'waiting'}; not made, nothing is known of how it looks"
+    elif c.get("state") == "made":
+        notes = [str(n) for n in c.get("notes") or []]
+        line += ("; the program's checks passed" if not notes else "; the checks say: " + "; ".join(notes))
+        if c.get("repainted"):
+            line += "; " + str(c["repainted"])[:240]
+        if c.get("final"):
+            line += "; chosen as the final card"
+    elif c.get("why"):
+        line += f" ({str(c['why'])[:200]})"
+    if c.get("parent"):
+        line += f"; a revision of {c['parent']}"
+    if c.get("left_out"):
+        line += "; left out of its scene, since a card shows only who is in the photograph: " + studio_left_out(c)
+    return line
+
+
+def studio_left_out(c: dict) -> str:
+    """The parts of a scene the studio did not give the image model, quoted."""
+    return "; ".join("\u201c" + str(x)[:160] + "\u201d" for x in (c.get("left_out") or [])[:4])
+
+
+def tool_studio(do: str = "", title: str = "", people=None, dogs=None, cats=None, cards=None,
+                inscription: str = "", year: str = "", candidate: str = "", scene: str = "",
+                orientation: str = "", layout: str = "", snow: str = "", flare: str = "",
+                new_look=None) -> str:
+    """A card made from a photograph, in steps. Nothing here waits for a
+    card to be painted: it is submitted, and arrives by itself."""
+    ctx = getattr(TURN, "ctx", None)
+    do = str(do or "").strip().lower()
+    if do not in STUDIO_DO:
+        return "The studio does: " + ", ".join(STUDIO_DO) + ". Nothing was done."
+    if ctx is None:
+        return "A card cannot be made from here."
+    where = {"chat": ctx.get("chat") or ""}
+
+    def whole(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+    def show(data: bytes) -> bool:
+        """A working picture under this reply: shown, and not for the gallery."""
+        if not data or ctx.get("picture"):
+            return False
+        ctx["picture"] = keep_picture(data, gallery=False)
+        return True
+
+    if do == "start":
+        if ctx.get("guest") or ctx.get("unkept"):
+            return ("Not started. A card project keeps the photograph, and nothing of this conversation is "
+                    "kept. Say so.")
+        image = SEEN["full"] or SEEN["image"]
+        if not image or hashlib.sha256(image).hexdigest() in STUDIO_MADE:
+            return ("Not started: there is no photograph in this conversation"
+                    + (" (the picture in it is a card that was made here)" if image else "")
+                    + ". Ask the person to send the photograph the card is to be made from.")
+        got = studio_asked({"op": "start", "picture": base64.b64encode(image).decode(), "line": ctx.get("via") or "",
+                            "title": " ".join(str(title or "").split())[:60], **where}, timeout=200)
+        if not got.get("ok"):
+            return ("Not started: " + str(got.get("text") or "the studio is not answering") + " Say so, plainly.")
+        cast = got.get("cast") or {}
+        if cast.get("state") == "pending":
+            return ("The photograph is kept, but who is in it could not be outlined yet: "
+                    + str(cast.get("why") or "the outliner did not answer") + ". Tell the person that, and that "
+                    "you will try again when they ask: call studio with do=cast then. No card can be made before.")
+        shown = show(studio_picture(got, "overlay"))
+        log(f"studio: a project was started ({len(image) // 1024} KB photograph)")
+        return ("The photograph is kept, and the program found in it: " + studio_cast_words(cast) + ". "
+                + ("A copy of the photograph with each of them outlined in colour is under your reply. "
+                   if shown else "")
+                + "Ask the person one thing, in a sentence: is that everyone, and is each of them outlined whole "
+                "(a tail or a foot left outside its outline would be painted over)? When they have answered, call "
+                "studio with do=cast and the numbers they gave: people, dogs, cats. No card can be made before "
+                "that. " + STUDIO_NOT_SEEN)
+
+    if do == "cast":
+        got = studio_asked({"op": "cast", "people": whole(people), "dogs": whole(dogs), "cats": whole(cats),
+                            "confirm": True, **where}, timeout=200)
+        if not got.get("ok"):
+            return "Not settled: " + str(got.get("text") or "the studio is not answering") + " Say so."
+        cast = got.get("cast") or {}
+        if got.get("confirmed"):
+            return ("Settled: the cast is " + studio_cast_words(cast) + ", and they will be on every card exactly "
+                    "as they are in the photograph, in the pose they have there. Now the cards: call studio with "
+                    "do=make and one to three cards, each a scene of your own.")
+        if cast.get("state") == "pending":
+            return ("Not settled: who is in the photograph could not be outlined (" + str(cast.get("why") or "no answer")
+                    + "). Tell the person, and that it can be tried again in a few minutes.")
+        shown = show(studio_picture(got, "overlay"))
+        short = ", ".join(f"{n} {k}" for k, n in (cast.get("short") or {}).items())
+        return ("Not settled. Outlined again, the program finds: " + studio_cast_words(cast)
+                + (f" (short of what was said by {short})" if short else "") + ". "
+                + ("The new outline picture is under your reply. " if shown else "")
+                + "Tell the person what was found and ask whether that is right. " + STUDIO_NOT_SEEN)
+
+    if do in ("make", "revise"):
+        if not callable(ctx.get("studio_later")):
+            return "A card cannot be made from here. Nothing was submitted."
+        rnd = ctx.setdefault("studio_round", os.urandom(4).hex())
+        shared = {"inscription": inscription, "year": year}
+        if do == "make":
+            wanted = [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else []
+            if not wanted and scene:
+                wanted = [{"title": title, "scene": scene, "orientation": orientation, "layout": layout,
+                           "snow": snow, "flare": flare}]
+            if not wanted:
+                return ("Nothing was submitted: give one to three cards, each with a title and a scene: the place "
+                        "and the light around them, no people or animals and no writing in it.")
+            asks = [{"op": "make", "round": rnd, **where,
+                     "brief": {**shared, **{k: c.get(k) for k in ("title", "scene", "orientation", "layout", "snow",
+                                                                   "flare", "inscription", "year") if c.get(k)}}}
+                    for c in wanted[:STUDIO_MOST]]
+        else:
+            changes = {"title": title, "scene": scene, "orientation": orientation, "layout": layout, "snow": snow,
+                       "flare": flare, **shared}
+            asks = [{"op": "revise", "round": rnd, "candidate": str(candidate or "").strip().upper(), **where,
+                     "new_look": new_look is True, "brief": {k: v for k, v in changes.items() if v}}]
+        done, refused, project, longest, left = [], [], "", 0.0, []
+        for ask in asks:
+            got = studio_asked(ask, timeout=30)
+            if got.get("ok"):
+                done.append(f"{got.get('candidate')} ({str(got.get('title') or 'untitled')[:60]!r})")
+                if got.get("left_out"):
+                    left.append(f"{got.get('candidate')}: {studio_left_out(got)}")
+                project = str(got.get("project") or project)
+                longest = max(longest, float(got.get("eta_s") or 0))
+            else:
+                refused.append(str(got.get("text") or "The studio is not answering, so nothing was submitted."))
+        if done and not ctx.get("studio_watching"):
+            ctx["studio_watching"] = ctx["editing"] = True
+            ctx["studio_later"](project, rnd)
+        log(f"studio: {len(done)} submitted, {len(refused)} not")
+        if not done:
+            return " ".join(dict.fromkeys(refused)) + " Say so; nothing is being made."
+        return ("Submitted, and NOT made yet: " + ", ".join(done) + ". "
+                + ("They are painted one after another on the workstation's graphics card"
+                   if len(done) > 1 else "It is being made") + f", {studio_minutes(longest)} in all, and "
+                + ("arrive" if len(done) > 1 else "arrives") + " on the person's screens by itself"
+                + (" (the phone page and the Mission Control panel: DougVoice has no screen)"
+                   if ctx.get("via") == "voice" else "")
+                + ". Tell the person what you have sent to be made and how long it takes, in a few words. Say "
+                "nothing about how any of it looks: it does not exist yet. Do not wait for it."
+                + (" The studio left these parts out of what the image model is given, because a card shows only "
+                   "who is in the photograph and nobody else: " + ". ".join(left) + ". If the person asks, say so."
+                   if left else "")
+                + (" Not submitted: " + " ".join(dict.fromkeys(refused)) if refused else ""))
+
+    if do == "status":
+        got = studio_asked({"op": "status", **where}, timeout=20)
+        if not got.get("ok"):
+            return str(got.get("text") or "The studio is not answering. Say so.")
+        lines = [studio_told(c) for c in got.get("candidates") or []]
+        return ("The card project as the studio has it (these are the program's facts; say only these): the cast is "
+                + (studio_cast_words(got.get("cast") or {}) if (got.get("cast") or {}).get("state") == "confirmed"
+                   else "not settled yet") + ".\n" + ("\n".join(lines) if lines else "No card has been asked for yet."))
+
+    if do == "show":
+        if ctx.get("picture"):
+            return "One picture a turn: this one was not shown. Offer it as the next."
+        letter = str(candidate or "").strip().upper()
+        if letter:
+            got = studio_asked({"op": "proof", "candidate": letter, **where}, timeout=30)
+            letters = [letter]
+        else:
+            status = studio_asked({"op": "status", **where}, timeout=20)
+            made = [c for c in status.get("candidates") or [] if c.get("state") == "made"]
+            letters = [c["candidate"] for c in made if not c.get("shown_as")] or [c["candidate"] for c in made][-6:]
+            got = studio_asked({"op": "sheet", "candidates": letters[-6:], "project": status.get("project")},
+                               timeout=60) if letters else status
+            letters = got.get("candidates") or letters
+        data = studio_picture(got)
+        if not got.get("ok") or not data:
+            return (str(got.get("text") or "No card of this project is made yet, so there is nothing to show.")
+                    + " Nothing was shown. Say so.")
+        MADE.record = dict(got.get("record") or {}, origin="edit")
+        ctx["picture"] = pid = keep_picture(data)
+        studio_shown(data)
+        SEEN.update(image=data, full=b"")
+        for one in letters:
+            studio_asked({"op": "note", "project": got.get("project"), "candidate": one, "shown_as": pid}, timeout=10)
+        notes = "; ".join(str(n) for n in got.get("notes") or [])
+        return ("Done: " + ("candidate " + letters[0] if len(letters) == 1 else "candidates " + ", ".join(letters)
+                             + ", side by side with a letter under each")
+                + (" is" if len(letters) == 1 else " are") + " under your reply, exactly as made. "
+                + (f"What the checks found: {notes}. " if notes else "") + STUDIO_NOT_SEEN)
+
+    if do == "cancel":
+        got = studio_asked({"op": "cancel", "candidate": str(candidate or "").strip().upper() or None, **where},
+                           timeout=20)
+        if not got.get("ok"):
+            return str(got.get("text") or "The studio is not answering. Say so.")
+        gone = got.get("cancelled") or []
+        return ("Taken back: " + ", ".join(gone) + "." if gone else "Nothing was waiting to be made, so nothing was "
+                "taken back.")
+
+    # final: the person has chosen
+    letter = str(candidate or "").strip().upper()
+    if not letter:
+        return "Which card? Say the letter of the one the person chose. Nothing was marked."
+    got = studio_asked({"op": "final", "candidate": letter, **where}, timeout=60)
+    if not got.get("ok"):
+        return str(got.get("text") or "The studio is not answering.") + " Nothing was marked. Say so."
+    size = "{:g} by {:g} inches at {} dots to the inch".format(*(got.get("inches") or [5, 7]), got.get("dpi") or 300)
+    shown = ""
+    if not ctx.get("picture"):
+        # The card itself at print size, where this door hands print files
+        # out (the owner's does); elsewhere the proof of it.
+        proof = studio_asked({"op": "proof", "candidate": letter, "project": got.get("project")}, timeout=30)
+        printed = studio_asked({"op": "export", "candidate": letter, "file": "card-5x7.png",
+                                "project": got.get("project")}, timeout=60)
+        try:
+            data = base64.b64decode(str(printed.get("data") or ""))
+        except ValueError:
+            data = b""
+        shown = "print" if picture_type(data) == "image/png" else "proof"
+        data = data if shown == "print" else studio_picture(proof)
+        if data:
+            MADE.record = dict(proof.get("record") or {}, origin="edit")
+            ctx["picture"] = keep_picture(data)
+            studio_shown(data)
+            SEEN.update(image=data, full=b"")
+        else:
+            shown = ""
+    notes = "; ".join(str(n) for n in got.get("notes") or [])
+    log(f"studio: {letter} marked as the final card")
+    return (f"Done: candidate {letter} is marked as the final card. "
+            + (f"The card at print size ({size}) is under your reply, and is kept in the gallery. "
+               if shown == "print" else
+               f"A proof of it is under your reply; its print files ({size}) are kept with the project on Douglas. "
+               if shown else f"Its print files ({size}) are kept with the project on Douglas. ")
+            + "A PDF and a copy with bleed for a print shop are kept with the project too. Sending it to a printer "
+            "is the owner's to do." + (f" What the checks found in it: {notes}." if notes else ""))
 
 
 # ── the owner's records: read at once, changed only on a yes ─────────────
@@ -6881,6 +7619,11 @@ TOOL_FACTS = {
     "edit": "changes a picture someone sent or that you drew. Makes a new picture.",
     "gallery": "the pictures you made before, which are kept: finds one and shows it again. Draws nothing "
                "and changes nothing.",
+    "artwork": "draws vector artwork of your own (an SVG): written, checked, drawn and kept in the gallery, where "
+               "the SVG and a 4K picture of it can be saved. Makes pictures and changes nothing else.",
+    "studio": "makes a card (a Christmas card, a birthday card) from a photograph: the people and animals in it "
+              "are kept exactly as they are, a scene of yours is painted around them, and the words are set as "
+              "type. Makes pictures and changes nothing else.",
     "jobcontext": "the owner's job-search records, stories and tone samples only. Adding or "
                   "changing one is read back first and needs a yes; nothing can be deleted.",
     "repo": "GitHub repositories: clone, read and search the code, read issues and checks, and "
@@ -8406,6 +9149,10 @@ TOOL_META = {
     "draw": {"name": "drawing pictures", "category": "pictures", "unit": "douglas-draw", "changes": "makes"},
     "edit": {"name": "changing pictures", "category": "pictures", "unit": "douglas-draw", "changes": "makes"},
     "gallery": {"name": "the gallery of pictures he made", "category": "pictures", "unit": "douglas-gallery"},
+    "studio": {"name": "making cards from a photograph", "category": "pictures", "unit": "douglas-studio",
+               "changes": "makes"},
+    "artwork": {"name": "drawing vector artwork", "category": "pictures", "unit": "douglas-gallery",
+                "changes": "makes"},
     "jobcontext": {"name": "the owner's records", "category": "records", "approval": "yes", "changes": "changes",
                    "yes_for": "adding to or changing one of the owner's records",
                    "limits": ["Reading needs no approval. Adding or changing a record is read back first and "
@@ -9070,6 +9817,80 @@ def offer_tools() -> None:
                          "find, to put on the person's screen again."}}, [])
     else:
         TOOLS.pop("gallery", None)
+    if STUDIO_SOCKET:
+        TOOLS["studio"] = (
+            tool_studio, "Your card studio: a greeting card (Christmas, birthday, any occasion) made from a "
+            "photograph the person sent. The people and animals in the photograph are kept exactly as they are, "
+            "in the pose they have there; a scene you invent is painted around them; the inscription and the "
+            "year are set as real type, spelled as given. Use it, and never edit or draw, whenever a card with "
+            "real people or pets on it is asked for. The steps, each a call with do: start (the photograph that "
+            "came with the message: who is in it is found and outlined), cast (the person has said that is "
+            "everyone), make (one to three cards, each a scene of yours), revise (a card changed: only what you "
+            "give changes), status, show (a made card under your reply), final (the person has chosen one), "
+            "cancel. A card takes about two minutes and arrives on the person's screens by itself. A card is "
+            "proposed (your words), submitted (being made: it does not exist yet) or made: say only what this "
+            "tool tells you, and never describe a card you have not looked at.", {
+                "do": {"type": "string", "enum": list(STUDIO_DO)},
+                "title": {"type": "string", "description": "The project's name (start), or one card's (revise)."},
+                "people": {"type": "integer", "description": "cast: how many people the person says are in the "
+                           "photograph."},
+                "dogs": {"type": "integer", "description": "cast: how many dogs."},
+                "cats": {"type": "integer", "description": "cast: how many cats."},
+                "cards": {"type": "array", "description": "make: one to three cards, each a different idea.",
+                          "items": {"type": "object", "properties": {
+                              "title": {"type": "string", "description": "A short name for this idea."},
+                              "scene": {"type": "string", "description": "The world painted around them: the "
+                                        "place, its light, what is in it, the style, as one rich paragraph. No "
+                                        "people or animals in it (they are already there), nothing about what "
+                                        "they wear or do, and no writing, title or caption."},
+                              "orientation": {"type": "string", "enum": ["portrait", "landscape"]},
+                              "layout": {"type": "string", "enum": ["year_bottom", "year_top"],
+                                         "description": "Where the year stands."},
+                              "snow": {"type": "string", "enum": ["none", "light", "heavy"]},
+                              "flare": {"type": "string", "enum": ["none", "left", "right"],
+                                        "description": "A lens flare, and the side it comes from."}},
+                              "required": ["title", "scene"]}},
+                "inscription": {"type": "string", "description": "The words on the card, exactly as they are "
+                                "to be printed. Set as type by the program."},
+                "year": {"type": "string", "description": "The year on the card, if any."},
+                "candidate": {"type": "string", "description": "revise, show, final, cancel: the card's letter."},
+                "scene": {"type": "string", "description": "revise: a new scene, in place of the old one."},
+                "orientation": {"type": "string", "enum": ["portrait", "landscape"]},
+                "layout": {"type": "string", "enum": ["year_bottom", "year_top"]},
+                "snow": {"type": "string", "enum": ["none", "light", "heavy"]},
+                "flare": {"type": "string", "enum": ["none", "left", "right"]},
+                "new_look": {"type": "boolean", "description": "revise: paint the same scene again, for a "
+                             "different picture."}}, ["do"])
+    else:
+        TOOLS.pop("studio", None)
+    if artwork_on():
+        TOOLS["artwork"] = (
+            tool_artwork, "Your drawing board: original vector artwork that you write yourself as SVG (a card, a "
+            "poster, a pattern, a diagram, a scene for the television), kept in the gallery as a finished picture "
+            "with its source. Use it whenever you are asked to draw, design or make something as SVG or vector "
+            "art, or to make a card that has no photograph in it. NEVER write SVG code into your reply: a reply "
+            "has no room for a drawing, and the person would see code. do=make with a brief: you write the "
+            "drawing at the drawing board, which takes a few minutes, and it arrives on the person's screens by "
+            "itself. do=revise with change: the artwork you made is changed, from its own source. do=recover: "
+            "SVG you once wrote into this conversation is filed as artwork exactly as it was, if it is complete. "
+            "do=status: how a drawing stands. A drawing is submitted (being written: it does not exist yet), made "
+            "(kept and shown), or not made, and this tool tells you which: say only that. It uses no image model. "
+            "For a picture that is painted rather than drawn (a photograph, a painting) use draw; for a card "
+            "with real people from a photograph, the studio.", {
+                "do": {"type": "string", "enum": list(ARTWORK_DO)},
+                "title": {"type": "string", "description": "make: a short title for the artwork."},
+                "brief": {"type": "string", "description": "make: what the drawing shows, as one rich paragraph "
+                          "of your own: the scene, the composition, the colours and mood, and any words on it, "
+                          "spelled exactly."},
+                "size": {"type": "string", "description": "make: tv (3840x2160, the default), card (7x5 inches), "
+                         "card_tall (5x7 inches), square, phone, or WIDTHxHEIGHT."},
+                "change": {"type": "string", "description": "revise: what to change. Everything else stays."},
+                "artwork": {"type": "string", "description": "revise: the artwork's id (g-…). Without it, the "
+                            "newest of this conversation."},
+                "svg": {"type": "string", "description": "A complete SVG document of your own to submit as it "
+                        "is, only when it is short (under about 1,500 characters). Otherwise use brief."}}, ["do"])
+    else:
+        TOOLS.pop("artwork", None)
     if SEARCH_KEY:
         TOOLS["search"] = (
             tool_search, "Search the web: the best few pages for a query, with what each "
@@ -10007,7 +10828,7 @@ def _execute_tool(name: str, args, quiet: bool, theirs: bool) -> str:
     if name == "jobcontext":             # it says what it did itself: names, never values
         keep = args
     else:
-        if name not in (*knowledge.READS,"memory_change","draw", "edit", "gallery", "search", "reddit", "repo", "memory", "camera", "retro",
+        if name not in (*knowledge.READS,"memory_change","draw", "edit", "gallery", "studio", "artwork", "search", "reddit", "repo", "memory", "camera", "retro",
                         "abilities", "page_frank", "shopping") and not quiet:    # those say what they did, never the words
             log(f"tool {name} {json.dumps({k: str(v)[:80] for k, v in args.items()})}")
         keep = {k: v for k, v in args.items() if k in props}
@@ -10053,6 +10874,8 @@ def model_slot(messages, response_schema=None):
     if len(LLM_SLOTS) != 3:
         return None
     scratch, house, owner = LLM_SLOTS
+    if getattr(TURN, "slot", None) in LLM_SLOTS:     # a call that says where it goes (a drawing being written)
+        return TURN.slot
     phase = getattr(TURN, "phase", "conversation")
     if (response_schema or phase in ("perspective_review", "journal")
             or len(json.dumps(messages, default=str)) < SHORT_CALL_CHARS):
@@ -10080,8 +10903,10 @@ def complete(messages: list[dict], tools: list | None = None,
     started = time.monotonic()
     result = {}
     try:
+        TURN.finish = ""
         with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as r:
             result = json.load(r)
+        TURN.finish = str(result["choices"][0].get("finish_reason") or "")   # "length": it ran out of room
         return result["choices"][0]["message"]
     finally:
         ctx = getattr(TURN, "ctx", None)
@@ -12622,6 +13447,15 @@ class Pipeline:
                              daemon=True).start()
 
         ctx["later"] = later
+        ctx["studio_later"] = lambda project, rnd: threading.Thread(
+            target=self._studio, args=(project, rnd, via, CONVO["epoch"]),
+            kwargs={"about": {"asked": asked, "chat": ctx.get("chat"), "via": via,
+                              "guest": ctx.get("guest"), "unkept": ctx.get("unkept")}}, daemon=True).start()
+        ctx["artwork_later"] = lambda job: threading.Thread(
+            target=self._artwork, args=(job, via, CONVO["epoch"]),
+            kwargs={"about": {"asked": asked, "chat": ctx.get("chat"), "via": via,
+                              "guest": ctx.get("guest"), "unkept": ctx.get("unkept")}}, daemon=True).start()
+        ctx["artwork_history"] = lambda: list(self.chat.get("dialogue") or []) if isinstance(self.chat, dict) else []
         ctx["after"] = lambda job: threading.Thread(
             target=self._work, args=(job, via, CONVO["epoch"], self.chat["id"]), daemon=True).start()
         try:
@@ -13005,11 +13839,65 @@ class Pipeline:
                     if not ctx["lookups"] and names_things(clean(answer)):
                         log("and answered again without looking: the reply says so")
                         answer = f"{answer.rstrip()} {NOT_LOOKED}"
+            if (TOOLS_ON and "studio" in TOOLS and "studio" not in switched_off() and ctx["sent"]
+                    and "studio" not in ctx["called"] and not ctx["held"] and not ctx["editing"]
+                    and via not in NO_TOOLS and STUDIO_CARD.search(asked)):
+                # A photograph came with the message, a card was asked for in
+                # so many words, and the studio was not called. Asked once
+                # more; and if still not, the program starts the project
+                # itself: it is the first step whatever card is wanted, and
+                # it makes nothing.
+                log("a card was asked for of the photograph that came with the message, and the studio "
+                    "was not called: asked again")
+                again = self.llm(msgs[:-1] + [put(STUDIO_WANTED)] + looked)
+                if "studio" not in ctx["called"]:
+                    log("and not called again: the program starts the project")
+                    call = {"id": "studio", "type": "function", "function": {
+                        "name": "studio", "arguments": json.dumps({"do": "start"})}}
+                    found = run_tool("studio", {"do": "start"}, quiet=True)
+                    remember(call, found)
+                    looked = looked + [{"role": "assistant", "content": "", "tool_calls": [call]},
+                                       {"role": "tool", "tool_call_id": "studio", "name": "studio",
+                                        "content": found}]
+                    again = self.llm(msgs + looked)
+                answer = again or answer
+            if (TOOLS_ON and "artwork" in TOOLS and "artwork" not in switched_off() and "<svg" in answer.lower()
+                    and "artwork" not in ctx["called"] and not ctx["held"] and via not in NO_TOOLS):
+                # He wrote the drawing into his reply. A whole one is handed
+                # in for him, exactly as he wrote it, and he says so in
+                # words; one that is cut off is asked for again by the tool,
+                # and if it is still not called the reply says what happened.
+                # Raw SVG is never what the person is shown.
+                whole, again = douglas_svg.block(answer), ""
+                log("SVG was written into the reply and the artwork tool was not called: "
+                    + ("handed in as it is" if whole else "it is cut off, asked again"))
+                try:
+                    if whole:
+                        args = {"do": "make", "svg": whole}
+                        call = {"id": "artwork", "type": "function", "function": {
+                            "name": "artwork", "arguments": json.dumps({"do": "make", "svg": "(the drawing in your reply)"})}}
+                        found = run_tool("artwork", args, quiet=True)
+                        remember(call, found)
+                        looked = looked + [{"role": "assistant", "content": "", "tool_calls": [call]},
+                                           {"role": "tool", "tool_call_id": "artwork", "name": "artwork",
+                                            "content": found}]
+                        again = self.llm(msgs + looked)
+                    else:
+                        again = self.llm(msgs[:-1] + [put(ARTWORK_IN_REPLY)] + looked)
+                except (OSError, RuntimeError, ValueError, KeyError) as e:
+                    log(f"and that went wrong ({type(e).__name__}): the reply says what there is")
+                if "<svg" in again.lower() or not again:
+                    again = ("I have put that drawing in the gallery as a picture." if whole and ctx.get("picture") else
+                             "I started writing that drawing straight into my reply and ran out of room, so there "
+                             "is no picture yet. Ask me again and I will make it properly.")
+                answer = again
             if (TOOLS_ON and IMAGE_URL and not ctx["picture"] and not ctx["editing"]
                     and not ctx["held"]):
                 # A picture came with the message and edit was not called: was
-                # a change to it what was asked for?
+                # a change to it what was asked for? (Not when it went to the
+                # studio: a card is not an edit.)
                 wanted = bool(IMAGE_EDIT and ctx["sent"] and "edit" not in ctx["called"]
+                              and "studio" not in ctx["called"]
                               and (self.judge or wants_change)(asked))
                 if wanted or PICTURE_PROMISE.search(clean(answer)):
                     log("a change to the picture that came with the message was asked for "
@@ -13209,6 +14097,156 @@ class Pipeline:
         with self._floor():
             if CONVO["epoch"] == epoch:          # the conversation that asked is still going
                 CONVO["news"] = news
+        self.st.update(last_turn=time.time())
+
+    def _studio(self, project: str, rnd: str, via: str, epoch: int, about: dict | None = None) -> None:
+        """A round of cards, from submitted to on the person's screens, on
+        its own thread. The studio is asked until every card of the round
+        is over (it paints a card again by itself when its count finds
+        somebody in it who is not in the cast); each one made is looked over
+        once by his eyes for lettering nobody asked for (and painted again
+        if they see some: the studio counts every painting, and stops at
+        its most); then the made ones go into the
+        transcript as one picture, as a line of his. The line is this
+        program's, made of the studio's facts: which exist, which do not,
+        and what the checks found."""
+        started, cards, silent, late = time.time(), [], 0, False
+        while True:
+            got = studio_asked({"op": "wait", "project": project, "round": rnd, "timeout": 60}, timeout=110)
+            if not got.get("ok"):
+                silent += 1
+                if silent >= 6:                  # gone, or the project was deleted
+                    break
+                time.sleep(10)
+                continue
+            silent, cards = 0, got.get("candidates") or []
+            late = time.time() - started > STUDIO_WAIT_S
+            if not got.get("over") and not late:
+                continue
+            if EYES_URL and not late and any(
+                    studio_looked_over(project, c) for c in cards
+                    if c.get("state") == "made" and "unasked_lettering" not in (c.get("checks") or {})):
+                continue                         # one is being painted again
+            cards = (studio_asked({"op": "status", "project": project, "round": rnd}, timeout=20).get("candidates")
+                     or cards)                   # with what his eyes said written in
+            break
+        made = [c for c in cards if c.get("state") == "made"]
+        said, facts, pid, data = [], [], "", b""
+        if made:
+            sheet = studio_asked({"op": "sheet", "project": project,
+                                  "candidates": [c["candidate"] for c in made]}, timeout=90)
+            data = studio_picture(sheet)
+        if data:
+            try:
+                MADE.record = dict(sheet.get("record") or {}, origin="edit", about=about or {})
+                pid = keep_picture(data)
+                studio_shown(data)
+            except Exception as e:               # noqa: BLE001 - whatever it was, say so
+                log(f"studio: a round's picture could not be kept: {type(e).__name__}")
+                pid = ""
+        if pid:
+            for c in made:
+                studio_asked({"op": "note", "project": project, "candidate": c["candidate"], "shown_as": pid},
+                             timeout=10)
+            names = [f"{c['candidate']}, \u201c{str(c.get('title') or 'untitled')[:60]}\u201d" for c in made]
+            said.append(("Here is card " + names[0] + "." if len(made) == 1 else
+                         "Here are the cards: " + "; ".join(names) + ".")
+                        + " Tell me which you like, or what to change.")
+            for c in made:
+                notes = [str(n) for n in c.get("notes") or []]
+                facts.append(f"{c['candidate']} ({str(c.get('title') or '')[:60]!r}) is MADE"
+                             + ("; the program's checks passed" if not notes else "; " + "; ".join(notes))
+                             + ("; " + str(c["repainted"])[:240] if c.get("repainted") else ""))
+                if notes:
+                    said.append(f"A note on {c['candidate']}: " + "; ".join(notes) + ".")
+        elif made:
+            said.append("The cards were made, but I could not put them on your screens. Ask me to show them.")
+            facts.append("made but NOT shown (the picture could not be fetched): "
+                         + ", ".join(c["candidate"] for c in made))
+        for c in cards:
+            if c.get("state") in ("failed", "cancelled"):
+                why = str(c.get("why") or "no reason was given")[:200]
+                said.append(f"Card {c['candidate']} "
+                            + ("was taken back" if c["state"] == "cancelled" else f"could not be made: {why}") + ".")
+                facts.append(f"{c['candidate']} {c['state'].upper()}: {why}; it does not exist")
+            elif c.get("state") == "submitted":
+                said.append(f"Card {c['candidate']} is still being made. Ask me how it stands.")
+                facts.append(f"{c['candidate']} still SUBMITTED, not made")
+        if not cards:
+            said.append("I lost track of the cards I sent to be made: the studio is not answering. Ask me how "
+                        "they stand in a few minutes.")
+            facts.append("the studio did not answer; nothing is known of the cards")
+        log(f"studio: a round is over after {time.time() - started:.0f} s: {len(made)} made of {len(cards)}"
+            + (f" ({len(data) // 1024} KB shown)" if pid else ""))
+        self.tr.append("douglas", " ".join(said), via, *([pid] if pid else []))
+        news = ("[The cards you submitted, as the studio reports them: " + ". ".join(facts) + ". "
+                + ("The made ones are on the person's screens now as one picture"
+                   + (", side by side with a letter under each" if len(made) > 1 else "")
+                   + ", and it is the picture that look works on. You have not looked at it: say nothing about "
+                   "how a card looks unless you call look first. " if pid else "Nothing was shown. ")
+                + "To change a card call studio with do=revise; when the person chooses one, do=final.]")
+        with self._floor():
+            if CONVO["epoch"] == epoch:          # the conversation that asked is still going
+                if pid:
+                    SEEN.update(image=data, full=b"")
+                CONVO["news"] = news
+        self.st.update(last_turn=time.time())
+
+    def _artwork(self, job: dict, via: str, epoch: int, about: dict | None = None) -> None:
+        """A drawing, from submitted to on the person's screens, on its own
+        thread: written at the drawing board, checked and drawn by the
+        gallery, then put into the transcript as a line of his with the
+        picture. The line is this program's, made of what happened: it
+        exists, or it does not and why. A drawing that was cut off is said
+        to have been, and nothing of it is shown."""
+        chat, title = job.get("chat") or "", job.get("title") or "untitled"
+        # The slot of the other conversation: the one that asked goes on
+        # being answered while the drawing is written.
+        if len(LLM_SLOTS) == 3:
+            job["slot"] = LLM_SLOTS[1] if OWNER_RUNTIME else LLM_SLOTS[2]
+        try:
+            out = artwork_written(job, about)
+        except Exception as e:                       # noqa: BLE001 - whatever it was, it is said
+            out = {"ok": False, "why": f"the drawing board failed ({type(e).__name__})", "tries": 0}
+        finally:
+            ARTWORK_GOING.pop(chat, None)
+            ARTWORK_BOARD.release()
+        pid, data = out.get("pid") or "", out.get("data") or b""
+        took = studio_minutes(time.time() - job["since"])
+        if out.get("ok"):
+            ARTWORK_LAST[chat] = out["id"]
+            what = "the changed drawing" if job.get("base") else "the drawing"
+            said = (f"Here is {what}, \u201c{title}\u201d. Tap it to see it full screen; the SVG and a 4K picture of "
+                    "it can be saved from PhotoLab. Tell me what to change." if pid else
+                    f"\u201c{title}\u201d is made and in PhotoLab, but I could not put it on your screens here.")
+            news = (f"[The artwork you submitted is MADE: \u201c{title}\u201d, kept in the gallery as {out['id']} (canvas "
+                    f"{out.get('canvas')}), written in {took}" + (", on the second try" if out.get("tries", 1) > 1 else "")
+                    + ". " + ("It is on the person's screens now as a picture, and it is the picture that look works "
+                              "on. " if pid else "It is NOT on the person's screens: show it with the gallery tool. ")
+                    + "You have not seen it drawn: say nothing about how it looks unless you call look first. To "
+                    f"change it, call artwork with do=revise, artwork={out['id']} and the change.]")
+        else:
+            why = str(out.get("why") or "it could not be made")
+            cut = out.get("code") == "cut_off"
+            went = out.get("went") or []
+            before = ("" if len(went) < 2 else "twice, " if went[0] == "cut_off" else
+                      "after a first try that did not pass the check, ")
+            said = (f"I could not finish \u201c{title}\u201d: "
+                    + ("it ran out of room before the drawing was complete, " + before
+                       + "so nothing was published. Ask me for a simpler one." if cut else why.rstrip(".") + ". Nothing was published."))
+            news = (f"[The artwork you submitted was NOT made: \u201c{title}\u201d. {why.rstrip('.')}. Nothing was "
+                    "published and there is no picture. Say so plainly if it has not been said; "
+                    + ("a simpler brief (fewer things in it) has more chance of fitting." if cut else
+                       "do not say it exists.") + "]")
+        log(f"artwork: {'made ' + out['id'] if out.get('ok') else 'not made (' + (out.get('code') or 'failed') + ')'} "
+            f"after {time.time() - job['since']:.0f} s, {out.get('tries', 0)} tries"
+            + (f" ({len(data) // 1024} KB shown)" if pid else ""))
+        self.tr.append("douglas", said, via, *([pid] if pid else []))
+        with self._floor():
+            if CONVO["epoch"] == epoch:              # the conversation that asked is still going
+                if pid:
+                    SEEN.update(image=data, full=b"")
+                CONVO["news"] = (CONVO["news"] + "\n\n" if CONVO["news"] else "") + news
         self.st.update(last_turn=time.time())
 
     def job_made(self, change: dict, via: str) -> str:

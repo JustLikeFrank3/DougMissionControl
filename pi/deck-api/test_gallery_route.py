@@ -88,6 +88,38 @@ try:
     check("what is not a picture is not passed on as one", ask("GET", path, **owner)[0], 502)
     answer["image"] = {"ok": True, "kind": "text/html", "picture": base64.b64encode(JPEG).decode()}
     check("whatever it is called", ask("GET", path, **owner)[0], 502)
+
+    # A vector artwork: its source, only ever as a file to save, and a 4K PNG.
+    SVG = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160"/>'.encode()
+    PNG = b"\x89PNG\r\n\x1a\n" + b"a picture " * 50
+    answer["image"] = {"ok": True, "kind": "image/svg+xml", "picture": base64.b64encode(SVG).decode()}
+    code, head, out = ask("GET", f"/api/douglas/gallery/image?id={ART}&size=svg", **owner)
+    check("the source: the owner", (code, out, head["Content-Type"]), (200, SVG, "image/svg+xml"))
+    check("asked for as the source", relayed[-1][1], {"op": "image", "id": ART, "size": "svg"})
+    check("a file to save even when a download was not asked for",
+          head.get("Content-Disposition"), f'attachment; filename="photolab-{ART}.svg"')
+    check("never shown as a page", head.get("Content-Security-Policy"), "sandbox; default-src 'none'")
+    check("and not sniffed as anything else", head.get("X-Content-Type-Options"), "nosniff")
+    check("the source: nobody", ask("GET", f"/api/douglas/gallery/image?id={ART}&size=svg")[0], 403)
+    for bad in (b"<html><script>alert(1)</script></html>", b"\xff\xfe<\x00s\x00v\x00g\x00", JPEG):
+        answer["image"] = {"ok": True, "kind": "image/svg+xml", "picture": base64.b64encode(bad).decode()}
+        check(f"{bad[:12]!r} is not passed on as SVG",
+              ask("GET", f"/api/douglas/gallery/image?id={ART}&size=svg", **owner)[0], 502)
+    answer["image"] = {"ok": True, "kind": "image/png", "picture": base64.b64encode(SVG).decode()}
+    check("nor is SVG text called a PNG", ask("GET", f"/api/douglas/gallery/image?id={ART}&size=svg", **owner)[0], 502)
+    answer["image"] = {"ok": True, "kind": "image/svg+xml", "picture": base64.b64encode(SVG).decode()}
+    check("nor is SVG passed on as the full picture", ask("GET", f"/api/douglas/gallery/image?id={ART}&size=full", **owner)[0], 502)
+    answer["image"] = {"ok": True, "kind": "image/png", "picture": base64.b64encode(PNG).decode()}
+    code, head, out = ask("GET", f"/api/douglas/gallery/image?id={ART}&size=4k&download=1", **owner)
+    check("the 4K picture", (code, out, head["Content-Type"]), (200, PNG, "image/png"))
+    check("asked for as the 4K one", relayed[-1][1], {"op": "image", "id": ART, "size": "4k"})
+    check("and named for it", head.get("Content-Disposition"), f'attachment; filename="photolab-{ART}-4k.png"')
+    check("a picture has no sandbox to need", "Content-Security-Policy" in head, False)
+    ask("GET", f"/api/douglas/gallery/image?id={ART}&size=SVG", **owner)
+    check("a size it does not know is still the full one", relayed[-1][1]["size"], "full")
+    answer["image"] = {"ok": False, "text": "That artwork has no SVG source."}
+    code, _h, out = ask("GET", f"/api/douglas/gallery/image?id={ART}&size=svg", **owner)
+    check("one that is not vector", (code, json.loads(out)["text"]), (404, "That artwork has no SVG source."))
     answer["image"] = {"ok": False, "text": "There is no artwork by that id."}
     code, _h, out = ask("GET", path, **owner)
     check("one that is not there", (code, json.loads(out)["text"]), (404, "There is no artwork by that id."))

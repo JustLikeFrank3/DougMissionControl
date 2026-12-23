@@ -219,7 +219,7 @@ SECRETARY_BODY_MAX = 2 * 1024 * 1024     # forty seconds of sound, as base64, an
 # where the model files are and where the programs are installed.
 AGENT_UNITS = tuple((os.environ.get("AGENT_UNITS") or
                      "llama-server llama-eyes douglas-voice douglas-memory douglas-work douglas-job douglas-retro "
-                     "douglas-compute douglas-secretary douglas-gallery douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
+                     "douglas-compute douglas-secretary douglas-gallery douglas-studio douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
                      "wyoming-whisper wyoming-piper").split())
 AGENT_DISKS = tuple((os.environ.get("AGENT_DISKS") or "/ /srv/models").split())
 MODELS_DIR = os.environ.get("MODELS_DIR", "/srv/models")

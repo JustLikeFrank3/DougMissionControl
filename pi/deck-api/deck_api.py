@@ -3964,11 +3964,13 @@ GALLERY_ART = re.compile(r"g-[0-9a-f]{16}")
 
 def gallery_image(ident, size):
     """One artwork's picture from the gallery: (status, bytes or a dict
-    saying why not, its type, a file name for it)."""
+    saying why not, its type, a file name for it). A vector artwork also
+    has its SVG source ("svg") and a PNG drawn from it 3840 wide ("4k");
+    any other size asked for is the full picture."""
     if not isinstance(ident, str) or not GALLERY_ART.fullmatch(ident):
         return 400, {"ok": False, "text": "That is not an artwork."}, "", ""
-    code, got = relay_owner_chat({"op": "image", "id": ident, "size": "thumb" if size == "thumb" else "full"},
-                                 "gallery")
+    size = size if size in ("thumb", "svg", "4k") else "full"
+    code, got = relay_owner_chat({"op": "image", "id": ident, "size": size}, "gallery")
     if code != 200 or not got.get("ok"):
         return (code if code != 200 else 404), {"ok": False, "text": str(got.get("text") or "No picture.")[:200]}, "", ""
     kind = got.get("kind")
@@ -3976,10 +3978,20 @@ def gallery_image(ident, size):
         data = base64.b64decode(str(got.get("picture") or ""), validate=True)
     except ValueError:
         data = b""
-    ok = (kind == "image/jpeg" and data[:3] == b"\xff\xd8\xff") or (kind == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n")
+    if size == "svg":
+        # The source is text he wrote: it must say it is SVG and read as
+        # UTF-8 with an <svg in it, or it is not passed on as one.
+        try:
+            ok = kind == "image/svg+xml" and "<svg" in data.decode("utf-8")
+        except UnicodeDecodeError:
+            ok = False
+    else:
+        ok = (kind == "image/jpeg" and data[:3] == b"\xff\xd8\xff") or (kind == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n")
     if not ok:
         return 502, {"ok": False, "text": "What Douglas sent back is not a picture."}, "", ""
-    return 200, data, kind, f"photolab-{ident}.{'png' if kind == 'image/png' else 'jpg'}"
+    if size == "svg":
+        return 200, data, kind, f"photolab-{ident}.svg"
+    return 200, data, kind, f"photolab-{ident}{'-4k' if size == '4k' else ''}.{'png' if kind == 'image/png' else 'jpg'}"
 
 
 def save_to_workstation(name, text):
@@ -4783,8 +4795,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(out, bytes):
                 return self._json(code, out)
             more = {"X-Content-Type-Options": "nosniff"}
-            if (query.get("download") or [""])[0] == "1":
+            if (query.get("download") or [""])[0] == "1" or kind == "image/svg+xml":
                 more["Content-Disposition"] = f'attachment; filename="{name}"'
+            if kind == "image/svg+xml":
+                # An SVG can carry script. From this origin it is only ever
+                # saved, never shown as a page: an attachment, asked for or
+                # not, and sandboxed with nothing allowed if a browser opens
+                # it anyway.
+                more["Content-Security-Policy"] = "sandbox; default-src 'none'"
             return self._send(200, out, kind, more)
 
         # A picture he drew, for the line of his it came with.

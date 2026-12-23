@@ -48,17 +48,21 @@ db.commit()
 before = [tuple(r) for r in db.execute("SELECT * FROM artworks")]
 db.close()
 
-check("there are two versions to speak of", len(g.STEPS), 2)
+check("there are three versions to speak of", len(g.STEPS), 3)
 store = g.Store(root)
 check("a version-1 gallery is brought to the current one", store.version, len(g.STEPS))
 row = store.db.execute("SELECT * FROM artworks").fetchone()
 check("every column it had is as it was", tuple(row)[:len(before[0])], before[0])
 check("what is new starts empty", (row["favorite"], row["featured"], row["title"], row["caption"]), (0, 0, "", ""))
+check("and a picture from before vector artwork is a picture and nothing else",
+      (row["vector"], row["vector_bytes"], row["canvas"]), (None, None, None))
 desk = g.Desk(store)
 item = desk.call("owner", {"op": "get", "id": "p-0123456789ab"})["item"]
 check("the artwork is there by its old id", (item["id"], item["meta"]["prompt_original"], item["meta"]["total_s"]),
       ("g-" + SHA[:16], "a portrait of the silent partner", 31.0))
 check("and its picture", desk.call("owner", {"op": "image", "id": item["id"]})["ok"], True)
+check("which says it has no source to give", (item["vector"], desk.call("owner", {"op": "image", "id": item["id"], "size": "svg"})["ok"]),
+      (False, False))
 check("what was purged is still purged", store.db.execute("SELECT COUNT(*) FROM gone").fetchone()[0], 1)
 check("Fleet Portraits is made", [c["id"] for c in store.collections()], ["fleet-portraits"])
 check("the database is sound", [r[0] for r in store.db.execute("PRAGMA integrity_check")], ["ok"])

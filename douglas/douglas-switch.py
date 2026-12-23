@@ -36,7 +36,7 @@ FILE = os.environ.get("SWITCHES_FILE", "/var/lib/douglas-switch/capabilities")
 VOICE_FILE = os.environ.get("DOUGLAS_VOICE_PRESET_FILE", "/var/lib/douglas-switch/voice-preset.json")
 # What can be switched: the names the pipeline knows its tools by. A name
 # that is not here is not written down, whatever is asked.
-TOOLS = ("weather", "news", "wikipedia", "read_page", "search", "reddit", "look", "draw", "edit", "gallery",
+TOOLS = ("weather", "news", "wikipedia", "read_page", "search", "reddit", "look", "draw", "edit", "gallery", "studio", "artwork",
          "jobcontext", "repo", "memory", "fleet", "self", "camera", "retro", "page_frank", "walle")
 
 

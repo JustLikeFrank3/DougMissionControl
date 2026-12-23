@@ -19,6 +19,11 @@
    <img> cannot carry his credential. Those URLs live in this page until
    their tile leaves the grid or the view is closed.
 
+   A vector artwork (one he wrote as SVG) also has its source and a PNG drawn
+   from it 3840 wide, both only ever handed to the browser as files to save.
+   The source is never shown in this page in any form: an SVG can carry
+   script, and the picture drawn from it is what is shown.
+
    Deleting takes a tap: it is kept, and can be restored. Purging cannot be
    taken back, so it takes a hold, like everything else on this deck that
    cannot. Every string the gallery sends goes in as text, never as markup. */
@@ -101,11 +106,14 @@ export function artWhen(item, now) {
 }
 
 /** How it was made, a row a field: [label, value]. Every field of the record
-    has its row, and a field that is null or absent reads "not recorded". */
+    has its row, and a field that is null or absent reads "not recorded". The
+    canvas and the size of the source are a vector artwork's alone: their
+    rows are there only when the gallery gave them, not "not recorded" on
+    every picture that never had either. */
 export function metaRows(meta, item) {
   var m = meta && typeof meta === 'object' ? meta : {};
   var at = stamp(item && item.at != null ? item.at : m.at);
-  return [
+  var rows = [
     ['original prompt', word(m.prompt_original)],
     ['effective prompt', word(m.prompt_effective)],
     ['made at', at == null ? MISSING : fmtStamp(at)],
@@ -127,6 +135,11 @@ export function metaRows(meta, item) {
     ['made from', word(m.parent)],
     ['source', word(m.source)],
   ];
+  var vector = [], canvas = typeof m.canvas === 'number' ? MISSING : dims(m.canvas);   // a canvas is "3840x2160", never one number
+  if (canvas !== MISSING) vector.push(['canvas', canvas]);
+  if (count(m.vector_bytes) != null) vector.push(['SVG source', fmtBytes(m.vector_bytes)]);
+  rows.splice.apply(rows, [6, 0].concat(vector));     // after the size, where a reader looks for it
+  return rows;
 }
 
 /** The `list` question, from what the screen is set to. */
@@ -173,6 +186,7 @@ export function safeItem(raw) {
     featured: raw.featured === true,
     deleted: raw.deleted === true,
     thumb: raw.thumb === true,
+    vector: raw.vector === true,
     audience: text(raw.audience, 20),
     origin: text(raw.origin, 20),
     collections: (Array.isArray(raw.collections) ? raw.collections : []).filter(function (c) { return collectionId(c) != null; }),
@@ -202,9 +216,13 @@ export function safeCollections(answer) {
   return out;
 }
 
-/** photolab-<id>.jpg or .png, by what kind of picture it is. */
-export function downloadName(item) {
+/** photolab-<id>.jpg or .png, by what kind of picture it is; for a vector
+    artwork's source photolab-<id>.svg, and for the PNG drawn from it 3840
+    wide photolab-<id>-4k.png. */
+export function downloadName(item, size) {
   var id = item && typeof item.id === 'string' && ID.test(item.id) ? item.id : 'artwork';
+  if (size === 'svg') return 'photolab-' + id + '.svg';
+  if (size === '4k') return 'photolab-' + id + '-4k.png';
   return 'photolab-' + id + (/png/i.test((item && item.kind) || '') ? '.png' : '.jpg');
 }
 
@@ -250,6 +268,52 @@ function el(tag, cls, words) {
   return e;
 }
 
+/** A picture alone on black, the whole screen, until a tap, Escape or CLOSE.
+    Where the browser has the Fullscreen API for an element the overlay asks
+    for it too, and leaving it (the browser's own Escape, a swipe) closes the
+    overlay. iPhone Safari has no such API for an ordinary element: there the
+    fixed overlay is the whole screen by itself. Returns what closes it. */
+export function fullscreen(src, alt) {
+  var box = el('div', 'gl-fs'), img = el('img', 'gl-fs-img'), shut = el('button', 'gl-fs-x', 'CLOSE');
+  var d = document, done = false;
+  img.src = src;
+  img.alt = alt || '';
+  img.draggable = false;
+  shut.type = 'button';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'the picture, full screen: tap to close');
+  box.appendChild(img);
+  box.appendChild(shut);
+  function key(e) { if (e.key === 'Escape') close(); }
+  function left() { if (!(d.fullscreenElement || d.webkitFullscreenElement)) close(); }
+  function close() {
+    if (done) return;
+    done = true;
+    d.removeEventListener('keydown', key);
+    d.removeEventListener('fullscreenchange', left);
+    d.removeEventListener('webkitfullscreenchange', left);
+    if ((d.fullscreenElement || d.webkitFullscreenElement) === box) {
+      var leave = d.exitFullscreen || d.webkitExitFullscreen;
+      try { var r = leave.call(d); if (r && r.catch) r.catch(function () {}); } catch (e) { /* it has left already */ }
+    }
+    if (box.parentNode) box.parentNode.removeChild(box);
+  }
+  box.addEventListener('click', close);
+  shut.addEventListener('click', close);           // inside the box, so its tap lands there too: once is enough
+  d.addEventListener('keydown', key);
+  d.body.appendChild(box);
+  var ask = box.requestFullscreen || box.webkitRequestFullscreen;
+  if (ask) {
+    d.addEventListener('fullscreenchange', left);
+    d.addEventListener('webkitfullscreenchange', left);
+    try {
+      var r = ask.call(box);
+      if (r && r.catch) r.catch(function () {});   // refused: the overlay is the screen anyway
+    } catch (e) { /* the same */ }
+  }
+  return close;
+}
+
 export function galleryView(host, opts) {
   var st = { q: '', sort: 'newest', favorites: false, collection: null, deleted: false,
              items: [], total: 0, collections: [], featured: null, stats: null,
@@ -258,7 +322,8 @@ export function galleryView(host, opts) {
   var note = el('div', 'mem-note'), grid = el('div', 'gl-grid'), view = el('div', 'gl-view');
   var more = el('button', 'mem-more', 'MORE');
   var pics = new Map();                  // "id|size" → { url, blob, failed, wait }
-  var epoch = 0, typing = 0, watch = null;
+  var given = [];                        // object URLs of files handed over, let go of with the view
+  var epoch = 0, typing = 0, watch = null, shut = null;
 
   host.classList.add('glv');
   if (opts.compact) host.classList.add('compact');
@@ -534,6 +599,7 @@ export function galleryView(host, opts) {
     var v = st.view = { item: item, got: false, fail: '', img: null };
     v.img = picture(item, 'full', false);
     v.img.classList.add('gl-full');
+    v.img.addEventListener('click', function () { whole(v); });
     say('');
     paintView();
     ask({ op: 'get', id: item.id }).then(function (r) {
@@ -546,6 +612,9 @@ export function galleryView(host, opts) {
   }
 
   function closeView() {
+    if (shut) shut();
+    shut = null;
+    given.splice(0).forEach(function (url) { URL.revokeObjectURL(url); });
     st.view = null;
     view.hidden = true;
     view.replaceChildren();
@@ -586,6 +655,50 @@ export function galleryView(host, opts) {
     });
   }
 
+  /** One of a vector artwork's files, asked for at its size and handed over.
+      Never kept with the pictures this page shows, and never shown: the
+      source goes from the answer to the browser's download and nowhere else. */
+  function downloadAs(item, size) {
+    var asked = epoch, want = size === 'svg' ? 'image/svg+xml' : 'image/png';
+    say(size === '4k' ? 'Drawing it at 3840 wide…' : 'Fetching the SVG source…');
+    Promise.resolve().then(function () { return opts.image(item.id, size); }).then(null, function () { return null; })
+      .then(function (blob) {
+        if (asked !== epoch) return;                    // put away while it was on its way
+        if (!blob || String(blob.type || '').split(';')[0].trim() !== want) {
+          say((size === '4k' ? 'The 4K picture' : 'The SVG source') + ' did not come: nothing was downloaded.', true);
+          return;
+        }
+        var a = el('a');
+        a.href = URL.createObjectURL(blob);
+        given.push(a.href);
+        a.download = downloadName(item, size);
+        a.hidden = true;
+        host.appendChild(a);
+        a.click();
+        host.removeChild(a);
+        say('Given to this browser as ' + a.download + '.');
+      });
+  }
+
+  /** The picture alone, the whole screen: the full one this view already has. */
+  function whole(v) {
+    var p = fetchPic(v.item.id, 'full');
+    function open(got) {
+      if (st.view !== v) return;
+      if (!got || !got.url) { say('The picture did not come.', true); return; }
+      if (shut) shut();
+      shut = fullscreen(got.url, artTitle(v.item));
+    }
+    if (p.url) open(p);                                 // at once, while the tap still counts as one
+    else p.wait.then(open);
+  }
+
+  function vectorFiles(acts, it) {
+    if (!it.vector) return;
+    acts.appendChild(button('DOWNLOAD SVG', '', 'tap', function () { downloadAs(it, 'svg'); }));
+    acts.appendChild(button('DOWNLOAD 4K PNG', '', 'tap', function () { downloadAs(it, '4k'); }));
+  }
+
   function paintView() {
     var v = st.view;
     if (!v) return;
@@ -604,8 +717,8 @@ export function galleryView(host, opts) {
     back.addEventListener('click', closeView);
 
     var label = el('div', 'gl-label');
-    if (it.deleted) label.appendChild(el('small', 'gl-tag', 'DELETED'));
-    else if (it.featured) label.appendChild(el('small', 'gl-tag', 'FEATURED'));
+    var tags = [it.deleted ? 'DELETED' : it.featured ? 'FEATURED' : '', it.vector ? 'VECTOR' : ''].filter(Boolean);
+    if (tags.length) label.appendChild(el('small', 'gl-tag', tags.join(' · ')));
     label.appendChild(el('div', 'gl-wl-t', it.title || artTitle(it)));
     label.appendChild(el('div', 'gl-wl-c' + (it.caption ? '' : ' none'), it.caption || 'No caption.'));
     label.appendChild(el('div', 'gl-wl-m', artLine(it)));
@@ -613,11 +726,13 @@ export function galleryView(host, opts) {
     side.appendChild(note);
 
     var acts = el('div', 'mem-acts');
+    acts.appendChild(button('FULLSCREEN', '', 'tap', function () { whole(v); }));
     if (it.deleted) {
       acts.appendChild(button('RESTORE', '', 'tap', function () {
         change({ op: 'restore', id: it.id }, function () { closeView(); say('Restored.'); });
       }));
       acts.appendChild(button('DOWNLOAD', '', 'tap', function () { download(it); }));
+      vectorFiles(acts, it);
       // The one thing here that cannot be taken back.
       acts.appendChild(button('HOLD TO PURGE', 'bad', 'hold', function () {
         change({ op: 'purge', id: it.id, confirm: true }, function () {
@@ -638,6 +753,7 @@ export function galleryView(host, opts) {
         type('CAPTION', it.caption, function (words) { update({ caption: words.trim().slice(0, CAPTION_MAX) }); });
       }));
       acts.appendChild(button('DOWNLOAD', '', 'tap', function () { download(it); }));
+      vectorFiles(acts, it);
       acts.appendChild(button('DELETE', 'warn', 'tap', function () {
         change({ op: 'delete', id: it.id }, function () {
           closeView(); say('Deleted. It is kept, and can be restored under DELETED.');

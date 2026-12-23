@@ -32,6 +32,7 @@ class El {
   set innerHTML(v) { throw new Error('innerHTML was set: every string goes in as text'); }
   get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
   set textContent(v) { this.children = []; this._text = String(v); }
+  get parentNode() { return this.parent; }
   appendChild(k) { if (k.parent) k.parent.removeChild(k); k.parent = this; this.children.push(k); return k; }
   append(...kids) { kids.forEach(k => this.appendChild(k)); }
   removeChild(k) { this.children = this.children.filter(c => c !== k); k.parent = null; return k; }
@@ -47,7 +48,11 @@ class El {
   querySelector(sel) { return this.find(e => e.classList.contains(sel.slice(1)))[0] || null; }
   get style() { return this._style ||= {}; }
 }
-globalThis.document = { hidden: false, createElement: tag => new El(tag) };
+// The document keeps its listeners and a body, for what is laid over the whole page.
+const doc = globalThis.document = { hidden: false, createElement: tag => new El(tag), body: new El('body'), listeners: {},
+  addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); },
+  removeEventListener(name, fn) { this.listeners[name] = (this.listeners[name] || []).filter(f => f !== fn); },
+  fire(name, ev = {}) { (this.listeners[name] || []).slice().forEach(fn => fn(ev)); } };
 const made = [], revoked = [];
 URL.createObjectURL = blob => { made.push(blob); return 'blob:art-' + made.length; };
 URL.revokeObjectURL = url => revoked.push(url);
@@ -202,7 +207,7 @@ await test('safeItem makes every field what it should be', () => {
                            caption: ['x'], favorite: 'true', featured: 1, deleted: 'no', thumb: {}, audience: null, origin: 5,
                            collections: [1, 'c2', null, {}, ''], pids: ['p-0123456789ab', 'p-xyz', 7, '<script>'], meta: 'junk' });
   assert.deepEqual(it, { id: A, at: null, registered: null, kind: '', bytes: null, width: null, height: null, title: '', caption: '',
-                         favorite: false, featured: false, deleted: false, thumb: false, audience: '', origin: '',
+                         favorite: false, featured: false, deleted: false, thumb: false, vector: false, audience: '', origin: '',
                          collections: [1, 'c2'], pids: ['p-0123456789ab'], meta: null });
   const long = gl.safeItem(item(A, { title: 't'.repeat(999), caption: 'c'.repeat(999), meta: { model: 'm' } }));
   assert.equal(long.title.length, 120);
@@ -211,6 +216,22 @@ await test('safeItem makes every field what it should be', () => {
   assert.equal(gl.safeItem(item(A, { at: '2026-12-18T05:17:00Z' })).at, Date.parse('2026-12-18T05:17:00Z') / 1000, 'a written date is read');
   assert.equal(gl.safeItem(item(A, { meta: [1] })).meta, null);
   assert.equal(gl.safeItem(null), null);
+});
+
+await test('safeItem says vector only for a true', () => {
+  assert.equal(gl.safeItem(item(A, { vector: true })).vector, true);
+  for (const no of [false, 'true', 1, {}, [true], null, undefined]) assert.equal(gl.safeItem(item(A, { vector: no })).vector, false, String(no));
+});
+
+await test('a vector artwork has rows for its canvas and its source, and no other artwork has them', () => {
+  const rows = gl.metaRows({ ...FULL, canvas: '3840x2160', vector_bytes: 48213 }, item(A));
+  assert.equal(rows.length, 22);
+  assert.deepEqual(rows.slice(5, 8), [['size', '1024x768'], ['canvas', '3840x2160'], ['SVG source', '47.1 KB']]);
+  assert.equal(Object.fromEntries(gl.metaRows({ canvas: [3840, 2160] }, null)).canvas, '3840 × 2160');
+  for (const none of [null, '', '  ', {}, -3, NaN, [3840]]) {
+    const r = gl.metaRows({ ...FULL, canvas: none, vector_bytes: none }, item(A));
+    assert.equal(r.length, 20, String(none) + ': no row, not "not recorded"');
+  }
 });
 
 await test('safeCollections keeps what is a collection', () => {
@@ -231,6 +252,10 @@ await test('downloadName is photolab-<id> with the picture\'s own ending', () =>
   assert.equal(gl.downloadName({ id: A }), 'photolab-' + A + '.jpg');
   assert.equal(gl.downloadName({ id: '../../etc/passwd', kind: 'png' }), 'photolab-artwork.png', 'an id that is not one names no file');
   assert.equal(gl.downloadName(null), 'photolab-artwork.jpg');
+  assert.equal(gl.downloadName({ id: A, kind: 'image/png' }, 'full'), 'photolab-' + A + '.png');
+  assert.equal(gl.downloadName({ id: A, kind: 'image/png' }, 'svg'), 'photolab-' + A + '.svg');
+  assert.equal(gl.downloadName({ id: A, kind: 'image/jpeg' }, '4k'), 'photolab-' + A + '-4k.png');
+  assert.equal(gl.downloadName({ id: '<svg onload=x>' }, 'svg'), 'photolab-artwork.svg');
 });
 
 await test('statsLine says what the gallery said, and leaves out what it did not', () => {
@@ -565,6 +590,144 @@ await test('a download that did not come says so', async () => {
   await p.open(2);
   await p.tap('DOWNLOAD');
   assert.equal(p.note(), 'The picture did not come: nothing was downloaded.');
+});
+
+const SVG = () => new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], { type: 'image/svg+xml' });
+const PNG = () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10])], { type: 'image/png' });
+const vectorPage = (more = {}) => page({ items: [item(A, { vector: true, kind: 'image/png' }), item(B)],
+  image: async (id, size) => size === 'svg' ? SVG() : size === '4k' ? PNG() : JPEG(), ...more });
+function links(p) {
+  const seen = [], append = p.host.appendChild.bind(p.host);
+  p.host.appendChild = k => { if (k.tag === 'a') seen.push(k); return append(k); };
+  return seen;
+}
+
+await test('only a vector artwork offers its SVG and a 4K PNG, and is tagged VECTOR', async () => {
+  const p = vectorPage();
+  await p.view.refresh(); await settle();
+  await p.open(1);
+  assert.ok(p.button('DOWNLOAD') && !p.button('DOWNLOAD SVG') && !p.button('DOWNLOAD 4K PNG'), 'a picture that was drawn has neither');
+  assert.ok(!p.by('gl-view')[0].find(e => e.classList.contains('gl-tag')).some(t => /VECTOR/.test(t.textContent)));
+  await p.tap('BACK TO THE GALLERY');
+  await p.open(0);
+  assert.ok(p.button('DOWNLOAD SVG') && p.button('DOWNLOAD 4K PNG'));
+  assert.equal(p.by('gl-view')[0].find(e => e.classList.contains('gl-tag'))[0].textContent, 'VECTOR');
+});
+
+await test('DOWNLOAD SVG asks for the source and hands it over as a file, never as a picture', async () => {
+  const p = vectorPage();
+  await p.view.refresh(); await settle();
+  await p.open(0);
+  const imgs = p.host.find(e => e.tag === 'img').length + doc.body.find(e => e.tag === 'img').length, before = made.length;
+  const seen = links(p);
+  await p.tap('DOWNLOAD SVG');
+  assert.equal(p.fetched.filter(f => f === A + '|svg').length, 1, 'asked for with opts.image(id, "svg")');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].download, 'photolab-' + A + '.svg');
+  assert.equal(seen[0].clicked, 1);
+  assert.equal(seen[0].parent, null);
+  assert.equal(made.length, before + 1);
+  assert.equal(made.at(-1).type, 'image/svg+xml');
+  assert.equal(p.host.find(e => e.tag === 'img').length + doc.body.find(e => e.tag === 'img').length, imgs, 'no <img> was made for it');
+  for (const e of [...p.host.find(() => true), ...doc.body.find(() => true)]) {
+    assert.notEqual(e.src, seen[0].href, 'its URL is in no element but the link');
+    assert.ok(!['object', 'iframe', 'embed'].includes(e.tag));
+  }
+  assert.equal(p.note(), 'Given to this browser as photolab-' + A + '.svg.');
+  await p.tap('FULLSCREEN');
+  assert.notEqual(doc.body.find(e => e.tag === 'img')[0].src, seen[0].href, 'full screen is the picture, not the source');
+  doc.fire('keydown', { key: 'Escape' });
+  await p.tap('BACK TO THE GALLERY');
+  assert.ok(revoked.includes(seen[0].href), 'and its URL is let go of with the view');
+});
+
+await test('DOWNLOAD 4K PNG says it is drawing, and hands over the PNG under its own name', async () => {
+  let release;
+  const slow = new Promise(r => { release = r; });
+  const p = vectorPage({ image: async (id, size) => { if (size === '4k') { await slow; return PNG(); } return JPEG(); } });
+  await p.view.refresh(); await settle();
+  await p.open(0);
+  const seen = links(p);
+  await p.tap('DOWNLOAD 4K PNG');
+  assert.equal(p.note(), 'Drawing it at 3840 wide…');
+  assert.equal(seen.length, 0);
+  release(); await settle();
+  assert.ok(p.fetched.includes(A + '|4k'));
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].download, 'photolab-' + A + '-4k.png');
+  assert.equal(p.note(), 'Given to this browser as photolab-' + A + '-4k.png.');
+});
+
+await test('a vector file that did not come, or came as something else, downloads nothing and says so', async () => {
+  for (const [size, words, got] of [['SVG', 'The SVG source', null], ['SVG', 'The SVG source', JPEG()], ['4K PNG', 'The 4K picture', SVG()],
+                                     ['4K PNG', 'The 4K picture', null]]) {
+    const p = vectorPage({ image: async (id, s) => s === 'full' || s === 'thumb' ? JPEG() : got });
+    await p.view.refresh(); await settle();
+    await p.open(0);
+    const seen = links(p);
+    await p.tap('DOWNLOAD ' + size);
+    assert.equal(seen.length, 0, size);
+    assert.equal(p.note(), words + ' did not come: nothing was downloaded.');
+    assert.ok(p.by('mem-note')[0].classList.contains('bad'));
+  }
+});
+
+await test('fullscreen shows the full picture alone, and a tap, Escape or CLOSE puts it away', async () => {
+  const p = page();
+  await p.view.refresh(); await settle();
+  await p.open(0);
+  const full = p.by('gl-full')[0];
+  const over = () => doc.body.find(e => e.classList.contains('gl-fs'));
+  await p.tap('FULLSCREEN');
+  assert.equal(over().length, 1);
+  const img = over()[0].find(e => e.tag === 'img')[0];
+  assert.equal(img.src, full.src, 'the full picture this view already has, not fetched again');
+  assert.equal(p.fetched.filter(f => f === A + '|full').length, 1);
+  assert.equal(over()[0].find(e => e.tag === 'button' && e.textContent === 'CLOSE').length, 1, 'a CLOSE to see');
+  over()[0].click();
+  assert.equal(over().length, 0, 'a tap closes it');
+  full.click(); await settle();
+  assert.equal(over().length, 1, 'tapping the picture opens it too');
+  doc.fire('keydown', { key: 'Enter' });
+  assert.equal(over().length, 1);
+  doc.fire('keydown', { key: 'Escape' });
+  assert.equal(over().length, 0, 'Escape closes it');
+  assert.equal((doc.listeners.keydown || []).length, 0, 'and stops listening');
+  await p.tap('FULLSCREEN');
+  over()[0].find(e => e.tag === 'button')[0].click();
+  assert.equal(over().length, 0, 'CLOSE closes it');
+  await p.tap('FULLSCREEN');
+  await p.tap('BACK TO THE GALLERY');
+  assert.equal(over().length, 0, 'and it goes with the view');
+});
+
+await test('fullscreen asks the browser for the whole screen where it can, and leaving it closes the overlay', async () => {
+  const p = page();
+  await p.view.refresh(); await settle();
+  await p.open(0);
+  let asked = 0, left = 0;
+  El.prototype.webkitRequestFullscreen = function () { asked++; doc.webkitFullscreenElement = this; doc.fire('webkitfullscreenchange'); };
+  doc.webkitExitFullscreen = () => { left++; doc.webkitFullscreenElement = null; };
+  try {
+    const over = () => doc.body.find(e => e.classList.contains('gl-fs'));
+    await p.tap('FULLSCREEN');
+    assert.equal(asked, 1, 'the webkit-prefixed one, where that is the one there is');
+    assert.equal(over().length, 1, 'entering it does not close it');
+    doc.webkitFullscreenElement = null; doc.fire('webkitfullscreenchange');
+    assert.equal(over().length, 0, 'the browser\'s own way out closes the overlay');
+    assert.equal(left, 0);
+    await p.tap('FULLSCREEN');
+    over()[0].click();
+    assert.equal(left, 1, 'closed here, the browser is asked to leave fullscreen');
+    assert.equal(over().length, 0);
+    El.prototype.requestFullscreen = function () { return Promise.reject(new Error('not allowed')); };
+    await p.tap('FULLSCREEN'); await settle();
+    assert.equal(over().length, 1, 'refused, the fixed overlay is the screen by itself');
+    over()[0].click();
+  } finally {
+    delete El.prototype.webkitRequestFullscreen; delete El.prototype.requestFullscreen; delete doc.webkitExitFullscreen;
+    delete doc.webkitFullscreenElement;
+  }
 });
 
 await test('delete is a tap, restore is a tap, and purge is a hold that says confirm', async () => {

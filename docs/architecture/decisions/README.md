@@ -29,3 +29,4 @@ that is changed gets a new record that names the one it replaces.
 | [0022](0022-what-may-leave-is-the-words.md) | What may leave the house is decided on the words, not the wording |
 | [0024](0024-photolab-gallery.md) | A picture he makes is an artwork, kept by a service of its own (proposed) |
 | [0025](0025-work-is-handed-to-a-worker-by-the-program.md) | Work is handed to a worker by the program, and the worker says how he stands |
+| [0026](0026-vector-artwork.md) | A drawing he writes is checked, never repaired, and kept with its source (proposed) |
