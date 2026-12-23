@@ -1456,7 +1456,75 @@ html, body {
 .cam-row, .card-row { display: flex; gap: 12px; font-size: 14px; }
 .cam-row .k, .card-row .k { color: var(--mut); width: 110px; flex: none; }
 .cam-jh { font-size: 13px; font-weight: 400; color: var(--mut); margin: 10px 0 2px; letter-spacing: .08em; }
+
+/* DougBeacon (js/dougbeacon-control.js): the lamp's card. The switch rows of the
+   cameras, with a dot of the lamp's own colour and narrower buttons, since
+   a row here carries up to five of them. */
+.bcnv .sw-b { width: auto; min-width: 56px; padding: 0 14px; font-size: 13px; }
+.bcnv .sw-b.bcn-step { width: 56px; padding: 0; font-size: 20px; }
+.bcnv .sw-b.bcn-mid { width: 104px; padding: 0; }
+.bcnv .sw-b.bcn-time { width: 84px; padding: 0; }
+.bcnv .sw-b.bcn-wide { width: 190px; }
+.bcnv .sw-b.none { color: var(--fg); border-style: solid; cursor: pointer; }
+.bcnv .sw { gap: 8px; }
+.bcn-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--ln); }
+.bcn-dot.none { background: none; border-style: dashed; }
+.bcn-top .bcn-dot { width: 34px; height: 34px; margin-right: 6px; }
+.bcn-top { border-top: 0; }
+.bcn-state { font-size: 24px; letter-spacing: .06em; }
+.bcn-state.ok { color: var(--gr); }
+.bcn-state.busy { color: var(--am); }
+.bcn-state.bad { color: var(--rd); }
+.bcn-top .sw-w small { font-size: 14px; white-space: normal; }
+.bcn-two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
+.bcn-two .sw-w b { font-size: 14px; color: var(--mut); }
+.bcn-two .sw-w small { font-size: 14px; color: var(--fg); white-space: normal; }
+.bcn-two .sw-w small.bad { color: var(--rd); }
+.bcn-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.bcnv .sw-b.bcn-chip, .bcnv .sw-b.bcn-span { display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: 132px; }
+.bcn-chip .bcn-dot { width: 14px; height: 14px; }
 .cam-j { font-size: 13px; padding: 2px 0; }
+
+/* WALL-E (js/walle.js): his card on the Douglas page's WALL-E tab, and his
+   line under the fleet on IDLE. The switches, the rows and the waiting
+   request are the cameras', the card's and the approval's own. */
+.wlv [hidden] { display: none; }
+.wlv .wl-head { flex: none; display: flex; align-items: baseline; gap: 16px; }
+.wl-head b { font-weight: 400; font-size: 22px; letter-spacing: .12em; }
+.wl-head span { font-size: 15px; letter-spacing: .14em; color: var(--cy); }
+.wl-head.warn span { color: var(--am); }
+.wl-head.bad span { color: var(--rd); }
+.wlv .wl-rows { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.wlv .card-row .v { overflow-wrap: anywhere; }
+.wlv .wl-ask { flex: none; margin: 0; }
+.wl-words { font-size: 18px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wl-ctl { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.wl-ctl .cam-jh { margin: 0; }
+.wl-chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.wl-chips .mem-empty { margin: 0; font-size: 14px; }
+.wl-chip { min-height: 48px; padding: 0 18px; background: var(--pan); border: 1px solid var(--ln);
+  color: var(--mut); font-family: inherit; font-size: 15px; letter-spacing: .06em; cursor: pointer;
+  overflow-wrap: anywhere; }
+.wl-chip.on { color: var(--cy); border-color: var(--cy); }
+.wl-chip:disabled { opacity: .35; cursor: default; }
+.wl-pass { font-size: 13px; letter-spacing: .14em; }
+.wl-plan { font-size: 15px; overflow-wrap: anywhere; }
+.wl-off { font-size: 14px; color: var(--am); }
+.wl-off:empty { display: none; }
+.wlv .mem-acts { margin-top: 0; }
+.wlv .mem-acts .go { color: var(--acc); border-color: var(--acc); }
+.wlv .mem-acts .hold { top: 0; height: auto; opacity: .35; }
+.wlv .mem-acts .warn { border-color: var(--am); }
+.wlv .mem-acts button:disabled { opacity: .35; cursor: default; }
+.wl-jb { align-self: flex-start; padding: 0 18px; }
+.wl-journal { flex: none; }
+.wl-journal[hidden] { display: none; }
+.wl-idle { grid-column: 1 / -1; background: transparent; font-family: inherit; text-align: left;
+  cursor: pointer; min-width: 0; }
+.wl-idle span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.idle-host.warn i { background: var(--am); }
+.idle-host.bad i { background: var(--rd); }
 
 /* Retro Lab (js/retro.js): the rows are the notices' rows, without the room
    they leave for a button at the side. */

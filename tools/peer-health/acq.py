@@ -1,10 +1,16 @@
 """Root-only loop on dougacq. Counts from the two job ledgers, opened read-only.
 
 What leaves this file is numbers and a few words from fixed lists: never a
-product, a query, a price or an address. deck-report.py passes it on."""
+product, a query, a price or an address. deck-report.py passes it on.
+
+The last few jobs go with the counts, each as the start of its id, its kind,
+how it stands and its times: the id is what Douglas gives the owner when he
+hands a job over, so the two can be put side by side on Mission Control. An id
+is drawn at random by the worker and says nothing of what the job is about."""
 from contextlib import closing
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import time
@@ -15,10 +21,17 @@ OUT = Path('/run/deck-acq/now.json')
 EVERY = 5
 DAY = 86400
 # The worker's own lists (douglas/shopping): a word that is not on one is not passed on.
-MODES = ('identify', 'research', 'listings', 'prices', 'compatibility', 'listing', 'value', 'compare', 'availability')
-STAGES = ('queued', 'planning', 'search', 'retrieve', 'vision')
+MODES = ('identify', 'research', 'listings', 'prices', 'compatibility', 'listing', 'value', 'compare', 'availability',
+         'study')
+STAGES = ('queued', 'planning', 'search', 'retrieve', 'api', 'vision')
 ENDED = {'completed': 'jobs_done_24h', 'incomplete': 'jobs_incomplete_24h', 'failed': 'jobs_failed_24h',
          'interrupted': 'jobs_failed_24h', 'cancelled': 'jobs_cancelled_24h'}
+RECENT = 6                 # how many of the last jobs are listed
+SHORT_ID = re.compile(r'[0-9a-f]{8}')
+
+
+def clamp(value):
+    return round(min(max(value, 0), 1000000), 1)
 
 
 def ledger(path):
@@ -58,10 +71,40 @@ def shopping(path, now):
         if mean is not None:
             r['job_avg_s'] = mean
         r['jobs_kept'] = db.execute('SELECT count(*) FROM jobs').fetchone()[0]
+        r['jobs'] = recent(db, now)
         r['watches'], r['watches_matched'] = db.execute(
             """SELECT count(*), COALESCE(sum(json_extract(last_result, '$.matched') = 1), 0)
                FROM watches WHERE state = 'active'""").fetchone()
     return r
+
+
+def recent(db, now):
+    """The last few jobs, newest first: which, what kind, how it stands, and since when."""
+    # A ledger from before the worker began jobs again after a restart has no such column.
+    again = 'resumed' if any(row[1] == 'resumed' for row in db.execute('PRAGMA table_info(jobs)')) else '0'
+    out = []
+    for ident, state, stage, mode, created, started, ended, resumed in db.execute(
+            """SELECT id, state, stage, json_extract(request, '$.mode'), created, started, ended, %s
+               FROM jobs ORDER BY created DESC LIMIT ?""" % again, (RECENT,)):
+        if not (isinstance(ident, str) and SHORT_ID.fullmatch(ident[:8])) or not isinstance(created, (int, float)):
+            continue
+        if state in ('queued', 'running'):
+            job = {'id': ident[:8], 'state': state, 'ago_s': clamp(now - created)}
+            if stage in STAGES:
+                job['stage'] = stage
+            if state == 'running' and started:
+                job['run_s'] = clamp(now - started)
+        elif state in ENDED and ended:
+            job = {'id': ident[:8], 'state': state, 'ago_s': clamp(now - created),
+                   'ended_ago_s': clamp(now - ended), 'took_s': clamp(ended - (started or created))}
+        else:
+            continue
+        if mode in MODES:
+            job['mode'] = mode
+        if resumed:
+            job['resumed'] = 1
+        out.append(job)
+    return out
 
 
 def research(path):
@@ -96,7 +139,7 @@ def sample(now, shop=SHOPPING, look=RESEARCH):
             continue
         for key, value in got.items():
             r[key] = r.get(key, 0) + value if key.startswith('watches') else value
-    return {key: (value if isinstance(value, str) else round(min(max(value, 0), 1000000), 1))
+    return {key: (value if isinstance(value, (str, list)) else clamp(value))
             for key, value in r.items() if value is not None}
 
 

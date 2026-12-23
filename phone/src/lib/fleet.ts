@@ -4,6 +4,7 @@
    zero, and one that has gone stale says how old it is. */
 
 import { fmtAgo } from './format';
+import { fleetRow } from './walle';
 
 const STALE_S = 90;
 
@@ -99,8 +100,12 @@ export function fleetRows(s: any, fleet: any, now: number): FleetRow[] {
   if (s.dougsilentpartner) rows.push(['SILENT PARTNER', s.dougsilentpartner.up
     ? (s.dougsilentpartner.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougsilentpartner.up, false, 'dougsilentpartner']);
   const machines: any[] = fleet && Array.isArray(fleet.machines) ? fleet.machines : [];
-  return rows.map((r) => {
+  const out: FleetRow[] = rows.map((r) => {
     const m = machines.filter((x) => x && x.id === r[4])[0];
     return { name: r[0], says: r[1], up: r[2], bad: r[3], more: r[2] ? machineLine(m, now) : { text: '', bad: false } };
   });
+  // WALL-E is not in the live frame: he is listed where /api/fleet lists him.
+  const walle = fleetRow(fleet);
+  if (walle) out.push(walle);
+  return out;
 }

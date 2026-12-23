@@ -31,6 +31,8 @@ import { retroView } from './retro.js';
 import { galleryView } from './gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cueShort, cardPanel } from './owner.js';
 import { camerasView } from './cameras.js';
+import { walleView } from './walle.js';
+import { beaconView } from './dougbeacon-control.js';
 import { convoLog, whoLabel } from './convo.js';
 import { meetingsView, recMark, micView } from './secretary.js';
 import { acqView, labView } from './crew.js';
@@ -51,7 +53,8 @@ function talkSay(msg, ms) {
 var MEM_MS = 20000;                       // his memory moves by the minute, not the second
 var tab = 'convo', memory = null, did = null, notices = null, retro = null, gallery = null, memTimer = null;
 var approval = null, switches = null, job = null, cameras = null, chats = null, cue = null, gcard = null;
-var meetings = null, rec = { cur: null, at: 0, timer: null };
+var beacon = null;
+var meetings = null, rec = { cur: null, at: 0, timer: null }, walle = null;
 // Whose readings fill the right-hand column: his own ('douglas'), Old Man
 // Doug's ('acq') or the workstation's card's ('lab'). The live frame is
 // kept for the last two, which do not come from his agent.
@@ -132,6 +135,7 @@ function syncConversation() {
 export function douglasPoll(on) {
   if (!on && surfaceOn && keyboardOpen()) closeKeyboard();     // leaving the surface
   surfaceOn = on;
+  if (walle) walle.watch(on && tab === 'wl');
   repoll();
 }
 
@@ -155,6 +159,8 @@ function tickMemory() {
   else memory.glance();
   if (tab === 'did') did.refresh();
   if (tab === 'cam' && cameras) cameras.refresh();
+  if (walle && tab !== 'wl') walle.refresh();      // the word beside the tab; on it, the card reads itself
+  if (beacon && tab !== 'bcn') beacon.refresh();       // off its tab: only the word beside it
   if (tab === 'mt' && meetings) meetings.refresh();
   if (notices) notices.refresh();           // its count shows whichever tab is up
   if (retro) { if (tab === 'rl') retro.refresh(); else { retro.close(); retro.glance(); } }
@@ -163,10 +169,14 @@ function tickMemory() {
 }
 
 function memoryPoll(on) {
+  if (beacon) beacon.watch(on && tab === 'bcn');       // the lamp's card is live only while it is looked at
   if (!on === !memTimer) return;
   if (memTimer) { clearInterval(memTimer); memTimer = null; }
   if (on) { tickMemory(); memTimer = setInterval(tickMemory, MEM_MS); }
 }
+
+/** Put one of the tabs up, from another surface: IDLE's WALL-E line. */
+export function douglasTab(name) { if ($('dgl-tabs')) showTab(name); }
 
 function showTab(name) {
   tab = name;
@@ -183,6 +193,10 @@ function showTab(name) {
   $('dgl-ch').hidden = name !== 'ch';
   $('dgl-cam').hidden = name !== 'cam';
   if (cameras) { if (name === 'cam') cameras.refresh(); else cameras.close(); }
+  if ($('dgl-wl')) $('dgl-wl').hidden = name !== 'wl';
+  if (walle) walle.watch(surfaceOn && name === 'wl');
+  if ($('dgl-bcn')) $('dgl-bcn').hidden = name !== 'bcn';
+  if (beacon) beacon.watch(surfaceOn && name === 'bcn');
   $('dgl-did').hidden = name !== 'did';
   syncConversation();
   if (name === 'convo' && convo) convo.toBottom();
@@ -483,6 +497,13 @@ export function wireDouglas() {
     post: post, changed: tick,
     name: function (title, done) { openKeyboard('NAME THE CONVERSATION', done, title); },
   });
+  // The lamp: read while its tab shows, and once now for the word beside it.
+  if ($('dgl-bcn')) {
+    beacon = beaconView($('dgl-bcn'), {
+      get: getJSON, post: post, count: $('dgl-bcn-count'),
+      type: function (title, text, save) { openKeyboard(title, save, text); },
+    });
+  }
   // The panel is loopback: the picture route needs no token here.
   cameras = camerasView($('dgl-cam'), {
     get: getJSON, post: post, count: $('dgl-cam-count'),
@@ -500,6 +521,8 @@ export function wireDouglas() {
       }, function () { return { error: 'node1 did not answer' }; });
     },
   });
+  // WALL-E: the panel is loopback, the owner's own screen.
+  if ($('dgl-wl')) walle = walleView($('dgl-wl'), { get: getJSON, post: post, count: $('dgl-wl-count'), countClass: 'ntc-n' });
   job = jobView($('dgl-job'));
   // No file to choose on a panel with no files: images come to it from
   // the drives, the incoming directory and the phone.

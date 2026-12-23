@@ -163,5 +163,23 @@
   rebuilds that file at every boot. With the pins in place, a machine that
   reads OFFLINE after it was added to the tailnet again has a stale pin: run
   the script once more.
+- **The panel shows its frame, "connecting…", an empty page, and takes no
+  touch; the phone page and every other browser are fine.** The page's
+  scripts never started on the panel. Its browser has a content blocker
+  (uBlock Origin Lite comes with Raspberry Pi OS's Chromium), the lists block
+  requests by name, and the page is one graph of modules: one module that is
+  blocked, or missing, stops all of it. It happened on 2026-12-20, when the
+  lamp's card went in as `js/beacon.js`, a name EasyPrivacy blocks. Nothing
+  restarts the panel for this: its watchdog asks whether `deck-api` answers,
+  not whether the page started. On the Pi,
+  `python3 pi/deck-api/test_ui_names.py --ui /opt/flightdeck/deck-ui` holds
+  the installed page against the blocker's own rules and names the file or
+  route; run it before a page file or a route gets a new name. What the panel
+  shows can be read without standing at it
+  (`XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim panel.png`
+  over SSH), and `deck-api`'s journal has no `sse: open` from the panel after
+  a reload when the page is dead. The browser's own console is closed in
+  kiosk mode. A second Chromium started on the Pi to try something needs
+  `--password-store=basic`, or the keyring asks for a password on the panel.
 - Logs: `journalctl -t flightsim-boot` on the Pi (plus
   `~/flightsim-boot.log` for detached runs).

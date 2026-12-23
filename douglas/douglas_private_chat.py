@@ -149,6 +149,7 @@ class OwnerConversation:
         v.tool_jobcontext = career_record
         run_tool = v.run_tool
         self.shopping_turn = lambda text, image=False: False
+        self.shopping = None
         def scoped_tool(name, args, quiet=False, theirs=False):
             ctx=getattr(v.TURN,"ctx",None) or {}
             if ctx.get("screen_readonly") and name not in v.knowledge.READS:
@@ -178,10 +179,38 @@ class OwnerConversation:
             import douglas_shopping
             if douglas_shopping.configured():
                 v.TOOLS["shopping"] = douglas_shopping.definition(v)
+                self.shopping = douglas_shopping
                 self.shopping_turn = douglas_shopping.shopping_turn
                 v.shopping_turn = self.shopping_turn
                 v.shopping_start_notice = douglas_shopping.start_notice
+                # Work for the research worker is handed over by the program where the owner plainly
+                # asked for it, and said to be his under the reply.
+                v.shopping_handoff = lambda asked, said: douglas_shopping.program_ask(v, asked, said)
+                v.shopping_told = douglas_shopping.told_for
+                v.shopping_footer = douglas_shopping.footer
         v.offer_tools()
+        def keep_list():
+            # What he can do is kept by the voice pipeline, in a file this program reads. It is read
+            # again here as it is written, and what this runtime alone has (the research worker) is
+            # found here by asking the worker, off the path of any conversation. A change in how the
+            # worker stands is believed once it has held for two looks, like the rest of the list.
+            seen = None
+            while True:
+                try:
+                    if v.CAPS_ON:
+                        v.caps_follow()
+                    if v.CAPS_ON and self.shopping is not None:
+                        entry = v.capmod.valid(dict(self.shopping.capability(), tools=[
+                            {"name": "shopping", "do": list(self.shopping.OPS)}]), "worker")
+                        mark = v.capmod.signature(entry)
+                        if "shopping" not in v.CAPS_MORE or mark == seen:
+                            v.CAPS_MORE["shopping"] = entry
+                        seen = mark
+                except Exception:       # noqa: BLE001 - a look that tripped is tried again
+                    pass
+                time.sleep(v.CAPS_EVERY_S)
+        if getattr(v, "capmod", None) is not None and getattr(v, "REGISTRY", None) is not None:
+            threading.Thread(target=keep_list, daemon=True, name="owner-capabilities").start()
         # The Secretary gives the model up to anyone talking to Douglas, and it learns that from the voice
         # pipeline's state file. An owner turn never shows there, by design, so this is what tells it: one
         # file of its own, with only whether the model is in use and when. Not the line, what was heard or
@@ -301,6 +330,34 @@ class OwnerConversation:
         self.pipe.no_archive = lambda:self.volatile
         v.PIPE = self.pipe
         self.pipe.resume()
+        if self.shopping is not None:
+            # What was handed to the research worker, kept beside the conversations: a job that ends
+            # after its turn, or after this program was started again, is still told.
+            self.shopping.keep(str(self.directory / "delegations.json") if self.directory else "", self.delegated)
+
+    def delegated(self, row, got):
+        """A job handed to the research worker has ended after its turn. The owner is told in a line
+        of Douglas's, in the conversation it was handed over from, and he is shown what it found: the
+        line is this program's, made from what the worker reports. False while that cannot be done
+        (a temporary conversation is in front of him), for it to be tried again."""
+        line, note = self.shopping.done_line(row, got), "\n\n" + self.shopping.done_note(row, got)
+        with self.lock:
+            if self.volatile:
+                return False
+            cid = str(row.get("chat") or "")
+            chat = self.chats.load(cid) if self.chats and cid and cid != self.pipe.chat["id"] else None
+            if chat is None:
+                # The conversation it came from is the one that is open, or is gone: said here.
+                self.pipe._answered(note, line, str(row.get("via") or "deck"), self.pipe._turn, always=True)
+            else:
+                now = time.time()
+                self.chats.save(dict(
+                    chat, updated=now,
+                    history=list(chat["history"]) + [{"role": "user", "content": note},
+                                                     {"role": "assistant", "content": line}],
+                    dialogue=list(chat.get("dialogue") or []) + [{"question": "", "answer": line, "at": now,
+                                                                   "started": now, "speaker": None}]))
+            return True
 
     def schedule_expiry(self):
         if self.expiry:
@@ -394,6 +451,13 @@ class OwnerConversation:
                 return preview
             return self.v.knowledge.rpc(request,invoke,owner=True)
 
+    def at_work(self):
+        """For a light that shows him at work, and nothing else: whether a turn is being answered here, whether
+        a tool of his is in use in it, and how many have been since this program started. Nothing of the turn:
+        not its line, its words or which tool. Read without the lock: a turn holds that until it is answered."""
+        st = self.pipe.st
+        return {"turn": st.state != "idle", "tool": bool(st.tool), "tool_uses": int(st.tool_uses)}
+
     def history(self):
         rows = []
         for m in self.pipe.history:
@@ -405,6 +469,14 @@ class OwnerConversation:
         # Ephemeral exchanges stay in RAM and never acquire a timestamp from an unrelated chat.
         position = len(rows) - 1
         for exchange in reversed(self.pipe.chat.get("dialogue", [])):
+            if (position >= 0 and not exchange.get("question") and rows[position]["role"] == "assistant"
+                    and rows[position]["text"] == exchange.get("answer","")[:8000]):
+                # A line of his that answers nothing the owner said (a job that ended after its turn):
+                # it stands alone, and the exchanges before it keep their times.
+                if isinstance(exchange.get("at"),(int,float)):
+                    rows[position]["at"] = exchange["at"]
+                position -= 1
+                continue
             if position < 1:
                 break
             if (rows[position]["role"] == "assistant" and rows[position-1]["role"] == "user"
@@ -540,6 +612,7 @@ class OwnerConversation:
                 previous = next((m["text"] for m in reversed(self.history()) if m["role"]=="user"), "")
                 try:
                     self.v.TURN.shopping_owner = not body.get("room_source")
+                    self.v.TURN.owner_turn = not body.get("room_source")     # WALL-E goes on the owner's word, not a room's
                     self.asking = threading.get_ident()
                     try:
                         ok, answer = self.pipe.ask(text,via,image)
@@ -557,6 +630,7 @@ class OwnerConversation:
                 finally:
                     self.v.TURN.speaker = None
                     self.v.TURN.shopping_owner = False
+                    self.v.TURN.owner_turn = False
             result = dict(self.view(), ok=ok, text=answer)
             if ok and op=="turn" and body.get("audio"):
                 try:

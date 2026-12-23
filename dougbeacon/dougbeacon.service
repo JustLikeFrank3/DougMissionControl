@@ -1,0 +1,63 @@
+[Unit]
+Description=DougBeacon - the lamp that shows what Douglas is doing (WLED, on the house network)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dougbeacon
+# The private door (/run/dougbeacon/api.sock, 0660) belongs to this group; its
+# members (Mission Control) may open it. State files stay 0600.
+Group=dougbeacon-api
+ExecStart=/usr/bin/python3 -I /opt/dougbeacon/dougbeacon.py
+# Douglas's agent token (to read his /voice): root's file, handed to this
+# service in a private tmpfs. This user cannot read /etc/dougbeacon itself.
+LoadCredential=agent:/etc/dougbeacon/agent.env
+StateDirectory=dougbeacon
+StateDirectoryMode=0700
+RuntimeDirectory=dougbeacon
+RuntimeDirectoryMode=0750
+Environment=DOUGBEACON_SOCKET=/run/dougbeacon/api.sock
+# Which lamp and which Douglas, and the two addresses this service may talk
+# to, are written by setup.sh into dougbeacon.service.d/scope.conf: they are
+# this house's own and are not kept in the repository. Without that file the
+# service reaches nothing at all.
+IPAddressDeny=any
+UMask=0077
+TasksMax=32
+MemoryMax=96M
+# Stopped cleanly it turns the lamp off before it goes; killed, the lamp's
+# own timer does that within a minute.
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_UNIX
+# The rest of this Pi is none of its business: Mission Control's tokens and
+# the cluster's admin file are out of sight. Loopback is denied with
+# everything else above, so it cannot speak to Mission Control as the panel.
+InaccessiblePaths=-/etc/flightsim -/etc/rancher -/etc/douglas -/etc/dougring -/etc/walle
+
+[Install]
+WantedBy=multi-user.target

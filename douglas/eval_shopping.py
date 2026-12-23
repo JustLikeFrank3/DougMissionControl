@@ -10,14 +10,22 @@ from urllib.request import Request as HTTPRequest
 
 from shopping.contract import Budget, Request
 from shopping.research import Research, TOWER_DOCUMENTS
-from shopping.sources import API, Brave, Failure, MAX_BYTES, http_failure, parse_page, retrieve
+from urllib.parse import urlsplit
+
+from shopping.policy import HOUSE
+from shopping.sources import API, Brave, Excluded, Failure, MAX_BYTES, http_failure, parse_page, retrieve
 
 
-def official_proxy_fetch(url, checkpoint):
+def official_proxy_fetch(url, checkpoint, selling=False):
     # The managed proxy test is restricted to a fixed set of public Apple URLs.
     # It deliberately never hands arbitrary search or user URLs to a proxy.
     if url not in TOWER_DOCUMENTS.values():
         raise Failure("outside_live_document_sample")
+    # No page leaves by any road without the access policy: this one is no exception. Since
+    # 2026-12-21 Apple's pages are left out by it, so this road now reads nothing.
+    standing = HOUSE.standing(urlsplit(url).hostname)
+    if not standing.pages:
+        raise Excluded(standing)
     checkpoint()
     try:
         with API.open(HTTPRequest(url, headers={"Accept-Encoding":"identity"}), timeout=12) as response:

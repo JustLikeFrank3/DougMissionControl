@@ -37,7 +37,7 @@ VOICE_FILE = os.environ.get("DOUGLAS_VOICE_PRESET_FILE", "/var/lib/douglas-switc
 # What can be switched: the names the pipeline knows its tools by. A name
 # that is not here is not written down, whatever is asked.
 TOOLS = ("weather", "news", "wikipedia", "read_page", "search", "reddit", "look", "draw", "edit", "gallery", "studio", "artwork",
-         "jobcontext", "repo", "memory", "fleet", "self", "camera", "retro", "page_frank")
+         "jobcontext", "repo", "memory", "fleet", "self", "camera", "retro", "page_frank", "walle")
 
 
 def log(msg: str) -> None:
