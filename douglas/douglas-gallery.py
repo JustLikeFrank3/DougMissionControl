@@ -73,6 +73,28 @@ except ImportError:                      # pragma: no cover - depends on the mac
     PILImage = None
 
 
+def beside(name: str):
+    """A module from beside this file, or None: this runs isolated (-I), so
+    its own folder is not where imports are looked for."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Vector artwork: an SVG he wrote, checked and drawn on the processor. Without
+# the library, or without a renderer on this machine, none is taken, and
+# everything else is as it was.
+try:
+    SVG = beside("douglas_svg")
+except Exception:                        # noqa: BLE001 - a broken file beside this one is not this one's end
+    SVG = None
+
+
 def E(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
@@ -106,7 +128,9 @@ WORDS = {"prompt_original": 4000, "prompt_effective": 4000, "model": 200, "size"
 NUMBERS = ("steps", "guidance", "seed", "queue_s", "load_s", "infer_s", "total_s")
 META = (*WORDS, *NUMBERS)
 BACKENDS = ("card", "local")
-ORIGINS = ("draw", "edit", "import")
+ORIGINS = ("draw", "edit", "import", "svg")
+VECTOR_SIDE = max(256, min(3840, int(E("GALLERY_VECTOR_SIDE", "1920") or 1920)))   # the picture kept of a vector artwork
+VECTOR_EXPORT = 3840                     # and the one drawn when "4k" is asked for
 SOURCES = ("recorded", "recovered")
 AUDIENCES = ("owner", "household")
 
@@ -116,7 +140,12 @@ def log(msg: str) -> None:
 
 
 class Problem(Exception):
-    """Something to say to the caller, in words that can be shown."""
+    """Something to say to the caller, in words that can be shown. `code`,
+    where there is one, is why a drawing was not taken (douglas_svg's)."""
+
+    def __init__(self, words: str, code: str = "") -> None:
+        super().__init__(words)
+        self.code = code
 
 
 def picture_type(data: bytes) -> str:
@@ -260,6 +289,13 @@ STEPS = [
         added REAL NOT NULL, PRIMARY KEY (collection, artwork));
     INSERT INTO collections (id, name, system, created) VALUES ('fleet-portraits', 'Fleet Portraits', 1, 0);
     """,
+    # 3: vector artwork: the SVG a picture was drawn from (its sha256; the
+    # file is vectors/<aa>/<sha256>.svg), how long it is, and its canvas.
+    """
+    ALTER TABLE artworks ADD COLUMN vector TEXT;
+    ALTER TABLE artworks ADD COLUMN vector_bytes INTEGER;
+    ALTER TABLE artworks ADD COLUMN canvas TEXT;
+    """,
 ]
 EVENTS_KEPT = 5000
 
@@ -271,7 +307,7 @@ class Store:
         self.root = root
         self.lock = threading.RLock()
         os.makedirs(root, mode=0o700, exist_ok=True)
-        for d in ("originals", "thumbs"):
+        for d in ("originals", "thumbs", "vectors"):
             os.makedirs(os.path.join(root, d), mode=0o700, exist_ok=True)
         self.db = sqlite3.connect(os.path.join(root, "gallery.db"), isolation_level=None,
                                   check_same_thread=False, timeout=30)
@@ -307,6 +343,9 @@ class Store:
     def path(self, sha: str, ext: str, thumb: bool = False) -> str:
         return os.path.join(self.root, "thumbs" if thumb else "originals", sha[:2],
                             f"{sha}.{'jpg' if thumb else ext}")
+
+    def vpath(self, sha: str) -> str:
+        return os.path.join(self.root, "vectors", sha[:2], f"{sha}.svg")
 
     def _write(self, path: str, data: bytes) -> None:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
@@ -355,7 +394,9 @@ class Store:
 
     # ── handing in ───────────────────────────────────────────────────────
     def register(self, data: bytes, record: dict, audience: str, origin: str, made: float | None,
-                 pid: str | None) -> dict:
+                 pid: str | None, vector: dict | None = None) -> dict:
+        """vector: {"svg", "sha256", "bytes", "canvas"} for a picture that
+        was drawn from an SVG: the source is kept beside it, as it came."""
         kind = picture_type(data)
         if kind not in KINDS:
             raise Problem("That is not a picture the gallery keeps (JPEG or PNG).")
@@ -374,12 +415,15 @@ class Store:
                     self._write(self.path(sha, ext), data)
                 thumb = self._thumb(sha, ext, data)
                 w, h = picture_size(data)
+                if vector and not os.path.isfile(self.vpath(vector["sha256"])):
+                    self._write(self.vpath(vector["sha256"]), vector["svg"].encode("utf-8"))
                 self.db.execute("BEGIN IMMEDIATE")
                 try:
                     cols = ["id", "sha256", "kind", "ext", "bytes", "width", "height", "made", "registered",
-                            "audience", "origin", "thumb", *META]
+                            "audience", "origin", "thumb", "vector", "vector_bytes", "canvas", *META]
                     vals = [ident, sha, kind, ext, len(data), w, h, made, time.time(), audience, origin,
-                            int(thumb), *(record[k] for k in META)]
+                            int(thumb), *((vector["sha256"], vector["bytes"], vector["canvas"]) if vector
+                                          else (None, None, None)), *(record[k] for k in META)]
                     self.db.execute(f"INSERT INTO artworks ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals)
                     if fleet_named(record) or another_go(record) and self._after_portrait(ident, record, made, audience):
                         self.db.execute("INSERT OR IGNORE INTO collection_items VALUES ('fleet-portraits',?,?)",
@@ -401,6 +445,10 @@ class Store:
                     fills["made"] = made
                 if not row["thumb"] and self._thumb(sha, row["ext"], data):
                     fills["thumb"] = 1
+                if vector and not row["vector"]:
+                    if not os.path.isfile(self.vpath(vector["sha256"])):
+                        self._write(self.vpath(vector["sha256"]), vector["svg"].encode("utf-8"))
+                    fills.update(vector=vector["sha256"], vector_bytes=vector["bytes"], canvas=vector["canvas"])
                 if fills:
                     self.db.execute(f"UPDATE artworks SET {','.join(k + '=?' for k in fills)} WHERE id=?",
                                     (*fills.values(), ident))
@@ -428,12 +476,14 @@ class Store:
                "title": row["title"], "caption": row["caption"], "favorite": bool(row["favorite"]),
                "featured": bool(row["featured"]), "deleted": row["status"] == "deleted",
                "audience": row["audience"], "origin": row["origin"], "thumb": bool(row["thumb"]),
+               "vector": bool(row["vector"]),
                "collections": [r[0] for r in self.db.execute(
                    "SELECT collection FROM collection_items WHERE artwork=? ORDER BY collection", (row["id"],))],
                "pids": [r[0] for r in self.db.execute(
                    "SELECT pid FROM aliases WHERE artwork=? ORDER BY at", (row["id"],))]}
         if meta:
             out["meta"] = {k: row[k] for k in META}
+            out["meta"].update(canvas=row["canvas"], vector_bytes=row["vector_bytes"])
             out["sha256"] = row["sha256"]
         return out
 
@@ -520,6 +570,21 @@ class Store:
             log(f"gallery: {row['id']} is not the picture it was")
             raise Problem("That artwork's picture is damaged.")
         return data, row["kind"]
+
+    def source(self, row: sqlite3.Row) -> str:
+        """The SVG a vector artwork was drawn from, exactly as it came in,
+        checked against its name like a picture is."""
+        if not row["vector"]:
+            raise Problem("That artwork has no vector source: it is a picture and nothing else.")
+        try:
+            with open(self.vpath(row["vector"]), "rb") as f:
+                data = f.read(4_000_000)
+        except OSError:
+            raise Problem("That artwork's source is missing from the gallery.") from None
+        if hashlib.sha256(data).hexdigest() != row["vector"]:
+            log(f"gallery: {row['id']}'s source is not what it was")
+            raise Problem("That artwork's source is damaged.")
+        return data.decode("utf-8")
 
     # ── the owner's changes ──────────────────────────────────────────────
     def update(self, ident, req: dict) -> dict:
@@ -637,6 +702,12 @@ class Store:
                     os.remove(self.path(row["sha256"], row["ext"], thumb))
                 except OSError:
                     pass
+            # Its source too, unless another artwork was drawn from the same one.
+            if row["vector"] and not self.db.execute("SELECT 1 FROM artworks WHERE vector=?", (row["vector"],)).fetchone():
+                try:
+                    os.remove(self.vpath(row["vector"]))
+                except OSError:
+                    pass
             try:
                 self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             except sqlite3.Error:
@@ -648,8 +719,8 @@ class Desk:
     """What each door may ask, and the answer."""
 
     OWNER = ("register", "list", "get", "image", "update", "collect", "collection_new", "collection_rename",
-             "collection_delete", "delete", "restore", "purge", "stats", "find", "fetch")
-    ASSISTANT = ("register", "find", "fetch", "stats")
+             "collection_delete", "delete", "restore", "purge", "stats", "find", "fetch", "source", "vector")
+    ASSISTANT = ("register", "find", "fetch", "stats", "source", "vector")
 
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -663,30 +734,69 @@ class Desk:
         try:
             out = getattr(self, "op_" + op)(req, owner)
         except Problem as e:
-            return {"ok": False, "text": str(e)}
+            return {"ok": False, "text": str(e), **({"code": e.code} if e.code else {})}
         except (TypeError, ValueError, KeyError, sqlite3.Error, OSError) as e:
             log(f"gallery: {role} {op} failed: {type(e).__name__}")
             return {"ok": False, "text": f"The gallery could not do that ({type(e).__name__})."}
-        if op not in ("list", "get", "image", "stats", "find"):      # which, and how long: never the words
+        if op not in ("list", "get", "image", "stats", "find", "vector"):      # which, and how long: never the words
             log(f"gallery: {role} {op} in {(time.time() - began) * 1000:.0f} ms")
         return dict(out or {}, ok=True)
 
     # Each door's own.
-    def op_register(self, req: dict, owner: bool) -> dict:
+    def vector_of(self, source) -> tuple[bytes, dict]:
+        """An SVG handed in: checked here, whoever checked it before (this
+        is the door), and drawn here, on the processor. The picture that is
+        kept of it, and what is kept beside the picture. A drawing that is
+        cut off, is not SVG, or holds anything that could run, load or link
+        is refused with the reason, and nothing of it is kept."""
+        if SVG is None:
+            raise Problem("Vector artwork is not set up on this machine.", "not_set_up")
         try:
-            data = base64.b64decode(str(req.get("picture") or ""), validate=True)
-        except ValueError:
-            raise Problem("That picture could not be read.") from None
+            facts = SVG.checked(source)
+        except SVG.Refused as e:
+            raise Problem(str(e), getattr(e, "code", "") or "refused") from None
+        began = time.time()
+        try:
+            data, w, h = SVG.rendered(facts["svg"], VECTOR_SIDE)
+        except SVG.Refused as e:
+            raise Problem(str(e), getattr(e, "code", "") or "refused") from None
+        except SVG.Failed as e:
+            raise Problem(f"The drawing was accepted and could not be drawn ({e}). Nothing was kept.", "not_drawn") from None
+        log(f"gallery: a vector of {facts['bytes']} bytes, {facts['elements']} elements, canvas "
+            f"{facts['width']}x{facts['height']}, drawn {w}x{h} in {(time.time() - began) * 1000:.0f} ms")
+        return data, {"svg": facts["svg"], "sha256": facts["sha256"], "bytes": facts["bytes"],
+                      "canvas": f"{facts['width']}x{facts['height']}", "title": facts.get("title") or ""}
+
+    def op_register(self, req: dict, owner: bool) -> dict:
+        vector = None
+        if isinstance(req.get("svg"), str):
+            data, vector = self.vector_of(req["svg"])
+        else:
+            try:
+                data = base64.b64decode(str(req.get("picture") or ""), validate=True)
+            except ValueError:
+                raise Problem("That picture could not be read.") from None
         # The house line's door makes household artwork, whatever it says.
         # The owner's door makes the owner's unless it says the household's:
         # that is the import, handing in what the house line made.
         audience = req.get("audience") if owner and req.get("audience") in AUDIENCES else (
             "owner" if owner else "household")
         origin = req.get("origin") if req.get("origin") in ORIGINS and (owner or req.get("origin") != "import") else "draw"
+        if vector:
+            origin = "svg"
+        elif origin == "svg":
+            origin = "draw"                      # a picture handed in is not a vector for being called one
         got = self.store.register(data, record_of(req.get("record")), audience, origin, number(req.get("at")),
-                                  req.get("pid") if isinstance(req.get("pid"), str) else None)
+                                  req.get("pid") if isinstance(req.get("pid"), str) else None, vector)
         if got.get("id") and owner and req.get("featured") is True and not self.store.featured():
             self.store.update(got["id"], {"featured": True})
+        if vector and got.get("id"):
+            # A title the drawing carries is the artwork's, where it has none yet.
+            if vector["title"] and not self.store.resolve(got["id"])["title"]:
+                self.store.update(got["id"], {"title": vector["title"]})
+            w, h = picture_size(data)
+            got.update(kind="image/png", picture=base64.b64encode(data).decode(), width=w, height=h,
+                       canvas=vector["canvas"], vector_bytes=vector["bytes"])
         return got
 
     def _brief(self, it: dict, row) -> dict:
@@ -742,9 +852,42 @@ class Desk:
 
     def op_image(self, req: dict, owner: bool) -> dict:
         row = self.store.resolve(req.get("id"))
-        data, kind = self.store.read(row, thumb=req.get("size") == "thumb")
+        size = req.get("size")
+        if size == "svg":                        # the source, as it was written: to be saved, never shown as a page
+            return {"id": row["id"], "kind": "image/svg+xml", "name": f"photolab-{row['id']}.svg",
+                    "picture": base64.b64encode(self.store.source(row).encode("utf-8")).decode()}
+        if size == "4k":                         # drawn again from the source, as large as a television
+            source = self.store.source(row)
+            if SVG is None:
+                raise Problem("Vector artwork is not set up on this machine.")
+            try:
+                data, _w, _h = SVG.rendered(source, VECTOR_EXPORT)
+            except (SVG.Refused, SVG.Failed) as e:
+                raise Problem(f"It could not be drawn that large ({e}).") from None
+            if len(data) > PICTURE_MAX:
+                raise Problem("Drawn that large it is more than can be sent at once.")
+            return {"id": row["id"], "kind": "image/png", "name": f"photolab-{row['id']}-4k.png",
+                    "picture": base64.b64encode(data).decode()}
+        data, kind = self.store.read(row, thumb=size == "thumb")
         return {"id": row["id"], "kind": kind, "name": f"photolab-{row['id']}.{KINDS[kind]}",
                 "picture": base64.b64encode(data).decode()}
+
+    def op_vector(self, req: dict, owner: bool) -> dict:
+        """Whether vector artwork can be taken here, and the fonts a
+        drawing may name: what is on this machine is all that is drawn with."""
+        ready = bool(SVG is not None and SVG.renderer())
+        # A family by its first name, once: a machine has a thousand entries, most of them weights of a few.
+        fonts = sorted({f.split(",")[0].strip() for f in SVG.fonts()} - {""})[:2000] if ready else []
+        return {"ready": ready, "fonts": fonts, "side": VECTOR_SIDE,
+                "export": VECTOR_EXPORT, "most_bytes": SVG.MOST_BYTES if SVG is not None else 0}
+
+    def op_source(self, req: dict, owner: bool) -> dict:
+        """The SVG of a vector artwork, for him to work on: a revision is
+        made from what he wrote, not from a picture of it."""
+        row = self.store.resolve(req.get("id"))
+        if row["status"] != "active" or (not owner and row["audience"] != "household"):
+            raise Problem("There is no artwork by that id.")
+        return {"id": row["id"], "title": row["title"], "canvas": row["canvas"], "svg": self.store.source(row)}
 
     def op_update(self, req: dict, owner: bool) -> dict:
         return {"item": self.store.update(req.get("id"), req)}
@@ -859,6 +1002,25 @@ def backup(root: str, dest: str) -> dict:
     rows = src.execute("SELECT id, sha256, ext, bytes FROM artworks ORDER BY id").fetchall()
     gone = {r[0] for r in src.execute("SELECT sha256 FROM gone")}
     copied, sums = 0, []
+    try:                                         # a gallery from before vector artwork has no such column
+        vectors = sorted({r[0] for r in src.execute("SELECT vector FROM artworks WHERE vector IS NOT NULL")})
+    except sqlite3.Error:
+        vectors = []
+    for sha in vectors:
+        rel = os.path.join("vectors", sha[:2], f"{sha}.svg")
+        here, there = os.path.join(root, rel), os.path.join(dest, rel)
+        if not (os.path.isfile(there) and sha_of(there) == sha):
+            if sha_of(here) != sha:
+                raise Problem(f"a vector source ({sha[:16]}) is not what it was: not backed up")
+            os.makedirs(os.path.dirname(there), exist_ok=True)
+            shutil.copyfile(here, there + ".part")
+            os.replace(there + ".part", there)
+            copied += 1
+        sums.append(f"{sha}  vectors/{sha[:2]}/{sha}.svg")
+    for where, _dirs, names in os.walk(os.path.join(dest, "vectors")):
+        for n in names:                          # a source nothing is drawn from any more: its artwork was purged
+            if n.split(".")[0] not in vectors:
+                os.remove(os.path.join(where, n))
     for r in rows:
         here = os.path.join(root, "originals", r["sha256"][:2], f"{r['sha256']}.{r['ext']}")
         there = os.path.join(dest, "originals", r["sha256"][:2], f"{r['sha256']}.{r['ext']}")
@@ -935,6 +1097,16 @@ def check(root: str) -> list[str]:
             wrong.append(f"{ident}: its picture is missing")
         elif sha_of(path) != sha:
             wrong.append(f"{ident}: its picture is damaged")
+    try:
+        sources = db.execute("SELECT id, vector FROM artworks WHERE vector IS NOT NULL").fetchall()
+    except sqlite3.Error:
+        sources = []
+    for ident, sha in sources:
+        path = os.path.join(root, "vectors", sha[:2], f"{sha}.svg")
+        if not os.path.isfile(path):
+            wrong.append(f"{ident}: its vector source is missing")
+        elif sha_of(path) != sha:
+            wrong.append(f"{ident}: its vector source is damaged")
     db.close()
     return wrong
 

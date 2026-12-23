@@ -231,13 +231,17 @@ A tool, `gallery`, on both lines, switchable by the owner like his others.
   of him, so that he can look at it or edit it. It is fetched, never drawn
   again.
 
+A second tool, `artwork`, is how a drawing he writes himself (SVG) gets
+in: see [artwork.md](artwork.md). Such an artwork has its source kept
+beside its picture, and is `"vector": true`.
+
 ### Mission Control
 
 - **Routes** (deck-api), owner only: the bearer token or a paired panel,
   exactly as for his conversation.
   - `POST /api/douglas/gallery` with an `op`, relayed to `douglas-agent`'s
     `POST /gallery` and from there to the owner's door.
-  - `GET /api/douglas/gallery/image?id=&size=thumb|full[&download=1]`.
+  - `GET /api/douglas/gallery/image?id=&size=thumb|full|svg|4k[&download=1]`.
 - **Screens:** a PHOTOLAB tab on the DOUGLAS surface of the panel, a
   PhotoLab section on the phone page, and a PhotoLab page in the app.
 - **Health:** `photolab` in `douglas-agent`'s `/status`, so it is on
@@ -266,8 +270,9 @@ Every answer is JSON with `ok`. A refusal is `{"ok": false, "text": "…"}`.
 An **item**: `id`, `at` (when made, or null), `registered`, `kind`, `bytes`,
 `width`, `height`, `title`, `caption`, `favorite`, `featured`, `deleted`,
 `audience`, `origin`, `thumb` (whether there is a smaller copy),
-`collections` (ids), `pids`. With `get`, also `meta`: every field of the
-generation record, null when not recorded.
+`collections` (ids), `pids`, `vector` (whether the SVG it was drawn from is
+kept). With `get`, also `meta`: every field of the generation record, null
+when not recorded, and for a vector artwork `canvas` and `vector_bytes`.
 
 A **collection**: `id`, `name`, `count`, `system`.
 
@@ -285,6 +290,13 @@ everything else the deck sends: the owner's pictures are not left in a
 browser's cache. The screens keep what they fetched while they are open.
 `download=1` adds `Content-Disposition: attachment` with a name of
 `photolab-<id>.<ext>`.
+
+For a vector artwork two more sizes: `svg` is the source exactly as it was
+written (`photolab-<id>.svg`), always an attachment and always with
+`Content-Security-Policy: sandbox; default-src 'none'`, so that no browser
+shows it as a page of Mission Control; `4k` is a PNG drawn from the source
+with its long side at 3840 (`photolab-<id>-4k.png`). Both are 404 for an
+artwork that is a picture and nothing else.
 
 ## Putting it in
 

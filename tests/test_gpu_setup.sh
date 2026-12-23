@@ -437,7 +437,7 @@ def reads(src, key):
     if f'"{key}"' in src:
         return True
     # GPU_ENGINE_<NAME>_NEEDS_MIB and its like are made from the engine's name.
-    m = re.fullmatch(r"GPU_ENGINE_[A-Z]+_(CMD|KINDS|NEEDS_MIB|IDLE_S)", key)
+    m = re.fullmatch(r"GPU_ENGINE_[A-Z]+_(CMD|KINDS|NEEDS_MIB|NEEDS_RAM_MIB|APART|IDLE_S)", key)
     return bool(m) and f"GPU_ENGINE_{{key}}_{m.group(1)}" in src
 
 
@@ -456,6 +456,47 @@ assert len(pictures) >= 8, pictures
 for k in sorted(pictures):
     if not reads(worker, k):
         bad.append(f"the worker does not read {k}")
+# And under Windows: the same lines, and the same image server.
+ps1 = (root / "gpu/setup-windows.ps1").read_text()
+wpictures = keys(ps1, "GPU", "$picLines = @(", "Set-Content $envFile (@($cur) + $picLines)")
+if wpictures != pictures:
+    bad.append(f"the two installers' lines for pictures differ: {sorted(wpictures ^ pictures)}")
+ref = re.search(r'^SD_REF="\$\{SD_REF:-([^}]+)\}"', (root / "gpu/setup-linux.sh").read_text(), re.M).group(1)
+if f"/releases/download/{ref}'" not in ps1:
+    bad.append(f"Windows is not given the image server Linux builds ({ref})")
+if ref.rsplit("-", 1)[-1] not in "".join(re.findall(r"Name = '(sd-[^']+)'", ps1)):
+    bad.append("the archive Windows fetches is not of that commit")
+if len(re.findall(r"Sha = '[0-9a-f]{64}'", ps1)) != 2:
+    bad.append("each archive Windows fetches has its SHA-256 beside it")
+# A token file that was put there by somebody else is anybody's to read until
+# what it came with is taken away: /inheritance:r and /grant:r leave it.
+if not re.search(r"icacls \$tokenFile /reset[^\n]*\n& icacls \$tokenFile /inheritance:r", ps1):
+    bad.append("the token's file keeps the permissions it came with")
+if "New-Item -Path $hide -Force | Out-Null" in ps1 and "if (-not (Test-Path $hide))" not in ps1:
+    bad.append("the list of accounts hidden at sign-in would be emptied")
+if 'Copy-Item "$here\\engines\\image.py"' not in ps1:
+    bad.append("the Windows installer does not install the image engine")
+# The studio (cards from a photograph): the same lines under both systems,
+# each one read by the worker, and under Windows nothing fetched for it.
+studio = keys((root / "gpu/studio-setup.sh").read_text(), "GPU", "\nlines=(\n", "\n)\n")
+wstudio = keys(ps1, "GPU", "$studioLines = @(", "$add = @()")
+assert len(studio) >= 6, studio
+if wstudio != studio:
+    bad.append(f"the two installers' lines for the studio differ: {sorted(wstudio ^ studio)}")
+for k in sorted(studio):
+    if not reads(worker, k):
+        bad.append(f"the worker does not read {k}")
+if 'Copy-Item "$here\\engines\\outline.py"' not in ps1:
+    bad.append("the Windows installer does not install the outline engine")
+part = ps1[ps1.index("# -- the studio --"):ps1.index("# -- its settings, written once")]
+if "--no-index" not in part or "--require-hashes" not in part:
+    bad.append("the outliner's packages are not taken from the folder alone, each checked against its SHA-256")
+if re.search(r"Invoke-WebRequest|https?://", part):
+    bad.append("the studio's part of the Windows installer fetches something")
+# Python given a line with a double quote in it: PowerShell 5.1 drops the quote.
+for line in re.findall(r"-c '([^'\n]*)'", ps1):
+    if '"' in line:
+        bad.append(f"PowerShell 5.1 would drop the double quotes in: {line[:60]}")
 for k in sorted(keys((root / "douglas/compute-setup.sh").read_text(), "COMPUTE", '<<CONF', "\nCONF\n")):
     if f'"{k}"' not in compute:
         bad.append(f"douglas-compute does not read {k}")
@@ -478,7 +519,9 @@ for f in 'douglas-gpu.py' 'douglas_engine.py' 'engines\\transcribe.py'; do
     grep -q "Copy-Item \"\$here\\\\$f\"" "$gw" || fail "the Windows installer does not install $f"
 done
 grep -Eqi 'douglas-avatar\.py|start-at-login|Start-Process' "$gw" && fail "the Windows installer starts his face"
-grep -E 'tailscale (up|set|login)' "$gw" | grep -vq 'Write-Host' && fail "it changes Tailscale's settings"
+# (Say prints a line and keeps it for the report: it runs nothing.)
+grep -E 'tailscale (up|set|login)' "$gw" | grep -Evq "Write-Host|^ *Say '" && fail "it changes Tailscale's settings"
+grep -q 'engines\\image.py' "$gw" || fail "the Windows installer does not install engines\\image.py"
 bash "$repo_dir/tests/test_ps1_encoding.sh" >/dev/null || fail "a PowerShell file is not ASCII"
 
 echo "the GPU worker's, douglas-compute's and the pictures' installers: ok (the Windows one read, not run)"
