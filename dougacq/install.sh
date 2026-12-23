@@ -126,7 +126,7 @@ EOF
     echo "$role" > "$T/etc/dougacq-role"
 
     local ru eu bu; ru=$(blkid -s UUID -o value "$root"); eu=$(blkid -s UUID -o value "$efi")
-    bu=$(blkid -s UUID -o value "$(part "$(drive "$RECOVERY_SERIAL" "$RECOVERY_MODEL" 2>/dev/null || echo "$d")" 3)" 2>/dev/null || true)
+    bu=$(blkid -s UUID -o value "$(blkid -L recovery-buffer)" 2>/dev/null || true)
     {
         echo "UUID=$ru / ext4 errors=remount-ro 0 1"
         echo "UUID=$eu /boot/efi vfat umask=0077 0 1"
