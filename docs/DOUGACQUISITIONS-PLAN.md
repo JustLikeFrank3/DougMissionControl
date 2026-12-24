@@ -22,10 +22,16 @@ until the storage layout below is approved.**
 | Battery | full, 96 %, 93 cycles, on mains |
 | SATA | both bays link at 6.0 Gbps |
 
-| Drive | Model | Serial | Size | Holds now |
-|---|---|---|---|---|
-| `ata1` | Samsung SSD 850 | S2RANB0J209608Z | 466 GB | EFI 200 MB; **"Old Doug" APFS 48 GB, not yet looked inside**; Windows C: (NTFS, 138 GB used) |
-| `ata2` | Samsung SSD 860 | S3Z1NY0M411571J | 466 GB | EFI 200 MB; Windows E: (NTFS, 105 GB used: Xbox/Store games only) |
+| Drive | Model | Size | Holds now |
+|---|---|---|---|
+| `ata1` | Samsung SSD 850 | 466 GB | EFI 200 MB; **"Old Doug" APFS 48 GB, not yet looked inside**; Windows C: (NTFS, 138 GB used) |
+| `ata2` | Samsung SSD 860 | 466 GB | EFI 200 MB; Windows E: (NTFS, 105 GB used: Xbox/Store games only) |
+
+The installer chooses each drive by its serial number and model. The serial
+numbers, and the hardware address of the Ethernet card, are this one
+machine's and are kept out of the repository: `dougacq/install.sh` reads
+them from a file on the machine it runs on (`dougacq/drives.env.example`
+shows its form) and stops without it.
 
 C:'s user files (114,776 files, 50.6 GB: `Users`, `SOLIDWORKS Data`,
 `Advantech`) are on Douglas in `/srv/old-files/MacBookPro-2012-Windows-C`, each
@@ -88,14 +94,14 @@ Each drive gets its own EFI partition and its own complete Ubuntu, so either
 boots without the other. The Mac's startup manager (hold Option at the chime)
 lists both.
 
-**Primary: Samsung 850, S2RANB0J209608Z** (everything on it is erased)
+**Primary: the Samsung 850** (everything on it is erased)
 
 | Partition | Size | Use |
 |---|---|---|
 | EFI | 512 MB | GRUB for the primary system |
 | `dougacq-root` ext4 | rest (~465 GB) | Ubuntu Server 24.04; `/var/lib/dougacq` (research cache, price history, monitors); browser profile; swap file 8 GB |
 
-**Recovery: Samsung 860, S3Z1NY0M411571J** (everything on it is erased)
+**Recovery: the Samsung 860** (everything on it is erased)
 
 | Partition | Size | Use |
 |---|---|---|
@@ -189,7 +195,7 @@ token so that the MacBook does not hold the key that reboots machines.
 Source drives are never mounted: Ubuntu's automounting is off on both
 systems, and the service refuses a mounted drive (as Retro Lab does).
 
-**Network**: Wi-Fi (`RockMesh`, after the b43 firmware) for the internet and
+**Network**: Wi-Fi (the home network, after the b43 firmware) for the internet and
 the tailnet; the cable to Douglas's spare port stays for images (gigabit,
 private addresses 10.77.0.0/30). Until Wi-Fi works, Douglas shares its
 connection over the cable for the installation only.
