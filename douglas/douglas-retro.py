@@ -3073,7 +3073,8 @@ class Lab:
             raise Problem(f"{args['name']} cannot be imaged: {now['why_not']}.")
         size = args["size"]
         self.room_for(max(0, size - (os.path.getsize(part) if os.path.exists(part) else 0)), args["what"])
-        self.progress(ident, phase="reading the drive", done=read_map(mapf)["rescued"], total=size, bad=0, areas=0)
+        got = read_map(mapf)                         # as the last run left it: nothing is writing it yet
+        self.progress(ident, phase="reading the drive", done=got["rescued"], total=size, bad=0, areas=0)
         cmd = [DDRESCUE, f"--sector-size={now['sector']}", *DDRESCUE_ARGS, now["path"], part, mapf]
         with open(self.path("logs", ident + ".log"), "ab") as logf:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=logf)
@@ -3086,14 +3087,20 @@ class Lab:
                         except subprocess.TimeoutExpired:
                             proc.kill()
                         raise Cancelled()
+                    # ddrescue writes its map out again in place: opened to write, which empties
+                    # it, and then written. Read at that moment it is empty, or short. What has been
+                    # read does not get less while ddrescue runs, so a map that says nothing at all,
+                    # or less than the one before it, is not a reading: the last one stands.
                     m = read_map(mapf)
-                    self.progress(ident, done=m["rescued"], total=size, bad=m["bad"], areas=m["areas"])
+                    if any(m.values()) and m["rescued"] >= got["rescued"]:
+                        got = m
+                        self.progress(ident, done=m["rescued"], total=size, bad=m["bad"], areas=m["areas"])
                     if self.talking():                         # someone is talking to Douglas: the drive waits
                         proc.send_signal(signal.SIGSTOP)
                         self.progress(ident, phase="standing aside while Douglas is talking")
                         self.stand_aside(stop, quiet=True)
                         proc.send_signal(signal.SIGCONT)
-                        self.progress(ident, phase="reading the drive", done=m["rescued"])
+                        self.progress(ident, phase="reading the drive", done=got["rescued"])
             finally:
                 if proc.poll() is None:
                     proc.kill()

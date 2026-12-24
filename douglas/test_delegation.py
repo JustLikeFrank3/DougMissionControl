@@ -556,7 +556,9 @@ class Delegation(Base):
         release = threading.Event()
 
         def search(*_):
-            release.wait(3)
+            # Held until the counts below have been read (the `finally` lets it go, whatever happens):
+            # a job that went on by itself after a few seconds would be counted as finished on a slow machine.
+            release.wait(60)
             return [("Model X146", RETAIL)]
         fetch = lambda url, stop, selling=False: (url, page("Model X146", ["Model X146 is in stock."],
                                                              offer("Model X146", "X146", 90)))
@@ -579,7 +581,10 @@ class Delegation(Base):
             self.assertNotEqual(other["job"]["id"], first["job"]["id"])
             self.assertEqual(first["job"]["worker"], me["node"])
             self.assertFalse(call(store, "research", product="Model X146", request_key="not a key")["ok"])
-            self.assertEqual(call(store, "worker")["worker"]["running"] + call(store, "worker")["worker"]["queued"], 2)
+            # Both counts from one answer: a job goes from queued to running on a thread of the worker's,
+            # and between two answers it would be counted in neither, or in both.
+            busy = call(store, "worker")["worker"]
+            self.assertEqual(busy["running"] + busy["queued"], 2)
         finally:
             release.set()
             store.close()
@@ -597,7 +602,8 @@ class Delegation(Base):
         db.close()
         store = Store(self.dir.name, Research(lambda *_: [("Model X146", RETAIL)], fetch, None, policy=reviewed))
         try:
-            until = time.monotonic() + 4
+            # As long as it takes on a busy machine, and no longer than it takes on a quiet one.
+            until = time.monotonic() + 60
             while time.monotonic() < until and call(store, "research_status", id="1" * 32)["job"]["state"] in ("queued", "running"):
                 time.sleep(0.02)
             states = {n: call(store, "research_status", id=str(n) * 32)["job"] for n in (1, 2, 3)}
