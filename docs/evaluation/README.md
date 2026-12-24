@@ -17,13 +17,13 @@ or real hardware, and the last is recorded only on the owner's word
 
 ## Software tests
 
-About 60 Python suites (`douglas/`, `pi/deck-api/`, `dougring/`, `dougbeacon/`,
-`dougvoice/`, `gpu/`, `avatar/`), 13 shell suites in `tests/` (which also drive the node
+About 90 Python suites (`douglas/`, `pi/deck-api/`, `dougring/`, `dougbeacon/`,
+`dougvoice/`, `gpu/`, `avatar/`, `walle/`, `tools/peer-health/`), 14 shell suites in `tests/` (which also drive the node
 tests for the panel and a .NET build of the sim agent), and Jest for the iOS
 app. Each runs standalone, with no hardware:
 
 ```bash
-bash tests/test_*.sh
+for t in tests/test_*.sh; do bash "$t" || echo "FAILED $t"; done
 for t in $(git ls-files '*test_*.py' | grep -v '^tests/'); do python3 "$t" || echo "FAILED $t"; done
 (cd phone && npm test)
 ```
@@ -42,18 +42,17 @@ outage, a flap command sent as a detent index instead of a 0–16383 position
 
 ### Last full run
 
-Run for this documentation on 2026-12-08, on the Linux workstation (kernel
-with Landlock 5, so the workshop's fence checks ran in their "no fence, no
-job" mode):
+Run for this documentation on 2026-12-24, on the Linux workstation, against
+main as it stood (`b3429fae`):
 
 | | Result |
 |---|---|
-| Suites run | 73: 60 Python, 13 shell |
+| Suites run | 106: 92 Python, 14 shell |
 | Failures | 0 |
-| Checks passed | about 4,250 scripted `PASS` checks, plus 68 `unittest` cases |
+| Checks passed | about 5,850 scripted checks (4,947 printed as `PASS`, 907 as `ok`), plus 283 `unittest` cases |
 | Skipped whole | `avatar/test_douglas_avatar.py`, `avatar/test_frames.py`, `avatar/test_robot.py` (no numpy/OpenCV here); `tests/test_sim_agent.sh` (no .NET SDK) |
-| Skipped in part | `douglas/test_douglas_retro.py`: the sections needing lzfse, libfsapfs and The Sleuth Kit |
-| Not run | the iOS app's Jest suite (`phone/`) |
+| Skipped in part | `douglas/test_douglas_retro.py`: the sections needing lzfse, libfsapfs, The Sleuth Kit, the emulators, LibreOffice and the converters (CI's `retro-real` job installs them and runs those sections); `douglas/test_douglas_svg.py`: drawing with `rsvg-convert`; `tests/test_wake_setup.sh`: the model fetch |
+| Not run | the iOS app's Jest suite (`phone/`); CI's `phone` job runs it |
 
 Counts come from the suites' own output. A suite that skips says so and exits 0.
 

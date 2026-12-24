@@ -1,5 +1,7 @@
 # Doug Shopping
 
+**Status:** Deployed: the worker has run on the laptop since 17 December 2026, and Douglas has handed work to it since 20 December 2026. The source policy written afterwards ([sources](sources.md)) has been on the machines since 24 December 2026. See the [status legend](../README.md#status-legend).
+
 Old Man Doug, the 2012 MacBook Pro, runs the research worker. Douglas delegates product identification, listing and value research, compatibility, price comparisons, and stock checks from an authenticated owner conversation. He can answer other questions while the worker runs. Ask Douglas for the findings, the sources behind a result, or to cancel a job or price watch.
 
 ## Handing work to Old Man Doug

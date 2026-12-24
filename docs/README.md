@@ -24,15 +24,15 @@ taken on the real machines, with its date where known.
 | Section | What is in it |
 |---|---|
 | [architecture/](architecture/README.md) | System design, service boundaries, ports, topology, [design decisions](architecture/decisions/README.md), [repository layout](architecture/repository-layout.md) |
-| [fleet/](fleet/README.md) | The machines, what each one does, and how to provision them |
+| [fleet/](fleet/README.md) | The machines, what each one does, and how to provision them; the lamp and the vacuum |
 | [boot/](boot/README.md) | Voice-triggered dual-boot orchestration: Alexa, WOL, UEFI boot order, launch profiles |
 | [flight-deck/](flight-deck/README.md) | The touchscreen, its surfaces, the phone page and app, and the sim agent |
-| [agent/](agent/README.md) | Douglas's tools and orchestration: conversations, the workshop, vision, the lines into him, capabilities |
+| [agent/](agent/README.md) | Douglas's tools and orchestration: conversations, the workshop, vision, the card studio, the drawing board and the gallery, the lines into him, capabilities |
 | [memory/](memory/README.md) | Persistent memory: lifecycle, attribution, retrieval, search by sense, identity |
 | [inference/](inference/README.md) | Local models, hardware acceleration, prompt caching, the workstation GPU |
 | [voice/](voice/README.md) | The speech pipeline, DougVoice, the wake word, Secretary Mode |
 | [avatar/](avatar/README.md) | His face: rendering, animation and expression |
-| [acquisitions/](acquisitions/README.md) | External research (lookups, web search) and DougAquisitions |
+| [acquisitions/](acquisitions/README.md) | External research (lookups, web search), the research worker on the laptop, which sources may be asked, and DougAcquisitions |
 | [recovery/](recovery/README.md) | Retro Lab: legacy media imaging, recovery, conversion and emulation |
 | [security/](security/README.md) | Trust boundaries, authentication, approvals and off-switches |
 | [evaluation/](evaluation/README.md) | Test suites, benchmarks, behavioural regression, root-cause analyses |
@@ -48,7 +48,8 @@ Component manuals stay beside their code: [avatar/README.md](../avatar/README.md
 ## Conventions
 
 - Addresses such as `192.168.1.50` are examples. Substitute your own.
-- Host names are the fleet's tailnet names: `node1`, `douglas`, `dougvoice`.
+- Host names are the fleet's tailnet names: `node1`, `douglas`, `dougvoice`,
+  `dougacq`.
 - A setting written as `FOO` lives in the env file named on that page, which
   is usually `/etc/douglas/*.env` on Douglas or `/etc/flightsim/boot.env` on
   node1.
