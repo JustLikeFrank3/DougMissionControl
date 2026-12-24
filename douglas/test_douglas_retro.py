@@ -74,7 +74,11 @@ with open(lsblk, "w") as f:
     f.write(f"#!/bin/sh\ncat {LSBLK_JSON}\n")
 # ddrescue: copies its input to its output and writes a map, as told by a
 # file: an area it "cannot read", slowly, or not at all. Run again with a map
-# it reads only what the map says is missing.
+# it reads only what the map says is missing. Slowly is 80 KB a second, a
+# minute for 5 MB: a test that asks about a drive being read, or stops it, is
+# not racing the end of the reading on a machine that is slow.
+# The map is written as ddrescue writes its own: in place, emptied and then
+# written, so that someone reading it meanwhile may find it empty.
 ddrescue = os.path.join(root, "ddrescue")
 with open(ddrescue, "w") as f:
     f.write(f'''#!{sys.executable}
@@ -103,11 +107,12 @@ def save(upto):
         f.write("# Mapfile. Created by a stand-in\\n0x%X     ?     1\\n" % upto)
         for p, n, st in rows: f.write("0x%08X  0x%08X  %s\\n" % (p, n, st))
 at = [0 if bad else have]
+step = 4096 if how.get("slow") else 65536
 signal.signal(signal.SIGINT, lambda *_: (save(at[0]), sys.exit(0)))
 with open(src, "rb") as i, open(dst, "r+b" if os.path.exists(dst) else "wb") as o:
     o.truncate(size)
     while at[0] < size:
-        n = min(65536, size - at[0])
+        n = min(step, size - at[0])
         i.seek(at[0]); block = i.read(n)
         if not (bad and at[0] < bad[0] + bad[1] and at[0] + n > bad[0]):
             o.seek(at[0]); o.write(block)
@@ -414,6 +419,56 @@ def wait(job, until=retro.OVER, limit=30):
     raise SystemExit(f"job {job} never reached {until}: {j}")
 
 
+def under_way(job, limit=60):
+    """Asks after a job that is reading a drive until it says how much it has
+    read and how fast, and gives that answer. When that is, is not this test's
+    to say: ddrescue has to start and write its first map, the service looks
+    at the map every two seconds, and the first look that finds something read
+    gives the speed. So the job is asked, for as long as a minute, and is not
+    looked at once after a wait that a busy machine outlasts."""
+    end = time.time() + limit
+    while True:
+        p = ask(op="job", id=job)
+        g = p["job"]["progress"]
+        if (g.get("done") or 0) > 0 and (g.get("rate") or 0) > 0:
+            return p
+        if p["job"]["state"] != "running" or time.time() >= end:
+            raise SystemExit(f"job {job} did not say how much it had read and how fast within {limit} s: {p['job']}")
+        time.sleep(0.05)
+
+
+def map_being_written(job, limit=60):
+    """The service's next two looks at this job's map find it as it is while
+    ddrescue writes it out again: empty, and then short (a first row and no
+    more: one sector read, which is less than the stand-in reads in one step).
+    Gives what the job says of how far it is as the first of those looks
+    begins, and as the look after the second begins: before and after, with
+    nothing else between the two."""
+    its, says = os.path.join(lab.root, "recovery-maps", job + ".map"), []
+    found = [os.path.join(root, "empty.map"), os.path.join(root, "short.map")]
+    for path, rows in zip(found, ("", "# Mapfile. Created by a stand-in\n0x200     ?     1\n0x00000000  0x00000200  +\n")):
+        with open(path, "w") as f:
+            f.write(rows)
+    read_map = retro.read_map
+
+    def look(path):
+        if path != its:
+            return read_map(path)
+        says.append(ask(op="job", id=job)["job"]["progress"])
+        return read_map(found[len(says) - 1] if len(says) <= len(found) else path)
+
+    retro.read_map = look
+    try:
+        end = time.time() + limit
+        while len(says) <= len(found):
+            if time.time() >= end:
+                raise SystemExit(f"job {job}: the service did not look at its map three times within {limit} s: {says}")
+            time.sleep(0.05)
+    finally:
+        retro.read_map = read_map
+    return says[0], says[len(found)]
+
+
 def lsblk_says(*rows):
     with open(LSBLK_JSON, "w") as f:
         json.dump({"blockdevices": [dict({"type": "disk", "vendor": None, "tran": "usb", "ro": False, "rm": True,
@@ -618,11 +673,18 @@ slow = drive("sdf", bytes(os.urandom(5 << 20)), model="IBM DORS", serial="IBM1")
 lsblk_says(SYSTEM, slow)
 r = ask(op="acquire", name="sdf")
 wait(r["job"], ("running",))
-time.sleep(2.8)
-p = ask(op="job", id=r["job"])
-has("a running job says how far it is", p["text"], "It is under way (reading the drive)", " of 5.0 MB")
+p = under_way(r["job"])
+has("a running job says how far it is", p["text"], "It is under way (reading the drive)", " of 5.0 MB", " a second",
+    never=(": 0 bytes of",))
 check("and how fast, with nothing of the service's own bookkeeping in it",
-      (p["job"]["progress"]["rate"] > 0, [k for k in p["job"]["progress"] if k.startswith("_")]), (True, []))
+      (p["job"]["progress"]["done"] > 0, p["job"]["progress"]["rate"] > 0,
+       [k for k in p["job"]["progress"] if k.startswith("_")]), (True, True, []))
+# ddrescue writes its map out again in place: opened to write, which empties it, and then written.
+# The service reads it meanwhile, and now and then finds it empty, or with its first rows only.
+# That is not a drive of which nothing, or less than before, has been read.
+said_before, said_after = map_being_written(r["job"])
+check("its map found empty, and then short, while ddrescue writes it out again: the job says what it said before",
+      (said_before["done"] > 512, said_after), (True, said_before))
 has("stopped", ask(op="cancel", id=r["job"])["text"], "is being stopped", "can be gone on with")
 j = wait(r["job"], ("cancelled",))
 kept = os.path.getsize(os.path.join(part_dir, r["job"] + ".img"))
