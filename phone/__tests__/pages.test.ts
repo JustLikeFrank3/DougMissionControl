@@ -5,7 +5,7 @@ import { badge, HOME, menuMark, pageForPush, pageOf, PAGES, titleOf } from '../s
 describe('the pages of the deck', () => {
   test('every part of the deck has one, each named once', () => {
     const ids = PAGES.map((p) => p.id);
-    expect(ids).toEqual(['workstation', 'douglas', 'approval', 'voice', 'meetings', 'notices', 'memory', 'chats', 'papers', 'tools', 'cameras', 'retro', 'fleet', 'phone']);
+    expect(ids).toEqual(['workstation', 'douglas', 'approval', 'voice', 'meetings', 'notices', 'memory', 'chats', 'papers', 'photolab', 'tools', 'cameras', 'walle', 'retro', 'fleet', 'phone']);
     expect(new Set(PAGES.map((p) => p.title)).size).toBe(PAGES.length);
   });
   test('a kept page that is no longer one opens on Douglas', () => {
@@ -52,5 +52,14 @@ describe('what the menu says beside a page', () => {
     expect(badge('tools', up, d({ tools: { search: 'off', draw: 'off', look: 'on' } }))).toEqual({ text: '2 OFF', tone: 'busy' });
     expect(badge('chats', up, d({ chats: { kept: 4 } }))).toEqual({ text: '4 KEPT', tone: '' });
     expect(badge('chats', up, { agent: false })).toBeNull();
+  });
+  test('his pictures: how many are kept, and whether any wait or the gallery is silent', () => {
+    const d = (photolab: unknown) => ({ agent: true, photolab });
+    expect(badge('photolab', up, d(null))).toBeNull();
+    expect(badge('photolab', up, d({}))).toBeNull();
+    expect(badge('photolab', up, { agent: false, photolab: { ok: true, count: 8 } })).toBeNull();
+    expect(badge('photolab', up, d({ ok: true, count: 8, pending: 0 }))).toEqual({ text: '8 KEPT', tone: '' });
+    expect(badge('photolab', up, d({ ok: true, count: 8, pending: 2 }))).toEqual({ text: '8 KEPT · 2 WAITING', tone: 'busy' });
+    expect(badge('photolab', up, d({ ok: false }))).toEqual({ text: 'NOT ANSWERING', tone: 'bad' });
   });
 });

@@ -1,6 +1,6 @@
 # The workstation's GPU as a fleet resource
 
-**Status:** Built and tested; partly deployed. `douglas-compute` runs on Douglas. Since 2026-12-17 the `douglas-gpu` worker runs on the workstation under Linux, for pictures only ("Pictures on the card", below); transcription still runs on Douglas's CPU, and nothing is installed under Windows. See the [status legend](../README.md#status-legend).
+**Status:** Built and tested; partly deployed. `douglas-compute` runs on Douglas. Since 2026-12-17 the `douglas-gpu` worker runs on the workstation under Linux, for pictures only ("Pictures on the card", below); transcription still runs on Douglas's CPU, and nothing has been run under Windows yet (pictures there are built: "Under Windows", below). See the [status legend](../README.md#status-legend).
 
 The dual-boot workstation is on all the time, in Windows or in Linux, and
 its RTX 5060 Ti is the one real graphics card in the house. It is treated
@@ -209,11 +209,46 @@ pipeline has to be one that knows `IMAGE_CARD`.
 
 Installed and running on both machines since 2026-12-17, with the worker
 offering pictures only (`GPU_ENGINES=image`): its transcription engine has
-not been run on this card yet. Not done: pictures under Windows (the engine ends its image server through
-a Linux call, and there is no CUDA build of `sd-server` there yet), so in
-Windows the card does not draw and Douglas does. `GPU_ENGINE_IMAGE_NEEDS_MIB`
+not been run on this card yet. `GPU_ENGINE_IMAGE_NEEDS_MIB`
 (how much of the card must be free for a picture to be taken) is unset
 unless given to the installer: nobody has measured what a game leaves.
+
+#### Under Windows
+
+**Built 2026-12-17 and not yet run there**: the installer below has been
+read and checked for its shape on Linux, never executed, and Windows has
+not made a picture. Until it has, in Windows the card does not draw and
+Douglas does.
+
+```powershell
+# Windows, elevated PowerShell, from a checkout
+.\gpu\setup-windows.ps1 -SkipEngine -ImageModels D:\models\draw
+```
+
+- The models are the same files as under Linux (`diffusion_models\`,
+  `text_encoders\`, `vae\`). They are moved into
+  `C:\ProgramData\douglas-gpu\draw` when they are on that drive, and copied
+  otherwise.
+- The image server is stable-diffusion.cpp at the commit Linux builds, as
+  its authors built it for Windows with CUDA 12, with the three CUDA
+  libraries it needs beside it. It is taken from `-ImageServer <folder>`
+  (the two archives, or the files out of them), else fetched from the
+  project's GitHub release, about a gigabyte. Either way each archive is
+  checked against its SHA-256, which is in the installer.
+- Windows ends a process at once, with no word first, and that is how the
+  worker ends an engine there. So the engine puts its image server in a
+  job that the system closes when the engine is gone
+  (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`): the image server never outlives
+  it, and the card's memory is never left held.
+- A Python installed for one person is inside that person's folder, which
+  the worker's account cannot read. The installer copies it beside the
+  worker then (`C:\ProgramData\douglas-gpu\python`).
+- `-YieldTo 'a.exe b.exe'` adds programs to the ones the card is given up
+  to (`GPU_YIELD_TO`). Under Windows that list is how the worker knows a
+  game is running until the thresholds are measured.
+- What a run found and did is kept in
+  `C:\ProgramData\douglas-gpu\logs\setup-report.txt` (never the token), so
+  it can be read afterwards, from Linux too.
 
 | File | Settings |
 |---|---|

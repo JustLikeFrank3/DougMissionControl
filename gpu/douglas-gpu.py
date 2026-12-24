@@ -73,7 +73,28 @@ Environment (gpu.env beside this file, or the process's own):
                                which model draws and which edits ("recipe
                                file"), in how many steps; an empty
                                GPU_IMAGE_EDIT is a card that only draws
+  GPU_IMAGE_FILL, _FILL_STEPS, _FILL_GUIDANCE
+                               the model that paints where a mask is white
+                               and leaves the rest ("recipe file"; kind
+                               fill): not offered unless it is named
+  GPU_OUTLINE_PYTHON, _BACKEND, _SAM, _SAM_CONFIG, _DETECTOR, _THREADS
+                               the outline engine (engines/outline.py),
+                               offered when GPU_ENGINES names `outline`:
+                               who is in a picture and their outlines, and
+                               a count of who is in one (kinds outline,
+                               count). On the processor, not the card: a
+                               Python of its own with torch, torchvision
+                               and SAM 2, and the two weight files
   GPU_ENGINE_<NAME>_CMD, _KINDS, _NEEDS_MIB, _IDLE_S   any engine
+  GPU_ENGINE_<NAME>_NEEDS_RAM_MIB
+                               the machine's own memory an engine takes when
+                               it starts: with less than that to be had it
+                               is refused (no room), not started. Unset: not
+                               looked at
+  GPU_ENGINE_<NAME>_APART      1: never in memory with another engine that
+                               stands apart; the other, which has no job, is
+                               ended first. The image and outline engines
+                               stand apart unless this says 0
   GPU_FACE_URL, GPU_FACE_TOKEN douglas-avatar on this machine, to watch
   GPU_YIELD_TO                 programs the background lane gives way to
   GPU_RESERVE_MIB              card memory left free when an engine starts
@@ -82,6 +103,7 @@ Environment (gpu.env beside this file, or the process's own):
                                somebody else's load: unset until measured
   GPU_MAX_HOLD_S               how long a background job waits, held  (120)
 """
+import ctypes
 import hashlib
 import hmac
 import ipaddress
@@ -473,7 +495,8 @@ def engines_from_env(tmp: str) -> dict:
             # for long once nobody is asking (IDLE, below).
             argv = [sys.executable, "-I", os.path.join(HERE, "engines", "image.py"),
                     "--backend", E("GPU_IMAGE_BACKEND", "sd-server"),
-                    "--server", E("GPU_IMAGE_SERVER", os.path.join(HERE, "bin", "sd-server")),
+                    "--server", E("GPU_IMAGE_SERVER", os.path.join(
+                        HERE, "bin", "sd-server.exe" if os.name == "nt" else "sd-server")),
                     "--model-dir", E("GPU_IMAGE_MODEL_DIR", os.path.join(HERE, "models", "draw"))]
             for flag, k in (("--draw", "GPU_IMAGE_DRAW"), ("--draw-steps", "GPU_IMAGE_DRAW_STEPS"),
                             ("--draw-guidance", "GPU_IMAGE_DRAW_GUIDANCE"), ("--edit-steps", "GPU_IMAGE_EDIT_STEPS"),
@@ -485,6 +508,23 @@ def engines_from_env(tmp: str) -> dict:
             if E("GPU_IMAGE_EDIT") is not None:    # set and empty: a card that only draws
                 argv += ["--edit", E("GPU_IMAGE_EDIT")]
             kinds, idle_s = ("draw",) if E("GPU_IMAGE_EDIT") == "" else ("draw", "edit"), 300.0
+            if E("GPU_IMAGE_FILL"):                # filling only where a model for it is named
+                argv += ["--fill", E("GPU_IMAGE_FILL")]
+                for flag, k in (("--fill-steps", "GPU_IMAGE_FILL_STEPS"), ("--fill-guidance", "GPU_IMAGE_FILL_GUIDANCE")):
+                    if E(k):
+                        argv += [flag, E(k)]
+                kinds += ("fill",)
+        elif name == "outline":
+            # Who is in a picture, outlined; and a count of who is in one.
+            # On the processor: the card is the image engine's. Not held
+            # for long once nobody asks: its models are some gigabytes.
+            argv = [E("GPU_OUTLINE_PYTHON", sys.executable), "-I", os.path.join(HERE, "engines", "outline.py"),
+                    "--backend", E("GPU_OUTLINE_BACKEND", "real")]
+            for flag, k in (("--sam-weights", "GPU_OUTLINE_SAM"), ("--sam-config", "GPU_OUTLINE_SAM_CONFIG"),
+                            ("--detector-weights", "GPU_OUTLINE_DETECTOR"), ("--threads", "GPU_OUTLINE_THREADS")):
+                if E(k):
+                    argv += [flag, E(k)]
+            kinds, idle_s = ("outline", "count"), 180.0
         else:
             log(f"engine {name}: no GPU_ENGINE_{key}_CMD, so it is not offered")
             continue
@@ -493,7 +533,46 @@ def engines_from_env(tmp: str) -> dict:
                            needs_mib=number(f"GPU_ENGINE_{key}_NEEDS_MIB"),
                            idle_s=idle_s if idle is None else idle, env=env, log=log,
                            stall_s=float(E("GPU_ENGINE_STALL_S", "180")))
+        # The machine's own memory, beside the card's. The image server
+        # holds some 13 GB of it while a model is on the card, and the
+        # outliner's models 2 GB more: on 2026-12-21, with both loaded on a
+        # 30 GB workstation that had a desktop open, it ran out. So those
+        # two are never loaded together, and neither is started where there
+        # is not the memory for it.
+        out[name].needs_ram_mib = number(f"GPU_ENGINE_{key}_NEEDS_RAM_MIB")
+        out[name].apart = (E(f"GPU_ENGINE_{key}_APART") or ("1" if name in ("image", "outline") else "0")) == "1"
     return out
+
+
+class MemoryStatus(ctypes.Structure):
+    """What Windows' GlobalMemoryStatusEx fills in (MEMORYSTATUSEX)."""
+    _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
+                ("total_phys", ctypes.c_uint64), ("avail_phys", ctypes.c_uint64),
+                ("total_page", ctypes.c_uint64), ("avail_page", ctypes.c_uint64),
+                ("total_virtual", ctypes.c_uint64), ("avail_virtual", ctypes.c_uint64),
+                ("avail_extended", ctypes.c_uint64)]
+
+
+def ram_available_mib():
+    """The machine's own memory that a new program could have, in MiB, as
+    the system reckons it; None where that cannot be read."""
+    if os.name == "nt":
+        try:
+            m = MemoryStatus()
+            m.length = ctypes.sizeof(m)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+                return int(m.avail_phys) // (1024 * 1024)
+        except (OSError, AttributeError, ValueError):
+            pass
+        return None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 # ── the worker ───────────────────────────────────────────────────────────
@@ -571,6 +650,8 @@ class Worker:
     def refuse(self, why: str) -> None:
         self.counts["refused"][why] = self.counts["refused"].get(why, 0) + 1
 
+    ram = staticmethod(ram_available_mib)
+
     def admit(self, job: str, kind: str, priority: str):
         """A place for this job, or None and why not. Nothing waits here but
         a job that is being put aside for this one: whether to wait for the
@@ -603,6 +684,17 @@ class Worker:
                     and card.get("mem_free_mib") is not None
                     and card["mem_free_mib"] < engine.needs_mib + (self.reserve_mib or 0)):
                 return None, "no room"
+            if getattr(engine, "apart", False):
+                # One job at a time, so the others have none: ended now,
+                # and started again when next asked.
+                for other in self.engines.values():
+                    if other is not engine and getattr(other, "apart", False) and other.running:
+                        other.stop("room made for " + engine.name)
+            needs_ram = getattr(engine, "needs_ram_mib", None)
+            if needs_ram is not None and not engine.running:
+                have = self.ram()
+                if have is not None and have < needs_ram:
+                    return None, "no room"
             slot = {"job": job, "kind": kind, "priority": priority, "since": time.time(), "cancel": "",
                     "held": "", "done_s": 0.0, "engine": engine}
             self.current = slot

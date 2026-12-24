@@ -35,7 +35,7 @@ jobs:
       # What Retro Lab reads DOS, Windows, Linux and CD volumes with. Without
       # it those checks are left out, and the run says so.
       - name: The Sleuth Kit
-        run: sudo apt-get install -y --no-install-recommends sleuthkit
+        run: sudo apt-get install -y --no-install-recommends sleuthkit python3-aiohttp
       - name: Run every test
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -48,7 +48,7 @@ jobs:
               else echo "::endgroup::"; echo "::error::failed: $*"; failed+=("$*"); fi
           }
           for t in tests/test_*.sh; do run bash "$t"; done
-          for t in pi/deck-api/test_*.py douglas/test_*.py dougvoice/test_*.py dougring/test_*.py avatar/test_*.py gpu/test_*.py; do
+          for t in pi/deck-api/test_*.py douglas/test_*.py dougvoice/test_*.py dougring/test_*.py dougbeacon/test_*.py avatar/test_*.py gpu/test_*.py walle/test_*.py; do
               [ -e "$t" ] && run python3 "$t"
           done
           echo

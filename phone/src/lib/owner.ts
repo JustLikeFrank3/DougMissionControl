@@ -52,6 +52,7 @@ export const TOOLS: [string, string, string][] = [
   ['jobcontext', 'your records', 'changes them on a yes'],
   ['repo', 'the workshop', 'clones, runs jobs, pushes on a yes'],
   ['page_frank', 'paging you', 'rings your phone about a change that is waiting; cannot answer it'],
+  ['walle', 'WALL-E', 'reads; a clean, a pause or a dock, as his own card allows'],
 ];
 
 /** How long a change still waits, in the few words there is room for. */

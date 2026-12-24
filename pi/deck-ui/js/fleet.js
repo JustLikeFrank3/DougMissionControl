@@ -78,6 +78,19 @@ export function machineLine(m, now) {
   return { text: bits.join(' · '), bad: svc.bad || !!(r.ssd_failed || r.degraded || r.test_errors || r.warnings || r.skipped) };
 }
 
+/**
+ * The lamp's line of /api/fleet in a few words: { text, up }. null when the
+ * fleet has no lamp (it is not installed). What it shows is the one word
+ * its service gave; a lamp that is away says which half is away.
+ */
+export function beaconLine(m, now) {
+  if (!m || m.id !== 'dougbeacon') return null;
+  var doors = m.doors || {};
+  if (m.up) return { text: m.state ? 'showing ' + m.state : 'up', up: true };
+  return { text: (doors.service ? 'lamp not answering' : 'its service is down') +
+    (m.seen ? ' · seen ' + fmtAgo(m.seen, now) : ''), up: false };
+}
+
 /* ── the workstation's card ─────────────────────────────────────────────── */
 
 /* Why the card is not doing something, said the way a person would. The

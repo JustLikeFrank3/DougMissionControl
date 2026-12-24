@@ -22,6 +22,13 @@ own, `/run/douglas-agent-state/owner-turn.json`, which says only the state
 and when (written again every 5 s while a turn lasts): nothing of the question,
 and nothing the house's screens show. `douglas-secretary` reads both
 (`SECRETARY_VOICE_STATE` and `SECRETARY_OWNER_STATE`).
+The agent's `GET /voice` does say that such a turn is in hand
+(`owner_turn: true`), for the lamp ([DougBeacon](../fleet/dougbeacon.md)),
+and nothing else of it; `state` and `line` there stay the pipeline's, so no
+face and no panel moves. With it, for any line: `tool: true` while a tool
+of his is in use, and `tool_uses`, how many have been since his programs
+started. Never which tool or what it was asked. The pipeline writes both
+into `voice.json` from the one place a tool is run.
 
 **How he sounds.** Piper, the voice he started with, is quick and clear and
 sounds like a machine reading. He speaks with Kokoro instead: a small neural

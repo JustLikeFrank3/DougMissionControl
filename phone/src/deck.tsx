@@ -16,6 +16,7 @@ import { AppState } from 'react-native';
 import { fetch } from 'expo/fetch';
 
 import { frameReader } from './lib/sse';
+import { isRefusal } from './lib/walle';
 
 const READ_MS = 8000;        // deck-api's own slowest read gives up after three seconds
 const COMMAND_MS = 30000;    // outlasts its slowest command: a shutdown waits up to twenty
@@ -39,12 +40,21 @@ export class Deck {
 
   /** One request, read to its end inside the deadline. `read` turns the
       response into what the caller wants; null for no answer or a 403. */
-  private async ask<T>(path: string, init: Init, ms: number, read: (r: any) => Promise<T>): Promise<T | null> {
+  private async ask<T>(path: string, init: Init, ms: number, read: (r: any) => Promise<T>,
+                       refusals?: boolean): Promise<T | null> {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), ms);
     try {
       const r = await fetch(this.base + path, { ...init, headers: this.headers(init.headers), signal: ctl.signal });
-      if (r.status === 403) { this.forbidden(); return null; }
+      if (r.status === 403) {
+        if (refusals) {
+          // deck-api's own 403 never says "refused" with a reason.
+          const j = await r.json().catch(() => null);
+          if (isRefusal(j)) return j;
+        }
+        this.forbidden();
+        return null;
+      }
       return await read(r);
     } catch {
       return null;
@@ -60,6 +70,16 @@ export class Deck {
   post(path: string, body?: object, ms?: number): Promise<any> {
     return this.ask(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(body || {}) }, ms || COMMAND_MS, (r) => r.json());
+  }
+
+  /** A command to a service behind deck-api that answers a refusal with a
+      status of its own: WALL-E's gateway says 403 when a switch is off, and
+      deck-api passes that on with its `why`. Such a 403 is the service's
+      refusal, shown in its words; any other 403 is the deck's token, and
+      leads to the first-run screen as everywhere else. Null for no answer. */
+  command(path: string, body?: object): Promise<any> {
+    return this.ask(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(body || {}) }, COMMAND_MS, (r) => r.json(), true);
   }
 
   /** His reply to a spoken turn: the sound of it when it is ready, or what

@@ -128,6 +128,60 @@ check("fresh heartbeat", agent.voice_state()["state"], "listening")
 check("in brief, for a face to follow: one word and no more",
       agent.voice_brief(), {"state": "listening", "line": "", "pending": False, "page": "", "waiting": None})
 
+print("-- at work: a tool in use, and a turn in the owner's own conversation --")
+
+
+def at_work(file=None, owner=None):
+    """What /voice says of it, with this in the pipeline's state file and this owner's conversation."""
+    with open(voice_file, "w") as f:
+        json.dump(dict({"state": "thinking", "line": "deck", "satellite": True, "ts": time.time()}, **(file or {})), f)
+    was, agent._owner_conversation = agent._owner_conversation, owner
+    try:
+        got = agent.voice_brief()
+    finally:
+        agent._owner_conversation = was
+    return {k: got[k] for k in ("tool", "tool_uses", "owner_turn") if k in got}, got["state"], got["line"]
+
+
+class Conversation:
+    def __init__(self, **said):
+        self.said, self.asked = said, 0
+
+    def at_work(self):
+        self.asked += 1
+        if self.said.get("fails"):
+            raise RuntimeError("no")
+        return self.said
+
+
+check("with neither, /voice says nothing of it", at_work(), ({}, "thinking", "deck"))
+check("a tool in use in the pipeline, and how many have been", at_work({"tool": True, "tool_uses": 7}),
+      ({"tool": True, "tool_uses": 7}, "thinking", "deck"))
+check("one that is over leaves the count", at_work({"tool_uses": 8}), ({"tool_uses": 8}, "thinking", "deck"))
+check("only in the shape they are known to have",
+      [at_work(f)[0] for f in ({"tool": "search"}, {"tool": 1}, {"tool_uses": "7"}, {"tool_uses": True},
+                               {"tool_uses": -3}, {"tool_uses": 2.5}, {"tool_uses": 10**12},
+                               {"tool": {"name": "search", "args": {"q": "zephyrine"}}})], [{}] * 8)
+asking = Conversation(turn=True, tool=False, tool_uses=0)
+check("a turn in the owner's conversation is said, and the pipeline's word and line are left as they are",
+      at_work({"state": "idle", "line": ""}, asking), ({"owner_turn": True}, "idle", ""))
+check("a tool in use there, and the two counts are one count",
+      at_work({"state": "idle", "line": "", "tool_uses": 4}, Conversation(turn=True, tool=True, tool_uses=3)),
+      ({"tool": True, "tool_uses": 7, "owner_turn": True}, "idle", ""))
+check("an owner's conversation that is doing nothing says nothing",
+      at_work({"state": "idle", "line": ""}, Conversation(turn=False, tool=False, tool_uses=0)), ({}, "idle", ""))
+check("one that cannot say, or says it in another shape, counts as doing nothing",
+      [at_work({"state": "idle", "line": ""}, c)[0] for c in (
+          Conversation(fails=True), Conversation(turn="thinking", tool="search", tool_uses="3"),
+          Conversation(turn=1, tool=1, tool_uses=True), Conversation())], [{}] * 4)
+check("nothing of a turn but that it is one: no key beside those three",
+      sorted(set(agent.voice_brief()) - {"state", "line", "pending", "page", "waiting"}), [])
+agent._owner_conversation = None
+agent.voice_brief()
+check("asking never starts the owner's conversation", agent._owner_conversation, None)
+with open(voice_file, "w") as f:
+    json.dump({"state": "listening", "satellite": True, "ts": time.time()}, f)
+
 for until, want in ((time.time() + 3, True), (time.time() - 1, False)):
     with open(voice_file, "w") as f:
         json.dump({"state": "idle", "ts": time.time(), "avatar_error_until": until}, f)
@@ -605,9 +659,10 @@ check("the panel's frame is those, the conversation and the short of what he can
       "pipeline has written no list); the vitals are those without them",
       (sorted(set(st) - set(vt)), st["transcript"][0]["text"], "Leeds" in json.dumps(vt), "voice" in vt,
        st["capabilities"], "capabilities" in vt),
-      (["capabilities", "compute", "secretary", "transcript", "voice"], "my sister Ann lives in Leeds", False, False,
-       None, False))
+      (["capabilities", "compute", "photolab", "secretary", "transcript", "voice"], "my sister Ann lives in Leeds",
+       False, False, None, False))
 check("and nothing of the workstation's card, where douglas-compute is not installed", st["compute"], None)
+check("nor of the gallery, where douglas-gallery is not", st["photolab"], None)
 check("nor of meetings, where douglas-secretary is not", st["secretary"], None)
 
 agent.VITALS_SOCKET = os.path.join(tmp, "vitals.sock")

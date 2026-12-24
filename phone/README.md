@@ -30,8 +30,8 @@ What the app has that the page does not:
 
 Where the page is one long column, the app gives each part of the deck a
 page of its own, reached from the menu button in the top bar: WORKSTATION,
-DOUGLAS, NOTICES, MEMORY, CONVERSATIONS, WHAT HE MAY USE, CAMERAS, FLEET and
-THIS PHONE. The menu says what there is to say beside each (ONLINE, 2 NEW,
+DOUGLAS, NOTICES, MEMORY, CONVERSATIONS, WHAT HE MAY USE, CAMERAS, WALL-E,
+FLEET and THIS PHONE. The menu says what there is to say beside each (ONLINE, 2 NEW,
 WAITING FOR A YES), the button carries a mark when something wants looking
 at, and the app opens on the page it was last on. A notification that is
 tapped opens the page it is about.
@@ -229,7 +229,9 @@ src/push.ts          Apple's device token, handed to node1; how a notification i
 src/cards/           one file per card of the deck
 src/cards/Approval.tsx  a change waiting for a yes: among his other things, and on a page of its own
 src/lib/             the pure logic, ported from pi/deck-ui/js: what is said, and when
+src/cards/Gallery.tsx   PhotoLab: the pictures he made, kept; one opened over the whole screen, and how it was made
 src/lib/pages.ts     the pages, what the menu says beside each, and where a notification or a link leads
+src/lib/gallery.ts   PhotoLab's pure part: what a list answer is made into, "not recorded", the names and addresses
 src/lib/owner.ts     an answer, a page and its four states, the switches: the panel's words
 __tests__/           tests of src/lib
 ```
@@ -266,6 +268,16 @@ A page from Douglas, the page a change is answered on, the link, the icon's
 number and the mark under the top bar: typechecked, and their logic tested
 in node (`__tests__/page.test.ts`). Not built and not run, in a Simulator or
 on a phone. "Checking a page on a real phone" above is the list.
+
+PhotoLab (the page, `src/cards/Gallery.tsx`): typechecked, and its logic
+tested in node (`__tests__/gallery.test.ts`): what a list answer is made
+into, every field of how a picture was made saying "not recorded" when it
+is missing, the body of a list, the names and the addresses. Not built and
+not run, in a Simulator or on a phone, and never against the gallery's
+routes, which were written at the same time: the grid, the picture over the
+whole screen, the share sheet's Save Image, delete, restore and the hold to
+purge have not been seen working. It reads `at` as seconds, `kind` as the
+picture's type, and sends a collection's id back as it came.
 
 A device build from the command line needs Xcode to be allowed to make the
 provisioning profiles the first time, which `expo run:ios` does not ask for:

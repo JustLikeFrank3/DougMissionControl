@@ -27,3 +27,6 @@ that is changed gets a new record that names the one it replaces.
 | [0020](0020-a-stage-and-a-plain-stream.md) | An emulator that draws gets a stage, and its screen travels as plain pictures |
 | [0021](0021-apfs-and-filevault-through-a-helper.md) | APFS and FileVault are read by a library, in a helper, with nothing mounted |
 | [0022](0022-what-may-leave-is-the-words.md) | What may leave the house is decided on the words, not the wording |
+| [0024](0024-photolab-gallery.md) | A picture he makes is an artwork, kept by a service of its own (proposed) |
+| [0025](0025-work-is-handed-to-a-worker-by-the-program.md) | Work is handed to a worker by the program, and the worker says how he stands |
+| [0026](0026-vector-artwork.md) | A drawing he writes is checked, never repaired, and kept with its source (proposed) |

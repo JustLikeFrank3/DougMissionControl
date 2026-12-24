@@ -219,7 +219,7 @@ SECRETARY_BODY_MAX = 2 * 1024 * 1024     # forty seconds of sound, as base64, an
 # where the model files are and where the programs are installed.
 AGENT_UNITS = tuple((os.environ.get("AGENT_UNITS") or
                      "llama-server llama-eyes douglas-voice douglas-memory douglas-work douglas-job douglas-retro "
-                     "douglas-compute douglas-secretary douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
+                     "douglas-compute douglas-secretary douglas-gallery douglas-studio douglas-tts douglas-draw douglas-agent douglas-chatgpt douglas-mcp open-webui "
                      "wyoming-whisper wyoming-piper").split())
 AGENT_DISKS = tuple((os.environ.get("AGENT_DISKS") or "/ /srv/models").split())
 MODELS_DIR = os.environ.get("MODELS_DIR", "/srv/models")
@@ -628,6 +628,14 @@ def voice_brief() -> dict:
     # of what is said in it.
     s = SECRETARY_SHORT()
     r = s.get("current") if isinstance(s, dict) and s.get("ok") else None
+    # And, for a lamp that shows him at work: that a tool of his is in use,
+    # here or in the pipeline, how many have been (for a reader that looks
+    # twice a second and would miss a short one), and that a turn is being
+    # answered in the owner's own conversation. That conversation is kept
+    # out of "state" and "line" as before, so no face and no panel moves
+    # for it. Never which tool, which line, or a word of what was asked.
+    o = owner_at_work()
+    uses = v.get("tool_uses", 0) + o["tool_uses"]
     return {"state": v["state"], "line": v.get("line") or "", "pending": bool(p),
             "page": "" if not page else "acked" if page.get("acked") else
                     "sent" if (page.get("sent") or {}).get("to") else "due",
@@ -640,9 +648,27 @@ def voice_brief() -> dict:
             **({"job": job_word(v.get("job"), time.time())} if job_word(v.get("job"), time.time()) else {}),
             **({"expression": v["expression"]} if v.get("expression") in FACE_EXPRESSIONS else {}),
             **({"muted": True} if (v.get("audio") or {}).get("muted") is True else {}),
+            **({"tool": True} if v.get("tool") or o["tool"] else {}),
+            **({"tool_uses": uses} if uses else {}),
+            **({"owner_turn": True} if o["turn"] else {}),
             **({"meeting_working": True} if isinstance(s, dict) and s.get("working") else {}),
             **({"recording": {k: r.get(k) for k in ("state", "scope", "elapsed_s", "interrupted", "asked")}}
                if isinstance(r, dict) else {})}
+
+
+def owner_at_work() -> dict:
+    """Whether the owner's own conversation is answering a turn, whether a
+    tool is in use in it, and how many have been. It lives in this program,
+    so it is asked directly; asking never starts it, and one that cannot say
+    counts as doing nothing."""
+    conversation = _owner_conversation
+    try:
+        w = conversation.at_work() if conversation is not None else {}
+    except Exception:           # noqa: BLE001 - /voice answers whatever became of that
+        w = {}
+    uses = w.get("tool_uses")
+    return {"turn": w.get("turn") is True, "tool": w.get("tool") is True,
+            "tool_uses": uses if type(uses) is int and 0 < uses <= 1_000_000_000 else 0}
 
 
 def voice_state() -> dict:
@@ -666,7 +692,12 @@ def voice_state() -> dict:
     completed = (job and not job["running"] and report.get("state") == "done"
                  and report.get("outcome") == "complete" and ended and 0 <= now - ended < 4)
     expression, until = v.get("expression"), v.get("expression_until")
+    uses = v.get("tool_uses")
     return {"state": str(v.get("state") or "absent"),
+            # That a tool of his is in use in the pipeline, and how many have
+            # been since it started. Never which.
+            **({"tool": True} if v.get("tool") is True else {}),
+            **({"tool_uses": uses} if type(uses) is int and 0 < uses <= 1_000_000_000 else {}),
             **({"avatar_completed": True} if completed else {}),
             # How a face may be set for a moment: one known word, briefly.
             **({"expression": expression} if expression in FACE_EXPRESSIONS and isinstance(until, (int, float))
@@ -1442,6 +1473,107 @@ def compute_short() -> dict | None:
 COMPUTE_SHORT = Kept(compute_short, 2)     # every screen asks every two seconds: one question between them
 
 
+# ── the gallery: the pictures he made, kept ──────────────────────────────
+#
+# douglas-gallery keeps every picture Douglas makes, with the record of how
+# it was made. This has the key to its owner's door, for Mission Control;
+# the same door is where the owner's own conversation hands its pictures in.
+# What may be asked is this list and nothing else, and each question takes
+# only the fields named for it: handing a picture in is not on it.
+GALLERY_SOCKET = os.environ.get("GALLERY_SOCKET", "")
+GALLERY_ANSWER_MAX = 20_000_000          # one picture, in base64
+GALLERY_OPS = {"list": ("q", "sort", "collection", "favorites", "deleted", "limit", "offset"),
+               "get": ("id",), "image": ("id", "size"), "stats": (),
+               "update": ("id", "title", "caption", "favorite", "featured"),
+               "collect": ("id", "collection", "on"), "collection_new": ("name",),
+               "collection_rename": ("collection", "name"), "collection_delete": ("collection",),
+               "delete": ("id",), "restore": ("id",), "purge": ("id", "confirm")}
+
+
+def gallery(op: object, fields: dict, wait: float = 20.0) -> tuple[int, dict]:
+    """One question to douglas-gallery through the owner's door, and its
+    answer as the service gave it."""
+    if not isinstance(op, str) or op not in GALLERY_OPS:
+        return 400, {"ok": False, "text": "That is not something to ask the gallery this way."}
+    if not GALLERY_SOCKET:
+        return 200, {"ok": False, "absent": True, "text": "The gallery (douglas-gallery) is not installed on Douglas."}
+    ask: dict = {"op": op}
+    for name in GALLERY_OPS[op]:
+        v = fields.get(name)
+        if isinstance(v, (bool, int)):
+            ask[name] = v
+        elif isinstance(v, str):
+            ask[name] = v[:600]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(wait)
+            s.connect(GALLERY_SOCKET)
+            s.sendall(json.dumps(ask).encode() + b"\n")
+            with s.makefile("rb") as f:
+                line = f.readline(GALLERY_ANSWER_MAX + 1)
+        if len(line) > GALLERY_ANSWER_MAX:
+            return 200, {"ok": False, "text": "That is more than can be shown at once: ask for less."}
+        out = json.loads(line)
+        if not isinstance(out, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return 200, {"ok": False, "text": "The gallery on Douglas did not answer."}
+    return 200, out
+
+
+def gallery_waiting() -> int:
+    """How many of the owner's conversation's pictures the gallery has not
+    taken yet: they wait beside the pictures, and go in with the next."""
+    try:
+        return sum(1 for n in os.listdir(os.path.join(
+            os.environ.get("PICTURES_DIR", ""), ".gallery-pending")) if n.endswith(".json"))
+    except OSError:
+        return 0
+
+
+def gallery_short() -> dict | None:
+    """PhotoLab in short, for the status every screen reads: how many
+    pictures are kept, how many were made today and on which engine, how
+    long each engine takes, and whether anything is wrong. Numbers only.
+    None where there is no gallery; where there is one and it does not
+    answer, that."""
+    if not GALLERY_SOCKET:
+        return None
+    got = gallery("stats", {}, wait=1.5)[1]
+    if not got.get("ok"):
+        return {"ok": False, "pending": gallery_waiting(),
+                "text": str(got.get("text") or "The gallery on Douglas did not answer.")[:200]}
+    s = got.get("stats") if isinstance(got.get("stats"), dict) else {}
+    h = got.get("health") if isinstance(got.get("health"), dict) else {}
+    b = h.get("backup") if isinstance(h.get("backup"), dict) else {}
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None     # noqa: E731
+    return {"ok": True, **{k: num(s.get(k)) for k in ("count", "favorites", "deleted", "bytes", "newest", "made_24h",
+                                                      "card", "local", "unrecorded", "card_s", "local_s")},
+            "pending": gallery_waiting(), "version": num(h.get("version")), "thumbnails": bool(h.get("thumbnails")),
+            "backup": {"configured": bool(b.get("configured")), "last": num(b.get("last")),
+                       "why": str(b.get("why") or "")[:120]}}
+
+
+GALLERY_SHORT = Kept(gallery_short, 10)
+
+
+def gallery_findings(g: dict, find) -> None:
+    """What is wrong with the gallery, each as the notice it would be. A
+    picture is still drawn and shown with the gallery away: what is at
+    stake is that it is not being kept for good."""
+    if not g.get("ok"):
+        find("gallery:away", "gallery", "the PhotoLab gallery", "warning",
+             "The PhotoLab gallery is not answering: pictures Douglas makes are shown, and wait to be kept.", 120, 60)
+        return
+    if g.get("pending"):
+        find("gallery:waiting", "gallery", "the PhotoLab gallery", "warning",
+             "Pictures Douglas made are waiting to be handed to the gallery.", 900, 60)
+    b = g.get("backup") or {}
+    if b.get("configured") and b.get("why"):
+        find("gallery:backup", "gallery", "the PhotoLab gallery", "warning",
+             "The gallery's backup to the archive did not run. The pictures themselves are kept on Douglas.", 0, 3600)
+
+
 def compute_findings(c: dict, find) -> None:
     """What douglas-compute says holds now, each as the notice it would be.
     Work being done on Douglas because somebody is playing a game on the
@@ -1755,6 +1887,8 @@ def findings(v: dict | None, fleet: dict | None, tasks: list, now: float, memo: 
         compute_findings(c, find)
     if isinstance(memo.get("secretary"), dict):
         secretary_findings(memo["secretary"], find, now)
+    if isinstance(memo.get("gallery"), dict):
+        gallery_findings(memo["gallery"], find)
 
     for t in tasks:
         if not isinstance(t, dict) or t.get("done") or t.get("kind") != "task":
@@ -1855,6 +1989,8 @@ def look(watch: Watch, memo: dict, now: float | None = None) -> tuple[int, int]:
     if SECRETARY_OWNER_SOCKET:                    # meetings; none when douglas-secretary is away
         got = secretary("overview", {}, SECRETARY_LOOKS, wait=5)[1]
         memo["secretary"] = got if got.get("ok") else None
+    if GALLERY_SOCKET:                            # the pictures he made: here it is being away that is told
+        memo["gallery"] = gallery_short()
     found = findings(vitals(), fleet_seen() if FLEET_URL else None, memo["tasks"][1], now, memo)
     to_raise, to_clear = watch.see(found, now)
     raised = cleared = 0
@@ -1934,7 +2070,8 @@ def status() -> dict:
     voice = voice_state()
     # Where conversations are kept, the lines of the one in front of him.
     return dict(vitals(), voice=voice, transcript=transcript((voice.get("chats") or {}).get("id") or ""),
-                capabilities=capabilities_short(), compute=COMPUTE_SHORT(), secretary=SECRETARY_SHORT())
+                capabilities=capabilities_short(), compute=COMPUTE_SHORT(), secretary=SECRETARY_SHORT(),
+                photolab=GALLERY_SHORT())
 
 
 def vitals_socket() -> socket.socket | None:
@@ -2332,7 +2469,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path
         if path not in ("/ptt", "/say", "/hear", "/conversation", "/jobcontext", "/memory", "/approval", "/page", "/switch", "/chat", "/retro",
-                        "/compute", "/secretary", "/mute", "/voice-preset"):
+                        "/compute", "/secretary", "/mute", "/voice-preset", "/gallery"):
             return self._send(404, {"error": "not found"})
         if not self._authorised():
             return self._send(403, {"error": "forbidden"})
@@ -2362,6 +2499,16 @@ class Handler(BaseHTTPRequestHandler):
             body = body if isinstance(body, dict) else {}
             code, out = retro(body.get("op"), body, RETRO_CHANGES)
             return self._send(code, out)
+        if path == "/gallery":
+            # The owner's and nobody else's: what he asked for in his own
+            # conversation is in it.
+            if not self._memory_owner():
+                return self._send(403, {"ok": False, "text": "Owner credential required."})
+            body = body if isinstance(body, dict) else {}
+            code, out = gallery(body.get("op"), body)
+            if body.get("op") not in ("list", "get", "image", "stats"):
+                GALLERY_SHORT.at = 0.0
+            return self._send(code, out)
         if path == "/compute":
             body = body if isinstance(body, dict) else {}
             code, out = compute(body.get("op"), body, COMPUTE_CHANGES)
@@ -2379,6 +2526,28 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(code, out)
 
 
+def jobs_handed_over() -> bool:
+    """Whether a research job handed to the worker is still out, by the owner conversation's own
+    file. Such a job is to be asked after again, and its end told, without waiting for the owner
+    to say something first: that is done by the owner's runtime, which is otherwise loaded at the
+    first request for it."""
+    try:
+        with open(os.path.join(os.environ.get("DOUGLAS_OWNER_CHAT_DIR") or "/nonexistent", "delegations.json"),
+                  encoding="utf-8") as f:
+            rows = json.load(f)
+        return any(isinstance(row, dict) and not row.get("told") for row in rows)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def resume_handed_over() -> None:
+    try:
+        if jobs_handed_over():
+            get_owner_conversation()
+    except Exception as error:      # noqa: BLE001 - the owner's next message loads it as before
+        print("jobs handed over are not watched yet: " + type(error).__name__, file=sys.stderr, flush=True)
+
+
 def main() -> None:
     if not TOKEN:
         print("douglas-agent: DOUGLAS_AGENT_TOKEN is empty - every request "
@@ -2394,6 +2563,7 @@ def main() -> None:
     print(f"douglas-agent: listening on :{PORT}, model at {LLM_URL}, vitals socket "
           f"{'on' if door is not None else 'off'}, watch {'on' if watching else 'off'}"
           + (", with the fleet" if watching and FLEET_URL else ""), flush=True)
+    threading.Thread(target=resume_handed_over, daemon=True, name="handed-over").start()
     srv.serve_forever()
 
 

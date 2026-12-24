@@ -90,6 +90,11 @@ gpu/engines/transcribe.py   speech into words with their times (faster-whisper);
 gpu/setup-linux.sh       the worker under Linux: a user, a unit, a token, its engine
 gpu/setup-windows.ps1    the worker under Windows: an account of its own, a task at
                          startup, the firewall rule; no automatic sign-in
+dougbeacon/dougbeacon.py the lamp's driver on node1: reads Douglas's state, decides which
+                         state holds, keeps the lamp at it; the owner's door for the deck
+dougbeacon/wled.py       a WLED lamp over its JSON API: a look, health, snapshot; knows
+                         nothing of Douglas, so another light is another file like it
+dougbeacon/setup.sh      installs it on node1: user, unit, the two addresses it may reach
 dougvoice/setup.sh       Pi Zero 2 W + Whisplay HAT → DougVoice, Douglas's satellite
 dougvoice/dougvoice.py   :10700 Wyoming satellite launcher, and the LCD/LED/button face
 tests/                   shell tests for the above — `bash tests/test_*.sh`

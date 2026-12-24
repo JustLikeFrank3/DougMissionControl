@@ -6,11 +6,13 @@
    beyond the live frame and Douglas's state. */
 
 import { douglasHead } from './ask';
+import { galleryPill, galleryTone } from './gallery';
 import { pageState } from './owner';
 import { meetingsPill } from './secretary';
+import { frameBadge, frameWaiting } from './walle';
 import { wsView } from './workstation';
 
-export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'papers' | 'tools' | 'cameras' | 'retro' | 'fleet' | 'phone';
+export type PageId = 'workstation' | 'douglas' | 'approval' | 'voice' | 'meetings' | 'notices' | 'memory' | 'chats' | 'papers' | 'photolab' | 'tools' | 'cameras' | 'walle' | 'retro' | 'fleet' | 'phone';
 export type Tone = '' | 'ok' | 'busy' | 'bad' | 'acc';
 export type Page = { id: PageId; title: string; says: string };
 
@@ -24,8 +26,10 @@ export const PAGES: Page[] = [
   { id: 'memory', title: 'MEMORY', says: 'what he remembers, and what he did' },
   { id: 'chats', title: 'CONVERSATIONS', says: 'the ones kept' },
   { id: 'papers', title: 'DOUGLAS PAPERS', says: 'what he and ChatGPT or Claude said, and his journal' },
+  { id: 'photolab', title: 'PHOTOLAB', says: 'the pictures he made, kept, and how each was made' },
   { id: 'tools', title: 'WHAT HE MAY USE', says: 'a switch for each of his tools' },
   { id: 'cameras', title: 'CAMERAS', says: 'the Ring cameras, and who looked' },
+  { id: 'walle', title: 'WALL-E', says: 'the vacuum: clean, pause, dock, and his switches' },
   { id: 'retro', title: 'RETRO LAB', says: 'old drives read into the archive, and the jobs' },
   { id: 'fleet', title: 'FLEET', says: 'every machine, and the events' },
   { id: 'phone', title: 'THIS PHONE', says: 'notifications, and its link to node1' },
@@ -44,7 +48,8 @@ export function titleOf(id: PageId): string {
 
 /** Where a notification that was tapped leads. */
 export function pageForPush(kind: unknown): PageId {
-  return kind === 'approval' || kind === 'page' ? 'approval' : kind === 'probe' ? 'fleet' : 'notices';
+  return kind === 'approval' || kind === 'page' ? 'approval' : kind === 'probe' ? 'fleet' : kind === 'walle' ? 'walle'
+    : 'notices';
 }
 
 /* ── a page from Douglas, and the way to the change it is about ─────────── */
@@ -142,8 +147,13 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
     const st = pageState(waiting);
     if (st !== 'none') return { text: st === 'paged' ? 'PAGING YOU' : st === 'seen' ? 'WAITING · SEEN' : 'WAITING', tone: 'busy' };
     const at = state ? pageState(handedOf(state, d, now)) : 'none';
-    return at === 'none' ? null
-      : { text: at === 'paged' ? 'PAGING · EDITOR' : at === 'seen' ? 'EDITOR · SEEN' : 'AT THE EDITOR', tone: 'busy' };
+    if (at !== 'none') return { text: at === 'paged' ? 'PAGING · EDITOR' : at === 'seen' ? 'EDITOR · SEEN' : 'AT THE EDITOR', tone: 'busy' };
+    // A clean of WALL-E's waiting for a yes is answered on this page too.
+    return frameWaiting(state) ? { text: 'WALL-E WAITING', tone: 'busy' } : null;
+  }
+  if (id === 'walle') {
+    const b = frameBadge(state);
+    return b ? { text: b.text, tone: b.tone === 'warn' ? 'busy' : b.tone === 'mut' ? '' : b.tone } : null;
   }
   if (id === 'workstation' && state) {
     const v = wsView(s);
@@ -177,6 +187,12 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
     const chats = d && d.agent && d.voice ? d.voice.chats : null;
     return chats ? { text: (chats.kept || 0) + ' KEPT', tone: '' } : null;
   }
+  if (id === 'photolab') {
+    // Not installed on Douglas, or not read yet: nothing to say of it.
+    const lab = d && d.agent ? d.photolab : null;
+    const text = lab ? galleryPill(lab) : '';
+    return text ? { text, tone: galleryTone(lab) } : null;
+  }
   return null;
 }
 
@@ -185,6 +201,6 @@ export function badge(id: PageId, state: any, d: any, now: number = Date.now() /
 export function menuMark(state: any, d: any, now: number = Date.now() / 1000): Tone {
   const n = state && state.douglas && state.douglas.notices;
   if (n && n.new > 0 && n.worst === 'critical') return 'bad';
-  if (markOf(state, d, now)) return 'busy';
+  if (markOf(state, d, now) || frameWaiting(state)) return 'busy';
   return n && n.new > 0 ? 'busy' : '';
 }

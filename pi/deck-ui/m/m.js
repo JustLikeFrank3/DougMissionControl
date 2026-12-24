@@ -15,11 +15,13 @@ import { wireHold } from '../js/ui.js';
 import { fmtAgo, fmtClock, fmtDur, fmtTime } from '../js/format.js';
 import { ownerConversation } from '../js/conversation.js';
 import { memoryView, didView } from '../js/memory.js';
-import { machineLine } from '../js/fleet.js';
+import { machineLine, beaconLine } from '../js/fleet.js';
 import { noticesView } from '../js/notices.js';
 import { retroView } from '../js/retro.js';
+import { galleryView } from '../js/gallery.js';
 import { approvalView, switchesView, jobView, chatsView, chatsCount, cueView, cardPanel } from '../js/owner.js';
 import { camerasView } from '../js/cameras.js';
+import { walleView } from '../js/walle.js';
 import { convoLog, whoLabel } from '../js/convo.js';
 import { createAvatar, presentation } from '../js/avatar.js';
 import { meetingsView, createRecorder, openStore, recMark, micView, count as recCount } from '../js/secretary.js';
@@ -55,7 +57,9 @@ function request(path, opts, ms) {
   var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;
   if (ctl) opts.signal = ctl.signal;
   function done(v) { clearTimeout(timer); return v; }
-  const memoryRequest = ['/api/douglas/memory','/api/douglas/jobcontext','/api/douglas/conversation'].includes(path.split('?')[0]);
+  // The owner's own routes take the token as a header: their check does not read it from the address.
+  const memoryRequest = ['/api/douglas/memory','/api/douglas/jobcontext','/api/douglas/conversation',
+                         '/api/douglas/gallery','/api/douglas/gallery/image'].includes(path.split('?')[0]);
   if (memoryRequest && token) opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + token });
   return fetch(memoryRequest ? path : api(path), opts).then(function (r) {
     if (r.status === 403) { showGate(); return null; }
@@ -296,6 +300,9 @@ function paintFleet(s) {
   if (s.dougsilentpartner) rows.push(['SILENT PARTNER', s.dougsilentpartner.up
     ? (s.dougsilentpartner.ssh ? 'up · ssh' : 'up · ssh down') : 'off', !!s.dougsilentpartner.up, false, 'dougsilentpartner']);
   var el = $('fleet'), now = Date.now() / 1000;
+  // The lamp is in /api/fleet only (it is no machine of /api/state), and only where it is installed.
+  var lamp = beaconLine(fleetView && fleetView.machines.filter(function (x) { return x.id === 'dougbeacon'; })[0], now);
+  if (lamp) rows.push(['DOUGBEACON', lamp.text, lamp.up, false, 'dougbeacon']);
   el.innerHTML = '';
   rows.forEach(function (r) {
     var d = document.createElement('div');
@@ -1475,6 +1482,34 @@ $('cam-head').addEventListener('click', function () {
   if (camOpen) cameras.refresh(); else cameras.close();
 });
 function tickCam() { if (camOpen) cameras.refresh(); }
+
+// ── WALL-E ───────────────────────────────────────────────────────────────
+// Read on the usual rhythm whether the card is open or not, so the word
+// beside his name says when a clean of Douglas's waits for a yes; quicker
+// while he moves. A refusal from his gateway comes with its own status, 403
+// among them (a switch is off): that is an answer to show, not a reason to
+// ask for the token again.
+function wallePost(path, body) {
+  var ctl = window.AbortController ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : 0;
+  return fetch(api(path), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}), signal: ctl ? ctl.signal : undefined,
+  }).then(function (r) {
+    clearTimeout(timer);
+    return r.json().then(function (j) {
+      if (r.status === 403 && !(j && j.error === 'refused')) { showGate(); return null; }
+      return j;
+    }, function () { if (r.status === 403) showGate(); return null; });
+  }, function () { clearTimeout(timer); return null; });
+}
+var walle = walleView($('wl'), { get: getJSON, post: wallePost, count: $('wl-count') });
+$('wl-head').addEventListener('click', function () {
+  var open = $('wl-body').hidden;
+  $('wl-body').hidden = !open;
+  $('wl-head').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) walle.refresh();
+});
 // Retro Lab. Closed, the card asks only how it stands; open, it reads the
 // tab that is up, and often enough to watch a drive being read.
 var retro = retroView($('rl'), { get: getJSON, post: post, count: $('rl-count'), href: api });
@@ -1487,6 +1522,40 @@ $('rl-head').addEventListener('click', function () {
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
 });
 function tickRetro() { if (rlOpen) retro.refresh(); else retro.glance(); }
+
+// ── PhotoLab ─────────────────────────────────────────────────────────────
+// Every picture Douglas has made. It is the owner's: the token goes as a
+// header, never in the address, and a picture is fetched as bytes the same
+// way and lives in this page only while the card is open.
+function galleryImage(id, size) {
+  if (!token) return Promise.resolve(null);
+  var ctl = window.AbortController ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function () { ctl.abort(); }, 60000) : 0;
+  return fetch('/api/douglas/gallery/image?id=' + encodeURIComponent(id) + '&size=' + encodeURIComponent(size), {
+    headers: { Authorization: 'Bearer ' + token }, signal: ctl ? ctl.signal : undefined,
+  }).then(function (r) {
+    return r.ok && /^image\//.test(r.headers.get('Content-Type') || '') ? r.blob() : null;
+  }).then(function (b) { clearTimeout(timer); return b; }, function () { clearTimeout(timer); return null; });
+}
+var gallery = null, plOpen = false;
+try {
+  gallery = galleryView($('pl'), {
+    request: function (body) { return post('/api/douglas/gallery', body); },
+    image: galleryImage, count: $('pl-count'), compact: true,
+  });
+  $('pl-head').addEventListener('click', function () {
+    plOpen = $('pl-body').hidden;
+    $('pl-body').hidden = !plOpen;
+    $('pl-head').setAttribute('aria-expanded', plOpen ? 'true' : 'false');
+    if (!plOpen) gallery.close();             // closed: no picture of his is kept in this page
+    every('pl', plOpen ? 20000 : 120000, tickGallery);
+  });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && gallery) gallery.close(); });
+} catch (err) {
+  gallery = null;                             // a gallery that will not start is a card with nothing in it
+  try { console.error('PhotoLab did not start:', err); } catch (ignored) { }
+}
+function tickGallery() { if (!gallery) return; if (plOpen) gallery.refresh(); else gallery.glance(); }
 $('sw-head').addEventListener('click', function () {
   var open = $('sw-body').hidden;
   $('sw-body').hidden = !open;
@@ -1527,6 +1596,7 @@ function pollAll(on) {
     epoch++;
     flying = {};
     again = {};
+    walle.watch(false);
     return;
   }
   every('dgl', 3000, tickDouglas);
@@ -1535,7 +1605,9 @@ function pollAll(on) {
   every('fleet', 15000, tickFleet);
   every('ntc', 15000, tickNotices);
   every('rl', rlOpen ? 5000 : 60000, tickRetro);
+  every('pl', plOpen ? 20000 : 120000, tickGallery);
   every('cam', 15000, tickCam);
+  walle.watch(true);
   if (mtOpen) every('mt', 5000, tickMeetings);
 }
 

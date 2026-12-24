@@ -17,6 +17,8 @@ speaking the standard); monitor switching drives DDC/CI via ddcutil.
     POST /speak?token=&rate=&channels=&width=   body: raw PCM; plays it on the
                              default output and answers when it has finished
     POST /speak/stop?token=  cut the current utterance short
+    GET  /usage?token=       -> how much of the ChatGPT and Claude plans is
+                             used and when each comes back (numbers only)
 
 Token: first line of /etc/dualboot/media-agent.token, owned by the desktop
 user at 0600 — this runs as that user, so root-owned would not be readable.
@@ -51,12 +53,14 @@ import ipaddress
 import json
 import math
 import os
+import queue
 import re
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+from datetime import datetime
 from hashlib import md5
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -193,6 +197,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/speak":
             return self._json(200, speak_status())
+        if url.path == "/usage":
+            return self._json(200, usage())
         self._json(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
@@ -246,11 +252,44 @@ class Handler(BaseHTTPRequestHandler):
 # ddcutil talks to the same VCP 0x60 the Windows side does.
 #
 # `ddcutil detect` is slow (it probes every I2C bus), so the bus list is
-# discovered once and cached; only the per-monitor input read repeats.
+# cached; only the per-monitor input read repeats. The list is detected again
+# when the kernel's own account of what is plugged in changes. Reading that
+# account costs a few small files under /sys/class/drm, so it is read on every
+# request; the detection it leads to runs on its own thread, and the request
+# that noticed is answered from the list it already has.
+#
+# The list only grows. Two things depend on that:
+#   - POST /monitor selects a monitor by its place in this list, and the panel
+#     holds that place on a card between polls. A place must go on meaning the
+#     same bus, or a button pressed just after a monitor left would command
+#     its neighbour.
+#   - A monitor sent to another input drops its hotplug line, so the kernel
+#     calls it disconnected, and yet it still answers DDC. That is the one way
+#     the panel can bring it back, so its bus has to be kept.
+# What is truly gone is left out of the answer instead: see monitors().
 
 MON_INPUTS = {"vga": 0x01, "dp1": 0x0F, "dp2": 0x10, "hdmi1": 0x11, "hdmi2": 0x12}
+DRM_DIR = Path("/sys/class/drm")
 _buses: list[dict] | None = None
+_buses_under: frozenset[str] = frozenset()    # _plugged() when _buses was detected
 _last_error: str | None = None
+
+# A monitor can be connected, as the kernel sees it, a moment before its I2C
+# bus answers, and one detection at that moment must not be the last word. So
+# a detection that leaves a connected connector unaccounted for is followed by
+# another look, this long after it. The looks are counted because the
+# difference can also be permanent (a laptop's own panel, a display on a USB
+# dock), and then every further look is a slow probe for nothing.
+_LOOK_AGAIN_S = (5.0, 20.0, 60.0)
+_looks = 0                          # looks spent on the account in _buses_under
+_look_at: float | None = None       # monotonic time the next one is due, if any
+# And never two detections closer together than this, whatever the kernel
+# says: a monitor hunting for a signal raises and drops its hotplug line every
+# few seconds, and each of those is a change.
+_LOOK_GAP_S = 5.0
+_look_from = 0.0                    # monotonic time before which none is started
+_looking: threading.Thread | None = None
+_look_lock = threading.Lock()
 
 # What each monitor DECLARES it has, cached, and never probed on the request
 # path. `ddcutil capabilities` is the slow call: the HP 32f refuses it outright
@@ -261,8 +300,10 @@ _last_error: str | None = None
 # list cannot change, so one attempt is enough. This mirrors
 # DdcBridge.CachedInputs on the Windows side deliberately — the two agents
 # publish the same shape, and they should reach it the same way.
+#
+# The cache is keyed by bus, and a bus can change hands: see _forget_inputs.
 _caps: dict[str, list[str] | None] = {}
-_caps_asked: set[str] = set()
+_caps_asked: dict[str, object] = {}     # bus -> the one asking whose answer counts
 _caps_lock = threading.Lock()
 
 # ddcutil emits the input list two different ways depending on version and on
@@ -318,15 +359,31 @@ def _cached_inputs(bus: str) -> list[str] | None:
             return _caps[bus]
         if bus in _caps_asked:
             return None                       # already in flight
-        _caps_asked.add(bus)
+        mine = _caps_asked[bus] = object()
 
     def probe() -> None:
         got = _declared_inputs(bus)
         with _caps_lock:
-            _caps[bus] = got
+            # Only if this is still the asking waited for. The bus may have
+            # been forgotten while this ran, and then the answer belongs to a
+            # monitor that is no longer on it.
+            if _caps_asked.get(bus) is mine:
+                _caps[bus] = got
 
     threading.Thread(target=probe, daemon=True, name="ddc-caps").start()
     return None
+
+
+def _forget_inputs(buses: set[str]) -> None:
+    """Drop what these buses declared, so each is asked again when next shown.
+
+    For a bus that a different monitor now sits on: what the one before it
+    declared would put the wrong buttons on the new one's card. An asking still
+    in flight for such a bus is disowned with it."""
+    with _caps_lock:
+        for bus in buses:
+            _caps.pop(bus, None)
+            _caps_asked.pop(bus, None)
 
 
 def _ddcutil(args: list[str], timeout: float = 10,
@@ -370,11 +427,130 @@ def _ddcutil(args: list[str], timeout: float = 10,
 _BUS_RE = re.compile(r"/dev/i2c-(\d+)")
 
 
-def _detect() -> list[dict]:
-    """Displays ddcutil can reach, cached — detection probes every I2C bus."""
+def _drm_status(connector: str) -> str:
+    """The kernel's word on one connector: "connected", "disconnected",
+    "unknown", or "" where it knows no connector of that name."""
+    try:
+        return (DRM_DIR / connector / "status").read_text().strip()
+    except OSError:
+        return ""
+
+
+def _plugged() -> frozenset[str]:
+    """What the kernel says is plugged in right now: each connected connector,
+    with a digest of the EDID it read there.
+
+    These are attributes the kernel already holds, so reading them probes no
+    bus and needs no privilege. The EDID is part of it so that one monitor
+    exchanged for another on the same cable is a change as well; by the
+    connector's name alone that would look like nothing happened."""
+    found = set()
+    try:
+        names = [p.name for p in DRM_DIR.glob("card*-*")]
+    except OSError:
+        return frozenset()
+    for name in names:
+        if _drm_status(name) != "connected":
+            continue
+        try:
+            edid = (DRM_DIR / name / "edid").read_bytes()
+        except OSError:
+            edid = b""
+        found.add(f"{name} {md5(edid).hexdigest()}")
+    return frozenset(found)
+
+
+def _unaccounted(found: list[dict], plugged: frozenset[str]) -> bool:
+    """Whether the kernel has something connected that this detection missed."""
+    names = {entry.split(" ")[0] for entry in plugged}
+    reached = {d["connector"] for d in found if d["connector"]}
+    if reached:
+        return bool(names - reached)
+    # An older ddcutil names no connector, which leaves only the count.
+    return len(found) < len(names)
+
+
+def _note(found: list[dict], plugged: frozenset[str]) -> None:
+    """Record what a detection was made under, and whether to look again."""
+    global _buses_under, _looks, _look_at, _look_from
+    with _look_lock:
+        if plugged != _buses_under:
+            _looks = 0                      # a new account gets its own looks
+        _buses_under = plugged
+        now = time.monotonic()
+        _look_from = now + _LOOK_GAP_S
+        if _unaccounted(found, plugged) and _looks < len(_LOOK_AGAIN_S):
+            _look_at = now + _LOOK_AGAIN_S[_looks]
+            _looks += 1
+        else:
+            _look_at = None
+
+
+def _look(plugged: frozenset[str]) -> None:
+    """Detect again and fold the result into the list, off the request path."""
     global _buses
+    found = _scan()
+    fresh = {d["bus"]: d for d in found}
+    was = _buses or []
+    # Every bus already known keeps its place, with what ddcutil says of it
+    # now where it says anything; buses it has not seen before go on the end.
+    now = [fresh.pop(d["bus"], d) for d in was] + list(fresh.values())
+    _forget_inputs({old["bus"] for old, new in zip(was, now)
+                    if old["model"] != new["model"]})
+    _buses = now
+    _note(found, plugged)
+
+
+def _look_if_due(plugged: frozenset[str]) -> None:
+    """Start a detection on its own thread if one is called for: the kernel's
+    account has changed since the last, or a further look has come due. Never
+    while one is running, and never inside the gap after one."""
+    global _looking
+    with _look_lock:
+        now = time.monotonic()
+        due = _look_at is not None and now >= _look_at
+        if not (due or plugged != _buses_under) or now < _look_from:
+            return
+        if _looking is not None and _looking.is_alive():
+            return
+        _looking = threading.Thread(target=_look, args=(plugged,),
+                                    daemon=True, name="ddc-detect")
+        _looking.start()
+
+
+def _detect() -> list[dict]:
+    """Displays ddcutil has reached, cached — detection probes every I2C bus.
+
+    The first detection is waited for, there being nothing to answer with
+    before it. Any later one is started here and not waited for: the caller
+    gets the list as it stands, and whoever asks after the detection has
+    finished gets the new one."""
+    global _buses
+    # Taken before the detection it is recorded with, so that a change while
+    # ddcutil was still probing is seen as a change by the next request.
+    plugged = _plugged()
     if _buses:
+        _look_if_due(plugged)
         return _buses
+    found = _scan()
+    with _look_lock:
+        if _buses:
+            # Another request's first detection finished while this one ran.
+            # Its list stands, so that no place in it changes.
+            return _buses
+        # Deliberately not caching an empty result. The unit starts at boot
+        # under linger, which can be before the i2c group or the GPU driver is
+        # ready — caching [] there would keep SCREENS dark until someone
+        # restarted the service, long after the machine had become perfectly
+        # capable.
+        _buses = found
+    if found:
+        _note(found, plugged)
+    return found
+
+
+def _scan() -> list[dict]:
+    """One `ddcutil detect`: the displays it reaches, in the order it gives."""
     found: list[dict] = []
     text = _ddcutil(["detect", "--brief"], timeout=25) or ""
     bus, model, conn = None, "", ""
@@ -409,12 +585,20 @@ def _detect() -> list[dict]:
             parts = s.split(":", 1)[1].split(":")
             model = parts[1].strip() if len(parts) > 1 else ""
     flush()
-    # Deliberately not caching an empty result. The unit starts at boot under
-    # linger, which can be before the i2c group or the GPU driver is ready —
-    # caching [] there would keep SCREENS dark until someone restarted the
-    # service, long after the machine had become perfectly capable.
-    _buses = found
     return found
+
+
+def _input_now(bus: str, quiet: bool = False) -> int | None:
+    """The input this bus reads back (VCP 0x60), or None if nothing answered."""
+    text = _ddcutil(["getvcp", "60", "--bus", bus, "--brief"], quiet=quiet) or ""
+    # brief form: "VCP 60 SNC x11"
+    parts = text.split()
+    if len(parts) >= 4 and parts[-1].startswith("x"):
+        try:
+            return int(parts[-1][1:], 16)
+        except ValueError:
+            return None
+    return None
 
 
 def _conn_key(name: str) -> str:
@@ -436,7 +620,7 @@ def _sysfs_mode(connector: str) -> tuple[int, int] | None:
     if not connector:
         return None
     try:
-        first = Path(f"/sys/class/drm/{connector}/modes").read_text().split("\n")[0]
+        first = (DRM_DIR / connector / "modes").read_text().split("\n")[0]
     except OSError:
         return None
     m = re.match(r"(\d+)x(\d+)", first.strip())
@@ -578,17 +762,24 @@ def monitors() -> dict:
     """
     out = []
     layout = _layout()
-    for i, disp in enumerate(_detect()):
-        raw, name = None, None
-        text = _ddcutil(["getvcp", "60", "--bus", disp["bus"], "--brief"]) or ""
-        # brief form: "VCP 60 SNC x11"
-        parts = text.split()
-        if len(parts) >= 4 and parts[-1].startswith("x"):
-            try:
-                raw = int(parts[-1][1:], 16)
-                name = next((k for k, v in MON_INPUTS.items() if v == raw), "other")
-            except ValueError:
-                raw = None
+    known = _detect()
+    for i, disp in enumerate(known):
+        conn = disp.get("connector") or ""
+        # Asked of the kernel only where ddcutil named the connector, and only
+        # a plain "disconnected" counts: no answer at all is not a statement.
+        unplugged = bool(conn) and _drm_status(conn) == "disconnected"
+        # A read that fails on a connector with nothing in it is not a fault,
+        # so it is kept out of the reason an empty SCREENS gives.
+        raw = _input_now(disp["bus"], quiet=unplugged)
+        if unplugged and raw is None:
+            # Not connected and not answering: unplugged, so no card. It keeps
+            # its place in the list, though, and is asked again on every poll.
+            # A monitor sent to another input looks the same to the kernel and
+            # may fall silent while it changes over, and its card has to come
+            # back by itself when it answers again.
+            continue
+        name = None if raw is None else next(
+            (k for k, v in MON_INPUTS.items() if v == raw), "other")
         rec = {
             # The ddcutil ordinal, NOT this monitor's place in the sorted list:
             # POST /monitor selects by it, so it has to survive the reordering
@@ -600,9 +791,10 @@ def monitors() -> dict:
             "input_raw": raw,
             "input": name,
             # Cached/background — never blocks this response. See _cached_inputs.
-            "inputs": _cached_inputs(disp["bus"]),
+            # Not asked of a monitor that has not answered yet: one that was
+            # plugged in a moment ago would refuse, and a refusal is kept.
+            "inputs": _cached_inputs(disp["bus"]) if raw is not None else None,
         }
-        conn = disp.get("connector") or ""
         # DRM knows the mode with no display server and no session, so
         # resolution is reported even when nothing will say where a panel sits.
         mode = _sysfs_mode(conn)
@@ -635,7 +827,9 @@ def monitors() -> dict:
     # An empty list is the one answer SCREENS cannot act on and cannot explain,
     # so say why. deck-api passes this through untouched and the panel renders
     # the surface from "monitors" alone, so the extra key costs nothing there.
-    return {"monitors": [], "reason": _last_error or "ddcutil reached no I2C bus"}
+    why = ("no monitor is plugged in or answering" if known
+           else "ddcutil reached no I2C bus")
+    return {"monitors": [], "reason": _last_error or why}
 
 
 # How long to wait before checking whether the desktop survived a switch.
@@ -937,6 +1131,378 @@ def speak_play(pcm: bytes, rate: int, channels: int) -> dict:
             "reason": "stopped" if rc < 0 else f"paplay exited {rc}"}
 
 
+# ── plan usage (ChatGPT, Claude) ──────────────────────────────────────────
+# How much of each subscription's allowance is spent and when it comes back,
+# for the card on DECK. This runs here because the sign-ins live here, under
+# the desktop user.
+#
+# Numbers only. What goes out is a percentage, a reset time and the plan's
+# name. No token is read by this program and none leaves this machine, and
+# neither does an account's id or address: each provider's own program is
+# asked the one question, over its own stdio protocol, and holds (and renews)
+# its own sign-in. ChatGPT's is the Codex the ChatGPT app ships; Claude's is
+# the Claude Code the Claude app ships, signed in once with `claude auth
+# login`. Neither is sent a prompt, so asking costs nothing of either plan.
+#
+# A provider that cannot be read says why ("ok": false, "note"), and is never
+# given numbers it did not report: deck-api keeps the last true reading and
+# shows its age instead.
+
+USAGE_KEEP_S = 60.0          # one asking a minute, however often the card is opened
+CODEX_WAIT_S = 12.0
+CLAUDE_WAIT_S = 15.0
+# The ChatGPT desktop app ships Codex beside itself. A `codex` on PATH is a
+# last resort: on this desk that one is a separate install with no sign-in.
+CODEX_BINS = ("/usr/lib/chatgpt/resources/codex", "/opt/chatgpt/resources/codex")
+# The Claude desktop app keeps each Claude Code it has fetched under its own
+# version, and a new one arrives with every update: the newest is the one.
+CLAUDE_BIN_DIR = Path.home() / ".config" / "Claude" / "claude-code"
+# Where Claude Code is started from: a folder with nothing in it, so no
+# project's settings, hooks or instructions come along for the question.
+CLAUDE_CWD = Path.home() / ".cache" / "flightdeck" / "usage"
+
+_usage_lock = threading.Lock()
+_usage_kept: dict = {"at": 0.0, "got": None}
+
+
+def _on_path(name: str) -> str | None:
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        path = os.path.join(folder, name)
+        if folder and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _codex_bin() -> str | None:
+    named = os.environ.get("CODEX_BIN", "").strip()
+    for path in ((named,) if named else ()) + CODEX_BINS:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return _on_path("codex")
+
+
+def _version_key(path: Path) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", path.parent.parent.name))
+
+
+def _claude_bin() -> str | None:
+    named = os.environ.get("CLAUDE_BIN", "").strip()
+    if named:
+        return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
+    try:
+        found = [f for f in CLAUDE_BIN_DIR.glob("*/*/claude") if os.access(f, os.X_OK)]
+    except OSError:
+        found = []
+    return str(max(found, key=_version_key)) if found else _on_path("claude")
+
+
+class _Asked:
+    """A program that takes a line of JSON and answers in lines of JSON, kept
+    for one question and then put away. Nothing waits on it past `timeout`."""
+
+    def __init__(self, argv: list[str], timeout: float, cwd: Path | None = None):
+        self._end = time.monotonic() + timeout
+        self._lines: queue.Queue = queue.Queue()
+        self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True,
+                                      cwd=str(cwd or Path.home()))
+        threading.Thread(target=self._pump, daemon=True, name="asked-out").start()
+
+    def _pump(self) -> None:
+        try:
+            for line in self._proc.stdout:
+                self._lines.put(line)
+        except (OSError, ValueError):
+            pass
+        self._lines.put(None)
+
+    def send(self, obj: dict) -> None:
+        self._proc.stdin.write(json.dumps(obj) + "\n")
+        self._proc.stdin.flush()
+
+    def answer(self, mine) -> dict | None:
+        """The first line `mine` says is the answer; None once the program
+        stops or the time is up. Everything else it says is passed over."""
+        while True:
+            left = self._end - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                line = self._lines.get(timeout=left)
+            except queue.Empty:
+                return None
+            if line is None:
+                return None
+            try:
+                got = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(got, dict) and mine(got):
+                return got
+
+    def close(self) -> None:
+        # Closing its input is how both programs are told the asking is over;
+        # the signals are for one that does not take the hint.
+        for stop, wait in ((self._proc.stdin.close, 3), (self._proc.terminate, 2), (self._proc.kill, 2)):
+            try:
+                stop()
+                self._proc.wait(wait)
+                return
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+
+
+def _codex_ask(binary: str, method: str, timeout: float = CODEX_WAIT_S) -> tuple[dict | None, str]:
+    """One question of Codex's app server (JSON-RPC, a line each way).
+    Returns (result, "") or (None, why)."""
+    try:
+        asked = _Asked([binary, "app-server"], timeout)
+    except OSError as e:
+        return None, f"Codex would not start ({type(e).__name__})"
+    try:
+        asked.send({"method": "initialize", "id": 0, "params": {"clientInfo": {
+            "name": "flightdeck", "title": "Flight Deck", "version": "0.1"}}})
+        if asked.answer(lambda m: m.get("id") == 0) is None:
+            return None, "Codex did not answer"
+        asked.send({"method": "initialized", "params": {}})
+        asked.send({"method": method, "id": 1})
+        got = asked.answer(lambda m: m.get("id") == 1)
+        if got is None:
+            return None, "Codex did not answer"
+        if isinstance(got.get("result"), dict):
+            return got["result"], ""
+        err = got.get("error") if isinstance(got.get("error"), dict) else {}
+        return None, str(err.get("message") or "Codex refused the question")[:120]
+    except (OSError, ValueError):
+        return None, "Codex stopped before it answered"
+    finally:
+        asked.close()
+
+
+def _claude_ask(binary: str, what: str, timeout: float = CLAUDE_WAIT_S) -> tuple[dict | None, str]:
+    """One question of Claude Code over the control channel its own apps use
+    (`-p` with JSON lines both ways). No prompt is sent, so no model is run
+    and nothing is spent; no session is kept and none of the user's MCP
+    servers are started. Returns (response, "") or (None, why)."""
+    try:
+        CLAUDE_CWD.mkdir(parents=True, exist_ok=True)
+        asked = _Asked([binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                        "--verbose", "--no-session-persistence", "--strict-mcp-config"],
+                       timeout, cwd=CLAUDE_CWD)
+    except OSError as e:
+        return None, f"Claude Code would not start ({type(e).__name__})"
+
+    def reply(rid: str):
+        return lambda m: (m.get("type") == "control_response" and isinstance(m.get("response"), dict)
+                          and m["response"].get("request_id") == rid)
+
+    try:
+        asked.send({"type": "control_request", "request_id": "hello", "request": {"subtype": "initialize"}})
+        if asked.answer(reply("hello")) is None:
+            return None, "Claude Code did not answer"
+        asked.send({"type": "control_request", "request_id": "ask", "request": {"subtype": what}})
+        got = asked.answer(reply("ask"))
+        if got is None:
+            return None, "Claude Code did not answer"
+        res = got["response"]
+        if res.get("subtype") == "success" and isinstance(res.get("response"), dict):
+            return res["response"], ""
+        return None, str(res.get("error") or "Claude Code refused the question")[:120]
+    except (OSError, ValueError):
+        return None, "Claude Code stopped before it answered"
+    finally:
+        asked.close()
+
+
+def _window_label(minutes) -> str:
+    """A window's length as the plans name it: 300 minutes is the 5-hour
+    limit, 10080 the weekly one."""
+    if not isinstance(minutes, (int, float)) or minutes <= 0:
+        return "LIMIT"
+    if minutes == 10080:
+        return "WEEKLY"
+    if minutes % 1440 == 0:
+        return f"{int(minutes // 1440)} DAY"
+    if minutes % 60 == 0:
+        return f"{int(minutes // 60)} HOUR"
+    return f"{int(minutes)} MIN"
+
+
+def _number(v) -> float | None:
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return float(v) if ok else None
+
+
+def _epoch(v) -> int | None:
+    """A reset time as seconds since 1970, from either way it is written."""
+    n = _number(v)
+    if n is not None:
+        return int(n) if n > 0 else None
+    if isinstance(v, str):
+        try:
+            return int(datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return None
+    return None
+
+
+def codex_windows(limits: object, prefix: str = "") -> list[dict]:
+    """Codex's rate-limit snapshot as the card's windows. A window Codex did
+    not report (the 5-hour one comes and goes with the plan) is simply absent."""
+    out = []
+    if not isinstance(limits, dict):
+        return out
+    for key in ("primary", "secondary"):
+        w = limits.get(key)
+        used = _number(w.get("usedPercent")) if isinstance(w, dict) else None
+        if used is None:
+            continue
+        mins, resets = _number(w.get("windowDurationMins")), _number(w.get("resetsAt"))
+        out.append({"label": (prefix + " " if prefix else "") + _window_label(mins),
+                    "used_pct": round(used, 1),
+                    "window_min": int(mins) if mins else None,
+                    "resets_at": int(resets) if resets else None})
+    return out
+
+
+def chatgpt_usage() -> dict:
+    base = {"id": "chatgpt", "ok": False, "at": int(time.time()), "windows": [], "extras": []}
+    binary = _codex_bin()
+    if not binary:
+        return {**base, "note": "the ChatGPT app's Codex program is not on this machine"}
+    got, why = _codex_ask(binary, "account/rateLimits/read")
+    if got is None:
+        signed_out = "authentication" in why.lower()
+        return {**base, "note": "ChatGPT is signed out on the workstation" if signed_out else why}
+    main = got.get("rateLimits") if isinstance(got.get("rateLimits"), dict) else {}
+    windows = codex_windows(main)
+    # Limits kept apart from the main one (a model with its own allowance)
+    # carry the name Codex gives them.
+    others = got.get("rateLimitsByLimitId")
+    for lid, lim in (others.items() if isinstance(others, dict) else ()):
+        if isinstance(lim, dict) and lid != main.get("limitId"):
+            windows += codex_windows(lim, str(lim.get("limitName") or lid).upper()[:14])
+    extras = []
+    resets = got.get("rateLimitResetCredits")
+    count = resets.get("availableCount") if isinstance(resets, dict) else None
+    if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+        extras.append({"k": "FREE RESETS", "v": str(count)})
+    credits = main.get("credits") if isinstance(main.get("credits"), dict) else {}
+    if credits.get("unlimited") is True:
+        extras.append({"k": "CREDITS", "v": "unlimited"})
+    elif credits.get("hasCredits") is True:
+        extras.append({"k": "CREDITS", "v": str(credits.get("balance") or "")[:16]})
+    if main.get("rateLimitReachedType"):
+        extras.append({"k": "LIMIT REACHED", "v": str(main["rateLimitReachedType"])[:24]})
+    if not windows:
+        return {**base, "note": "Codex answered with no limits on it"}
+    return {**base, "ok": True, "plan": str(main.get("planType") or "")[:24],
+            "windows": windows[:6], "extras": extras, "note": ""}
+
+
+# Claude names a limit by the group it is in; the length of each is what the
+# card needs to show how far through it the clock is. A group not listed here
+# is still shown, under its own name, without that.
+CLAUDE_GROUPS = {"weekly": ("WEEKLY", 10080), "session": ("5 HOUR", 300), "five_hour": ("5 HOUR", 300),
+                 "daily": ("DAILY", 1440)}
+# Before Claude listed its limits, it named each one. Still read, for a
+# Claude Code that answers the old way.
+CLAUDE_NAMED = (("five_hour", "5 HOUR", 300), ("seven_day", "WEEKLY · ALL MODELS", 10080),
+                ("seven_day_opus", "WEEKLY · OPUS", 10080), ("seven_day_sonnet", "WEEKLY · SONNET", 10080))
+
+
+def _shown_name(v: object) -> str:
+    return str(v.get("display_name") or "") if isinstance(v, dict) else ""
+
+
+def claude_windows(limits: object) -> list[dict]:
+    """Claude's limits as the card's windows, in the order Claude lists them:
+    the allowance for everything, then any kept for one model."""
+    out = []
+    if not isinstance(limits, dict):
+        return out
+    for row in limits.get("limits") if isinstance(limits.get("limits"), list) else []:
+        if not isinstance(row, dict):
+            continue
+        used = _number(row.get("percent_precise"))
+        used = _number(row.get("percent")) if used is None else used
+        if used is None:
+            continue
+        group = str(row.get("group") or "").lower()
+        label, mins = CLAUDE_GROUPS.get(group, (group.replace("_", " ").upper() or "LIMIT", None))
+        scope = row.get("scope") if isinstance(row.get("scope"), dict) else {}
+        whose = _shown_name(scope.get("model")) or _shown_name(scope.get("surface"))
+        if whose:
+            label += " · " + whose.upper()
+        elif str(row.get("kind") or "").endswith("_all"):
+            label += " · ALL MODELS"
+        out.append({"label": label[:24], "used_pct": round(used, 1), "window_min": mins,
+                    "resets_at": _epoch(row.get("resets_at"))})
+    if out:
+        return out
+    for key, label, mins in CLAUDE_NAMED:
+        w = limits.get(key)
+        if not isinstance(w, dict):
+            continue
+        used = _number(w.get("utilization_precise"))
+        used = _number(w.get("utilization")) if used is None else used
+        if used is not None:
+            out.append({"label": label, "used_pct": round(used, 1), "window_min": mins,
+                        "resets_at": _epoch(w.get("resets_at"))})
+    return out
+
+
+def claude_usage() -> dict:
+    base = {"id": "claude", "ok": False, "at": int(time.time()), "windows": [], "extras": []}
+    binary = _claude_bin()
+    if not binary:
+        return {**base, "note": "the Claude app's Claude Code program is not on this machine"}
+    got, why = _claude_ask(binary, "get_usage")
+    if got is None:
+        return {**base, "note": why}
+    limits = got.get("rate_limits")
+    if not isinstance(limits, dict):
+        signed_in = bool(got.get("subscription_type"))
+        return {**base, "note": "Claude Code gave no limits for this plan" if signed_in else
+                "Claude Code is signed out on the workstation (claude auth login)"}
+    windows = claude_windows(limits)
+    if not windows:
+        return {**base, "note": "Claude Code answered with no limits on it"}
+    extras = []
+    # Where the week's use went, by product, largest first: Claude's own split.
+    split = limits.get("seven_day_breakdown")
+    rows = split.get("rows") if isinstance(split, dict) and isinstance(split.get("rows"), list) else []
+    shares = [(_number(r.get("percent")), str(r.get("display_name") or ""))
+              for r in rows if isinstance(r, dict)]
+    for share, name in sorted((s for s in shares if s[0] and s[1]), reverse=True)[:3]:
+        extras.append({"k": name.upper()[:24], "v": f"{round(share)}% of the week's use"})
+    extra = limits.get("extra_usage")
+    if isinstance(extra, dict) and isinstance(extra.get("is_enabled"), bool):
+        extras.append({"k": "EXTRA USAGE", "v": "on" if extra["is_enabled"] else "off"})
+    return {**base, "ok": True, "plan": str(got.get("subscription_type") or "")[:24],
+            "windows": windows[:6], "extras": extras, "note": ""}
+
+
+def usage() -> dict:
+    with _usage_lock:
+        now = time.time()
+        if _usage_kept["got"] and now - _usage_kept["at"] < USAGE_KEEP_S:
+            return _usage_kept["got"]
+        # Side by side: each waits on a program of its own, and together they
+        # must still answer inside the time deck-api gives this route.
+        rows: dict = {}
+        asks = [threading.Thread(target=lambda n=n, f=f: rows.__setitem__(n, f()), daemon=True, name=f"usage-{n}")
+                for n, f in (("claude", claude_usage), ("chatgpt", chatgpt_usage))]
+        for t in asks:
+            t.start()
+        for t in asks:
+            t.join(max(CODEX_WAIT_S, CLAUDE_WAIT_S) + 8)
+        blank = {"ok": False, "at": int(now), "windows": [], "extras": [], "note": "the reader did not finish"}
+        got = {"at": int(now), "providers": [rows.get(n) or {"id": n, **blank} for n in ("claude", "chatgpt")]}
+        _usage_kept.update(at=now, got=got)
+        return got
+
+
 def main() -> int:
     if "--check" in sys.argv:
         print(json.dumps(snapshot(), indent=2))
@@ -948,6 +1514,9 @@ def main() -> int:
         return 0
     if "--monitors" in sys.argv:
         print(json.dumps(monitors(), indent=2))
+        return 0
+    if "--usage" in sys.argv:
+        print(json.dumps(usage(), indent=2))
         return 0
     threading.Thread(target=_audio_pump, daemon=True, name="audio").start()
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

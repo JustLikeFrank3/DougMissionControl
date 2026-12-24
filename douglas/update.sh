@@ -183,6 +183,9 @@ part "douglas-compute" /opt/douglas/douglas-compute.py compute-setup.sh
 # handed over when the service is back, and a meeting being written down is
 # picked up from the spans that are done.
 part "douglas-secretary" /opt/douglas/douglas-secretary.py secretary-setup.sh
+# The gallery before the pipeline is restarted, so that the first picture
+# after an update has somewhere to be kept.
+part "douglas-gallery" /opt/douglas/douglas-gallery.py gallery-setup.sh
 # The wake word's detector: its program and its unit, and the engine left as
 # it is (its packages and models are wake-setup.sh's own business, by hand).
 # It is asked whether it still starts before it is put back.

@@ -11,7 +11,7 @@ import { buildTrack, renderTrack,
 import { drawAllSparks } from './js/spark.js';
 import { dspPoll } from './js/screens.js';
 import { npPoll } from './js/media.js';
-import { douglasPoll, wireDouglas, paintDouglasTile, paintDouglasCrew } from './js/douglas.js';
+import { douglasPoll, wireDouglas, paintDouglasTile, paintDouglasCrew, douglasTab } from './js/douglas.js';
 import { wireDeckFace, deckFaceNotices, deckFaceSaw } from './js/deckface.js';
 import { navNotices } from './js/notices.js';
 import { vizPoll } from './js/viz.js';
@@ -21,6 +21,8 @@ import { wireNav } from './js/nav.js';
 import { simPoll, simSend, wireSim } from './js/sim.js';
 import { paintAtcCue } from './js/atc.js';
 import { warningPoll } from './js/warnings.js';
+import { usePoll, wireUsage } from './js/usage.js';
+import { wireWalleIdle } from './js/walle.js';
 
 (function () {
   'use strict';
@@ -104,6 +106,7 @@ import { warningPoll } from './js/warnings.js';
     navPoll(active === 'nav');
     dspPoll(active === 'displays');
     idlePoll(active === 'idle');
+    usePoll(active === 'deck');
   }
 
   function renderSimNav(s) {
@@ -295,6 +298,7 @@ import { warningPoll } from './js/warnings.js';
     $('abort').hidden = !boot.in_flight;
     // ABORT needs the rail's height mid-boot; Douglas stays on its fleet card.
     $('dgl-tile').hidden = !!boot.in_flight;
+    $('use-tile').hidden = !!boot.in_flight;
     // SHUTDOWN only when there is something to shut down and no boot to race:
     // the same gate deck-api enforces, mirrored so the button is never an
     // invitation to a 409.
@@ -468,6 +472,17 @@ import { warningPoll } from './js/warnings.js';
   });
   wireDouglas();
   wireDeckFace();
+  wireUsage();
+  // WALL-E's line on IDLE opens his card: the DOUGLAS surface, on its WALL-E
+  // tab, beside the cameras.
+  wireWalleIdle(function () {
+    if (state && state.surface) {
+      state.surface.active = 'douglas';
+      renderSurface(state);
+    }
+    post('/api/surface', { surface: 'douglas' });
+    douglasTab('wl');
+  });
   // A refused shutdown SAYS SO. The first field deployment had the panel
   // updated and both boot agents not, so every hold was answered "the boot
   // agent did not answer" - and the panel swallowed it, which reads as a

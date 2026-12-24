@@ -29,8 +29,13 @@ long they take, the lookups counted, the watches kept, and whether the two
 workers are up. It opens the ledgers read-only and may write nowhere but
 /run/deck-acq. What it writes is numbers, and of a job only its kind, its
 stage and how it ended, each from a fixed list: never a product, a query, a
-price or an address. report.py passes that file on while it is fresh, and
-deck-api keeps its own list of what it will take (ACQ_NUMBERS, ACQ_WORDS).
+price or an address. With the counts goes a list of the last six jobs, each
+as the first eight characters of its id (random, and the name Douglas gives
+the owner for a job he handed over), its kind, its state and stage, how long
+ago it was queued and ended, how long it took, and whether it was begun again
+after a restart. report.py passes that file on while it is fresh, and
+deck-api keeps its own list of what it will take (ACQ_NUMBERS, ACQ_WORDS,
+and for a job ACQ_JOB_NUMBERS and ACQ_JOB_WORDS).
 Stop the service to return to the laptop's health alone.
 
 The laptop measures the hottest coretemp reading, memory used and BAT0,
@@ -47,6 +52,9 @@ for half a second, so it can miss short bursts. No SMART commands run here.
 The latest silent-partner-test scan supplies test outcomes and SMART warnings
 (health failure, failed test, reallocated, pending or uncorrectable sectors).
 The warning count only covers scanned disks. Skips and test errors appear
-separately. Temperature and running counts expire after 15 minutes.
+separately. All three count only drives still attached, matched by serial
+number: a drive that failed or was left out and has since been pulled is no
+longer counted. If an attached disk gives no serial number, nothing can be
+ruled out as gone and every drive in the results counts. Temperature and running counts expire after 15 minutes.
 Completed results persist as the last scan. Update the boot disk exclusion
 and disk inventory assumptions if the storage layout changes.

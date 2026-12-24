@@ -24,6 +24,20 @@ in flight.
 *DECK at rest. Live capture from the running panel, 8 December 2026; IP addresses covered. MiniDoug4 really is
 off, and its card says so instead of showing stale numbers.*
 
+Under the DOUGLAS line sits **AI USAGE** (added after that capture): how much
+of the Claude and ChatGPT plans is used, as each plan's fullest limit. A tap
+opens a card with every limit, its percentage, when it resets, and a tick for
+how far through the window the clock is. The numbers are read on the
+workstation, under Linux, by `linux/media-agent.py` (`GET /usage`), which asks
+each provider's own program and never reads a token: the Codex that the ChatGPT
+desktop app ships, and the Claude Code that the Claude desktop app ships.
+Neither is sent a prompt. Claude Code has to be signed in once on the
+workstation (`claude auth login`, with the copy under
+`~/.config/Claude/claude-code/`); until then its half of the card says so.
+deck-api keeps each provider's last true reading, so in Windows or with the
+workstation off the card shows those numbers with their age, and a limit that
+has reset since its reading shows as unknown, not as zero.
+
 **NAV** — a moving map from the sim agent's observed position. Waypoint
 search hits real OpenStreetMap data, plans are saved on the Pi, and the trail
 is where the aircraft has actually been. Pinch to zoom; FIT hands framing back
@@ -61,6 +75,15 @@ written for two identical HPs mentions no DisplayPort, and without that rule
 the panel could move a third monitor to HDMI with no button anywhere to bring
 it back.
 
+Monitors may come and go while the workstation is up. Windows lists them anew
+on every poll. Under Linux `ddcutil detect` is too slow for that, so the agent
+keeps its list and detects again, on a thread of its own, only when the
+kernel's account of what is plugged in (`/sys/class/drm`) changes: a monitor
+plugged in has its card a poll or two later. A card goes when its monitor is
+both disconnected and silent. A monitor sent to another input is disconnected
+too, as the kernel sees it, but it still answers, and it keeps its card for as
+long as it does: that card is the way to bring it back.
+
 ![SCREENS surface: four monitor cards (an unnamed i2c panel, two HP M32f, a Samsung Odyssey G91F) each with its current input and a button per input](../assets/flight-deck/screens.png)
 
 *SCREENS. Live capture from the running panel, 8 December 2026, with four monitors answering over DDC from the
@@ -96,7 +119,9 @@ not) and his disk. At the head of that column are three buttons, and the
 column shows the readings of the one chosen: Douglas himself, **Old Man
 Doug**, the laptop that does his acquisitions (jobs running, waiting, done
 and failed in the last day, what the job under way is doing and for how
-long, his lookups and watches, and the laptop's own health), or
+long, a row for each of his last five jobs by the id Douglas gives for it
+(its kind, how it stands, its times; never what it is about), his lookups
+and watches, and the laptop's own health), or
 **PhotoLab**, which is what the workstation's eGPU is called while it makes
 his pictures: its load, memory and temperature as the deck reads them under
 Linux and under Windows alike, the last hour of its load, and whether it is

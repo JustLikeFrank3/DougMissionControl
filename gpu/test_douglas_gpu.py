@@ -490,6 +490,54 @@ j = Job("room3", wav_of(2)).wait()
 check("an engine that is already loaded is not measured again", j.last()["t"], "done")
 idle()
 ENGINE.needs_mib, w.reserve_mib = None, None
+
+print("room in the machine's own memory")
+ENGINE.stop("test")
+ENGINE.needs_ram_mib, w.ram = 13500.0, lambda: 9000
+st, r = ask("POST", "/jobs", wav_of(2), headers={"X-Job": "ram", "X-Kind": "transcribe"})
+check("an engine is not started where the machine has not the memory for it",
+      (st, r["why"], ENGINE.running), (409, "no room", False))
+w.ram = lambda: 16000
+j = Job("ram2", wav_of(2)).wait()
+check("with the memory to be had, it is", j.last()["t"], "done")
+idle()
+w.ram = lambda: 9000
+j = Job("ram3", wav_of(2)).wait()
+check("an engine already in memory is not measured again", j.last()["t"], "done")
+idle()
+ENGINE.stop("test")
+w.ram = lambda: None
+j = Job("ram4", wav_of(2)).wait()
+check("where the memory cannot be read, nothing is refused for it", j.last()["t"], "done")
+idle()
+ENGINE.needs_ram_mib, w.ram = None, gpu.ram_available_mib
+check("the kernel's own figure is a number here, or nothing", isinstance(gpu.ram_available_mib(), (int, type(None))), True)
+import ctypes as _ctypes
+check("what Windows fills in is laid out as Windows lays it out (64 bytes, the free memory at 16)",
+      (_ctypes.sizeof(gpu.MemoryStatus), gpu.MemoryStatus.avail_phys.offset), (64, 16))
+
+print("two engines that stand apart are never in memory together")
+SECOND = gpu.Engine("second", ENGINE.argv, kinds=("second",), env=ENGINE.env, log=lambda m: None)
+w.engines["second"], w.kinds["second"] = SECOND, SECOND
+ENGINE.apart = SECOND.apart = True
+j = Job("apart1", wav_of(2)).wait()
+idle()
+check("the first is in memory after its job", (j.last()["t"], ENGINE.running, SECOND.running), ("done", True, False))
+j = Job("apart2", wav_of(2), kind="second").wait()
+idle()
+check("asked for the second, the first is ended before it starts",
+      (j.last()["t"], ENGINE.running, SECOND.running), ("done", False, True))
+j = Job("apart3", wav_of(2)).wait()
+idle()
+check("and the other way about", (j.last()["t"], ENGINE.running, SECOND.running), ("done", True, False))
+SECOND.apart = False
+j = Job("apart4", wav_of(2), kind="second").wait()
+idle()
+check("an engine that does not stand apart ends nobody", (j.last()["t"], ENGINE.running, SECOND.running),
+      ("done", True, True))
+SECOND.stop("test")
+del w.engines["second"], w.kinds["second"]
+ENGINE.apart = False
 CARD["line"] = "GPU-abc123, NVIDIA GeForce RTX 5060 Ti, 621.40, 16311, 4950, 11361, 3, 47"
 check("refusals are counted by reason", {k: w.counts["refused"].get(k, 0) > 0 for k in
                                          ("busy", "hold", "face", "yield", "no room", "no engine", "too large")},

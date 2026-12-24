@@ -6,6 +6,7 @@
 <title>Flight Deck</title>
 <link rel="stylesheet" href="deck.css">
 <link rel="stylesheet" href="memory-review.css">
+<link rel="stylesheet" href="gallery.css">
 </head>
 <body>
 <div id="fit">
@@ -129,6 +130,13 @@
             <button class="dglbar" id="dgl-tile">
               <span class="t-name">DOUGLAS</span>
               <span class="t-sub" id="dgl-tile-sub">—</span>
+            </button>
+            <!-- AI USAGE: the same kind of status line, one row down. Each
+                 plan's fullest allowance as a percentage; a tap opens the
+                 card (js/usage.js). It reads, and starts or stops nothing. -->
+            <button class="dglbar usebar" id="use-tile" data-state="none">
+              <span class="t-name">AI USAGE</span>
+              <span class="t-sub" id="use-tile-sub">—</span>
             </button>
           </div>
 
@@ -573,9 +581,12 @@
             <button data-tab="ntc">NOTICES <small id="dgl-ntc-count"></small></button>
             <button data-tab="sw">TOOLS <small id="dgl-sw-count"></small></button>
             <button data-tab="cam">CAMERAS <small id="dgl-cam-count"></small></button>
+            <button data-tab="wl">WALL-E <small id="dgl-wl-count"></small></button>
+            <button data-tab="bcn">BEACON <small id="dgl-bcn-count"></small></button>
             <button data-tab="mem">MEMORY <small id="dgl-mem-count"></small></button>
             <button data-tab="mt">MEETINGS <small id="dgl-mt-count"></small></button>
             <button data-tab="rl">RETRO LAB <small id="dgl-rl-count"></small></button>
+            <button data-tab="pl">PHOTOLAB <small id="dgl-pl-count"></small></button>
             <button data-tab="did">WHAT HE DID</button>
           </div>
           <div id="dgl-apv" hidden></div>
@@ -589,6 +600,14 @@
           <div class="dgl-ntc" id="dgl-sw" hidden></div>
           <div class="dgl-ntc" id="dgl-ch" hidden></div>
           <div class="dgl-ntc" id="dgl-cam" hidden></div>
+          <!-- WALL-E, the Shark vacuum: how he is, the rooms, CLEAN and DOCK
+               (held), PAUSE, a clean Douglas asked for, the switches and the
+               journal. The gateway on node1 keeps the rules. js/walle.js. -->
+          <div class="dgl-ntc" id="dgl-wl" hidden></div>
+          <!-- DougBeacon: the lamp that shows what he is doing. It follows
+               him by itself (dougbeacon, on this Pi); here the owner sees
+               what it shows and sets it by hand. js/dougbeacon-control.js. -->
+          <div class="dgl-ntc" id="dgl-bcn" hidden></div>
           <div class="dgl-mem" id="dgl-mem" hidden></div>
           <!-- Meetings recorded and written down on Douglas: read here,
                and what is proposed from one answered here. The panel has
@@ -597,6 +616,9 @@
           <!-- Retro Lab: the archive of old drives on Douglas, the drives
                connected to him, and the jobs. js/retro.js. -->
           <div class="dgl-ntc" id="dgl-rl" hidden></div>
+          <!-- PhotoLab: every picture Douglas has made, kept on Douglas
+               with how it was made. The owner's. js/gallery.js. -->
+          <div class="dgl-ntc" id="dgl-pl" hidden></div>
           <div class="dgl-did" id="dgl-did" hidden></div>
         </div>
 
@@ -894,6 +916,21 @@
             <span class="np-unit" id="np-unit"></span></div>
           <div class="np-hint" id="np-hint"></div>
           <div class="np-keys" id="np-keys"></div>
+        </div>
+      </div>
+
+      <!-- AI USAGE (js/usage.js): how much of the Claude and ChatGPT plans
+           is used and when each comes back. Opened from its line on DECK and
+           put away by the ✕, a touch beside it, or leaving DECK. The cards
+           are built at runtime from whatever providers deck-api names. -->
+      <div class="usemodal" id="use-modal" hidden>
+        <div class="use-box">
+          <div class="use-head">
+            <span class="use-title">AI USAGE</span>
+            <button class="nsx-close" id="use-close">✕</button>
+          </div>
+          <div class="use-cards" id="use-cards"></div>
+          <div class="use-foot" id="use-foot"></div>
         </div>
       </div>
 

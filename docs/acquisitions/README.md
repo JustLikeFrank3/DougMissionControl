@@ -9,8 +9,9 @@ old media in.
 | Web search (Brave Search API), run by the program before he answers | Deployed; met the real service in November 2026 | [research](research.md) |
 | Reddit search (official API, app-only) | Built and tested against a stand-in; waiting for Reddit to approve API access | [research](research.md) |
 | Imaging a drive on another machine into Retro Lab (`tools/retro-acquire.py`) | Deployed with Retro Lab; not yet used on real legacy hardware | [recovery](../recovery/README.md), [ADR 0019](../architecture/decisions/0019-acquisition-from-another-machine.md) |
-| Doug Shopping research worker for the 2012 MacBook Pro | Built and tested with recorded providers | [deployment](shopping.md) |
-| **DougAquisitions**: a dedicated research node and recovery station | **Planned** | below |
+| Doug Shopping research worker on Old Man Doug, the 2012 MacBook Pro (the DougAcquisitions node), and Douglas handing work to it | Deployed on the laptop since 2026-12-17 | [deployment and delegation](shopping.md), [ADR 0025](../architecture/decisions/0025-work-is-handed-to-a-worker-by-the-program.md) |
+| Which sources may be asked, by the worker and by `read_page`: the access policy and the approved registry | Written, tested against stand-ins, **not deployed** | [sources](sources.md) |
+| **DougAquisitions** as a recovery station | **Planned** | below |
 
 ## The rules that apply to every lookup
 
@@ -34,17 +35,16 @@ old media in.
   (`search {...}`), refusals included, with the rule that made it; what was
   asked is a keyed hash and a length, never the words.
 
-## DougAquisitions (planned)
+## DougAquisitions
 
-A 2012 MacBook Pro is to become a fleet node with two jobs:
+A 2012 MacBook Pro ("Old Man Doug") is a fleet node with two jobs:
 
 1. **An external research service** that Douglas delegates to, for example
    comparing products before a purchase. Douglas stays the one who talks,
-   remembers and recommends. The research node gathers material.
+   remembers and recommends. The research node gathers material, and never
+   buys. This part is deployed: see [Doug Shopping](shopping.md).
 2. **A recovery station** on its own drive, imaging old media into
    [Retro Lab](../recovery/README.md) through the existing acquisition path.
 
-The discovery and plan (hardware inventory, why Douglas's research has fallen
-short, and a proposed storage layout) are written but not yet merged. Nothing
-on the MacBook has been formatted, and nothing will be until the storage
-layout is approved.
+The laptop runs Ubuntu and the research worker. The recovery station is not
+written up here yet.
