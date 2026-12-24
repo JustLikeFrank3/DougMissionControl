@@ -1,7 +1,7 @@
 import { Alert } from 'react-native';
 /* Douglas.tsx — talk to him, see what he said, see what it costs. */
 
-import { ComponentRef, useRef, useState } from 'react';
+import { ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActionSheetIOS, Linking, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View,
 } from 'react-native';
@@ -12,15 +12,20 @@ import type { Douglas } from '../douglas';
 import { FaceView } from '../FaceView';
 import { douglasHead, meters } from '../lib/ask';
 import { jobLine, jobRows, jobShort } from '../lib/owner';
+import { pictureId, pictureIds } from '../lib/picture';
 import { pick } from '../photo';
 import { Btn, C, Card, Head, Linked, s as ui, T, Tone, toneColor } from '../ui';
 import { Approval } from './Approval';
+import { ChatPicture, keepPictures } from './ChatPicture';
 import { Crew } from './Crew';
 
-function ConversationLog({ turns, pending }: { turns: {role:string; text:string}[]; pending:string }) {
+function ConversationLog({ turns, pending }: { turns: {role:string; text:string; image?:string}[]; pending:string }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const atBottom = useRef(true);
   const shown = pending ? [...turns, {role:'user', text:pending}] : turns;
+  // A picture whose turn has left the log (another conversation, a deleted one) is let go of.
+  const wanted = pictureIds(turns).join(' ');
+  useEffect(() => { keepPictures(wanted ? wanted.split(' ') : []); }, [wanted]);
   return (
     <ScrollView ref={scroll} style={{maxHeight:360}} nestedScrollEnabled contentContainerStyle={{gap:8}}
       onContentSizeChange={() => { if (atBottom.current) scroll.current?.scrollToEnd({animated:false}); }}
@@ -28,13 +33,15 @@ function ConversationLog({ turns, pending }: { turns: {role:string; text:string}
         atBottom.current = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height < 24;
       }} scrollEventThrottle={64}>
       {shown.map((turn,i) => {
-        const me = turn.role === 'user';
-        return <View key={i} style={[st.turn, {alignSelf:me ? 'flex-end' : 'flex-start'}]}>
+        const me = turn.role === 'user', drawn = pictureId(turn);
+        return <View key={i} style={[st.turn, {alignSelf:me ? 'flex-end' : 'flex-start'}, !!drawn && {width:'88%'}]}>
           <T size={11} tone={me ? 'cy' : 'acc'}>{me ? 'You' : 'Douglas'}</T>
           <View style={[st.txt, me && {borderColor:C.cy, backgroundColor:'#142831'}]}>
             {/* A page he names can be tapped: what Old Man Doug found for him comes as addresses. */}
             {me ? <T selectable>{turn.text}</T> : <Linked selectable text={turn.text} />}
           </View>
+          {/* A picture he drew for this turn: a tap fills the screen with it, and it can be shared from there. */}
+          {drawn ? <ChatPicture id={drawn} /> : null}
         </View>;
       })}
     </ScrollView>
