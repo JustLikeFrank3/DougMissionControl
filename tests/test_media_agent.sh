@@ -156,6 +156,28 @@ check("desktop order", [(m["index"], m["position"], m["x"]) for m in got],
 if not got[0]["primary"] or got[1]["primary"]:
     failures.append(f"primary flag followed the wrong panel: {got}")
 
+# A wide panel set above two others begins at the same left edge as the
+# left-hand one below it, and is the one in the middle: a panel's place across
+# the desk is where its middle is. Sorted by left edge, the wide one came out
+# LEFT and the left-hand panel CENTER. Each card keeps its ddcutil ordinal.
+WIDE_ABOVE_TWO = [{"bus": "5", "model": "HP M32f FHD", "connector": "card1-HDMI-A-2"},
+                  {"bus": "6", "model": "HP M32f FHD", "connector": "card1-DP-8"},
+                  {"bus": "7", "model": "Odyssey G91F", "connector": "card1-DP-9"}]
+got = monitors_with("""DP-8 connected 1920x1080+0+1080 (normal left inverted right x axis y axis) 690mm x 390mm
+DP-9 connected primary 3840x1080+0+0 (normal left inverted right x axis y axis) 1190mm x 340mm
+HDMI-2 connected 1920x1080+1920+1080 (normal left inverted right x axis y axis) 690mm x 390mm
+""", WIDE_ABOVE_TWO)
+check("a wide panel above two is the one in the middle",
+      [(m["index"], m["position"], m["x"], m["y"]) for m in got],
+      [(1, "LEFT", 0, 1080), (2, "CENTER", 0, 0), (0, "RIGHT", 1920, 1080)])
+# Three in a row are told apart as before: their middles run as their left edges do.
+got = monitors_with("""DP-8 connected 1920x1080+0+0 (normal) 690mm x 390mm
+DP-9 connected primary 3840x1080+1920+0 (normal) 1190mm x 340mm
+HDMI-2 connected 1920x1080+5760+0 (normal) 690mm x 390mm
+""", WIDE_ABOVE_TWO)
+check("three in a row", [(m["index"], m["position"]) for m in got],
+      [(1, "LEFT"), (2, "CENTER"), (0, "RIGHT")])
+
 # Without a display server there is no honest answer for desktop position, so
 # it must be omitted rather than invented — the panel renders what arrives.
 got = monitors_with(None, BUSES)

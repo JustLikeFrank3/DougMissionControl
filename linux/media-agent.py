@@ -806,15 +806,22 @@ def monitors() -> dict:
         for k, v in geo.items():
             if v is not None:
                 rec[k] = v
-        # Sort by real desktop x where a compositor gave one, else by the
-        # operator's stated order. Kept off the payload either way.
-        rec["_order"] = order if order is not None else rec.get("x")
+        # Sort by where a compositor put the panel, else by the operator's
+        # stated order. A panel's place across the desk is where its middle
+        # is, not where it begins: a wide panel set above two others begins at
+        # the same left edge as the left-hand one, and is the one in the
+        # middle. Kept off the payload either way.
+        across = None
+        if geo.get("x") is not None:
+            across = geo["x"] + (geo.get("w") or 0) / 2
+        rec["_order"] = order if order is not None else across
         out.append(rec)
 
     # Order the cards the way the monitors are actually arranged, so the
     # leftmost panel is the leftmost card. ddcutil enumerates by I2C bus, which
     # bears no relation to how the desks are laid out — that ordering is what
-    # made the two HP panels come out reversed.
+    # made the two HP panels come out reversed. Sorted by left edge, a wide
+    # panel above the two came out LEFT and the left-hand panel CENTER.
     if out and all(m["_order"] is not None for m in out):
         out.sort(key=lambda m: (m["_order"], m.get("y", 0)))
         for label, m in zip(_position_labels(len(out)), out):
