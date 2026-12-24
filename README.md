@@ -125,7 +125,7 @@ flowchart LR
     subgraph WS["workstation · dual boot · RTX 5060 Ti"]
         AGENTS[boot / sim / media agents]
         FACE[avatar renderer]
-        GPUW[douglas-gpu<br/>pictures]
+        GPUW[douglas-gpu · pictures]
     end
     DV[dougvoice · Pi Zero 2 W]
     ACQ[dougacq · 2012 MacBook Pro<br/>research worker]
@@ -142,18 +142,17 @@ flowchart LR
     PIPE --> MEM
     PIPE --> TOOLS
     PIPE --> FACE
-    PIPE -- pictures --> GPUW
+    PIPE --> GPUW
     PIPE -- camera token --> RING
-    PIPE -- vacuum token --> DECK
-    DECK --> WALLE
-    WALLE -- SharkNinja cloud --> VAC
-    AG -- research jobs --> ACQ
-    BEACON -. reads his state .-> AG
+    DECK --> WALLE --> VAC
     BEACON --> LAMP
+    BEACON -. reads his state .-> AG
+    AG --> ACQ
 ```
 
-Every arrow between programs is token- or socket-guarded. The one exception
-is the lamp itself: a stock WLED device whose own API has no login, so
+Every arrow between programs is token- or socket-guarded. Douglas reaches
+the vacuum through deck-api, with a token of its own. The one exception is
+the lamp itself: a stock WLED device whose own API has no login, so
 anything on the house network can set it; the service that drives it can
 reach the lamp and Douglas and nothing else. The only endpoint published to
 the internet is ChatGPT's line, on which ChatGPT talks to Douglas and he may
