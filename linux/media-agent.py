@@ -252,11 +252,44 @@ class Handler(BaseHTTPRequestHandler):
 # ddcutil talks to the same VCP 0x60 the Windows side does.
 #
 # `ddcutil detect` is slow (it probes every I2C bus), so the bus list is
-# discovered once and cached; only the per-monitor input read repeats.
+# cached; only the per-monitor input read repeats. The list is detected again
+# when the kernel's own account of what is plugged in changes. Reading that
+# account costs a few small files under /sys/class/drm, so it is read on every
+# request; the detection it leads to runs on its own thread, and the request
+# that noticed is answered from the list it already has.
+#
+# The list only grows. Two things depend on that:
+#   - POST /monitor selects a monitor by its place in this list, and the panel
+#     holds that place on a card between polls. A place must go on meaning the
+#     same bus, or a button pressed just after a monitor left would command
+#     its neighbour.
+#   - A monitor sent to another input drops its hotplug line, so the kernel
+#     calls it disconnected, and yet it still answers DDC. That is the one way
+#     the panel can bring it back, so its bus has to be kept.
+# What is truly gone is left out of the answer instead: see monitors().
 
 MON_INPUTS = {"vga": 0x01, "dp1": 0x0F, "dp2": 0x10, "hdmi1": 0x11, "hdmi2": 0x12}
+DRM_DIR = Path("/sys/class/drm")
 _buses: list[dict] | None = None
+_buses_under: frozenset[str] = frozenset()    # _plugged() when _buses was detected
 _last_error: str | None = None
+
+# A monitor can be connected, as the kernel sees it, a moment before its I2C
+# bus answers, and one detection at that moment must not be the last word. So
+# a detection that leaves a connected connector unaccounted for is followed by
+# another look, this long after it. The looks are counted because the
+# difference can also be permanent (a laptop's own panel, a display on a USB
+# dock), and then every further look is a slow probe for nothing.
+_LOOK_AGAIN_S = (5.0, 20.0, 60.0)
+_looks = 0                          # looks spent on the account in _buses_under
+_look_at: float | None = None       # monotonic time the next one is due, if any
+# And never two detections closer together than this, whatever the kernel
+# says: a monitor hunting for a signal raises and drops its hotplug line every
+# few seconds, and each of those is a change.
+_LOOK_GAP_S = 5.0
+_look_from = 0.0                    # monotonic time before which none is started
+_looking: threading.Thread | None = None
+_look_lock = threading.Lock()
 
 # What each monitor DECLARES it has, cached, and never probed on the request
 # path. `ddcutil capabilities` is the slow call: the HP 32f refuses it outright
@@ -267,8 +300,10 @@ _last_error: str | None = None
 # list cannot change, so one attempt is enough. This mirrors
 # DdcBridge.CachedInputs on the Windows side deliberately — the two agents
 # publish the same shape, and they should reach it the same way.
+#
+# The cache is keyed by bus, and a bus can change hands: see _forget_inputs.
 _caps: dict[str, list[str] | None] = {}
-_caps_asked: set[str] = set()
+_caps_asked: dict[str, object] = {}     # bus -> the one asking whose answer counts
 _caps_lock = threading.Lock()
 
 # ddcutil emits the input list two different ways depending on version and on
@@ -324,15 +359,31 @@ def _cached_inputs(bus: str) -> list[str] | None:
             return _caps[bus]
         if bus in _caps_asked:
             return None                       # already in flight
-        _caps_asked.add(bus)
+        mine = _caps_asked[bus] = object()
 
     def probe() -> None:
         got = _declared_inputs(bus)
         with _caps_lock:
-            _caps[bus] = got
+            # Only if this is still the asking waited for. The bus may have
+            # been forgotten while this ran, and then the answer belongs to a
+            # monitor that is no longer on it.
+            if _caps_asked.get(bus) is mine:
+                _caps[bus] = got
 
     threading.Thread(target=probe, daemon=True, name="ddc-caps").start()
     return None
+
+
+def _forget_inputs(buses: set[str]) -> None:
+    """Drop what these buses declared, so each is asked again when next shown.
+
+    For a bus that a different monitor now sits on: what the one before it
+    declared would put the wrong buttons on the new one's card. An asking still
+    in flight for such a bus is disowned with it."""
+    with _caps_lock:
+        for bus in buses:
+            _caps.pop(bus, None)
+            _caps_asked.pop(bus, None)
 
 
 def _ddcutil(args: list[str], timeout: float = 10,
@@ -376,11 +427,130 @@ def _ddcutil(args: list[str], timeout: float = 10,
 _BUS_RE = re.compile(r"/dev/i2c-(\d+)")
 
 
-def _detect() -> list[dict]:
-    """Displays ddcutil can reach, cached — detection probes every I2C bus."""
+def _drm_status(connector: str) -> str:
+    """The kernel's word on one connector: "connected", "disconnected",
+    "unknown", or "" where it knows no connector of that name."""
+    try:
+        return (DRM_DIR / connector / "status").read_text().strip()
+    except OSError:
+        return ""
+
+
+def _plugged() -> frozenset[str]:
+    """What the kernel says is plugged in right now: each connected connector,
+    with a digest of the EDID it read there.
+
+    These are attributes the kernel already holds, so reading them probes no
+    bus and needs no privilege. The EDID is part of it so that one monitor
+    exchanged for another on the same cable is a change as well; by the
+    connector's name alone that would look like nothing happened."""
+    found = set()
+    try:
+        names = [p.name for p in DRM_DIR.glob("card*-*")]
+    except OSError:
+        return frozenset()
+    for name in names:
+        if _drm_status(name) != "connected":
+            continue
+        try:
+            edid = (DRM_DIR / name / "edid").read_bytes()
+        except OSError:
+            edid = b""
+        found.add(f"{name} {md5(edid).hexdigest()}")
+    return frozenset(found)
+
+
+def _unaccounted(found: list[dict], plugged: frozenset[str]) -> bool:
+    """Whether the kernel has something connected that this detection missed."""
+    names = {entry.split(" ")[0] for entry in plugged}
+    reached = {d["connector"] for d in found if d["connector"]}
+    if reached:
+        return bool(names - reached)
+    # An older ddcutil names no connector, which leaves only the count.
+    return len(found) < len(names)
+
+
+def _note(found: list[dict], plugged: frozenset[str]) -> None:
+    """Record what a detection was made under, and whether to look again."""
+    global _buses_under, _looks, _look_at, _look_from
+    with _look_lock:
+        if plugged != _buses_under:
+            _looks = 0                      # a new account gets its own looks
+        _buses_under = plugged
+        now = time.monotonic()
+        _look_from = now + _LOOK_GAP_S
+        if _unaccounted(found, plugged) and _looks < len(_LOOK_AGAIN_S):
+            _look_at = now + _LOOK_AGAIN_S[_looks]
+            _looks += 1
+        else:
+            _look_at = None
+
+
+def _look(plugged: frozenset[str]) -> None:
+    """Detect again and fold the result into the list, off the request path."""
     global _buses
+    found = _scan()
+    fresh = {d["bus"]: d for d in found}
+    was = _buses or []
+    # Every bus already known keeps its place, with what ddcutil says of it
+    # now where it says anything; buses it has not seen before go on the end.
+    now = [fresh.pop(d["bus"], d) for d in was] + list(fresh.values())
+    _forget_inputs({old["bus"] for old, new in zip(was, now)
+                    if old["model"] != new["model"]})
+    _buses = now
+    _note(found, plugged)
+
+
+def _look_if_due(plugged: frozenset[str]) -> None:
+    """Start a detection on its own thread if one is called for: the kernel's
+    account has changed since the last, or a further look has come due. Never
+    while one is running, and never inside the gap after one."""
+    global _looking
+    with _look_lock:
+        now = time.monotonic()
+        due = _look_at is not None and now >= _look_at
+        if not (due or plugged != _buses_under) or now < _look_from:
+            return
+        if _looking is not None and _looking.is_alive():
+            return
+        _looking = threading.Thread(target=_look, args=(plugged,),
+                                    daemon=True, name="ddc-detect")
+        _looking.start()
+
+
+def _detect() -> list[dict]:
+    """Displays ddcutil has reached, cached — detection probes every I2C bus.
+
+    The first detection is waited for, there being nothing to answer with
+    before it. Any later one is started here and not waited for: the caller
+    gets the list as it stands, and whoever asks after the detection has
+    finished gets the new one."""
+    global _buses
+    # Taken before the detection it is recorded with, so that a change while
+    # ddcutil was still probing is seen as a change by the next request.
+    plugged = _plugged()
     if _buses:
+        _look_if_due(plugged)
         return _buses
+    found = _scan()
+    with _look_lock:
+        if _buses:
+            # Another request's first detection finished while this one ran.
+            # Its list stands, so that no place in it changes.
+            return _buses
+        # Deliberately not caching an empty result. The unit starts at boot
+        # under linger, which can be before the i2c group or the GPU driver is
+        # ready — caching [] there would keep SCREENS dark until someone
+        # restarted the service, long after the machine had become perfectly
+        # capable.
+        _buses = found
+    if found:
+        _note(found, plugged)
+    return found
+
+
+def _scan() -> list[dict]:
+    """One `ddcutil detect`: the displays it reaches, in the order it gives."""
     found: list[dict] = []
     text = _ddcutil(["detect", "--brief"], timeout=25) or ""
     bus, model, conn = None, "", ""
@@ -415,12 +585,20 @@ def _detect() -> list[dict]:
             parts = s.split(":", 1)[1].split(":")
             model = parts[1].strip() if len(parts) > 1 else ""
     flush()
-    # Deliberately not caching an empty result. The unit starts at boot under
-    # linger, which can be before the i2c group or the GPU driver is ready —
-    # caching [] there would keep SCREENS dark until someone restarted the
-    # service, long after the machine had become perfectly capable.
-    _buses = found
     return found
+
+
+def _input_now(bus: str, quiet: bool = False) -> int | None:
+    """The input this bus reads back (VCP 0x60), or None if nothing answered."""
+    text = _ddcutil(["getvcp", "60", "--bus", bus, "--brief"], quiet=quiet) or ""
+    # brief form: "VCP 60 SNC x11"
+    parts = text.split()
+    if len(parts) >= 4 and parts[-1].startswith("x"):
+        try:
+            return int(parts[-1][1:], 16)
+        except ValueError:
+            return None
+    return None
 
 
 def _conn_key(name: str) -> str:
@@ -442,7 +620,7 @@ def _sysfs_mode(connector: str) -> tuple[int, int] | None:
     if not connector:
         return None
     try:
-        first = Path(f"/sys/class/drm/{connector}/modes").read_text().split("\n")[0]
+        first = (DRM_DIR / connector / "modes").read_text().split("\n")[0]
     except OSError:
         return None
     m = re.match(r"(\d+)x(\d+)", first.strip())
@@ -584,17 +762,24 @@ def monitors() -> dict:
     """
     out = []
     layout = _layout()
-    for i, disp in enumerate(_detect()):
-        raw, name = None, None
-        text = _ddcutil(["getvcp", "60", "--bus", disp["bus"], "--brief"]) or ""
-        # brief form: "VCP 60 SNC x11"
-        parts = text.split()
-        if len(parts) >= 4 and parts[-1].startswith("x"):
-            try:
-                raw = int(parts[-1][1:], 16)
-                name = next((k for k, v in MON_INPUTS.items() if v == raw), "other")
-            except ValueError:
-                raw = None
+    known = _detect()
+    for i, disp in enumerate(known):
+        conn = disp.get("connector") or ""
+        # Asked of the kernel only where ddcutil named the connector, and only
+        # a plain "disconnected" counts: no answer at all is not a statement.
+        unplugged = bool(conn) and _drm_status(conn) == "disconnected"
+        # A read that fails on a connector with nothing in it is not a fault,
+        # so it is kept out of the reason an empty SCREENS gives.
+        raw = _input_now(disp["bus"], quiet=unplugged)
+        if unplugged and raw is None:
+            # Not connected and not answering: unplugged, so no card. It keeps
+            # its place in the list, though, and is asked again on every poll.
+            # A monitor sent to another input looks the same to the kernel and
+            # may fall silent while it changes over, and its card has to come
+            # back by itself when it answers again.
+            continue
+        name = None if raw is None else next(
+            (k for k, v in MON_INPUTS.items() if v == raw), "other")
         rec = {
             # The ddcutil ordinal, NOT this monitor's place in the sorted list:
             # POST /monitor selects by it, so it has to survive the reordering
@@ -606,9 +791,10 @@ def monitors() -> dict:
             "input_raw": raw,
             "input": name,
             # Cached/background — never blocks this response. See _cached_inputs.
-            "inputs": _cached_inputs(disp["bus"]),
+            # Not asked of a monitor that has not answered yet: one that was
+            # plugged in a moment ago would refuse, and a refusal is kept.
+            "inputs": _cached_inputs(disp["bus"]) if raw is not None else None,
         }
-        conn = disp.get("connector") or ""
         # DRM knows the mode with no display server and no session, so
         # resolution is reported even when nothing will say where a panel sits.
         mode = _sysfs_mode(conn)
@@ -641,7 +827,9 @@ def monitors() -> dict:
     # An empty list is the one answer SCREENS cannot act on and cannot explain,
     # so say why. deck-api passes this through untouched and the panel renders
     # the surface from "monitors" alone, so the extra key costs nothing there.
-    return {"monitors": [], "reason": _last_error or "ddcutil reached no I2C bus"}
+    why = ("no monitor is plugged in or answering" if known
+           else "ddcutil reached no I2C bus")
+    return {"monitors": [], "reason": _last_error or why}
 
 
 # How long to wait before checking whether the desktop survived a switch.

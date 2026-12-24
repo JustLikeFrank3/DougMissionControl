@@ -10,8 +10,12 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 - "$repo_dir" <<'PY'
 import importlib.util
 import json
+import shutil
 import sys
+import tempfile
+import threading
 import time
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
     "media_agent", f"{sys.argv[1]}/linux/media-agent.py")
@@ -19,6 +23,13 @@ ma = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ma)
 
 failures = []
+
+# What the kernel says is plugged in is read from this directory in place of
+# /sys/class/drm. It stays empty until the section on monitors coming and
+# going fills it: the machine running this has monitors of its own, and they
+# are no part of any test.
+drmdir = Path(tempfile.mkdtemp())
+ma.DRM_DIR = drmdir
 
 # The capabilities probe spawns a background thread and is exercised on its own
 # at the end. Everywhere else it is stubbed off, so no probe races an assertion
@@ -299,7 +310,7 @@ check("caps, empty reply", caps(""), None)
 
 # The probe never blocks the response: the first call reports nothing and
 # starts the work, and a later poll gets the answer.
-ma._caps, ma._caps_asked = {}, set()
+ma._caps, ma._caps_asked = {}, {}
 ma._declared_inputs = lambda bus: ["dp1", "hdmi1"]
 check("first call does not block", real_cached_inputs("9"), None)
 for _ in range(200):
@@ -311,7 +322,7 @@ check("the probe lands in the cache", real_cached_inputs("9"), ["dp1", "hdmi1"])
 # A panel that refuses caches its refusal, so it is asked exactly once and
 # never again — the HP 32f takes about a minute to say no.
 asked = []
-ma._caps, ma._caps_asked = {}, set()
+ma._caps, ma._caps_asked = {}, {}
 ma._declared_inputs = lambda bus: asked.append(bus)
 real_cached_inputs("4")
 for _ in range(200):
@@ -321,6 +332,316 @@ for _ in range(200):
 real_cached_inputs("4")
 real_cached_inputs("4")
 check("a refusal is asked once, not every poll", asked, ["4"])
+
+# ── monitors coming and going while the agent runs ─────────────────────────
+# The list used to be detected once and kept for the life of the agent: a
+# monitor plugged in afterwards never got a card, and one unplugged kept its
+# card for good. The desk is stood in for twice over. What the kernel says is
+# plugged in is the directory made at the top of this file, and ddcutil is the
+# function below, which also keeps count of how often the slow detection runs.
+HP, SAMSUNG = "HP M32f FHD", "Odyssey G91F"
+attached = {}        # bus -> (connector, model): what a detection reaches
+answering = set()    # buses whose monitor reads back an input
+ran = []             # every ddcutil command, in order
+wrote = []           # every bus an input was written to
+hold = None          # an Event here keeps a detection running until it is set
+
+
+def ddcutil(args, timeout=10, quiet=False):
+    ran.append(args[0])
+    if args[0] == "detect":
+        if hold is not None:
+            hold.wait(5)
+        return "".join(
+            f"Display {n}\n   I2C bus:  /dev/i2c-{bus}\n"
+            f"   DRM connector:           {conn}\n"
+            f"   Monitor:                 XXX:{model}:SERIAL\n\n"
+            for n, (bus, (conn, model)) in enumerate(sorted(attached.items()), 1))
+    bus = args[args.index("--bus") + 1]
+    if args[0] == "getvcp":
+        return "VCP 60 SNC x11" if bus in answering else None
+    wrote.append(bus)
+    return "ok"
+
+
+def kernel(name, state="connected", edid=None):
+    """What the kernel says of one connector."""
+    d = drmdir / name
+    d.mkdir(exist_ok=True)
+    (d / "status").write_text(state + "\n")
+    (d / "edid").write_bytes((edid or name.encode()) if state == "connected" else b"")
+
+
+def plug(bus, conn, model, edid=None):
+    kernel(conn, edid=edid)
+    attached[bus] = (conn, model)
+    answering.add(bus)
+
+
+def unplug(bus):
+    kernel(attached.pop(bus)[0], "disconnected")
+    answering.discard(bus)
+
+
+def started():
+    """The agent as it is when it has just started, at a desk with nothing on it."""
+    shutil.rmtree(drmdir)
+    drmdir.mkdir()
+    attached.clear()
+    answering.clear()
+    ran.clear()
+    ma._buses, ma._buses_under, ma._last_error = None, frozenset(), None
+    ma._looks, ma._look_at, ma._look_from, ma._looking = 0, None, 0.0, None
+    ma._caps, ma._caps_asked = {}, {}
+
+
+def cards():
+    """One poll of GET /monitor: (index, desc, ddc) for each card."""
+    return [(m["index"], m["desc"], m["ddc"]) for m in ma.monitors()["monitors"]]
+
+
+def landed():
+    """Wait for the detection the last poll started, if it started one."""
+    if ma._looking is not None:
+        ma._looking.join(5)
+
+
+def until(cond):
+    for _ in range(200):
+        if cond():
+            return
+        time.sleep(0.01)
+
+
+def switched(index):
+    """The buses POST /monitor writes to for the card with this index."""
+    del wrote[:]
+    ma.monitor_switch("hdmi1", index)
+    return list(wrote)
+
+
+def no_display_server(*a, **k):
+    raise FileNotFoundError("no display server in this test")
+
+
+ma._ddcutil = ddcutil
+ma.subprocess.run = no_display_server
+ma.os.environ.pop("MON_ORDER", None)
+# No waiting between detections here; the two waits have checks of their own.
+ma._LOOK_GAP_S, ma._LOOK_AGAIN_S = 0.0, (0.0, 0.0, 0.0)
+
+started()
+plug("5", "card1-HDMI-A-2", HP)
+plug("6", "card1-DP-8", HP)
+kernel("card1-DP-9", "disconnected")
+two = [(0, HP, True), (1, HP, True)]
+three = two + [(2, SAMSUNG, True)]
+check("two monitors at the start", cards(), two)
+for _ in range(5):
+    cards()
+landed()
+check("the slow detection is not run again while nothing changes", ran.count("detect"), 1)
+
+# A third monitor is plugged in. The poll that notices must not wait for the
+# detection it starts, so the detection is held open to show that it does not.
+hold = threading.Event()
+plug("7", "card1-DP-9", SAMSUNG)
+check("the poll that notices a new monitor is answered from the list it has", cards(), two)
+until(lambda: ran.count("detect") == 2)
+check("and has started a detection",
+      ma._looking is not None and ma._looking.is_alive(), True)
+for _ in range(5):
+    cards()
+check("polls during a detection do not start another", ran.count("detect"), 2)
+hold.set()
+landed()
+hold = None
+check("a monitor plugged in after the start gets a card", cards(), three)
+for _ in range(5):
+    cards()
+landed()
+check("and one detection was enough for it", ran.count("detect"), 2)
+
+# One is unplugged. The cards that stay keep their numbers: POST /monitor
+# selects by number, and the panel holds the number between polls.
+unplug("6")
+check("an unplugged monitor loses its card, and the others keep their numbers",
+      cards(), [(0, HP, True), (2, SAMSUNG, True)])
+landed()
+check("it is still gone once the detection has run",
+      cards(), [(0, HP, True), (2, SAMSUNG, True)])
+check("each card that stayed still commands its own bus",
+      [switched(0), switched(2)], [["5"], ["7"]])
+plug("6", "card1-DP-8", HP)
+cards()
+landed()
+check("plugged in again, it has its card and its number back", cards(), three)
+
+# A monitor sent to another input drops its hotplug line: the kernel calls it
+# disconnected and ddcutil may stop listing it, and yet it answers. Its card is
+# the only way to bring it back from the panel.
+kernel("card1-DP-8", "disconnected")
+del attached["6"]
+cards()
+landed()
+check("a monitor sent to another input keeps its card", cards(), three)
+check("and can be brought back", switched(1), ["6"])
+answering.discard("6")
+check("while it answers nothing it has no card",
+      cards(), [(0, HP, True), (2, SAMSUNG, True)])
+landed()
+before = ran.count("detect")
+answering.add("6")
+check("answering again, it is back though the kernel has said nothing", cards(), three)
+landed()
+check("and it took no detection", ran.count("detect"), before)
+
+for bus in ("5", "7"):
+    unplug(bus)
+answering.discard("6")
+check("with every monitor gone the list is empty and says why", ma.monitors(),
+      {"monitors": [], "reason": "no monitor is plugged in or answering"})
+landed()
+before = ran.count("detect")
+for _ in range(5):
+    ma.monitors()
+landed()
+check("and an empty desk is not probed on every poll", ran.count("detect"), before)
+
+# The rule from the top of this file still holds when the kernel sees a
+# monitor that ddcutil cannot reach yet: an empty detection is not kept.
+started()
+kernel("card1-HDMI-A-2")
+check("nothing reached yet", (ma._detect(), ma._detect()), ([], []))
+check("an empty detection is not kept: every request tries again", ran.count("detect"), 2)
+attached["5"] = ("card1-HDMI-A-2", HP)
+check("so the first detection that reaches a monitor has it", ma._detect(),
+      [{"bus": "5", "model": HP, "connector": "card1-HDMI-A-2"}])
+
+# Connected, as the kernel sees it, a moment before its bus answers.
+started()
+plug("5", "card1-HDMI-A-2", HP)
+kernel("card1-DP-9")
+check("a monitor whose bus does not answer yet has no card", cards(), [(0, HP, True)])
+plug("7", "card1-DP-9", SAMSUNG)       # now it answers; the kernel's account is unchanged
+cards()
+landed()
+check("a later look finds it", (cards(), ran.count("detect")),
+      ([(0, HP, True), (1, SAMSUNG, True)], 2))
+
+started()
+plug("5", "card1-HDMI-A-2", HP)
+kernel("card1-DP-9")                   # connected for good, on no bus ddcutil reaches
+for _ in range(10):
+    cards()
+    landed()
+check("a connector ddcutil never reaches is looked for a few times, not for ever",
+      ran.count("detect"), 1 + len(ma._LOOK_AGAIN_S))
+
+started()
+ma._LOOK_AGAIN_S = (3600.0,)
+plug("5", "card1-HDMI-A-2", HP)
+kernel("card1-DP-9")
+for _ in range(5):
+    cards()
+    landed()
+check("the next look waits until it is due", ran.count("detect"), 1)
+ma._look_at = 0.0                      # the hour has passed
+cards()
+landed()
+check("and is made when it is", ran.count("detect"), 2)
+ma._LOOK_AGAIN_S = (0.0, 0.0, 0.0)
+
+# A monitor hunting for a signal raises and drops hotplug every few seconds.
+started()
+ma._LOOK_GAP_S = 3600.0
+plug("5", "card1-HDMI-A-2", HP)
+cards()
+plug("7", "card1-DP-9", SAMSUNG)
+for _ in range(5):
+    cards()
+    landed()
+check("two detections are never closer together than the gap", ran.count("detect"), 1)
+ma._look_from = 0.0                    # the gap has passed
+cards()
+landed()
+check("and the change is not lost for having waited",
+      cards(), [(0, HP, True), (1, SAMSUNG, True)])
+ma._LOOK_GAP_S = 0.0
+
+started()
+plug("5", "card1-HDMI-A-2", HP)
+kernel("card1-DP-10", "disconnected")
+kernel("card2-Writeback-1", "unknown")
+(drmdir / "card1").mkdir()
+(drmdir / "version").write_text("drm 1.1.0\n")
+(drmdir / "card1-DP-11").mkdir()          # a connector the kernel says nothing of
+for _ in range(5):
+    cards()
+    landed()
+check("empty connectors, and what is no connector at all, are nobody's monitor",
+      (cards(), ran.count("detect")), ([(0, HP, True)], 1))
+
+# What a monitor declares is kept by bus, and a bus can change hands. The HP
+# here takes its time to refuse, as the real one does.
+declared = {HP: None, SAMSUNG: ["dp1", "hdmi1"]}
+asked = []
+slow = threading.Event()
+
+
+def declared_inputs(bus):
+    model = attached[bus][1]
+    asked.append((bus, model))
+    if model == HP:
+        slow.wait(5)
+    return declared[model]
+
+
+ma._cached_inputs = real_cached_inputs
+ma._declared_inputs = declared_inputs
+started()
+plug("6", "card1-DP-8", HP)
+ma.monitors()                          # asks the HP, which is still thinking
+until(lambda: asked == [("6", HP)])
+# Exchanged for another monitor on the same cable, with no poll in between:
+# the connector's name is the same, and only the EDID says so.
+plug("6", "card1-DP-8", SAMSUNG, edid=b"another monitor")
+ma.monitors()
+landed()
+ma.monitors()                          # the bus is asked again
+until(lambda: "6" in ma._caps)
+got = ma.monitors()["monitors"][0]
+check("a monitor exchanged on the same cable is noticed, and asked what it has",
+      (got["desc"], got["inputs"], asked),
+      (SAMSUNG, ["dp1", "hdmi1"], [("6", HP), ("6", SAMSUNG)]))
+slow.set()                             # the first monitor's refusal arrives at last
+for t in threading.enumerate():
+    if t.name == "ddc-caps":
+        t.join(5)
+check("a late answer from the monitor that left does not replace it",
+      ma._caps.get("6"), ["dp1", "hdmi1"])
+
+started()
+del asked[:]
+plug("5", "card1-HDMI-A-2", SAMSUNG)
+ma.monitors()
+until(lambda: "5" in ma._caps)
+kernel("card1-DP-9")
+attached["7"] = ("card1-DP-9", SAMSUNG)     # plugged in and listed, not answering yet
+ma.monitors()
+landed()
+check("a monitor that does not answer yet has a card that says so",
+      cards(), [(0, SAMSUNG, True), (1, SAMSUNG, False)])
+check("but is not asked what it has until it answers", asked, [("5", SAMSUNG)])
+answering.add("7")
+ma.monitors()
+until(lambda: "7" in ma._caps)
+check("then it is asked, and the monitor that was there all along is not asked twice",
+      (asked, [m["inputs"] for m in ma.monitors()["monitors"]]),
+      ([("5", SAMSUNG), ("7", SAMSUNG)], [["dp1", "hdmi1"], ["dp1", "hdmi1"]]))
+
+ma._cached_inputs = lambda bus: None
+ma.subprocess.run = subprocess_run_real
 
 # ── audio spectrum ─────────────────────────────────────────────────────────
 # The band mapping exists twice - here and in AudioBridge.cs - because the
