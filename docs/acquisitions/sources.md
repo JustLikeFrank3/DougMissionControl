@@ -1,8 +1,8 @@
 # Which sources may be asked
 
-Old Man Doug is a research worker. Shopping is one of the things he researches, not the only one. One table says which sources he may ask and how: `douglas/shopping/policy.py`. Nothing else decides it. His page reader asks it at every address, his research before a page is spent, his API adapters before they ask anything, and Douglas's own page reader asks the same table.
+**Status:** Deployed, not validated: on Douglas, the laptop and node1 since 24 December 2026. The worker has done a study handed to it directly; a study asked of Douglas in conversation does not reach it yet. See the [status legend](../README.md#status-legend).
 
-Nothing described here is deployed.
+Old Man Doug is a research worker. Shopping is one of the things he researches, not the only one. One table says which sources he may ask and how: `douglas/shopping/policy.py`. Nothing else decides it. His page reader asks it at every address, his research before a page is spent, his API adapters before they ask anything, and Douglas's own page reader asks the same table.
 
 ## How a source stands
 

@@ -95,9 +95,21 @@ dougbeacon/dougbeacon.py the lamp's driver on node1: reads Douglas's state, deci
 dougbeacon/wled.py       a WLED lamp over its JSON API: a look, health, snapshot; knows
                          nothing of Douglas, so another light is another file like it
 dougbeacon/setup.sh      installs it on node1: user, unit, the two addresses it may reach
+dougring/dougring.py     the camera broker on node1: Ring's official platform, a look on
+                         request, nothing kept (dougring/setup.sh installs it)
+walle/walle.py           Mission Control's one door to WALL-E, the robot vacuum: listens to
+                         what the bridge reports, and is asked over a Unix socket
+walle/bridge.py          runs shark2mqtt (walle/upstream/, one commit, unchanged) inside
+                         Mission Control's rules
+walle/egress.py          the bridge's only way out of the machine
+walle/discover.py        read-only: the robot's record at its maker, run by the owner
+walle/setup.sh           installs his services on node1, every command switch off
+dougacq/install.sh       the 2012 MacBook Pro's two systems (docs/DOUGACQUISITIONS-PLAN.md);
+                         dougacq/wifi.sh joins it to a network, the password asked for
 dougvoice/setup.sh       Pi Zero 2 W + Whisplay HAT → DougVoice, Douglas's satellite
 dougvoice/dougvoice.py   :10700 Wyoming satellite launcher, and the LCD/LED/button face
-tests/                   shell tests for the above — `bash tests/test_*.sh`
+tests/                   shell tests for the above —
+                         `for t in tests/test_*.sh; do bash "$t"; done`
 phone/                   the deck as an iOS app (Expo, TypeScript) — phone/README.md
 pi/push-setup.sh         gives deck-api the key for Apple's push service, for the app's notifications
 

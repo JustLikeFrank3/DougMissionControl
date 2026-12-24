@@ -1,5 +1,7 @@
 # The card studio
 
+**Status:** Deployed: `douglas-studio` has run on Douglas since 21 December 2026, with the workstation's worker painting for it under Linux. The Windows side is built and has not been run. See the [status legend](../README.md#status-legend).
+
 Douglas makes a greeting card from a photograph: the people and animals in
 it stay exactly as they are, a scene of his own is painted around them, and
 the words are set as type. He is the creative director. The program keeps

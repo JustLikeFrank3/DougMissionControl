@@ -1,7 +1,7 @@
 # WALL-E: the interfaces
 
-**Status:** Planned. See the [status legend](../README.md#status-legend).
-Built on the branch `claude/walle`, installed nowhere. The design, the reasons and what the
+**Status:** Deployed, not validated: installed on 19 December 2026 with every switch off, and no command has been sent to him yet. See the [status legend](../README.md#status-legend).
+The design, the reasons and what the
 owner decided are in [fleet/walle.md](../fleet/walle.md). This page is the
 reference for the three places WALL-E can be asked for something: the
 gateway's own door, Mission Control's routes, and Douglas's five tools.

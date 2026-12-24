@@ -1,5 +1,7 @@
 # Vector artwork: Douglas's drawing board
 
+**Status:** Deployed on Douglas and on the panel since 21 December 2026. Not yet tried in the phone's chat or on a real iPhone. See the [status legend](../README.md#status-legend).
+
 Douglas can write a picture as SVG. Before this, a drawing he wrote went
 into his reply as code: the person saw raw XML, and a reply has room for
 about two thousand characters of it. The first Christmas card he wrote that

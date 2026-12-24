@@ -37,12 +37,15 @@ search", and 72 of 72 for memory requests. The figures are on each page.
 |---|---|---|---|
 | Conversations | Several kept conversations, resumed after restarts, summarised past the context window | Deployed | [conversations](conversations.md) |
 | Lookups and search | Weather, news, Wikipedia, read a page, Brave web search, Reddit | Deployed; Reddit awaiting API approval | [research](../acquisitions/research.md) |
-| Shopping research | Owner-only product, listing, price and fit research with jobs and watches | Optional service | [Doug Shopping](../acquisitions/shopping.md) |
+| Research handed to a worker | Owner-only product, listing, price and fit research with jobs and watches, done by Old Man Doug, the laptop | Deployed; a study asked of Douglas does not reach the worker yet | [Doug Shopping](../acquisitions/shopping.md), [sources](../acquisitions/sources.md) |
 | Owner's records | Read the owner's jobContext MCP server; writes only on a yes | Deployed | [owner records](owner-records.md) |
 | Workshop | Clone GitHub repos, answer from code, fix issues as fenced jobs, push on a yes | Deployed; no real push made yet | [workshop](workshop.md) |
-| PhotoLab gallery | Every picture he makes kept for good with how it was made; found and shown again without redrawing | Built and tested | [gallery](photolab-gallery.md) |
-| Vision | See photos, zoom into the part asked about, draw (FLUX.1 schnell), edit (FLUX.1 Kontext) | Deployed | [vision](vision.md) |
+| PhotoLab gallery | Every picture he makes kept for good with how it was made; found and shown again without redrawing | Deployed | [gallery](photolab-gallery.md) |
+| Card studio | A greeting card from a photograph: the people and animals stay as they are, a scene is painted around them, the words are set as type | Deployed | [card studio](studio.md) |
+| Drawing board | A drawing written as SVG: checked, never repaired, kept with its source | Deployed; not yet tried in the phone's chat | [drawing board](artwork.md) |
+| Vision | See photos, zoom into the part asked about, draw (FLUX.1 schnell, or FLUX.1 Krea on the workstation's card), edit (FLUX.1 Kontext) | Deployed | [vision](vision.md), [the card](../inference/workstation-gpu.md) |
 | Cameras | Look through Ring cameras on demand; nothing kept | Deployed | [DougRing](dougring.md) |
+| The vacuum | Five narrow tools for WALL-E (status, rooms, clean, pause, dock), a yes in front of every clean | Deployed, not validated: every switch is off | [WALL-E](walle.md), [design](../fleet/walle.md) |
 | Lines | Open WebUI, VS Code (Continue, including agent mode), MCP, ChatGPT | Deployed | [lines](lines.md) |
 | Self-knowledge | A live capability list with five readings each | Deployed | [capabilities](capabilities.md) |
 | Fleet sight and notices | Reads the fleet and his own vitals; rule-based notices | Deployed | [observability](../operations/observability.md) |
@@ -66,6 +69,9 @@ them accurately.
 - [The workshop](workshop.md)
 - [Vision](vision.md)
 - [The PhotoLab gallery](photolab-gallery.md)
+- [The card studio](studio.md)
+- [The drawing board](artwork.md)
+- [WALL-E: the interfaces](walle.md)
 - [Owner's records](owner-records.md)
 - [DougRing](dougring.md)
 - [Capabilities, as found](capabilities.md)

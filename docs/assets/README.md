@@ -72,7 +72,7 @@ kept with the code that uses it.
 | jobContext | The frame shows a third-party Grafana wallboard that is not part of this repo. |
 | MEETINGS | Private: the list names people and work outside this project. Not published, even with the titles covered. |
 | CAMERAS | It would show the inside and outside of a home. |
-| DougAquisitions | Planned; nothing runs yet. |
+| DougAcquisitions | No capture taken yet. The research worker runs; the recovery station is planned. |
 | The iOS app | Needs the Mac it is built on. |
 
 ## Adding a picture

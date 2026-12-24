@@ -1,6 +1,6 @@
 # The PhotoLab gallery
 
-**Status:** Built and tested. Not deployed. See the [status legend](../README.md#status-legend).
+**Status:** Deployed: `douglas-gallery` has run on Douglas since 18 December 2026, and its pages are on the panel. See the [status legend](../README.md#status-legend).
 
 A picture Douglas makes is kept for good, with what is known about how it
 was made, in a store of its own. It does not depend on the conversation it
