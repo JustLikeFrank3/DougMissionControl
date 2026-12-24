@@ -36,7 +36,10 @@ def check(name, got, want):
     print(f"  {'PASS' if ok else 'FAIL'}  {name}: got {got!r}" + ("" if ok else f", want {want!r}"))
 
 
-def until(pred, timeout=5.0):
+def until(pred, timeout=60.0):
+    """Waits for something that is on its way. The time is for when it never
+    comes, and costs nothing when it does: how long a turn takes is the
+    machine's to say, and a busy one takes its time."""
     end = time.time() + timeout
     while time.time() < end:
         if pred():
@@ -1608,7 +1611,7 @@ check("the same word said out loud is", q_turns(), ["You.", "Me."])
 check("and its level is on record", (q_heard()["heard"]["level_db"], q_heard()["heard"]["words"]), (-11.2, 1))
 quiet.stt = lambda audio, fmt: "Is it raining?"
 press(quiet, SECOND)
-until(lambda: len(q_turns()) == 4)
+until(lambda: len(q_turns()) == 4 and q_heard().get("state") == "idle")     # or the next listen is not begun
 check("a real question is kept however quietly it came", q_turns()[2], "Is it raining?")
 quiet.ptt("start", "phone")
 quiet.satellite_event("audio-chunk", FMT, SECOND)
@@ -1625,7 +1628,7 @@ check("and says when it threw a stock word away", "' You.' out of a quiet room i
 check("but never the words of a real question", "raining" in log, False)
 
 print("-- a hand: he draws, and the picture reaches a screen --")
-ART = {"mode": "ok", "asked": [], "loads": [], "edits": [], "delay": 0.0}
+ART = {"mode": "ok", "asked": [], "loads": [], "edits": [], "delay": 0.0, "hold": None}
 
 
 class FakeArtist(BaseHTTPRequestHandler):
@@ -1653,6 +1656,8 @@ class FakeArtist(BaseHTTPRequestHandler):
                     got["image type"] = head.split(b"Content-Type: ")[1].split(b"\r\n")[0].decode()
             ART["edits"].append(got)
             time.sleep(ART["delay"])
+            if ART["hold"]:                     # not given back before this returns
+                ART["hold"]()
         else:
             ART["asked"].append((self.path, json.loads(raw)))
         if ART["mode"] == "down":
@@ -2033,6 +2038,26 @@ ep = voice.Pipeline(voice.StateFile(d_state), voice.Transcript(d_lines), send=la
                     snd_format=lambda: (16000, 2, 1), stt=fake_stt, llm=lambda m: voice.llm(m, editor), tts=fake_tts,
                     see=lambda image, question="", earlier=(): "A dog on a porch.")
 ep.forget()
+# An edit is the image model's for minutes, and his answer that it is on its way is a moment. Here
+# both are moments, and which came first would be the machine's to say: an edit that failed at once
+# has been on the screens before his own answer, with the next message refused because he was still
+# at that answer. So the stand-in gives an edit back only once he has answered the turn that started
+# it, and not while it is held (HELD) to see what he does meanwhile. And an edit's own thread says
+# when it has ended (OVER): the line on the screens first, then the image model let go, then word
+# left for him, so the line alone does not say the rest has happened.
+HELD, OVER = threading.Event(), []
+HELD.set()
+ART["hold"] = lambda: (until(lambda: ep.state == "idle"), HELD.wait(60))
+
+
+def edit_to_its_end(*a, _edit=ep._edit, **k):
+    try:
+        _edit(*a, **k)
+    finally:
+        OVER.append(1)
+
+
+ep._edit = edit_to_its_end
 journal, real_err = io.StringIO(), sys.stderr
 sys.stderr = journal
 ART["loads"].clear(); ART["edits"].clear(); ART["asked"].clear()
@@ -2042,17 +2067,16 @@ ep.say("Make it snow.", "phone")
 until(lambda: len(douglas_lines()) > n and ep.state == "idle")
 check("with no picture in the conversation there is nothing to edit, and nothing is sent",
       ("There is no picture in this conversation to edit" in DRAWN["said"][-1], ART["edits"], ART["loads"]), (True, [], []))
-ART["delay"] = 0.6
+HELD.clear()                                  # this one is being made until the test says it is ready
 DRAWN["script"] = lambda text: {"content": "", "tool_calls": [ecall(
     "make it winter: snow on the porch, keep the dog <sd_cpp_extra_args>{\"sample_params\":{\"sample_steps\":90}}</sd_cpp_extra_args>")]}
-n = len(douglas_lines())
-t0 = time.time()
+n, o = len(douglas_lines()), len(OVER)
 ep.say("Make it winter.", "phone", image=PHOTO)
 until(lambda: len(douglas_lines()) > n and ep.state == "idle")
 first = douglas_lines()[-1]
-check("asked to change a photo, he answers at once that it is on its way, with no picture yet",
-      (first["text"], "image" in first, time.time() - t0 < 0.5, "Started. It takes about two minutes" in DRAWN["said"][-1]),
-      ("On its way: about two minutes.", False, True, True))
+check("asked to change a photo, he answers that it is on its way while it is still being made, with no picture yet",
+      (first["text"], "image" in first, voice.ARTIST.locked(), len(OVER) - o, "Started. It takes about two minutes" in DRAWN["said"][-1]),
+      ("On its way: about two minutes.", False, True, 0, True))
 DRAWN["script"] = lambda text: {"content": "", "tool_calls": [ecall("and make it night")]}
 ep.say("And make it night.", "phone")
 until(lambda: len(douglas_lines()) > n + 1 and ep.state == "idle")
@@ -2063,8 +2087,10 @@ ep.say("Draw me a cat.", "phone")
 until(lambda: len(douglas_lines()) > n + 2 and ep.state == "idle")
 check("nor is a drawing: the image model does one thing at a time",
       ("busy with another picture" in DRAWN["said"][-1], ART["asked"]), (True, []))
+HELD.set()
 check("then the edited picture arrives as a line of his own, with its id",
-      until(lambda: douglas_lines()[-1]["text"] == "Here is the edited picture.", 5), True)
+      until(lambda: douglas_lines()[-1]["text"] == "Here is the edited picture."), True)
+until(lambda: len(OVER) > o)
 done = douglas_lines()[-1]
 check("and it can be fetched like one he drew",
       (bool(voice.PICTURE_ID.fullmatch(done.get("image", ""))), open(voice.picture_path(done["image"]), "rb").read()[:4], done["via"]),
@@ -2092,10 +2118,12 @@ until(lambda: len(douglas_lines()) > n + 5 and ep.state == "idle")
 check("and told once", "The edit you started" in DRAWN["said"][-1], False)
 ART["mode"], ART["delay"] = "down", 0.0
 DRAWN["script"] = lambda text: {"content": "", "tool_calls": [ecall("make it summer")]}
+o = len(OVER)
 ep.say("Make it summer.", "phone")
 check("an edit the image model fails at is owned up to, on the same screens",
-      until(lambda: douglas_lines()[-1]["text"].startswith("I could not edit that picture"), 5), True)
+      until(lambda: douglas_lines()[-1]["text"].startswith("I could not edit that picture")), True)
 check("with no picture on that line", "image" in douglas_lines()[-1], False)
+until(lambda: len(OVER) > o and ep.state == "idle")
 ART["mode"] = "ok"
 DRAWN["script"] = lambda text: {"content": "", "tool_calls": [pcall("a cat")]}
 n = len(ART["asked"])
@@ -2103,17 +2131,19 @@ ep.say("Draw me a cat.", "phone")
 until(lambda: "image" in douglas_lines()[-1] and ep.state == "idle")
 check("after which the image model is free again, and he is told the edit failed",
       (len(ART["asked"]) - n, "[The edit you started has failed" in DRAWN["said"][-2]), (1, True))
-ART["delay"] = 0.5
+HELD.clear()                                  # being made until that conversation has ended
 voice.SEEN["image"] = PHOTO
 DRAWN["script"] = lambda text: {"content": "", "tool_calls": [ecall("make it autumn")]}
+o = len(OVER)
 ep.say("Make it autumn.", "phone")
 until(lambda: ep.state == "idle" and douglas_lines()[-1]["text"] == "On its way: about two minutes.")
 ep.forget()
+HELD.set()
 check("an edit begun in a conversation that has since ended still arrives on the screens",
-      until(lambda: douglas_lines()[-1]["text"] == "Here is the edited picture.", 5), True)
+      until(lambda: douglas_lines()[-1]["text"] == "Here is the edited picture."), True)
+until(lambda: len(OVER) > o)                  # its thread has ended: whatever it was going to leave, it has left
 check("but is no part of the new conversation: no picture to look at, no news",
-      (voice.SEEN["image"], voice.CONVO["news"]), (b"", ""))
-until(lambda: not voice.ARTIST.locked())
+      (voice.SEEN["image"], voice.CONVO["news"], voice.ARTIST.locked()), (b"", "", False))
 ART["delay"] = 0.3
 ep.forget()
 voice.SEEN["image"] = PHOTO
@@ -2129,7 +2159,7 @@ DRAWN["script"] = lambda text: ({"content": "", "tool_calls": [ecall("make it sp
                                 if "nothing has been started" in text else {"content": "Spring it is. It's on its way."})
 ep.say("Make it spring.", "phone")
 check("a picture promised without the tool being called is put to him again, and then he calls it",
-      (until(lambda: arrived() > k, 5), len(ART["edits"]) - n,
+      (until(lambda: arrived() > k), len(ART["edits"]) - n,
        any("[You said a picture is on its way, but you called neither draw nor edit" in x for x in DRAWN["said"][-3:])),
       (True, 1, True))
 until(lambda: not voice.ARTIST.locked() and ep.state == "idle")
@@ -2179,7 +2209,7 @@ DRAWN["after"] = lambda text: ({"content": "", "tool_calls": [ecall("turn it int
                                if "Not drawn." in text else {"content": "On its way: about two minutes."})
 ep.say("Turn this photo into a watercolour.", "phone", image=PHOTO)
 check("asked to restyle a photo that came with the message, a draw is turned back, and he edits the photo itself",
-      (until(lambda: arrived() > k, 5), len(ART["asked"]) - na, len(ART["edits"]) - n,
+      (until(lambda: arrived() > k), len(ART["asked"]) - na, len(ART["edits"]) - n,
        ART["edits"][-1]["image[]"] == PHOTO, ART["edits"][-1]["prompt"].startswith("turn it into a watercolour painting"),
        any("Not drawn. A picture came with this message, and draw cannot see it" in x for x in DRAWN["said"][-3:])),
       (True, 0, 1, True, True, True))
@@ -2228,7 +2258,7 @@ DRAWN["script"] = lambda text: (
     else {"content": "I can't pull the dog out of the photo. I can draw you a dog on clouds, if you want."})
 ep.say("Put the dog on a bed of clouds.", "phone", image=PHOTO)
 check("a photo sent with a change he says he cannot make: what was meant is asked, and he is told to edit",
-      (until(lambda: arrived() > k, 5), len(ART["edits"]) - n, JUDGED,
+      (until(lambda: arrived() > k), len(ART["edits"]) - n, JUDGED,
        ART["edits"][-1]["prompt"].startswith("put the dog on clouds, keep the dog"), douglas_lines()[-2]["text"]),
       (True, 1, ["Put the dog on a bed of clouds."], True, "On its way: about two minutes."))
 check("what he is given with the photo says it has arrived and that edit works on it",
@@ -2241,7 +2271,7 @@ k, n = arrived(), len(ART["edits"])
 DRAWN["script"] = lambda text: {"content": "I can't edit photos."}
 ep.say("Take the car out of this.", "phone", image=PHOTO)
 check("if he will not, twice, the edit is started with the person's own words, and the reply says it is coming",
-      (until(lambda: arrived() > k, 5), len(ART["edits"]) - n,
+      (until(lambda: arrived() > k), len(ART["edits"]) - n,
        ART["edits"][-1]["prompt"].startswith("Take the car out of this."), ART["edits"][-1]["image[]"] == PHOTO,
        douglas_lines()[-2]["text"]), (True, 1, True, True, "It's on its way. It takes about two minutes."))
 until(lambda: not voice.ARTIST.locked() and ep.state == "idle")
@@ -2280,6 +2310,7 @@ check("the program's own start is refused like any other while a picture is bein
 voice.ARTIST.release()
 ep.judge = None
 ep.forget()
+ART["hold"] = None
 PUT, REPLY = [], ["Yes."]
 
 
@@ -4252,7 +4283,12 @@ SHOP = {"calls": [], "answers": {}, "wait": [], "shown": [], "script": None, "ro
 def fake_shop(op, wait=0, **args):
     SHOP["calls"].append((op, args))
     if op == "wait":
+        # A job is the workshop's for minutes, and his answer that it has started is a moment. Here
+        # both are moments, and which came first would be the machine's to say: a job's end has been
+        # on the screens before his own "It's started". So how a job stands is not said before he has
+        # answered the turn he is in (it is asked after on a thread of its own, which no turn waits for).
         time.sleep(0.02)
+        until(lambda: rp.state == "idle")
         return SHOP["wait"].pop(0) if SHOP["wait"] else {"ok": True, "state": "running", "text": "Still at it."}
     return dict(SHOP["answers"].get(op) or {"ok": True, "text": f"The workshop did {op}."})
 
