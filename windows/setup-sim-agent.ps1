@@ -84,8 +84,14 @@ Write-Host "Firewall: TCP $port inbound allowed on all profiles"
 # --- Logon task ------------------------------------------------------------
 $action = New-ScheduledTaskAction -Execute "$releaseDir\flightdeck-sim-agent.exe" -WorkingDirectory $releaseDir
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+# Restart on failure: the only trigger is logon, so an agent killed mid-session
+# used to stay down until the next sign-in - days, on a box that rarely reboots -
+# and SCREENS, MEDIA and SIM all read NO LINK the whole time. One minute is the
+# shortest interval Task Scheduler accepts. A deliberate Stop-ScheduledTask is
+# not a failure and does not trigger it.
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+    -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName 'FlightDeckSimAgent' -Action $action -Trigger $trigger `
     -Settings $settings -Force | Out-Null
 # Bounce so a rerun runs the freshly published exe, not the old instance.
