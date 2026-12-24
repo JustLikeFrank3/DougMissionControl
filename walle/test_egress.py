@@ -148,7 +148,7 @@ async def run():
     check("this machine, the home network, the tailnet and the like are not public addresses",
           egress.public(inside) == [] and egress.public(["8.8.8.8", "::ffff:8.8.8.8"]) == ["8.8.8.8", "8.8.8.8"])
     check("nor is any IPv6 address: not one that carries a home address inside it, not a public one",
-          egress.public(["64:ff9b::7f00:1", "64:ff9b::c0a8:4401", "2002:c0a8:4401::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+          egress.public(["64:ff9b::7f00:1", "64:ff9b::c0a8:101", "2002:c0a8:101::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
                          "2606:4700:4700::1111", "2a00:1450:4001:81b::200e"]) == [])
     world.answers["login.sharkninja.com"] = ["192.168.1.10", "127.0.0.1", "100.64.0.9"]
     with contextlib.redirect_stderr(logged):

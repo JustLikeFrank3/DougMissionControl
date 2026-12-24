@@ -105,8 +105,8 @@ Write-Host "Sim-agent token (put on the Pi as SIM_AGENT_TOKEN=): $(Get-Content $
 Write-Host @"
 
 Check it from the Pi:
-  curl -s http://192.168.68.50:$port/                       # -> sim-agent
-  curl -s "http://192.168.68.50:$port/health?token=<token>"
+  curl -s http://192.168.1.50:$port/                       # -> sim-agent
+  curl -s "http://192.168.1.50:$port/health?token=<token>"
 
 The agent answering with sim.connected=false is normal - it means MSFS is not
 running. It disappearing entirely is also normal: the workstation rebooted

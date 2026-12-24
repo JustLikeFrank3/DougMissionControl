@@ -3,14 +3,21 @@
 #
 # Run as root on the MacBook, booted from the Ubuntu 24.04 live stick, with a network:
 #
-#   install.sh check                      what it would erase, and nothing else
-#   ERASE=S3Z1NY0M411571J install.sh recovery     (first: the primary mounts its buffer)
-#   ERASE=S2RANB0J209608Z install.sh primary
+#   install.sh check                                         what it would erase, and nothing else
+#   ERASE=<the recovery drive's serial> install.sh recovery  (first: the primary mounts its buffer)
+#   ERASE=<the primary drive's serial>  install.sh primary
+#
+# Which two drives, and which network card the cable is on, belong to this one
+# MacBook and are not kept in the repository. They are read from
+# /root/dougacq-drives.env (or the file named in DRIVES; drives.env.example
+# beside this script shows its three lines), and from nowhere else. With that
+# file missing, or a line of it missing, given twice or not in the form of a
+# serial number or a hardware address, it stops before it has looked at a drive.
 #
 # A drive is chosen by its serial number and model, never by its letter, and the
-# serial must also be given in ERASE: the same two words, typed twice, for a
-# change that cannot be undone. A drive with anything mounted from it (the live
-# stick) is refused whatever is asked.
+# serial must also be given in ERASE: the same word, once in the file and once
+# typed, for a change that cannot be undone. A drive with anything mounted from
+# it (the live stick) is refused whatever is asked.
 #
 # Each drive gets its own EFI partition and a complete Ubuntu, so either boots
 # without the other (hold Option at the chime). GRUB is installed as the
@@ -18,9 +25,10 @@
 # Mac's NVRAM, and each finds its own system by UUID.
 set -euo pipefail
 
-PRIMARY_SERIAL=S2RANB0J209608Z;  PRIMARY_MODEL="Samsung SSD 850"
-RECOVERY_SERIAL=S3Z1NY0M411571J; RECOVERY_MODEL="Samsung SSD 860"
-CABLE_MAC=0c:4d:e9:a0:23:7a      # BCM57765, the direct cable to Douglas (10.77.0.1)
+PRIMARY_MODEL="Samsung SSD 850"
+RECOVERY_MODEL="Samsung SSD 860"
+DRIVES=${DRIVES:-/root/dougacq-drives.env}
+PRIMARY_SERIAL=""; RECOVERY_SERIAL=""; CABLE_MAC=""   # from $DRIVES alone: see settings
 MIRROR=http://archive.ubuntu.com/ubuntu
 SUITE=noble
 CACHE=/root/dougacq-cache        # packages fetched once, used for both drives
@@ -29,6 +37,33 @@ T=/mnt/dougacq
 
 say() { printf '== %s\n' "$*"; }
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+
+settings() {  # this MacBook's own values, from $DRIVES and never from the environment; anything missing or odd stops
+    [ -f "$DRIVES" ] || die "no $DRIVES: the drives' serial numbers and the cable's hardware address are not in the repository (see drives.env.example)"
+    local key value seen=" "
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+        [[ "$key" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        case "$key" in
+            PRIMARY_SERIAL|RECOVERY_SERIAL|CABLE_MAC) ;;
+            *) die "$DRIVES: '$key' is not one of its three lines" ;;
+        esac
+        [[ "$seen" != *" $key "* ]] || die "$DRIVES gives $key twice"
+        seen+="$key "
+        printf -v "$key" '%s' "$value"
+    done < "$DRIVES"
+    local serial='^[A-Za-z0-9_-]{8,40}$'
+    [[ "$PRIMARY_SERIAL" =~ $serial ]] || die "$DRIVES: PRIMARY_SERIAL is missing or not a serial number"
+    [[ "$RECOVERY_SERIAL" =~ $serial ]] || die "$DRIVES: RECOVERY_SERIAL is missing or not a serial number"
+    [ "$PRIMARY_SERIAL" != "$RECOVERY_SERIAL" ] || die "$DRIVES: both drives have the same serial number"
+    [[ "$CABLE_MAC" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || die "$DRIVES: CABLE_MAC is missing or not a hardware address (lower case, colons)"
+}
+
+card() {  # hardware address -> the network card that has it, or stop
+    local name
+    name=$(ip -o link 2>/dev/null | awk -v mac="$1" 'index($0, "link/ether " mac " ") { sub(/:$/, "", $2); print $2; exit }') || true
+    [ -n "$name" ] || die "no network card here has the hardware address $1"
+    echo "$name"
+}
 
 drive() {  # serial model -> /dev/sdX, or stop
     local serial=$1 model=$2 name found=""
@@ -48,10 +83,11 @@ drive() {  # serial model -> /dev/sdX, or stop
 part() { local d=$1 n=$2; [[ $d == *[0-9] ]] && echo "${d}p$n" || echo "$d$n"; }
 
 check() {
-    local p r
-    p=$(drive "$PRIMARY_SERIAL" "$PRIMARY_MODEL"); r=$(drive "$RECOVERY_SERIAL" "$RECOVERY_MODEL")
+    local p r c
+    p=$(drive "$PRIMARY_SERIAL" "$PRIMARY_MODEL"); r=$(drive "$RECOVERY_SERIAL" "$RECOVERY_MODEL"); c=$(card "$CABLE_MAC")
     say "primary  $p: $(lsblk -dn -o MODEL,SERIAL,SIZE "$p")"; lsblk -n -o NAME,SIZE,FSTYPE,LABEL "$p" | tail -n +2
     say "recovery $r: $(lsblk -dn -o MODEL,SERIAL,SIZE "$r")"; lsblk -n -o NAME,SIZE,FSTYPE,LABEL "$r" | tail -n +2
+    say "cable    $c: $CABLE_MAC"
 }
 
 erase_and_partition() {  # dev serial role
@@ -186,18 +222,20 @@ EOF
 }
 
 case "${1:-}" in
-    check) check ;;
+    check) settings; check ;;
     primary)
-        d=$(drive "$PRIMARY_SERIAL" "$PRIMARY_MODEL")
+        settings
+        d=$(drive "$PRIMARY_SERIAL" "$PRIMARY_MODEL"); card "$CABLE_MAC" >/dev/null
         [ -s "$KEYS" ] || die "no keys at $KEYS"
         command -v debootstrap >/dev/null || apt-get install -y -q debootstrap >/dev/null
         erase_and_partition "$d" "$PRIMARY_SERIAL" primary
         install_system "$d" primary dougacq ;;
     recovery)
-        d=$(drive "$RECOVERY_SERIAL" "$RECOVERY_MODEL")
+        settings
+        d=$(drive "$RECOVERY_SERIAL" "$RECOVERY_MODEL"); card "$CABLE_MAC" >/dev/null
         [ -s "$KEYS" ] || die "no keys at $KEYS"
         command -v debootstrap >/dev/null || apt-get install -y -q debootstrap >/dev/null
         erase_and_partition "$d" "$RECOVERY_SERIAL" recovery
         install_system "$d" recovery dougacq-recovery ;;
-    *) sed -n '2,12p' "$0"; exit 2 ;;
+    *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

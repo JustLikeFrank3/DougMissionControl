@@ -50,7 +50,7 @@ errors.
 
 What was found, from the workstation, on 18 December 2026:
 
-- The 21 devices that answered on the home network (192.168.68.0/22; the
+- The 21 devices that answered on the home network (192.168.1.0/24; the
   router and one work laptop left alone) were asked on ports 80, 443,
   1883, 8080 and 8883.
   None has 1883 or 8883 open. The only web ports open belong to node1,
@@ -69,7 +69,7 @@ What was found, from the workstation, on 18 December 2026:
   that local control was looked into and may not be possible.
 
 WALL-E himself, on 19 December 2026. His record at SharkNinja gives his
-address on the home network, 192.168.68.66; the device there has the
+address on the home network, 192.168.1.66; the device there has the
 hardware address the record names (an FN-Link radio). All 65,535 TCP ports
 were tried: none is open. Ports 80, 1883 and 8080, the ones local control
 would use, do not answer at all; the rest refuse. That is the "locked

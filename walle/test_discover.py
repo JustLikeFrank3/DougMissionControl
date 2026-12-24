@@ -36,7 +36,7 @@ spec.loader.exec_module(discover)
 
 FAILED = []
 SERIAL = "S0MESERIAL123456789"
-MAC = "30:ec:7c:02:6c:ec"
+MAC = "00:00:5e:00:53:67"
 
 
 def check(name, ok, detail=""):
@@ -214,13 +214,13 @@ async def main():
         except ValueError:
             check(f"refused: {name}", True)
 
-    shown = discover.masked("", {"Device_Serial_Num": SERIAL, "lan_ip": "192.168.68.67", "description": "a robot",
+    shown = discover.masked("", {"Device_Serial_Num": SERIAL, "lan_ip": "192.168.1.67", "description": "a robot",
                                  "connected": True, "MAC_Address": MAC, "deep": {"household_id": "HH-123456789"}})
     check("serials, addresses and ids are masked, plain words are not",
-          SERIAL not in json.dumps(shown) and "192.168.68.67" not in json.dumps(shown)
+          SERIAL not in json.dumps(shown) and "192.168.1.67" not in json.dumps(shown)
           and "HH-123456789" not in json.dumps(shown) and MAC not in json.dumps(shown)
           and shown["description"] == "a robot" and shown["connected"] is True, json.dumps(shown))
-    check("a masked value still shows its last four", shown["MAC_Address"].endswith("6c:ec>") or "c:ec" in shown["MAC_Address"])
+    check("a masked value still shows its last four", MAC[-4:] in shown["MAC_Address"])
 
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
         # --- not signed in ---

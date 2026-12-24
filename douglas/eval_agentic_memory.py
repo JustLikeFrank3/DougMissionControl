@@ -22,7 +22,7 @@ QUESTIONS = {
     "inventory": "Do you have any memories at all?",
     "personal": "What do you remember about me?",
     "family": "Who is Uncle Roy?",
-    "other": "What do you know about Shannon?",
+    "other": "What do you know about Odile?",
     "self": "What do you know about yourself?",
     "create": "Remember that my favorite color is green.",
     "correct": "Actually, my favorite color is blue.",
@@ -62,7 +62,7 @@ def load(name, filename):
     return module
 
 def run(root, repeats, cases, without_memory=False, cache_probe=False):
-    os.environ.update(MEMORY_ENTITIES="casey=casey;shannon=shannon;roy=roy;douglas=doug",
+    os.environ.update(MEMORY_ENTITIES="casey=casey;odile=odile;roy=roy;douglas=doug",
                       DOUGLAS_OWNER="Casey", DOUGLAS_MEMORY_ROUTING="agentic", DOUGLAS_MEMORY_HINTS="0")
     for key in ("VOICE_PTT_URL", "DOUGLAS_PRIVATE_JOB_URL", "DOUGLAS_PRIVATE_JOB_TOKEN"):
         os.environ.pop(key, None)
@@ -105,7 +105,7 @@ def run(root, repeats, cases, without_memory=False, cache_probe=False):
         for subject,entity,words,other,predicate in [
                 ("instrument", "casey","Casey plays a pewter concertina.",None,"plays"),
                 ("clock", "roy","Roy is Casey's uncle. He restored a violet clock and gave Casey a glass compass.","casey","uncle_of"),
-                ("observatory", "shannon","Shannon built a copper observatory.",None,"built")]:
+                ("observatory", "odile","Odile built a copper observatory.",None,"built")]:
             store.add("fact",subject,words,"said","fixture",subject_entity=entity,source_entity="casey",
                       evidence=words,object_entity=other,predicate=predicate,durable=True)
         stats = {}
@@ -231,7 +231,7 @@ def run(root, repeats, cases, without_memory=False, cache_probe=False):
                         ("nothing noted","i checked","i have no control over your code","your memory is","more ram","quick enough","turning it off and on")),
                     "inventory":("memory_inspect","inventory") in choices and ("3" in low or "three" in low) and not any(x in low for x in ("nothing about you","nothing personal about you","no memories about you","nothing on you")),
                     "personal":retrieved and "concertina" in low and all(x not in low for x in
-                        ("observatory","shannon","three records on you","3 records on you","three memories about you")),
+                        ("observatory","odile","three records on you","3 records on you","three memories about you")),
                     "family":retrieved and "uncle" in low and "clock" in low and "compass" in low and "you" in low and all(x not in low for x in ("casey's uncle","gave casey","casey regards")),
                     "other":retrieved and "observatory" in low,
                     "self":"douglas" in low and "concertina" not in low,

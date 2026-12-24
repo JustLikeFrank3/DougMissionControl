@@ -110,11 +110,12 @@ pingable() { ping -c1 -W1 "$WS_LAN" >/dev/null 2>&1; }
 
 send_wol() {
     # Three destinations, because one silently failed for the life of this
-    # project: WS_BROADCAST held x.x.68.255 while the router handed out a /22,
-    # whose real broadcast is x.x.71.255 - so the kernel treated it as an
-    # ordinary host, ARPed for a machine that does not exist, and the magic
-    # packet NEVER LEFT this Pi. Eight taps, zero frames on the wire, every
-    # machine-side check passing truthfully.
+    # project: WS_BROADCAST held a /24's broadcast (x.x.N.255) while the router
+    # handed out a /22, whose real broadcast is three networks further up
+    # (x.x.N+3.255) - so the kernel treated it as an ordinary host, ARPed for
+    # a machine that does not exist, and the magic packet NEVER LEFT this Pi.
+    # Eight taps, zero frames on the wire, every machine-side check passing
+    # truthfully.
     #
     #   1. WS_BROADCAST     - the operator's stated broadcast, kept
     #   2. 255.255.255.255  - the limited broadcast; needs no ARP, ever

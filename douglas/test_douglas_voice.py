@@ -5510,14 +5510,14 @@ voice.API_TOKEN, voice.EDITOR_TOKEN = "chat-page-token", "editor-line-token"
 check("the editor's line has a token of its own, and is the one line answered from the tailnet as well as from "
       "this machine: not from anywhere else on the network, and no other line's token opens anything from there",
       [voice.Handler._api_line(EdCaller(a, h)) for a, h in (
-          ("127.0.0.1", "Bearer editor-line-token"), ("100.110.88.18", "Bearer editor-line-token"),
-          ("::ffff:100.110.88.18", "Bearer editor-line-token"), ("fd7a:115c:a1e0::12", "Bearer editor-line-token"),
+          ("127.0.0.1", "Bearer editor-line-token"), ("100.64.0.9", "Bearer editor-line-token"),
+          ("::ffff:100.64.0.9", "Bearer editor-line-token"), ("fd7a:115c:a1e0::12", "Bearer editor-line-token"),
           ("192.168.1.50", "Bearer editor-line-token"), ("203.0.113.9", "Bearer editor-line-token"),
-          ("100.110.88.18", "Bearer chat-page-token"), ("100.110.88.18", "Bearer nope"),
-          ("100.110.88.18", "editor-line-token"), ("not an address", "Bearer editor-line-token"))],
+          ("100.64.0.9", "Bearer chat-page-token"), ("100.64.0.9", "Bearer nope"),
+          ("100.64.0.9", "editor-line-token"), ("not an address", "Bearer editor-line-token"))],
       ["editor", "editor", "editor", "editor", "", "", "", "", "", ""])
 voice.EDITOR_TOKEN = ""
-check("with no token for it there is no such line", voice.Handler._api_line(EdCaller("100.110.88.18", "Bearer ")), "")
+check("with no token for it there is no such line", voice.Handler._api_line(EdCaller("100.64.0.9", "Bearer ")), "")
 voice.API_TOKEN = ""
 CODE = ("```python src/boil.py\ndef boil(kettle):\n    weather = kettle.read()\n\n[note] = 1\n    return weather\n```\n\n"
         "Why does boil() return the reading and not a temperature?")
@@ -5965,8 +5965,8 @@ mp.st.update(state="idle")
 SPOKEN.clear()
 before = len(mem_lines())
 check("an owner answer asked aloud at the panel is said aloud, and only said: nothing of it on the house's screens",
-      (mp.speak_owner("Shannon is somebody you know."), SPOKEN, len(mem_lines()) - before, mp.state),
-      (True, ["Shannon is somebody you know."], 0, "idle"))
+      (mp.speak_owner("Odile is somebody you know."), SPOKEN, len(mem_lines()) - before, mp.state),
+      (True, ["Odile is somebody you know."], 0, "idle"))
 mp.st.update(state="thinking")
 check("and not over somebody else's turn", (mp.speak_owner("Later."), len(SPOKEN)), (False, 1))
 mp.st.update(state="idle")
@@ -5974,7 +5974,7 @@ check("nothing to say is nothing said", (mp.speak_owner(""), mp.speak_owner(None
 mp._owner_wait = mp._turn
 mp.st.update(state="thinking", line="deck")
 check("an owner press keeps him thinking until its answer is said, then the answer is said over that thinking",
-      (mp.speak_owner("She is your fiancee."), SPOKEN[-1], mp.state, mp._owner_wait), (True, "She is your fiancee.", "idle", None))
+      (mp.speak_owner("She is your cousin."), SPOKEN[-1], mp.state, mp._owner_wait), (True, "She is your cousin.", "idle", None))
 mp._owner_wait = mp._turn
 mp.st.update(state="thinking", line="deck")
 check("no answer back ends the thinking", (mp.speak_owner(""), mp.state, mp._owner_wait), (False, "idle", None))
@@ -6029,16 +6029,16 @@ check("a plain question is answered without sources; asked how he knows, he give
        voice.PROVENANCE_GUIDANCE in voice.memory_guidance("Where is my dog?"),
        "Introduce the source" in voice.system_prompt()),
       (False, True, True, True, True, False, False))
-PROFILE = json.dumps({"entity": "shannon", "items": [
-    {"id": 400, "text": "Shannon is Frank's fiancée.", "confidence": 1.0, "source": "said"},
-    {"id": 93, "text": "Shannon shaped Douglas's voice.", "confidence": 0.55, "source": "inferred"}],
-    "record_mentions": [{"id": 58, "text": "Shannon is an event planner.", "verified": "legacy-review"}]})
-voice.memory_answer({"question": "Who is Shannon to me?", "dialogue": [], "via": "deck", "spoken": False,
+PROFILE = json.dumps({"entity": "odile", "items": [
+    {"id": 400, "text": "Odile is Frank's cousin.", "confidence": 1.0, "source": "said"},
+    {"id": 93, "text": "Odile taught Douglas to whistle.", "confidence": 0.55, "source": "inferred"}],
+    "record_mentions": [{"id": 58, "text": "Odile runs a café.", "verified": "legacy-review"}]})
+voice.memory_answer({"question": "Who is Odile to me?", "dialogue": [], "via": "deck", "spoken": False,
                      "evidence": [{"tool": "memory_entities", "result": PROFILE}]}, "", persona_respond)
 plain = SEEN_ANSWERS[-1][0][-1]["content"]
 check("he is given what he remembers, not its filing: no IDs, confidence or sources, a guess marked as one",
-      ("- Shannon is Frank's fiancée.\n" in plain, "- Shannon shaped Douglas's voice. (not certain)" in plain,
-       "- Shannon is an event planner." in plain, any(w in plain for w in ('"id"', "confidence\"", "legacy-review", '"source"')),
+      ("- Odile is Frank's cousin.\n" in plain, "- Odile taught Douglas to whistle. (not certain)" in plain,
+       "- Odile runs a café." in plain, any(w in plain for w in ('"id"', "confidence\"", "legacy-review", '"source"')),
        "do not mention records" in plain),
       (True, True, True, False, True))
 voice.memory_answer({"question": "How do you know that?", "dialogue": [], "via": "deck", "spoken": False,
@@ -6100,7 +6100,7 @@ check("an entry the owner deletes is gone from what he sees", ("steer my pen" in
 voice.PAPERS = was_papers
 check("a turn's numbers are the model calls and memory reads it made, summed, and never their words",
       (lambda m: (m["model_calls"], m["prompt_tokens"], m["cached_tokens"], m["memory_reads"], m["earlier_messages"],
-                  m["reads"][0]["tool"], "Shannon" in json.dumps(m)))(voice.papers_metrics(
+                  m["reads"][0]["tool"], "Odile" in json.dumps(m)))(voice.papers_metrics(
           [("inference", {"phase": "conversation", "prompt": 1900, "cached": 1700, "evaluated": 200, "generated": 40, "ms": 4000}),
            ("memory_search", {"action": "search", "count": 3}),
            ("inference", {"phase": "memory_answer", "prompt": 800, "cached": None, "generated": 30})], 7.5, 4)),

@@ -1182,7 +1182,7 @@ pn = lambda text: ask(op="private_names", text=text)["names"]
 check("a whole name from the person's old texts or address book is found in a lookup's words, however it is written",
       [pn(t) for t in ("Marisol Quillfeather", "what do you know about marisol quillfeather's job", "Marisol Quilfeather",
                        "orlaith brannigan dublin", "https://example.com/marisol-quillfeather", "Ysolde Whitlock",
-                       "Marisol R. Quillfeather", "Quillfeather, Marisol", "marisolquillfeather@gmail.com",
+                       "Marisol R. Quillfeather", "Quillfeather, Marisol", "marisolquillfeather@example.com",
                        "Ysme ODowd Varga", "Tamsin Weatherby obituary", "Marisol Quillfether", "Marisel Quillfeather")],
       [["Marisol Quillfeather"]] * 3 + [["Orlaith Brannigan"], ["Marisol Quillfeather"], ["Ysolde Whitlock"]]
       + [["Marisol Quillfeather"]] * 3 + [["Ysmé O'Dowd-Varga"], ["Dr. Tamsin J Weatherby"]] + [["Marisol Quillfeather"]] * 2)
