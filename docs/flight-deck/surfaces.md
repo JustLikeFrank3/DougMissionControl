@@ -75,6 +75,15 @@ written for two identical HPs mentions no DisplayPort, and without that rule
 the panel could move a third monitor to HDMI with no button anywhere to bring
 it back.
 
+Monitors may come and go while the workstation is up. Windows lists them anew
+on every poll. Under Linux `ddcutil detect` is too slow for that, so the agent
+keeps its list and detects again, on a thread of its own, only when the
+kernel's account of what is plugged in (`/sys/class/drm`) changes: a monitor
+plugged in has its card a poll or two later. A card goes when its monitor is
+both disconnected and silent. A monitor sent to another input is disconnected
+too, as the kernel sees it, but it still answers, and it keeps its card for as
+long as it does: that card is the way to bring it back.
+
 ![SCREENS surface: four monitor cards (an unnamed i2c panel, two HP M32f, a Samsung Odyssey G91F) each with its current input and a button per input](../assets/flight-deck/screens.png)
 
 *SCREENS. Live capture from the running panel, 8 December 2026, with four monitors answering over DDC from the
