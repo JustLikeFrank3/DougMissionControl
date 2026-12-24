@@ -1611,7 +1611,7 @@ check("the same word said out loud is", q_turns(), ["You.", "Me."])
 check("and its level is on record", (q_heard()["heard"]["level_db"], q_heard()["heard"]["words"]), (-11.2, 1))
 quiet.stt = lambda audio, fmt: "Is it raining?"
 press(quiet, SECOND)
-until(lambda: len(q_turns()) == 4)
+until(lambda: len(q_turns()) == 4 and q_heard().get("state") == "idle")     # or the next listen is not begun
 check("a real question is kept however quietly it came", q_turns()[2], "Is it raining?")
 quiet.ptt("start", "phone")
 quiet.satellite_event("audio-chunk", FMT, SECOND)
@@ -4283,7 +4283,12 @@ SHOP = {"calls": [], "answers": {}, "wait": [], "shown": [], "script": None, "ro
 def fake_shop(op, wait=0, **args):
     SHOP["calls"].append((op, args))
     if op == "wait":
+        # A job is the workshop's for minutes, and his answer that it has started is a moment. Here
+        # both are moments, and which came first would be the machine's to say: a job's end has been
+        # on the screens before his own "It's started". So how a job stands is not said before he has
+        # answered the turn he is in (it is asked after on a thread of its own, which no turn waits for).
         time.sleep(0.02)
+        until(lambda: rp.state == "idle")
         return SHOP["wait"].pop(0) if SHOP["wait"] else {"ok": True, "state": "running", "text": "Still at it."}
     return dict(SHOP["answers"].get(op) or {"ok": True, "text": f"The workshop did {op}."})
 
