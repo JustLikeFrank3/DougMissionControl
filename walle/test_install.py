@@ -322,12 +322,12 @@ def main():
     # --- which resolvers the proxy is let through to ---
     with tempfile.TemporaryDirectory() as d:
         rc_file = Path(d, "resolv.conf")
-        rc_file.write_text("# made by hand\nnameserver 192.168.68.1\nnameserver 100.100.100.100\nnameserver 127.0.0.53\n"
+        rc_file.write_text("# made by hand\nnameserver 192.168.1.1\nnameserver 100.100.100.100\nnameserver 127.0.0.53\n"
                            "nameserver 1.1.1.1\nnameserver fe80::1%eth0\nnameserver nonsense\nsearch home.arpa\n")
         got = []
         helper.resolvers(str(rc_file), got.append)
         check("only resolvers on a private network are named (loopback and public ones need no leave)",
-              got == ["192.168.68.1", "100.100.100.100", "fe80::1"])
+              got == ["192.168.1.1", "100.100.100.100", "fe80::1"])
 
     # --- the units ---
     units = {n: (HERE / f"{n}.service").read_text() for n in ("walle", "walle-egress", "shark2mqtt", "walle-fence")}

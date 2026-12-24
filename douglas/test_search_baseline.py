@@ -252,7 +252,7 @@ with tempfile.TemporaryDirectory() as d:
     N["thread"] = None
     v.TOOLS["read_page"] = (lambda url="", find="": (S["calls"].append(("read_page", url)),
                             "That address is not on the public internet, so it was not fetched.")[1],) + v.TOOLS["read_page"][1:]
-    text, calls, ev = turn("http://192.168.68.1/admin")
+    text, calls, ev = turn("http://192.168.1.1/admin")
     check("one that is not fetched is not passed off as read", "has read that page for you" in json.dumps(S["shown"]), False)
     v.TOOLS["read_page"] = (read_page,) + v.TOOLS["read_page"][1:]
     text, calls, ev = turn("Can you summarise this email? " + "Dear Frank, your order shipped and is on its way. " * 6 +

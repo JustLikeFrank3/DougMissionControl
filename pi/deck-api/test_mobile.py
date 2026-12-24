@@ -13,7 +13,7 @@ def check(label, got, want):
     if not ok: fails.append(label)
 
 d.ADDR_WAIT_S = 0.2
-looked, pinged, slow, answer = [], [], [0.0], ["192.168.68.63"]
+looked, pinged, slow, answer = [], [], [0.0], ["192.168.1.63"]
 def lookup(host):
     looked.append(host)
     time.sleep(slow[0])
@@ -21,13 +21,13 @@ def lookup(host):
         raise OSError("no such name")
     return answer[0]
 d.socket.gethostbyname = lookup
-up_at = {"192.168.68.63"}
+up_at = {"192.168.1.63"}
 d.pingable = lambda host: (pinged.append(host), host in up_at)[1]
 d.tcp_open = lambda host, port, timeout=1.5: host in up_at and port == 22
 
 print("-- a name that answers --")
 m = d.fetch_mobile()
-check("the laptop is up, by the address its name gave", (m["up"], m["ssh"], m["screen"], pinged), (True, True, False, ["192.168.68.63"]))
+check("the laptop is up, by the address its name gave", (m["up"], m["ssh"], m["screen"], pinged), (True, True, False, ["192.168.1.63"]))
 check("and is still called by its name", m["host"], d.MOBILE_HOST)
 d.fetch_mobile(); d.fetch_mobile()
 check("the name is looked up once, not on every look", len(looked), 1)
@@ -50,15 +50,15 @@ check("and stays up without another lookup, however slow one would be", (ups, ti
 
 print("-- the laptop moves --")
 slow[0] = 0.0
-up_at.clear(); up_at.add("192.168.68.99"); answer[0] = "192.168.68.99"
+up_at.clear(); up_at.add("192.168.1.99"); answer[0] = "192.168.1.99"
 check("the old address stops answering: away, this once", d.fetch_mobile()["up"], False)
-check("and the name is asked again, and found", (d.fetch_mobile()["up"], pinged[-1]), (True, "192.168.68.99"))
+check("and the name is asked again, and found", (d.fetch_mobile()["up"], pinged[-1]), (True, "192.168.1.99"))
 
 print("-- the laptop is gone --")
 up_at.clear(); answer[0] = ""
 check("away", d.fetch_mobile()["up"], False)
-check("and still away, with the old address tried", (d.fetch_mobile()["up"], pinged[-1]), (False, "192.168.68.99"))
-answer[0] = "192.168.68.99"; up_at.add("192.168.68.99")
+check("and still away, with the old address tried", (d.fetch_mobile()["up"], pinged[-1]), (False, "192.168.1.99"))
+answer[0] = "192.168.1.99"; up_at.add("192.168.1.99")
 d.fetch_mobile()
 check("back when it answers again", d.fetch_mobile()["up"], True)
 

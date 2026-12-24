@@ -721,7 +721,7 @@ t.join(5)
 check("and the play call reports it was stopped", (out.get("played"), out.get("stopped")), (False, True))
 check("stop with nothing playing is a no-op", ma.speak_stop(), {"stopped": False})
 check("tailnet and LAN clients are allowed, the internet is not",
-      [ma.is_lan(a) for a in ("192.168.68.61", "100.64.196.84", "127.0.0.1", "8.8.8.8", "nonsense")],
+      [ma.is_lan(a) for a in ("192.168.1.61", "100.64.0.9", "127.0.0.1", "8.8.8.8", "nonsense")],
       [True, True, True, False, False])
 
 # ── plan usage ────────────────────────────────────────────────────────────

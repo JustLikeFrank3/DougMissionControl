@@ -249,7 +249,7 @@ SIM_PORT = int(cfg("SIM_AGENT_PORT", "9109"))
 SIM_TOKEN = cfg("SIM_AGENT_TOKEN", "")
 # The Mac mini. Liveness only — it runs no exporter, so the card claims
 # nothing beyond what a ping and two TCP handshakes can observe.
-MAC_LAN = cfg("MAC_LAN", "192.168.68.68")
+MAC_LAN = cfg("MAC_LAN", "192.168.1.68")
 # The MacBook. Same liveness-only contract as the mini, but addressed by
 # mDNS name, not IP: a laptop's DHCP lease moves with every couch and café,
 # and a pinned address would call it "off" from the far side of the room.
