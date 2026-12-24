@@ -49,7 +49,15 @@ function Get-UserDownloads {
     $profileDir = (Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }).LocalPath
     if (-not $profileDir) { return $null }
     $key = "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
-    $set = (Get-ItemProperty -Path $key -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'
+    # Read as it is written, %USERPROFILE% and all. Get-ItemProperty would
+    # fill that in with the profile of whoever is asking, and this runs as
+    # SYSTEM: the file went to SYSTEM's own Downloads, where nobody looks.
+    $set = $null
+    $shell = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+    if ($shell) {
+        $set = $shell.GetValue('{374DE290-123F-4565-9164-39C4925E467B}', $null,
+            [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    }
     if ($set) { return ($set -replace '%USERPROFILE%', $profileDir) }
     return (Join-Path $profileDir 'Downloads')
 }
