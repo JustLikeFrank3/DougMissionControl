@@ -409,7 +409,10 @@ def ask(owner=False, **req):
     return lab.call(req, owner)
 
 
-def wait(job, until=retro.OVER, limit=30):
+def wait(job, until=retro.OVER, limit=300):
+    """Asks after a job until it is in one of these states. The limit is for
+    a job that never gets there, and costs nothing when it does: it is long,
+    because how long a job takes is the machine's to say and not this test's."""
     end = time.time() + limit
     while time.time() < end:
         j = ask(op="job", id=job)["job"]
@@ -709,7 +712,10 @@ other = drive("sdg", bytes(os.urandom(2 << 20)), serial="Z9")
 lsblk_says(SYSTEM, other)
 r = ask(op="acquire", name="sdg")
 wait(r["job"], ("running",))
+end = time.time() + 60
 while not os.path.exists(os.path.join(part_dir, r["job"] + ".img")):     # ddrescue has the drive
+    if time.time() >= end:
+        raise SystemExit(f"job {r['job']}: ddrescue had not begun on the drive 60 s after the job was running")
     time.sleep(0.05)
 lsblk_says(SYSTEM, dict(other, serial="ANOTHER", size=5 << 20))
 ask(op="cancel", id=r["job"])
@@ -1517,8 +1523,8 @@ else:
     made_ok = subprocess.run(["mkapfs", "-L", "Made On Linux", real_apfs], capture_output=True).returncode == 0
     retro.PYTHON = lib_python
     retro.LIBS.clear()
-    real_id = wait(ask(op="import", name="real-apfs.img")["job"], limit=120)["image"]
-    j = wait(ask(op="recover", id=real_id)["job"], limit=120)
+    real_id = wait(ask(op="import", name="real-apfs.img")["job"])["image"]
+    j = wait(ask(op="recover", id=real_id)["job"])
     has("a real APFS container is opened by the real library and its one empty volume read: no files, and no error",
         (made_ok, j["state"], j["result"]["said"]), "True", "done", "0 files in 0 folders recovered")
     ask(True, op="remove", id=real_id, sure=True)
@@ -2092,7 +2098,10 @@ def over(*_):
             f.write(open({os.path.join(root, "stage.saves")!r}, "rb").read())
     sys.exit(0)
 signal.signal(signal.SIGTERM, over)
-if os.path.exists({os.path.join(root, "stage.dies")!r}): time.sleep(0.6); sys.exit(3)
+open({os.path.join(root, "stage.there.")!r} + str(os.getpid()), "w").close()      # its line written, and able to be switched off
+if os.path.exists({os.path.join(root, "stage.dies")!r}):                           # one that falls over: when that file is taken away
+    while os.path.exists({os.path.join(root, "stage.dies")!r}): time.sleep(0.02)
+    sys.exit(3)
 time.sleep(600)
 ''')
     os.chmod(os.path.join(fakes, name), 0o755)
@@ -2111,6 +2120,21 @@ class StandInStage(retro.Stage):
 
     def xdo(self, *args):
         StandInStage.did.append(args)
+
+    def spawn(self, cmd, out=None, **more):
+        """An emulator is a program the moment it is started. Its stand-in is
+        a Python script, which is some while in getting to its first line,
+        and longer on a busy machine: so it is waited for here until it says
+        it is there (its line in stage.calls written, and able to be switched
+        off), or has ended. How long the service then gives it to fall over
+        has nothing to do with how fast this machine is."""
+        proc = super().spawn(cmd, out, **more)
+        there, end = os.path.join(root, f"stage.there.{proc.pid}"), time.time() + 60
+        while not os.path.exists(there) and proc.poll() is None:
+            if time.time() >= end:
+                raise SystemExit(f"the stand-in for {os.path.basename(cmd[0])} had not begun 60 s after it was started")
+            time.sleep(0.01)
+        return proc
 
 
 real_stage, retro.Stage, retro.STAGE_SETTLE = retro.Stage, StandInStage, 0.3
@@ -2238,11 +2262,16 @@ has("an emulator that does not start says what it said, and none is left running
     (ask(op="play", id=gids["mapper1.nes"])["text"], len(lab.machines)), "The emulator did not start: the emulator: no such core", "0")
 os.unlink(os.path.join(root, "stage.fail"))
 open(os.path.join(root, "stage.dies"), "w").close()
-ask(op="play", id=gids["mapper1.nes"])
-time.sleep(1.0)
-has("one that falls over while it runs is found gone, and written down", (ask(op="emulators")["text"], ask(op="emulators")["history"][0]["why"]),
-    "0 machines running", "it ended with status 3")
-os.unlink(os.path.join(root, "stage.dies"))
+r = ask(op="play", id=gids["mapper1.nes"])
+fell = lab.machines[r["machine"]["id"]]["proc"]
+os.unlink(os.path.join(root, "stage.dies"))                 # it was called started: now it falls over
+try:
+    fell.wait(60)
+except subprocess.TimeoutExpired:
+    raise SystemExit("the stand-in emulator that was to fall over was still running 60 s after it was told to")
+has("one that falls over while it runs is found gone, and written down",
+    (r["text"], ask(op="emulators")["text"], ask(op="emulators")["history"][0]["why"]),
+    "mapper1 is running on its NES", "0 machines running", "it ended with status 3")
 check("the capabilities say what can be done with what is here",
       {x["id"]: x["state"] for x in ask(op="capabilities")["capabilities"] if x["id"] in ("emulate_amiga", "play", "emulate_classic", "emulate_os9")},
       {"emulate_amiga": "ready", "play": "ready", "emulate_classic": "no_setting", "emulate_os9": "no_software"})
@@ -2407,7 +2436,7 @@ before = {r["id"]: (r["sha256"], hashlib.sha256(open(lab.path(r["rel"]), "rb").r
           for r in lab.q("SELECT * FROM files WHERE image = ?", plus_id)}
 r = ask(op="convert", id=plus_id)
 has("conversion is started, and says each original stays", r["text"], "are being converted: job", "Each original stays as it is")
-j = wait(r["job"], limit=60)
+j = wait(r["job"])
 has("what was converted, what no converter read, and that the converter was not shut in here", (j["state"], j["result"]["said"]),
     "done", "Of the 4 documents on image", "2 were converted to PDF, beside the original and never in its place",
     "the text of 2 is now what a search finds", "2 could not be read by any converter here, and stay as they were",
@@ -2440,7 +2469,7 @@ has("the file says it was converted, where the PDF is, and shows its text as the
     "The original is beside it in the archive, unchanged", "Its text, as the converter read it:")
 has("one that could not be converted says a conversion was tried", ask(op="file", id=conv["Not a document"]["id"])["text"],
     "A conversion was tried and did not work: no converter here could read it")
-j = wait(ask(op="convert", id=plus_id)["job"], limit=60)
+j = wait(ask(op="convert", id=plus_id)["job"])
 has("converted again, only what is left is tried", j["result"]["said"], "Of the 2 documents", "0 were converted")
 has("an export carries the conversions' record", json.dumps(lab.manifest([lab.image(plus_id)])), '"converted": "converted/')
 retro.CONVERT_S = 120
@@ -2522,9 +2551,9 @@ else:
            for w, n in (("preview", "SCAN.TIF"), ("media", "TONE.AIF"))], [(b"\xff\xd8\xff", "image/jpeg"), (b"fLa", "audio/flac")])
     check("by kind, with which have a small picture", sorted((h["name"], h["preview"]) for h in ask(op="search", kind="pictures", image=mid_img)["hits"]),
           [("PAGE.PCT", True), ("PHOTO.JPG", True), ("SCAN.TIF", True)])
-    has("converted again, nothing is done twice", wait(ask(op="convert", id=mid_img)["job"], limit=120)["result"]["said"],
+    has("converted again, nothing is done twice", wait(ask(op="convert", id=mid_img)["job"])["result"]["said"],
         "Nothing on image", "is left that a converter might read")
-    j = wait(ask(op="convert", id=ami["workbench.adf"])["job"], limit=120)
+    j = wait(ask(op="convert", id=ami["workbench.adf"])["job"])
     has("a file that only begins like a picture is said not to have been read, and stays as it was", (j["result"]["said"],
         [r["convert_why"] for r in lab.q("SELECT * FROM files WHERE image = ? AND name = 'Castle.iff'", ami["workbench.adf"])]),
         "could not be read by any converter here", "no converter here could read that picture")
@@ -2696,7 +2725,7 @@ has("with nowhere to back up to: said, as a setting that is missing", ask(op="ba
     "RETRO_BACKUP_DIR", "a setting that is missing, not something that cannot be done")
 retro.BACKUP_DIR = bdir
 put(lab.path("firmware"), "Kept.rom", b"a ROM the owner put here: not to be had again from anywhere else")
-has("with no backup yet, there is none to check", wait(ask(op="check_backup")["job"], limit=60).get("error") or "", "There is no backup to check")
+has("with no backup yet, there is none to check", wait(ask(op="check_backup")["job"]).get("error") or "", "There is no backup to check")
 j = wait(ask(op="backup")["job"])
 kept_images = ask(op="images")["images"]
 has("backed up", (j["state"], j["result"]["said"]), "done", f"{len(kept_images)} masters", "the catalogue, a manifest, and the checksum of each of its",
@@ -2736,7 +2765,7 @@ lab3.db.close()
 ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "restore", bdir],
                      env=dict(os.environ, RETRO_DIR=rest), capture_output=True, text=True)
 has("never over an archive that is there", ran.stderr, "has an archive in it already")
-j = wait(ask(op="check_backup")["job"], limit=120)
+j = wait(ask(op="check_backup")["job"])
 has("the backup is checked: every file read back, its catalogue opened, and a trial restore made by the same command and removed",
     (j["state"], j["result"]["said"]), "done", "checks out: each of its", "files was read back and is what it was",
     f"its catalogue opens and lists {len(kept_images)} images", "restored whole into an empty place by the same command you would use",
@@ -2745,7 +2774,7 @@ has("the backup is checked: every file read back, its catalogue opened, and a tr
 check("and the trial is gone", [n for n in os.listdir(lab.path("working")) if n.startswith("restore-trial")], [])
 put(inc, "after-the-backup.adf", bytes(range(256)) * 3520)
 late = wait(ask(op="import", name="after-the-backup.adf")["job"])["image"]
-has("an image brought in since is said not to be in it", wait(ask(op="check_backup")["job"], limit=120)["result"]["said"],
+has("an image brought in since is said not to be in it", wait(ask(op="check_backup")["job"])["result"]["said"],
     "1 image brought in since (after-the-backup.adf) is not in it yet: back up again")
 ask(True, op="remove", id=late, sure=True)
 side_victim = os.path.join(bdir, os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay")
@@ -2757,14 +2786,14 @@ ran = subprocess.run([sys.executable, os.path.join(here, "douglas-retro.py"), "r
 has("a restore from a backup in which a file has rotted says which file is not to be trusted, and counts the masters by themselves",
     (ran.returncode, ran.stdout), "1", "._Fahrenheit 451 essay: it is not what it was when it was backed up",
     f"{len(kept_images)} of {len(kept_images)} masters restored")
-j = wait(ask(op="check_backup")["job"], limit=120)
+j = wait(ask(op="check_backup")["job"])
 has("the check finds it, even one kept beside another, names it, fails, and sets it aside so that the next backup copies it afresh",
     (j["state"], j.get("error") or "", os.path.exists(side_victim), os.path.exists(side_victim + ".part")), "failed", "did NOT check out",
     "._Fahrenheit 451 essay is not what it was when it was backed up", "What was wrong has been set aside", "False, True")
 wait(ask(op="backup")["job"])
 check("which it does: the copy in the backup is the archive's again", open(side_victim, "rb").read() ==
       open(lab.path(os.path.dirname(rows[essay]["rel"]), "._Fahrenheit 451 essay"), "rb").read(), True)
-has("backed up again, it checks out again", wait(ask(op="check_backup")["job"], limit=120)["result"]["said"], "checks out")
+has("backed up again, it checks out again", wait(ask(op="check_backup")["job"])["result"]["said"], "checks out")
 import sqlite3 as _sq      # noqa: E402
 forged = os.path.join(root, "forged-backup")
 os.makedirs(os.path.join(forged, "catalog"))
@@ -2810,7 +2839,7 @@ me = _pwd.getpwuid(os.getuid()).pw_name
 prog_env = dict(os.environ, RETRO_DIR=os.path.join(root, "served"), RETRO_RESERVE_GB="0", RETRO_CLIENTS=me, RETRO_OWNERS=me)
 
 
-def asked_of(path, line=b'{"op": "storage"}\n', limit=20):
+def asked_of(path, line=b'{"op": "storage"}\n', limit=120):
     end = time.time() + limit
     while time.time() < end:
         try:
