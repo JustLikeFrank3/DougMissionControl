@@ -14,6 +14,10 @@ following its journald output. flightsim-boot.sh is unmodified.
                                  to DECK_READ_TOKEN as well, which opens
                                  nothing else.
     GET  /api/events             the same, streamed (SSE) on every change
+    GET  /api/panel              whether the page on this Pi's own panel is
+                                 up: how many event streams are held from
+                                 this machine itself. The kiosk's watchdog
+                                 asks.
     POST /api/boot               {"target":"windows|linux","intent":"..."}
     POST /api/launch             target already up — fire greeting + profile
     POST /api/abort              kill an in-flight run
@@ -669,6 +673,21 @@ class Deck:
 
 
 DECK = Deck()
+
+# The page on the panel holds one /api/events stream for as long as it is
+# alive, and opens a new one by itself when one breaks. So the number of
+# streams held from this machine itself says whether the panel has a page up.
+# The kiosk's watchdog could not learn that from /api/state: on 2026-12-30 the
+# browser came back from a power cut on an empty page, deck-api answered every
+# check, and the panel stayed white until somebody reloaded it by hand.
+_PANEL_LOCK = threading.Lock()
+_PANEL_STREAMS = [0]
+
+
+def panel_streams(change: int = 0) -> int:
+    with _PANEL_LOCK:
+        _PANEL_STREAMS[0] += change
+        return _PANEL_STREAMS[0]
 
 # ── probes ────────────────────────────────────────────────────────────────
 
@@ -4513,6 +4532,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised(query):
                 return self._json(403, {"error": "forbidden"})
             return self._sse()
+        if path == "/api/panel":
+            if not self._authorised(query):
+                return self._json(403, {"error": "forbidden"})
+            return self._json(200, {"streams": panel_streams()})
 
         # Deliberately outside the SSE state. The SIM surface polls this several
         # times a second while it is on screen, and gear travel takes about five
@@ -5317,6 +5340,12 @@ class Handler(BaseHTTPRequestHandler):
         # come back after a restart, and did it get frames" from the journal.
         print(f"sse: open {self._client()}:{self.client_address[1]}",
               file=sys.stderr, flush=True)
+        # The panel's own page, told the way _authorised tells it: loopback
+        # that no proxy passed on. The phone's streams arrive from loopback
+        # too (tailscale serve) and say whose they are, so they do not count.
+        own = self.client_address[0] in ("127.0.0.1", "::1") and not self._proxied()
+        if own:
+            panel_streams(+1)
         seen = -1
         sent = 0
         try:
@@ -5329,6 +5358,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass  # kiosk reloaded or navigated away
         finally:
+            if own:
+                panel_streams(-1)
             print(f"sse: closed {self._client()}:{self.client_address[1]}"
                   f" after {sent} frame(s)", file=sys.stderr, flush=True)
 
