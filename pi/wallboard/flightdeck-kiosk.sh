@@ -15,6 +15,14 @@
 #     fame and then hides.
 #   * a three-strike health check that restarts chromium.
 #
+# And one thing it never had to learn, because a Grafana playlist either
+# loads or shows an error: whether the panel has a page up at all. On
+# 2026-12-30 the Pi lost power twice without shutting down, chromium came
+# back both times on an empty white page that had never asked deck-api for
+# anything, deck-api answered every health check, and the panel stayed white
+# until it was reloaded by hand. So the watch below also asks deck-api
+# whether a page on this machine is listening, and brings one back.
+#
 # What changes: chromium points at Flight Deck instead of directly at a
 # Grafana playlist. Flight Deck's EVALS surface then frames the very same
 # playlist, and deck-api does the OS->playlist selection — reproducing this
@@ -26,7 +34,9 @@
 # EVALS frame is refused by X-Frame-Options.
 set -u
 
-exec 9>"/run/user/$(id -u)/wallboard-kiosk.lock"
+# KIOSK_LOCK is for the test that runs this script off the Pi; nothing sets
+# it on the panel, so the path stays the one wallboard-kiosk.sh uses.
+exec 9>"${KIOSK_LOCK:-/run/user/$(id -u)/wallboard-kiosk.lock}"
 flock -n 9 || { echo "a wallboard/flight-deck kiosk is already running"; exit 0; }
 
 DECK="${DECK_URL:-http://127.0.0.1:8088}"
@@ -41,6 +51,25 @@ until curl -sf -o /dev/null --max-time 3 "$DECK/api/state"; do sleep 5; done
 # owns its surfaces: EVALS renders an honest "unreachable" overlay and heals
 # itself when Grafana arrives — k3s takes minutes on a cold boot, and hiding
 # the entire deck for one surface's backend read as a dead panel.
+
+# How many pages on this machine are listening to deck-api, or nothing when
+# deck-api cannot say (one from before it had this route, or one that is
+# restarting). Nothing is not zero: only a plain 0 counts against the panel,
+# because an answer that could not be had must not reload a working one.
+panel_pages() {
+    curl -sf --max-time 5 "$DECK/api/panel" 2>/dev/null \
+        | sed -n 's/.*"streams": *\([0-9][0-9]*\).*/\1/p'
+}
+
+# Said where it can be found afterwards: the journal.
+say() { echo "flightdeck-kiosk: $*"; logger -t flightdeck-kiosk -- "$*" 2>/dev/null; }
+
+# The empty-panel watch. These outlive a chromium restart, so that a page
+# which cannot come up is tried less and less often and not every 90 s for
+# ever: after 3 checks, then 6, 12, and from there every 24 (twelve minutes).
+blank=0       # checks in a row with deck-api up and no page here listening
+patience=3    # how many of those before something is done about it
+attempts=0    # what has been tried since a page was last seen
 
 while true; do
     chromium \
@@ -75,6 +104,34 @@ while true; do
         # and the page follows over SSE, so an OS flip no longer costs a
         # chromium restart.
         if [ "$fails" -ge 3 ]; then
+            kill "$CHROME_PID" 2>/dev/null
+            wait "$CHROME_PID" 2>/dev/null
+            break
+        fi
+
+        # deck-api is up. Is the page? Asked only while deck-api answers: with
+        # it down the page has nothing to listen to, and that is the case
+        # above.
+        [ "$fails" -eq 0 ] || continue
+        case "$(panel_pages)" in
+            "") ;;
+            0)  blank=$((blank + 1)) ;;
+            *)  blank=0; patience=3; attempts=0 ;;
+        esac
+        [ "$blank" -ge "$patience" ] || continue
+        blank=0
+        attempts=$((attempts + 1))
+        [ "$patience" -ge 24 ] || patience=$((patience * 2))
+        # A reload is what brought the page back on 2026-12-30, and it costs
+        # nothing. Every third attempt is a new chromium instead, for a tab
+        # that a reload cannot help (one that is no longer on the deck's
+        # address at all).
+        if [ $((attempts % 3)) -ne 0 ]; then
+            say "no page on the panel: reloading it (attempt $attempts)"
+            wlrctl toplevel focus app_id:chromium 2>/dev/null
+            wlrctl keyboard type r modifiers CTRL 2>/dev/null
+        else
+            say "still no page on the panel: restarting chromium (attempt $attempts)"
             kill "$CHROME_PID" 2>/dev/null
             wait "$CHROME_PID" 2>/dev/null
             break
