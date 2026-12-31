@@ -5,7 +5,10 @@
 #       -PiHost user@192.168.1.51 -AdapterName Ethernet,'Ethernet 2'
 #
 # -AdapterName takes several names: every port listed is armed for wake
-# (the LAN port and the one cabled straight to the Pi).
+# (the LAN port and the one cabled straight to the Pi). Through -File, as
+# above, they arrive as one string with the comma still in it, and are taken
+# apart below; from cmd.exe write them in one pair of double quotes,
+# -AdapterName "Ethernet,Ethernet 2".
 #
 # Does:
 #   * arms Wake-on-Magic-Packet on the wired NIC (driver + OS wake grant)
@@ -23,6 +26,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# "powershell -File" does not make a list of Ethernet,'Ethernet 2': the script
+# is handed the one name "Ethernet,Ethernet 2", no port is called that, and it
+# stops at the wake settings, before anything is installed. A name is split at
+# its commas, so the line in the header works as written, and so does a list.
+$AdapterName = @($AdapterName | ForEach-Object { $_ -split ',' } |
+    ForEach-Object { $_.Trim().Trim("'").Trim() } | Where-Object { $_ })
+if ($AdapterName.Count -eq 0) { $AdapterName = @('Ethernet') }
 $dest = 'C:\ProgramData\dualboot'
 # Pre-extraction home; the token is migrated from here so the Pi's copy
 # stays valid across the move.

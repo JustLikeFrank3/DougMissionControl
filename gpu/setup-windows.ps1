@@ -22,7 +22,8 @@
 # What it leaves behind:
 #   account  douglas-gpu, a standard local user nobody signs in as: its
 #            password is random and kept nowhere but in the task, and it is
-#            not shown on the sign-in screen
+#            not shown on the sign-in screen. It is given one right, to log
+#            on as a batch job, without which its task never starts
 #   code     C:\ProgramData\douglas-gpu\ (douglas-gpu.py, douglas_engine.py,
 #            engines\, run-gpu.cmd), readable by that account and by
 #            administrators only
@@ -557,13 +558,76 @@ $secure = ConvertTo-SecureString $plain -AsPlainText -Force
 if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) {
     Set-LocalUser -Name $account -Password $secure -PasswordNeverExpires $true
 } else {
+    # (Windows takes 48 characters for a description and stops at a longer one.)
     New-LocalUser -Name $account -Password $secure -PasswordNeverExpires -UserMayNotChangePassword `
-        -AccountNeverExpires -Description 'Runs the GPU worker for Douglas. Nobody signs in as this.' | Out-Null
+        -AccountNeverExpires -Description 'Runs the GPU worker for Douglas. No sign-in.' | Out-Null
 }
 # S-1-5-32-545 is Users, whatever language Windows is in.
 if (-not (Get-LocalGroupMember -SID 'S-1-5-32-545' -Member $account -ErrorAction SilentlyContinue)) {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account -ErrorAction SilentlyContinue
 }
+# Its task is started by logging the account on "as a batch job", which only
+# administrators and two groups of operators may do unless told otherwise.
+# Registering a task from here does not give the right, as the Task Scheduler
+# window does: the task then stays Ready, has "not yet run" (267011), and the
+# Security log has a logon of type 4 refused with 0xC000015B. So the right is
+# given here, to this one account, and who else holds it is not written again.
+$lsaSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class DouglasGpuLsa {
+    [StructLayout(LayoutKind.Sequential)]
+    struct LSA_UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct LSA_OBJECT_ATTRIBUTES {
+        public int Length; public IntPtr RootDirectory; public IntPtr ObjectName;
+        public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService;
+    }
+    [DllImport("advapi32.dll")]
+    static extern uint LsaOpenPolicy(IntPtr SystemName, ref LSA_OBJECT_ATTRIBUTES ObjectAttributes, uint DesiredAccess, out IntPtr PolicyHandle);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaAddAccountRights(IntPtr PolicyHandle, byte[] AccountSid, LSA_UNICODE_STRING[] UserRights, uint CountOfRights);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaClose(IntPtr ObjectHandle);
+    [DllImport("advapi32.dll")]
+    static extern int LsaNtStatusToWinError(uint Status);
+    // 0 when the right is the account's; else the Windows error number.
+    public static int Add(string sid, string right) {
+        SecurityIdentifier s = new SecurityIdentifier(sid);
+        byte[] b = new byte[s.BinaryLength];
+        s.GetBinaryForm(b, 0);
+        LSA_OBJECT_ATTRIBUTES oa = new LSA_OBJECT_ATTRIBUTES();
+        oa.Length = Marshal.SizeOf(typeof(LSA_OBJECT_ATTRIBUTES));
+        IntPtr h;
+        // POLICY_CREATE_ACCOUNT | POLICY_LOOKUP_NAMES
+        uint st = LsaOpenPolicy(IntPtr.Zero, ref oa, 0x10 | 0x800, out h);
+        if (st != 0) return LsaNtStatusToWinError(st);
+        try {
+            LSA_UNICODE_STRING[] r = new LSA_UNICODE_STRING[1];
+            r[0].Buffer = Marshal.StringToHGlobalUni(right);
+            r[0].Length = (ushort)(right.Length * 2);
+            r[0].MaximumLength = (ushort)((right.Length + 1) * 2);
+            try { st = LsaAddAccountRights(h, b, r, 1); } finally { Marshal.FreeHGlobal(r[0].Buffer); }
+            return st == 0 ? 0 : LsaNtStatusToWinError(st);
+        } finally { LsaClose(h); }
+    }
+}
+'@
+$batch = 'not tried'
+try {
+    if (-not ('DouglasGpuLsa' -as [type])) { Add-Type -TypeDefinition $lsaSource }
+    $rc = [DouglasGpuLsa]::Add("$((Get-LocalUser -Name $account).SID)", 'SeBatchLogonRight')
+    $batch = $(if ($rc -eq 0) { 'yes' } else { "no (Windows error $rc)" })
+} catch {
+    $batch = "no ($($_.Exception.Message))"
+}
+if ($batch -ne 'yes') {
+    Say "the account may log on as a batch job: $batch"
+    Say '    Its task cannot start without that. Give it by hand: secpol.msc, Local Policies,'
+    Say "    User Rights Assignment, ""Log on as a batch job"", add $account. Then run this again."
+}
+
 # Not offered on the sign-in screen.
 $hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
 if (-not (Test-Path $hide)) { New-Item -Path $hide -Force | Out-Null }
